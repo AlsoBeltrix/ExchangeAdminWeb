@@ -107,6 +107,13 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     public bool AnsweredByTheWrite { get; init; }
 
     /// <summary>
+    /// Whether a write naming the grantee was sent on this side: false for a side not attempted, not needed, or found
+    /// unchanged by a read before anything was sent.
+    /// </summary>
+    public bool WriteSent => State is not (SendAsSideState.NotAttempted or SendAsSideState.NotNeeded)
+        && !(State == SendAsSideState.Unchanged && !AnsweredByTheWrite);
+
+    /// <summary>
     /// True for a side whose write returned an error and whose read-back then showed it as asked: it is in place, and
     /// nothing says whether this change made it so. Said as found, never as already there and never as changed.
     /// </summary>

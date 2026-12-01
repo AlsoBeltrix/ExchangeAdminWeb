@@ -331,6 +331,69 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(_rowUser, onPremRow.GetProperty("affectedUser").GetString());
     }
 
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOnPremisesRowForAWellKnownPrincipal_IsWrittenByItsOwnName_WithNothingBoundOrLookedUp_AndNoGranteeTold(bool mailbox, bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = "authenticated users";
+        _h.FolderPermissionUsers.Add(@"NT AUTHORITY\Authenticated Users");
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        Assert.Equal(@"NT AUTHORITY\Authenticated Users", ExchangeWriteHarness.Argument(Assert.Single(OnPremWrites()), 1));
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains("authenticated", StringComparison.OrdinalIgnoreCase));
+        var row = Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal("authenticated users", row.GetProperty("affectedUser").GetString());
+        Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
+        await _email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
+        await _email.DidNotReceiveWithAnyArgs().SendUserDigestNotificationAsync(default!, default!, default!, default);
+        Assert.Contains(PeopleTold(), text => text.Contains(OnPremBox, StringComparison.Ordinal)); // the owner is still told
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARowRefusedAtItsGranteesBinding_OnEitherSide_IsRecordedAsRefusedBeforeAnythingWasSent(bool mailbox)
+    {
+        // Exchange Online cannot be asked who the cloud row's grantee is; the forest holds nobody under the on-premises row's.
+        _h.Failures["Get-Recipient"] = ExchangeWriteHarness.ServiceError("The stand-in could not look the recipient up.");
+
+        var bulk = await RunRows(mailbox, grant: false, Held, (CloudBox, Trustee), (OnPremBox, "ghost@contoso.test"));
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.StartsWith("Refused: Exchange Online could not be asked who", bulk.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Contains("no account or group of this forest is named 'ghost@contoso.test'", bulk.Entries[1].Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo(Write(mailbox, grant: false)));
+        foreach (var row in Rows(Action(mailbox, grant: false)).Concat(Rows(Action(mailbox, grant: false, onPrem: true))))
+        {
+            Assert.Equal("Failed", row.GetProperty("result").GetString());
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, row.GetProperty("refusedAt").GetString());
+            Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        }
+        Assert.Equal(2, Rows(Action(mailbox, grant: false)).Count + Rows(Action(mailbox, grant: false, onPrem: true)).Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhileSelfGrantsArePrevented_AGrantToAWellKnownPrincipal_IsRefusedSayingWhy(bool mailbox)
+    {
+        _rowUser = "S-1-1-0";
+
+        var bulk = await Run(mailbox, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains("'Everyone' is a well-known principal that stands for every account, so a right granted to it can be granted to you through it",
+            entry.Message, StringComparison.Ordinal);
+        Assert.Empty(OnPremWrites());
+    }
+
     [Fact]
     public async Task WhileSelfGrantsArePrevented_ABuiltInEntryRowIsWritten_AndARowGrantingToTheOperatorInTheSameRunIsStillRefused()
     {

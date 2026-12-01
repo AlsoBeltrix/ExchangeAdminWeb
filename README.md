@@ -430,6 +430,16 @@ is refused with nothing written.
   typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not
   documented: Microsoft's page for `Get-MailboxFolderPermission` lists the forms `-User` takes and says nothing of
   how an orphaned entry is shown. Which form Exchange accepts is a dev check.
+- **Well-known principals** - `Everyone`, `NT AUTHORITY\SELF`, `NT AUTHORITY\Authenticated Users`, `NT AUTHORITY\SYSTEM`
+  and the other `NT AUTHORITY\` principals, the `BUILTIN\` groups, `CREATOR OWNER` - are recognised from a fixed list,
+  typed by their full name, their name without the `NT AUTHORITY\` / `BUILTIN\` half, or their SID (`S-1-5-11`). They
+  are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
+  full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
+  mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
+  change; a Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), and a Send As
+  removal on one is written on-premises alone, as a removal typed as a SID is. With Prevent Self-Grant on, a grant to
+  one is refused, saying why: it stands for many accounts, or for the mailbox's own, so the right is granted to you
+  through it. In Exchange Online they are refused as any name Exchange Online holds no recipient for.
 - **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case, white space
   round them aside; on Calendar Permissions only) name no account, so nothing is bound or looked up for them. On
   either side - a mailbox in Exchange Online or one that lives on-premises, single change or CSV row - the command

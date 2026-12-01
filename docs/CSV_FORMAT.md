@@ -4,7 +4,7 @@
 
 ### Columns
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName)
-- `User` - User to grant/revoke permissions (accepts SMTP, UPN, or SamAccountName; for a removal, also the entry's SID)
+- `User` - User to grant/revoke permissions (accepts SMTP, UPN, or SamAccountName, or a well-known principal such as `NT AUTHORITY\SELF` or `Everyone` on a mailbox that lives on-premises; for a removal, also the entry's SID)
 - `FullAccess` - Grant/revoke Full Access permission (True/False)
 - `SendAs` - Grant/revoke Send As permission (True/False)
 - `AutoMapping` - (Optional) Auto-add to Outlook for Full Access (True/False, defaults to True)
@@ -30,12 +30,12 @@ finance@example.com,jdoe,True,False
 
 ### Columns (Set Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to grant access (accepts SMTP, UPN, or SamAccountName, or `Default` / `Anonymous` for the calendar's built-in entries, on a mailbox on either side; Prevent Self-Grant does not apply to them and no grantee notice is sent)
+- `User` - User to grant access (accepts SMTP, UPN, or SamAccountName, or `Default` / `Anonymous` for the calendar's built-in entries, on a mailbox on either side; Prevent Self-Grant does not apply to them and no grantee notice is sent; or a well-known principal such as `Everyone` on a mailbox that lives on-premises)
 - `AccessRight` - Permission level (see values below)
 
 ### Columns (Remove Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID - alone or as the calendar shows it, `NT User:S-1-5-21-...` - or `Default` / `Anonymous`; whether Exchange removes a built-in entry is not documented - set it to `None` to take its access away)
+- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID - alone or as the calendar shows it, `NT User:S-1-5-21-...` - or `Default` / `Anonymous`, or a well-known principal on a mailbox that lives on-premises; whether Exchange removes a built-in entry is not documented - set it to `None` to take its access away)
 
 ### AccessRight Values
 - `Owner` - Full control
