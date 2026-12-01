@@ -2,6 +2,7 @@ using System.Net;
 using System.Reflection;
 using ExchangeAdminWeb.Models;
 using ExchangeAdminWeb.Services;
+using NSubstitute;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 using Page = ExchangeAdminWeb.Components.Pages.IntuneDevices;
 
@@ -180,6 +181,28 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.False(success);
         Assert.Contains("could not be confirmed", message, StringComparison.Ordinal);
         Assert.Equal(Page.EntraRemovalNotSent, EntraShown(page));
+    }
+
+    // The same lost answer with "Email the user" ticked: Intune may have accepted the retire, so it is not an action that
+    // changed nothing. No mail goes to the user, and the screen and the row say it was withheld for that reason.
+    [Fact]
+    public async Task ARetireWhoseAnswerWasLost_WithTheUserNotificationTicked_WithholdsTheMail_AndSaysWhy()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        SetField(page, "notifyPrimaryUser", true);
+        _h.Graph.Faults[Retire] = new HttpRequestException("The connection was reset.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.DoesNotContain(_h.Email.ReceivedCalls(),
+            call => call.GetMethodInfo().Name == nameof(EmailService.SendDeviceActionUserNotificationAsync));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(Page.UserMailWithheldUnconfirmed, Text(row, "userNotification"));
+        var outcomes = (System.Collections.IDictionary)typeof(Page).GetField("deviceOutcomes", PrivateInstance)!.GetValue(page)!;
+        var outcome = outcomes[DeviceId]!;
+        Assert.Equal(Page.UserMailWithheldUnconfirmed, (string?)outcome.GetType().GetProperty("NotificationNote")!.GetValue(outcome));
     }
 
     /// <summary>What the page shows for the Entra half of the device's action.</summary>

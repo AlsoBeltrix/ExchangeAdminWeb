@@ -701,16 +701,23 @@ public class IntuneDevicesPageTests
     }
 
     [Fact]
-    public void IntuneDevices_MacOsRecoveryPinIsShownBackOnceAfterASuccessfulQueue()
+    public void IntuneDevices_MacOsRecoveryPinIsShownBackOnceWhereTheWipeWasOrMayHaveBeenQueued()
     {
         // Plan S4: the operator must give it to the device owner and it is not retrievable
-        // afterwards - but it is shown only where the wipe was actually queued.
+        // afterwards - so it is shown where the wipe was queued, and where its answer was lost and
+        // the device may still wipe and ask for it; never for a wipe Intune refused.
         var text = PageSource();
         var body = MethodBody("ExecuteActionAsync");
+        var options = new IntuneWipeOptions(MacOsUnlockCode: "123456");
 
         Assert.Contains("outcome.MacOsUnlockCodeShownOnce != null", text);
-        Assert.Contains("cannot be retrieved afterwards", text);
-        Assert.Contains("applied.Success ? wipeOptions?.MacOsUnlockCode : null", body);
+        Assert.Contains("RecoveryPinShownOnce(applied, wipeOptions)", body);
+        Assert.Equal("123456", IntuneDevices.RecoveryPinShownOnce(new(true, "queued", null), options));
+        Assert.Equal("123456", IntuneDevices.RecoveryPinShownOnce(new(false, "could not be confirmed", null, OutcomeUnknown: true), options));
+        Assert.Null(IntuneDevices.RecoveryPinShownOnce(new(false, "refused", "Forbidden"), options));
+        Assert.Equal("Record this macOS recovery PIN now - it cannot be retrieved afterwards:", IntuneDevices.RecoveryPinHeading(true));
+        Assert.Equal("The wipe may have been accepted. Record this macOS recovery PIN now - it cannot be retrieved afterwards:",
+            IntuneDevices.RecoveryPinHeading(false));
     }
 
     [Fact]
@@ -1085,11 +1092,16 @@ public class IntuneDevicesPageTests
     public void IntuneDevices_FailedActionWithATickedBox_StillSaysNothingWasSent()
     {
         // A ticked box whose action failed must still get an answer, or the operator is left
-        // assuming their user was told.
+        // assuming their user was told. An action whose acceptance is not known is not one that
+        // changed nothing: the mail is withheld, and the answer says why.
         var body = MethodBody("NotifyPrimaryUserAsync");
 
-        Assert.Contains("if (!actionSucceeded)", body);
-        Assert.Contains("the action did not succeed", body);
+        Assert.Contains("if (!applied.Success)", body);
+        Assert.Contains("UserNotNotified(applied)", body);
+        Assert.Equal("No email was sent to the device's primary user: the action did not succeed, so nothing changed for them.",
+            IntuneDevices.UserNotNotified(new(false, "refused", "Forbidden")));
+        Assert.Equal("No email was sent because Intune's acceptance could not be confirmed.",
+            IntuneDevices.UserNotNotified(new(false, "could not be confirmed", null, OutcomeUnknown: true)));
     }
 
     [Fact]

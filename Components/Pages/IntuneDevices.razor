@@ -468,7 +468,7 @@
                                             @if (outcome.MacOsUnlockCodeShownOnce != null)
                                             {
                                                 <div class="alert alert-warning mb-0 mt-2 py-2">
-                                                    <strong>Record this macOS recovery PIN now - it cannot be retrieved afterwards:</strong>
+                                                    <strong>@RecoveryPinHeading(outcome.Success)</strong>
                                                     <code>@outcome.MacOsUnlockCodeShownOnce</code>
                                                 </div>
                                             }
@@ -1189,17 +1189,17 @@
             //    never changes the reported result of the device action: the device is already wiped
             //    by then (Constitution, Notifications).
             var notification = await NotifyPrimaryUserAsync(
-                action, upn, deviceName, ticket, notifyRequested, notifyDefault, applied.Success);
+                action, upn, deviceName, ticket, notifyRequested, notifyDefault, applied);
 
             SetOutcome(deviceId, deviceName, applied.Success,
                 // AC11's conditional half: a delete that removed the Entra ID object too must stop
                 // claiming that object survives.
                 IntuneMessageFor(action, applied.Message, entraResult?.Success == true),
                 applied.Success ? servicedAuditDetail : null,
-                // The macOS recovery PIN is shown back exactly once, and only on the path where the
-                // wipe was actually queued - the operator must hand it to the device owner and Intune
-                // will not return it later.
-                applied.Success ? wipeOptions?.MacOsUnlockCode : null,
+                // The macOS recovery PIN is shown back exactly once, where the wipe was queued or may
+                // have been - the operator must hand it to the device owner and Intune will not return
+                // it later.
+                RecoveryPinShownOnce(applied, wipeOptions),
                 // Separate fields, never text merged into the Intune message: two acts against two
                 // objects report two verdicts (Known Failure Class 2).
                 entraResult?.Message ?? entraNotSent, entraResult?.Success ?? (entraNotSent is null ? null : false),
@@ -1392,20 +1392,18 @@
     /// </remarks>
     private async Task<(string? Note, bool Sent)> NotifyPrimaryUserAsync(
         IntuneDeviceAction action, string upn, string deviceName, string ticket, bool requested, bool configuredDefault,
-        bool actionSucceeded)
+        IntuneDeviceActionResult applied)
     {
         // The standalone Entra removal has no user notification (only the three Intune actions offer
         // one), so it reports nothing rather than an empty not-sent note.
         if (!NotificationOffered(action))
             return (null, false);
 
-        if (!actionSucceeded)
+        if (!applied.Success)
         {
-            // Silence only when nobody asked. A ticked box whose action failed still gets an answer,
-            // or an operator is left assuming their user was told.
-            return (requested
-                ? "No email was sent to the device's primary user: the action did not succeed, so nothing changed for them."
-                : null, false);
+            // Silence only when nobody asked. A ticked box whose action failed, or whose acceptance is not
+            // known, still gets an answer, or an operator is left assuming their user was told.
+            return (requested ? UserNotNotified(applied) : null, false);
         }
 
         var decision = IntuneDeviceService.DecideUserNotification(
@@ -1431,6 +1429,28 @@
                 + "The action itself completed.", false);
         }
     }
+
+    /// <summary>What the screen and the row say of a ticked user notification for an action that did not succeed.</summary>
+    internal static string UserNotNotified(IntuneDeviceActionResult applied) =>
+        applied.OutcomeUnknown
+            ? UserMailWithheldUnconfirmed
+            : "No email was sent to the device's primary user: the action did not succeed, so nothing changed for them.";
+
+    /// <summary>The user mail withheld for an action Intune may have accepted: whether anything changed is not known.</summary>
+    internal const string UserMailWithheldUnconfirmed = "No email was sent because Intune's acceptance could not be confirmed.";
+
+    /// <summary>
+    /// The macOS recovery PIN to show back once: for a wipe that was queued, and for one that may have been - its answer
+    /// was lost, and the device may still wipe and ask for it. None for a wipe Intune refused.
+    /// </summary>
+    internal static string? RecoveryPinShownOnce(IntuneDeviceActionResult applied, IntuneWipeOptions? wipeOptions) =>
+        applied.Success || applied.OutcomeUnknown ? wipeOptions?.MacOsUnlockCode : null;
+
+    /// <summary>The words above the recovery PIN: a wipe not confirmed says that it may have been accepted.</summary>
+    internal static string RecoveryPinHeading(bool wipeConfirmed) =>
+        wipeConfirmed
+            ? "Record this macOS recovery PIN now - it cannot be retrieved afterwards:"
+            : "The wipe may have been accepted. Record this macOS recovery PIN now - it cannot be retrieved afterwards:";
 
     /// <summary>
     /// Whether this action offers the affected-user notification at all. Exactly the three Intune
