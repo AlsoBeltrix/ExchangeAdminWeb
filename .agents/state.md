@@ -1142,9 +1142,86 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `-ProdRepair`, the plan record with a 13-step hand rehearsal for a throwaway IIS application. Agent slips,
   self-reported: one `sed -i` rename and an `rm` of its backup file; an edit made while a suite ran. ONE
   UNEXPLAINED FAILURE: "T5: a failure after rename 4 finishes the swap" failed once in a full run at 6f6bc363 and
-  passed alone - to be explained before any merge. Both Codex reviews of bfb64380..722a9c41 running (general;
-  narrow on prod left stopped, a misreported state, anything left beside prod). NOT merged: the owner's word,
-  after the reviews and the rehearsal.
+  passed alone - to be explained before any merge. BOTH CODEX REVIEWS BLOCK IT
+  (`.agents/review/promotion-swap-codex-2026-12-01.md`; triage in `reviewer-comparison.md`): retention and
+  clean-up after the lock is released; a stop during the adoption of a dead journal deletes it; a failed start
+  is not retried and the journal is deleted with prod down; the repair starts whatever pool it is told; a backup
+  root can be created beside prod; folders owned by name; weak checks before a swap back; untrue sentences;
+  seven tests that cannot fail. NEXT: a Fable xhigh planning agent amends the plan on the branch with one design
+  answer (scratchpad `brief-swap-plan2.md`), then Opus builds it in slices, then two Codex reviews again. OWNER
+  QUESTION PUT 2026-12-01, not answered: a temporary scheduled task (SYSTEM, at boot and each minute, present
+  only while a promotion runs) that finishes or undoes the swap and starts prod if the promoting process is
+  killed - or none, and a killed promotion leaves prod down until the repair command is run. NOT merged: the
+  owner's word, after clean reviews and the rehearsal. (z) EMERGENCY DISABLE TRIAL GATE GREEN on 6fb39731
+  (master bbaeca70 + the branch): build 19 warnings; 11539 xUnit (11282 + 257); format; diff-check; ASCII. Both
+  Codex passes on bbaeca70..6fb39731 running BEFORE merge. Master has since moved in code (the permissions
+  merge): a new trial merge and gate are needed before it lands.
+  (y) PERMISSIONS ROUND, FIRST PART MERGED ea03df81, app 2.37.34 at 60f37dbf (2026-12-01; Mailbox Permissions
+  1.8.12, Calendar Permissions 1.4.25): branch `fix/hybrid-review-repairs-4` at a6282ca0 - the OWNER'S RULINGS on
+  the calendar's `Default` and `Anonymous` entries (changeable on cloud mailboxes as on-premises, named in
+  Exchange's spelling, nothing looked up; never put to Prevent Self-Grant; no grantee notice, the administrators'
+  mail says none was due), B2 (an orphaned calendar entry removed by its SID, bare or behind `NT User:` / `NT:` -
+  the two prefixes an unverified assumption, labelled), the dead Send As listing code deleted, with B1 and A1-A5
+  from the first agent. AGENT-GATED on a6282ca0, whose tree is master's merge apart from records: build 19
+  warnings; 11345 xUnit (master 11282 + 63); format; diff-check; ASCII. Codex review of 26693a91..60f37dbf
+  running (general, then writes). NOT DONE, with a fresh Opus agent (worktree `r5`, branch
+  `fix/hybrid-review-repairs-5`, scratchpad `brief-r5.md`): B3, A6-A10 and the first half of A11, B4-B10 (B6 is
+  Migration's), Part C. DEV CHECKS owed for this merge: whether Exchange Online accepts `-User Default` /
+  `-User Anonymous` on Set and Remove; whether either side lets a built-in entry be removed and in what words
+  it refuses; which orphaned-entry form each side's `-User` accepts.
+  (aa) OWNER RULING 2026-12-01: NO scheduled task for the promotion (`.agents/decisions.md`, top entry); the
+  swap's planning agent was told. (ab) CODEX ON THE PERMISSIONS MERGE ea03df81, two passes
+  (`.agents/review/permissions-r4-codex-2026-12-01.md`; triage in `reviewer-comparison.md`): no CRITICAL; twelve
+  distinct findings, all admitted - eleven are untrue or missing sentences in Send As and calendar results and
+  mails (an inherited allow that survives a removal not told; "was written" said of a write the read-back does
+  not show; None mailed as "Granted"; an unchanged Set announced; a calendar Set never read back), one is the
+  CSV row loop writing cloud rows on a permission asked once (routed to the second re-check batch; added to the
+  survey). Repairs P2-P12: a fresh Opus agent AFTER `r5` hands back (same files). (ac) CODEX ON EMERGENCY DISABLE
+  BEFORE MERGE, general pass: HOLD - ten HIGH, four MEDIUM (the protection re-check refreshes the DN but not the
+  name a rule matches; a name-only cloud match revoked with no protection verdict of its own; a SID match
+  overriding a conflicting object id; a sign-out-only confirmation that can become a disable when the account
+  stops being synced; an obligation cleared by signing out a different object; three wrong "not needed"
+  decisions from stale or other-controller readings; a revoke taken as made without reading the answer; the
+  missing-audit-row warning not reached on the real failure path). Three read in the code and found as quoted.
+  The narrow pass is running; then an Opus repair agent on the branch, a new trial merge and gate, Codex again.
+  (ad) THE PROMOTION SWAP IS DROPPED BY THE OWNER (2026-12-01, "drop it"; `.agents/decisions.md`, top entry):
+  the approval is withdrawn, branch `feat/promotion-swap` (722a9c41) is shelved unmerged, its worktree removed,
+  its planning agent stopped. Master's promotion is the process of record and is unchanged. Items (r) and (x)
+  above are history. Offered, not answered, NOT authorised: a few-line Ctrl+C restore in the existing script.
+  (ae) SESSION RE-CHECK FOURTH ROUND MERGED d0c85e40, app 2.37.35 at bd4ef281 (2026-12-01): the HIGH on master
+  is closed in code - a second domain controller is asked only when a call to the first fails to be answered;
+  the timer-started attempt and the held answer are gone; silence to the bound is one failed read and forces
+  nothing; a discovery is keyed by the domain it was asked for; a discovery under way longer than the window is
+  not waited for. AGENT-GATED on 72f6e2ec, whose tree is the merge's apart from records: build 19 warnings;
+  11352 xUnit (11345 + 7); format; diff-check; ASCII. REVIEWED BY CODEX
+  (`.agents/review/session-recheck-dc4-codex-2026-12-01.md`): the rule holds and the third round's HIGH is closed;
+  five findings remain (a first answer of 'disabled' discarded when the group read that follows fails; two forced
+  discoveries for one domain; a timed-out check publishing a late answer; the wall clock for a discovery's age;
+  wording) and one classifier point. FIFTH ROUND: an Opus agent in worktree `dc5`, branch
+  `fix/session-recheck-dc-retry-5` (scratchpad `brief-dc5.md`). Declined with its reason: not resetting the
+  failure count after a successful failover (it is the owner's request itself). DEV CHECKS: a real
+  unreachable controller fails in a shape read as "did not answer"; `-ForceDiscover` names a different
+  controller; a hung controller costs one failed read and no forced discovery is logged.
+  (af) EMERGENCY DISABLE, both Codex passes in: HOLD, twenty distinct findings
+  (`.agents/review/emergency-disable-h7-codex-2026-12-01.md`; triage in `reviewer-comparison.md`). An Opus
+  repair agent is on the branch (scratchpad `brief-h7-codex.md`): merge master first, then one finding per
+  commit, identity and authorization first. (ag) DELEGATE SETTINGS PLAN REVISION 2 handed back on
+  `plan/delegate-settings-2` at 2138728e (worktree `plan-ds2`; NOT yet on master): all 18 findings confirmed
+  (17 in full, 1 in part) and answered in the design; five owner decisions in the exec summary (the look-up's
+  reach; the meeting-request choice on cloud mailboxes; the Outlook-only options on-premises, with the
+  account's reach; where Send on Behalf is written for a synced cloud mailbox; room booking approvers); the
+  planner also found the calendar folder look-up takes the first row and defaults to `\Calendar` on LIVE pages
+  (a repair candidate) and that a module administrator can change which vault record a module reads. Codex is
+  reviewing revision 2 (bbaeca70..2138728e); it goes to master and to the owner after that.
+  (ah) OWNER RULING 2026-12-01: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions
+  is REMOVED - the main permission covers a mailbox on either side (`.agents/decisions.md`, top entry; the
+  stored group rows are left in the shared database because prod still runs the old version). NOT built yet:
+  it goes into the brief of the permissions repair agent that follows `r5` (same files), with Codex's P2-P12.
+  (ai) DELEGATE SETTINGS PLAN REVISION 2 REVIEWED BY CODEX: NOT ready - 2 CRITICAL, 13 HIGH, 5 MEDIUM
+  (`.agents/review/delegate-settings-plan-r2-codex-2026-12-01.md`). Revision 2 stays on its branch
+  (`plan/delegate-settings-2`, 2138728e; master still holds revision 1). No third revision is started: the
+  owner's five decisions come first, three of which decide whether the parts most findings sit in are built.
+  The supervisor now recommends a smaller first version (no Graph app, no web-services account).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1211,7 +1288,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.33). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.35). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

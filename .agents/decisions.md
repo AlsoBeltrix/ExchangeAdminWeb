@@ -5,6 +5,56 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions is removed
+
+Put to him as: on the Access tab of each of the two modules there is a main group box (who may use the page) and
+an "OnPrem" box (who may ALSO change a mailbox that lives on the on-premises Exchange servers); today someone in
+the main box only is refused on an on-premises mailbox and told to escalate; that is the two sides permissioned
+apart, built before his ruling "on-prem and cloud? those are never split permissioned."; remove the "OnPrem" box
+from both, so the main box covers mailboxes on either side? Owner: "yes". So: `MailboxPermissionsOnPrem` and
+`CalendarPermissionsOnPrem` (both in the deployed version 337aaccd) are removed; the module's main permission
+authorises the write wherever the mailbox lives. This supersedes the clause of the 2026-11-12 hybrid ruling that
+kept the `MailboxPermissionsOnPrem` gate "for mailboxes that live on-premises". Everything else stands: the
+on-premises credential, the protected-principal check on the target, the servicer breakout, Prevent Self-Grant,
+the ticket, the re-check before the write. CONSTRAINT for the build: dev and prod share one configuration
+database and prod runs the old version until it is promoted, so the stored group rows of the two removed
+permissions are LEFT in place (the old version still reads them); the new version simply stops reading them. No
+other module has a separate on-premises permission (Out of Office was built with one permission); if one is
+found, it falls under the same rule and is reported, not silently changed.
+
+### 2026-12-01 - Owner ruling: the promotion swap is dropped; the promotion stays as it is
+
+After both Codex reviews blocked the swap branch and the scheduled-task question, the owner asked: "we don't
+need this machinery around starting the fucking app pool, do we? what's broken about the process I've been using
+since last May?" The supervisor's answer, from reading master's `tools/promote-dev-to-prod.ps1`: nothing is
+broken - it backs up, stops prod and confirms it stopped, mirrors the build in, mirrors the backup back if the
+copy fails, and starts the pool in a `finally` on every path; the journal, the repair run and the restart
+machinery existed only because renaming folders creates a moment when prod's folder is absent, a problem the
+swap itself introduced. The swap improved two rare cases only (a Ctrl+C during the copy starts prod on a
+half-copied folder with no restore; a copy that fails AND a restore that fails), at the price of a rewrite of
+the script that touches prod, which the reviewer blocked with eighteen findings. Recommendation given: drop it.
+Owner: "drop it". So: the 2026-12-01 "yes swap" approval is WITHDRAWN. Branch `feat/promotion-swap` (tip
+722a9c41) is shelved, unmerged; its worktree is removed; `docs/PromotionSwap-Plan.md` exists only on that
+branch and is not current intent. The promotion on master is unchanged and is the process of record. Offered
+and NOT answered, so not authorised: a few-line change to the existing script so that a Ctrl+C during the copy
+mirrors the backup back before prod is started. The paused branch `fix/deploy-premirror-backup` is unaffected
+by this ruling and stays paused. Lesson for the supervisor: a rewrite of a working, owner-run process was put to
+him as an improvement without first telling him plainly that nothing in his process was broken.
+
+### 2026-12-01 - Owner ruling: no scheduled task for the promotion
+
+Asked whether the promotion should register a temporary Windows scheduled task (as SYSTEM, at boot and each
+minute, present only while a promotion runs) to finish or undo the swap and start prod if the promoting process
+is killed or the server loses power between two renames - the one case Codex's review showed no script can
+cover from inside its own process. Owner: "no scheduled tasks. if prod fails a promotion it's because of a code
+failure or something like it, yes? you've not illustrated how a scheduled task is going to resolve that." So:
+no scheduled task and no other recovery machinery outside the promoting process. Every failure the script can
+see (an error, a refusal, an operator stop) must end with prod on one whole version and its pool started by the
+script itself - that is the "prod is always started" rule, unchanged. A killed process or a power loss mid-swap
+leaves a journal; prod is then down until the repair command is run, which must put the folder right AND start
+prod. The plan's exec summary says so in one sentence. Lesson for the supervisor: the question did not say
+plainly that the task covered only a killed process, not a failed promotion.
+
 ### 2026-12-01 - Owner ruling: plans and code are reviewed with Codex (GPT-6.2-Astra, xhigh)
 
 Owner, on being shown the Delegate Settings plan: "review the plan with codex-commercial.cmd GPT-6.2-Astra xhigh
@@ -77,6 +127,11 @@ Answering three questions re-put with their context the same day.
   `Anonymous` entry is not put to the self-grant check, whatever the setting. Scope, as applied: exactly those
   two names, on Calendar Permissions only (on Mailbox Permissions they are ordinary grantee names); the
   authorization re-check, the ticket rule and the protected-principal check on the target mailbox still apply.
+  CORRECTION 2026-12-01: "on Calendar Permissions only" was the supervisor's reading, written against Mailbox
+  Permissions, where those two words are ordinary grantee names. The owner's words are unscoped. A folder's
+  built-in `Default` and `Anonymous` entries are exempt from Prevent Self-Grant wherever a folder permission is
+  written, the planned Delegate Settings module included; they are never special as a Full Access or Send As
+  grantee.
 
 ### 2026-12-01 - Owner rulings: prod is always started; on-premises and cloud are never permissioned apart; Emergency Disable answers; how the owner is asked
 

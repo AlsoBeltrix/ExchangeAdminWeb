@@ -136,16 +136,18 @@ internal static class DomainControllerLocator
 /// refreshed nothing: it does not start the window, and a caller that waited for it makes the forced discovery
 /// itself. A discovery its caller gave up is under way until its command has returned, because a command asked to
 /// stop may still complete and replace what Windows remembers; one that does and names a controller starts the
-/// window and is handed over like any other. A caller waits for it only inside its own time, so a command that never
-/// returns costs a waiting caller its second controller, never more. So a forced discovery of a domain is never begun
-/// while another is under way, nor within the window of one that named a controller.
+/// window and is handed over like any other. A caller waits for it only inside its own time, and never past the
+/// window from when it began: one under way for longer is not waited for and hands the caller no controller
+/// (<see cref="Rediscovery.Stalled"/>), until its command returns. So a command that never returns costs each caller
+/// its second controller, never more. A forced discovery of a domain is never begun while another is under way, nor
+/// within the window of one that named a controller.
 /// </para>
 /// </remarks>
 internal sealed class ForcedRediscoveryLimit(TimeSpan window)
 {
     private readonly object _sync = new();
     private readonly Dictionary<string, DateTimeOffset> _lastForced = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, TaskCompletionSource<LocatedController?>> _underWay = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (TaskCompletionSource<LocatedController?> Discovery, DateTimeOffset Began)> _underWay = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How long after a forced rediscovery of a domain has named a controller the next is refused.</summary>
     internal TimeSpan Window { get; } = window;
@@ -168,25 +170,31 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
 
             TaskCompletionSource<LocatedController?>? mine = null;
             Task<LocatedController?>? theirs = null;
+            var waitFor = TimeSpan.Zero;
             lock (_sync)
             {
+                var now = clock.GetUtcNow();
                 if (_underWay.TryGetValue(domain, out var running))
                 {
-                    theirs = running.Task;
+                    theirs = running.Discovery.Task;
+                    waitFor = running.Began + Window - now;
                 }
-                else if (!_lastForced.TryGetValue(domain, out var last) || clock.GetUtcNow() - last >= Window)
+                else if (!_lastForced.TryGetValue(domain, out var last) || now - last >= Window)
                 {
                     mine = new TaskCompletionSource<LocatedController?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    _underWay[domain] = mine;
+                    _underWay[domain] = (mine, now);
                 }
             }
 
             if (theirs is not null)
             {
-                // Waited for inside the caller's own time. One that named a controller hands it over; one that did
-                // not has refreshed nothing, and the caller goes round again - to make the discovery itself, unless
-                // another caller has begun one meanwhile.
-                theirs.Wait(cancellationToken);
+                // Waited for inside the caller's own time, and no longer than the window from when it began. One that
+                // named a controller hands it over; one that did not has refreshed nothing, and the caller goes round
+                // again - to make the discovery itself, unless another caller has begun one meanwhile. One that has
+                // been under way for the whole window is not waited for, and none other is begun while it is.
+                if (!theirs.IsCompleted && !Waited(theirs, waitFor, clock, cancellationToken))
+                    return (new LocatedController(null, null, "a forced discovery of the domain has been under way for the whole window", null), Rediscovery.Stalled);
+
                 if (theirs.Result is { } shared)
                     return (shared, Rediscovery.Shared);
 
@@ -215,13 +223,30 @@ internal sealed class ForcedRediscoveryLimit(TimeSpan window)
         }
     }
 
+    // Whether another caller's discovery ended within waitFor on the clock; throws for the caller's cancel.
+    private static bool Waited(Task<LocatedController?> theirs, TimeSpan waitFor, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (waitFor <= TimeSpan.Zero)
+            return false;
+
+        try
+        {
+            theirs.WaitAsync(waitFor, clock, cancellationToken).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
     // The forced discovery of one caller is over: its command has returned. Only one that named a controller starts
     // the window.
     private void End(string domain, TaskCompletionSource<LocatedController?> discovery, LocatedController? named, TimeProvider clock)
     {
         lock (_sync)
         {
-            if (_underWay.TryGetValue(domain, out var current) && ReferenceEquals(current, discovery))
+            if (_underWay.TryGetValue(domain, out var current) && ReferenceEquals(current.Discovery, discovery))
                 _underWay.Remove(domain);
 
             if (named is not null)
@@ -243,4 +268,10 @@ internal enum Rediscovery
 
     /// <summary>One named a controller less than the window ago, so the locator was asked without forcing.</summary>
     Unforced,
+
+    /// <summary>
+    /// Another caller's forced discovery has been under way for the whole window without its command returning: it is
+    /// not waited for, none other is begun while it is, and the caller is handed no controller.
+    /// </summary>
+    Stalled,
 }

@@ -99,17 +99,14 @@ public sealed record MembershipRevalidationResult(
 /// two-minute stall in the directory ended every tab that was checked during it.
 /// </para>
 /// <para>
-/// What fails here is the directory's whole read. Where its first domain controller does not answer, that read asks
-/// a second, different one before it fails (<see cref="Services.OperatorMembershipDirectory"/>); the controller
-/// asked first is believed, whatever it answers, for as long as the check waits. So a read the second controller
-/// answered is an answer and charges nothing, and a read that failed - on one controller's answer, or on two that
-/// did not answer - is one failed read: the counting rule above is unchanged. Both attempts run inside the one
-/// <see cref="CircuitRevalidationOptions.LookupTimeout"/>, and the first is given all of it. Only this check knows
-/// when that time is up, so it is here that a read's held answer is taken
-/// (<see cref="MembershipReadReport.HeldAnswer"/>): where the first controller is still silent at the bound and a
-/// second one, asked as well, has answered, that answer is the read's, recorded and compared as any other, and
-/// nothing is charged. With none held, a check whose time runs out says which controllers its read had asked, for
-/// what, and which had answered.
+/// What fails here is the directory's whole read. Where a call to its first domain controller fails to be answered,
+/// that read asks a second, different one in what is left of the read's time
+/// (<see cref="Services.OperatorMembershipDirectory"/>); a controller that is only slow is waited for, and is not
+/// gone round. So a read the second controller answered is an answer and charges nothing, and a read that failed -
+/// on one controller's answer, or on two that did not answer - is one failed read: the counting rule above is
+/// unchanged. Both attempts run inside the one <see cref="CircuitRevalidationOptions.LookupTimeout"/>. A check whose
+/// time runs out is one failed read, as it always was, and says which controllers its read had asked, for what,
+/// and which had answered.
 /// </para>
 /// <para>
 /// Throws only <see cref="OperationCanceledException"/>, and only for the caller's own token (the
@@ -231,64 +228,16 @@ public sealed class CircuitMembershipRevalidator
         }
         catch (TimeoutException)
         {
-            return AtTheBound(state);
+            return FallBackOrFail(state, TimedOut(state));
         }
         catch (OperationCanceledException)
         {
-            return AtTheBound(state);
+            return FallBackOrFail(state, TimedOut(state));
         }
         catch (Exception ex)
         {
             return MembershipRevalidationResult.LookupFailed($"The access re-check could not be completed: {ex.Message}");
         }
-    }
-
-    // The check's time is up. What a second domain controller answered while the first stayed silent is the read's
-    // answer now; with none, the read failed.
-    private MembershipRevalidationResult AtTheBound(CheckState state) =>
-        FromHeldAnswer(state) ?? FallBackOrFail(state, TimedOut(state));
-
-    /// <summary>
-    /// The verdict from the answer the check's read was holding when its time ran out, or null where it held none.
-    /// </summary>
-    /// <remarks>
-    /// The read holds a second controller's answer back for as long as the controller asked first may still answer
-    /// (<see cref="MembershipReadReport.HeldAnswer"/>), and drops it the moment the first does. So an answer still
-    /// held here is one the first never contradicted in the whole of the check's time. It is an answered read:
-    /// recorded for the account as any answer is, compared as any answer is, and no failed read is charged. One
-    /// check, one verdict: settled under the same lock as a fallback, so the check's own end, arriving at the same
-    /// moment, is given this verdict and charges nothing.
-    /// </remarks>
-    private MembershipRevalidationResult? FromHeldAnswer(CheckState state)
-    {
-        if (!state.Reading || state.UserSid is null || state.Held is null || state.Confirmed is null)
-            return null;
-
-        MembershipRevalidationResult outcome;
-        string asked;
-        lock (_answersSync)
-        {
-            if (state.Outcome is { } settled)
-                return settled;
-
-            if (state.Report.HeldAnswer is not { GroupSids: not null } held)
-                return null;
-
-            RecordLocked(state.UserSid, held, state.ReadStarted);
-            asked = state.Report.Describe();
-            var verdict = Compare(held, state.Held, state.Confirmed);
-            outcome = verdict with
-            {
-                Detail = $"{verdict.Detail} (From the second domain controller asked: the first had not answered within {_options.LookupTimeout.TotalSeconds:0} seconds. {asked})",
-            };
-            state.Outcome = outcome;
-        }
-
-        _logger.LogWarning(
-            "The directory lookup for {Account}: the domain controller asked first had not answered within {Seconds:0} seconds, so the answer of the second one, asked as well, is the lookup's; its access was {Outcome} and no failed lookup is counted. {Asked}",
-            state.AccountName ?? state.UserSid, _options.LookupTimeout.TotalSeconds, outcome.IsValid ? "confirmed" : "refused", asked);
-
-        return outcome;
     }
 
     /// <summary>
