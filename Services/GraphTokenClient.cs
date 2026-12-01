@@ -276,7 +276,8 @@ public sealed class GraphTokenClient
     /// <remarks>
     /// Three stages, and a caller must not merge them. <see cref="GraphWriteStage.NotSent"/> only when the
     /// request provably never left: the token for it could not be had - at the first fetch or at a refetch -
-    /// or the connection it needed was never made (<see cref="ProvablyNotSent"/>). Any other failure of the
+    /// or the connection it needed was never made (<see cref="ProvablyNotSent"/>) to the address it was first sent to - a
+    /// connection that fails after a redirect was followed is a later hop. Any other failure of the
     /// send is <see cref="GraphWriteStage.Unanswered"/>: the request may have arrived, and nothing came back.
     /// <see cref="GraphWriteStage.Answered"/> carries the status, whatever it is - what a status means for the
     /// write is the caller's reading, not this client's.
@@ -308,14 +309,20 @@ public sealed class GraphTokenClient
         if (body != null)
             request.Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");
 
+        // The answer is taken once its headers arrive, so its status is kept whatever becomes of its body - a body that
+        // fails afterwards does not turn a refusal into no answer. A redirect that was followed moves the request to
+        // another address: a connection that then fails was a later hop, after the first reached a server, so it is
+        // never "not sent".
+        var sentTo = request.RequestUri;
         HttpResponseMessage response;
         try
         {
-            response = await _httpClient.SendAsync(request, cancellationToken);
+            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         }
         catch (Exception ex)
         {
-            return new GraphWriteAttempt(ProvablyNotSent(ex) ? GraphWriteStage.NotSent : GraphWriteStage.Unanswered, null, null, ex);
+            var notSent = ProvablyNotSent(ex) && request.RequestUri == sentTo;
+            return new GraphWriteAttempt(notSent ? GraphWriteStage.NotSent : GraphWriteStage.Unanswered, null, null, ex);
         }
 
         using (response)

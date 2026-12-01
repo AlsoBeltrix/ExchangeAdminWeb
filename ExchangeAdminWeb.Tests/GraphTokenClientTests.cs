@@ -175,6 +175,55 @@ public class GraphTokenClientTests
         Assert.False(GraphTokenClient.ProvablyNotSent(new InvalidOperationException("anything")));
     }
 
+    /// <summary>A body whose transfer fails once its headers have arrived.</summary>
+    private sealed class BrokenBody : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new IOException("The response ended prematurely.");
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    /// <summary>The token, then for the write what a test says - handed the request, as a redirect handler is.</summary>
+    private sealed class WriteHandler(Func<HttpRequestMessage, HttpResponseMessage> write) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(request.RequestUri!.Host == "login.microsoftonline.com"
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"test-token","expires_in":3600}""") }
+                : write(request));
+    }
+
+    [Fact]
+    public async Task AWriteAttempt_KeepsTheStatusOnceTheHeadersArrive_ABodyThatFailsAfterThemDoesNotMakeARefusalNoAnswer()
+    {
+        var client = new GraphTokenClient("tenant", "client", "secret",
+            new HttpClient(new WriteHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new BrokenBody() })));
+
+        var attempt = await client.PostNoContentAttemptAsync("/users/x/revokeSignInSessions", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(GraphWriteStage.Answered, attempt.Stage);
+        Assert.Equal(HttpStatusCode.Forbidden, attempt.Status);
+    }
+
+    [Fact]
+    public async Task AWriteAttempt_WhoseConnectionFailsOnARedirectedHop_IsUnanswered_NeverNotSent()
+    {
+        // As a redirect handler does: the request is moved to the address the first answer named, and that connection fails.
+        var client = new GraphTokenClient("tenant", "client", "secret", new HttpClient(new WriteHandler(request =>
+        {
+            request.RequestUri = new Uri("https://elsewhere.example.test/v1.0/users/x/revokeSignInSessions");
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made.");
+        })));
+
+        var attempt = await client.PostNoContentAttemptAsync("/users/x/revokeSignInSessions", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(GraphWriteStage.Unanswered, attempt.Stage);
+    }
+
     [Fact]
     public async Task DeleteWithStatusAsync_Success_ReturnsOk()
     {
