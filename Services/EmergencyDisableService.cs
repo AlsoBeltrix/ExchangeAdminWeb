@@ -605,9 +605,9 @@ public static class CloudLookupText
     public static string SourceNotEstablished(CloudAccount found) =>
         $"A cloud account under this name was found ({found.Named}; object id {found.ObjectId}). It is synced from on-premises, Entra ID reports no SID for it, "
         + (found.OnPremisesDistinguishedName is { Length: > 0 } source
-            ? $"and it is synced from {source}, which is not this account as the directory holds it now"
+            ? $"and the distinguished name it reports as its source ({source}) is no stable identifier - a name can be reused"
             : "and Entra ID does not report which on-premises account it is synced from")
-        + ": it could not be put to the protection check, so it is NOT touched.";
+        + ": it is not shown to be this one and could not be put to the protection check, so it is NOT touched.";
 
     /// <summary>The cloud account read again just before the revoke, and no longer shown to be this account's: nothing is sent to it.</summary>
     public static string ContradictedBeforeTheRevoke(CloudAccount found, string? why) =>
@@ -2387,11 +2387,13 @@ public class EmergencyDisableService
             return new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.NotComparable);
 
         // A synced object matched by its name only is synced from SOME on-premises account. The protection check was
-        // made on this one; it covers the cloud object only when the object is shown to be synced from it - Entra ID
-        // reports this account's distinguished name as its source. Any other source, or none reported, could not be
-        // put to the check, and nothing is written to it.
-        if (account.IsSynced && !(account.OnPremisesDistinguishedName is { Length: > 0 } source
-                && string.Equals(source, target.DistinguishedName, StringComparison.OrdinalIgnoreCase)))
+        // made on this one; it covers the cloud object only when a stable identifier shows the object is synced from
+        // it - and with no SID reported, none does here. A distinguished name is no such identifier: it can be
+        // reused, and Entra ID can still report an old one. The immutable id Entra ID holds for a synced account
+        // ("used to associate an on-premises Active Directory user account to their Microsoft Entra user object",
+        // Graph v1.0 user resource) is not said there to hold any one directory attribute, so it is not matched to
+        // one. Such an object could not be put to the check, and nothing is written to it.
+        if (account.IsSynced)
             return new CloudLookup(CloudLookupKind.SourceNotEstablished, null, CloudLookupText.SourceNotEstablished(account));
 
         return new CloudLookup(CloudLookupKind.MatchedByName, account, CloudLookupText.MatchedByName(target.UserPrincipalName));

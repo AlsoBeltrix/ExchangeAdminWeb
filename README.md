@@ -1271,17 +1271,14 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`,
     `nameOnlyMatchIncludedByOperator`) and the notice say it was matched by name and that the operator included
     it. One switch, `EmergencyDisableService.NameOnlyMatches`, decides whether such a match is offered to the
-    operator (as shipped), never touched, or written without asking. A SYNCED cloud account matched by name only
-    is synced from some on-premises account, and the protection check was made on this one: it is offered only when
-    Entra ID reports this account's distinguished name as its source (`onPremisesDistinguishedName`). Another
-    source, or none reported, is never written, ticked or not (`cloudAccount: SourceNotEstablished`, `INCOMPLETE -
-    CLOUD ACCOUNT UNDER THIS NAME IS SYNCED FROM AN ACCOUNT NOT SHOWN TO BE THIS ONE - NOT TOUCHED - SIGN-OUT OWED BY
-    HAND`, `secondSignOut: OwedByHand`; Sign out again does not act on it). Offered, its cloud disable is still left
-    to the sync (Entra ID refuses a direct one), and every text that would say to wait for the sync - the skipped
-    step, the owed row, the notice, the page, each later Sign out again - says instead that whether the sync will
-    disable it is not known, and, if it is still enabled after the next sync, to check which on-premises account it
-    is synced from and that account's sync (export) result before deciding where to disable it: a delayed or
-    failed export looks the same as an account synced from elsewhere;
+    operator (as shipped), never touched, or written without asking. A SYNCED cloud account Entra ID reports no
+    SID for is synced from some on-premises account, and the protection check was made on this one: nothing stable
+    ties the two. The distinguished name it reports as its source (`onPremisesDistinguishedName`) can be reused, and
+    Microsoft documents `onPremisesImmutableId` only as "used to associate an on-premises Active Directory user
+    account to their Microsoft Entra user object", not as any one directory attribute, so it is not matched to one.
+    Such an account is never written, ticked or not (`cloudAccount: SourceNotEstablished`, `INCOMPLETE - CLOUD
+    ACCOUNT UNDER THIS NAME IS SYNCED FROM AN ACCOUNT NOT SHOWN TO BE THIS ONE - NOT TOUCHED - SIGN-OUT OWED BY
+    HAND`, `secondSignOut: OwedByHand`; Sign out again does not act on it);
   - the account under the name carries another on-premises account's SID: nothing is written to it. The
     on-premises steps are done and the run is INCOMPLETE - a warning on the page, a row filed Failed with
     `cloudAccount: NotTouched`, a notice stating `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying

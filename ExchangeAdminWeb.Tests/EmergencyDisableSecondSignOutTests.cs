@@ -409,58 +409,34 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public async Task ASyncedAccountEntraReportsNoOnPremisesSidFor_IsDisabledOnPremisesAndSignedOut_MatchedByName()
+    public async Task ASyncedAccountEntraReportsNoOnPremisesSidFor_IsNotWritten_EvenWhenItReportsThisAccountsDistinguishedNameAsItsSource()
     {
-        // Synced, and Entra ID reports no onPremisesSecurityIdentifier for the object: nothing says it is another account's.
+        // Synced, Entra ID reports no onPremisesSecurityIdentifier for the object, and reports this account's
+        // distinguished name as its source: a name, which another account can hold - no stable identifier ties them.
         _cloudSid = null;
 
         var result = await DisableAsShown(Account);
 
-        Assert.True(result.Success);
-        Assert.Equal(CloudLookupKind.MatchedByName, result.Cloud);
+        Assert.Equal(CloudLookupKind.SourceNotEstablished, result.Cloud);
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
         Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
 
-        // Signed out by object id; the cloud disable is the sync's, and the second sign-out is owed as for any synced account.
-        Assert.Equal(
-            [$"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
-            _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
-        Assert.Equal("SKIPPED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
-        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
-        Assert.Equal("MATCHED BY NAME", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
-        Assert.Equal("MatchedByName", Text(Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable"), "cloudAccount"));
-        Assert.All(Mails(), mail => Assert.StartsWith("MATCHED BY NAME - ", mail.Details["CloudAccount"], StringComparison.Ordinal));
+        // Nothing is written to it; its sign-out is owed by hand.
+        Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
+        Assert.Equal("NOT TOUCHED", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
+        Assert.Contains("is no stable identifier", result.CloudDetail, StringComparison.Ordinal);
+        Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
+        Assert.True(result.IncompleteInTheCloud);
 
-        // Nothing shows that THIS account is what the cloud object is synced from, so no surface promises that the
-        // sync will disable it: each says it is not known, and what to do if the sync does not.
-        const string notKnown =
-            "The cloud account was matched by name only, so whether the next directory sync disables it is NOT known: if it is still "
-            + "enabled after the next sync, check which on-premises account it is synced from and that account's sync (export) result before deciding "
-            + "where to disable it - a delayed or failed export looks the same, and Entra ID refuses a direct disable of a synced account.";
-        // One sync cycle is not proof of whose the account is: no text concludes that from it.
-        Assert.DoesNotContain("it is not synced from this account", SecondSignOutText.SyncNotKnownForNameOnly, StringComparison.Ordinal);
-        Assert.Equal(
-            $"Skipped: the cloud account is synced, and Entra ID refuses a direct disable of a synced account. {notKnown}",
-            Assert.Single(result.Steps, step => step.Step == "DisableEntra").Detail);
-        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("propagates to Entra on next directory sync", StringComparison.Ordinal));
-        Assert.Equal($"{SecondSignOutText.Owed} {notKnown}", Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Detail);
-        Assert.All(Mails(), mail => Assert.Equal($"{SecondSignOutText.Owed} {notKnown}", mail.Details["What to do"]));
-
-        // The owed row says how the cloud account was matched, which it did not.
-        var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
-        Assert.Equal(
-            $"Second sign-out owed for {Account.UserPrincipalName}. {SecondSignOutText.Owed} {MatchedAndIncluded} {notKnown}",
-            Text(owedRow, "error"));
-
-        // And Sign out again, in the window, says it too.
+        // And Sign out again does not act on it either.
         var signOut = await SignOutAsShown(Account);
 
-        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
-        Assert.EndsWith($"{MatchedAndIncluded} {notKnown}", signOut.Message, StringComparison.Ordinal);
+        Assert.Equal(SecondSignOutOutcome.CloudAccountNotBound, signOut.Outcome);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
     }
 
     [Theory]
-    [InlineData(true)]
+    // Only a cloud account that is not synced is matched by name: a synced one with no SID is never written.
     [InlineData(false)]
     public void ThePage_SaysHowTheCloudAccountWasMatched_OnAFailedRunToo_AndWhatIsNotKnownOfASyncedOne(bool synced)
     {
@@ -2159,10 +2135,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(null, CloudId, null, CloudLookupKind.Bound, null)]
     [InlineData(null, CloudId, AccountSid, CloudLookupKind.Bound, null)]
     [InlineData(null, "00000000-0000-4000-8000-000000000001", null, CloudLookupKind.NotTouched, CloudLookupText.NotTheBoundObject)]
-    // Bound to nothing, and no on-premises identifier on the cloud object: the tenant's account under the name.
-    [InlineData(AccountSid, null, null, CloudLookupKind.MatchedByName, null)]
-    [InlineData(AccountSid, null, "", CloudLookupKind.MatchedByName, null)]
-    [InlineData(null, null, null, CloudLookupKind.MatchedByName, null)]
+    // Bound to nothing, and no on-premises identifier on the synced cloud object: the tenant's account under the name,
+    // reported synced from this account's distinguished name - which is no stable identifier, so it is not written.
+    [InlineData(AccountSid, null, null, CloudLookupKind.SourceNotEstablished, null)]
+    [InlineData(AccountSid, null, "", CloudLookupKind.SourceNotEstablished, null)]
+    [InlineData(null, null, null, CloudLookupKind.SourceNotEstablished, null)]
     // An identifier that cannot be compared is not evidence either way: not written.
     [InlineData(null, null, AccountSid, CloudLookupKind.NotTouched, CloudLookupText.NotComparable)]
     [InlineData(AccountSid, null, "not-a-sid", CloudLookupKind.NotTouched, CloudLookupText.NotComparable)]
@@ -2176,7 +2153,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var lookup = EmergencyDisableService.ClassifyCloudObject(account, read, cloudSid);
 
         Assert.Equal(kind, lookup.Kind);
-        Assert.Equal(kind == CloudLookupKind.MatchedByName ? CloudLookupText.MatchedByName(Account.UserPrincipalName) : said, lookup.Detail);
+        Assert.Equal(kind == CloudLookupKind.SourceNotEstablished ? CloudLookupText.SourceNotEstablished(read) : said, lookup.Detail);
 
         // Only an account the run may write is handed on, and it is the object that was read.
         Assert.Equal(kind is CloudLookupKind.Bound or CloudLookupKind.MatchedByName, lookup.Account is not null);
