@@ -75,6 +75,13 @@ public sealed class ModuleCatalog
     public AdminModuleDescriptor? GetByRoute(string route) => _byRoute.GetValueOrDefault(route);
     public AdminModuleDescriptor? GetByPolicyAlias(string alias) => _byPolicyAlias.GetValueOrDefault(alias);
 
+    /// <summary>
+    /// Policy aliases no permission asks any more whose stored group rows are left in the configuration database as they
+    /// are, for a version that still asks them: no gate reads them, they are no grant, and nothing rewrites them.
+    /// </summary>
+    public static readonly IReadOnlySet<string> RetiredPolicyAliases =
+        new HashSet<string>(["MailboxPermissionsOnPrem", "CalendarPermissionsOnPrem"], StringComparer.OrdinalIgnoreCase);
+
     private static readonly Lazy<List<AdminModuleDescriptor>> Declared = new(RegisterAll);
 
     /// <summary>
@@ -190,7 +197,7 @@ public sealed class ModuleCatalog
         {
             Id = "MailboxPermissions",
             DisplayName = "Mailbox Permissions",
-            Description = "Grant or revoke Full Access and Send As permissions on Exchange Online mailboxes.",
+            Description = "Grant or revoke Full Access and Send As permissions on Exchange Online and on-premises mailboxes.",
             Route = "mailbox-permissions",
             IconCss = "bi bi-person-fill-nav-menu",
             Category = ModuleCategories.Exchange,
@@ -201,13 +208,8 @@ public sealed class ModuleCatalog
             MainPermission = new(
                 "Access",
                 "MailboxPermissions",
-                "Open the module, look up a mailbox, and grant or revoke Full Access and Send As on Exchange Online mailboxes, including the on-premises half of Send As on a synced mailbox.",
+                "Open the module, look up a mailbox, and grant or revoke Full Access and Send As on it, whether it lives in Exchange Online or on the on-premises Exchange servers, including both halves of Send As on a synced mailbox.",
                 FailClosed: true),
-            GranularPermissions = [
-                new("OnPrem", "MailboxPermissionsOnPrem",
-                    "Also grant or revoke those permissions when the mailbox lives on the on-premises Exchange servers, including the Exchange Online half of Send As on a synced one; without it, on-premises targets are refused and the operator is told to escalate.",
-                    FailClosed: true)
-            ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used for on-premises mailboxes and for the on-premises half of Send As on a synced cloud mailbox", Required: false),
                 new("PreventSelfGrant", "Prevent Self-Grant", "Block users from granting permissions to themselves - applies to all permission operations but a grant to a calendar's built-in Default or Anonymous entry", Required: false, DefaultValue: "true", FieldType: ConfigFieldType.Boolean)
@@ -217,7 +219,7 @@ public sealed class ModuleCatalog
         {
             Id = "CalendarPermissions",
             DisplayName = "Calendar",
-            Description = "Set or remove calendar sharing permissions on Exchange Online mailboxes.",
+            Description = "Set or remove calendar sharing permissions on Exchange Online and on-premises mailboxes.",
             Route = "calendar-permissions",
             IconCss = "bi bi-calendar-fill-nav-menu",
             Category = ModuleCategories.Exchange,
@@ -228,13 +230,8 @@ public sealed class ModuleCatalog
             MainPermission = new(
                 "Access",
                 "CalendarPermissions",
-                "Open the module and set or remove calendar sharing permissions on Exchange Online mailboxes.",
+                "Open the module and set or remove calendar sharing permissions on a mailbox, whether it lives in Exchange Online or on the on-premises Exchange servers.",
                 FailClosed: true),
-            GranularPermissions = [
-                new("OnPrem", "CalendarPermissionsOnPrem",
-                    "Also set or remove calendar permissions when the mailbox lives on the on-premises Exchange servers; without it, on-premises targets are refused and the operator is told to escalate.",
-                    FailClosed: true)
-            ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID for the on-prem Exchange credential used by calendar permission operations", Required: false)
             ]

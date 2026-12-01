@@ -1679,21 +1679,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// null refuses every grant row there as a check that could not be completed.
     /// </param>
     /// <param name="reauthorize">
-    /// The authorization re-check a Send As row on a directory-synced mailbox asks before each side is written: null when
-    /// the operator may still make the change, otherwise the refusal. A run given none refuses those rows before anything
-    /// is written.
-    /// </param>
-    /// <param name="onPremPermission">
-    /// Whether the operator holds the on-premises permission, asked for each row whose mailbox lives on-premises, before
-    /// anything of that row is written. A run given none, and an answer that cannot be read, refuse those rows.
-    /// </param>
-    /// <param name="reauthorizeOnPrem">
-    /// The re-check a Send As row on a directory-synced mailbox that lives on-premises asks before its Exchange Online
-    /// side is written, as the single on-premises change asks it: both permissions. A run given none refuses those rows
-    /// before anything is written.
+    /// The module's permission: null when the operator may still make the change, otherwise the refusal. Asked before
+    /// each row is written, wherever its mailbox lives, and again before each side of a Send As row on a directory-synced
+    /// mailbox. A run given none refuses every row before anything is written, and a refusal refuses that row and every
+    /// later one.
     /// </param>
     public async Task<BulkOperationResult> ProcessMailboxPermissionsCsvAsync(Stream csvStream, bool isAdd, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser,
-        Func<Task<string?>>? reauthorize = null, Func<Task<bool>>? onPremPermission = null, Func<Task<string?>>? reauthorizeOnPrem = null)
+        Func<Task<string?>>? reauthorize = null)
     {
         var records = await BulkCsvRowLimit.ReadRowsAsync<MailboxPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
@@ -1713,6 +1705,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         // Sweep item 21. One mail per affected person, sent after the loop (owner ruling 2026-11-03).
         var digest = new PermissionChangeDigest();
         var halfApplied = new List<(PermissionResult Result, string Target, string User)>();
+
+        // The module's permission, asked before each row is written.
+        var permission = new CsvRunPermission(reauthorize, _logger);
 
         foreach (var row in records)
         {
@@ -1851,10 +1846,10 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 var action = $"Bulk{(isAdd ? "Add" : "Remove")}_{permType}";
 
-                // Where this row's mailbox lives decides which side it is written on, as it does for a single change:
-                // read per row, and a mailbox that lives on-premises needs the on-premises permission. A location or a
-                // permission that could not be read refuses the row with nothing written; the next row still runs.
-                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
+                // The module's permission is asked for this row, and where its mailbox lives decides which side it is
+                // written on, as it does for a single change. A location that could not be read refuses the row with
+                // nothing written and the next row still runs; a permission refused refuses this row and every later one.
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, permission);
                 if (route.Refusal is { } notRouted)
                 {
                     var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
@@ -1880,8 +1875,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                     // on a directory-synced mailbox needs for the Exchange Online side bound here, before anything is written.
                     // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
                     var namesNoAccount = NamesNoAccount(row.User, removal: !isAdd);
-                    var sendAsExchangeOnline = sendAs && reauthorizeOnPrem is not null && targetValidation.Mailbox?.Synced == true && !namesNoAccount
-                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorizeOnPrem, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
+                    var sendAsExchangeOnline = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true && !namesNoAccount
+                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), reauthorize, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
 
                     // A change that is not bound on both sides is written on-premises alone, and still for the grantee's

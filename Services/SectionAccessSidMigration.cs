@@ -90,7 +90,8 @@ public sealed class SectionAccessSidMigration
         IReadOnlyList<(string PolicyAlias, string GroupValue)> rows;
         try
         {
-            rows = _repository.GetAllRows();
+            // A retired alias's rows are left exactly as stored, for a version that still reads them.
+            rows = [.. _repository.GetAllRows().Where(row => !Modules.ModuleCatalog.RetiredPolicyAliases.Contains(row.PolicyAlias))];
         }
         catch (Exception ex)
         {

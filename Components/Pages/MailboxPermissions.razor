@@ -106,7 +106,7 @@
                 <div class="card">
                     <div class="card-body">
                         <h5 class="card-title">Bulk @(bulkIsAdd ? "Add" : "Remove") Permissions</h5>
-                        <p class="text-muted small">Each row is checked and written as a single change is, on the side its mailbox lives on. A row for an on-premises mailbox needs the on-premises permission and runs with no confirmation prompt; a refused or failed row does not stop the others. A run cannot be cancelled once started; README has the rest.</p>
+                        <p class="text-muted small">Each row is checked and written as a single change is, on the side its mailbox lives on. Your permission is asked before each row and, once refused, refuses the rest; an on-premises row runs with no confirmation prompt, and a failed row does not stop the others. A run cannot be cancelled once started; README has the rest.</p>
                         <p class="text-muted">Upload a CSV file with the following columns:</p>
                         <ul class="small text-muted">
                             <li><code>Target</code> - Mailbox (SMTP, UPN, or SamAccountName)</li>
@@ -339,23 +339,6 @@
         return null;
     }
 
-    // The re-check asked before the Exchange Online side of a Send As on a mailbox that lives on-premises: the change
-    // is made under both permissions, so losing either refuses it.
-    private async Task<string?> ReauthorizeOnPremAsync()
-    {
-        if (await ReauthorizeAsync() is { } denied)
-            return denied;
-        var onPremCheck = await AuthorizationService.AuthorizeAsync(
-            (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem");
-        return onPremCheck.Succeeded ? null : SelfGrantRefusalRecord.OnPremNotAuthorized;
-    }
-
-    // Whether the operator holds the on-premises permission now: asked by a CSV run for each row whose mailbox lives
-    // on-premises, before that row is written.
-    private async Task<bool> HoldsOnPremPermissionAsync() =>
-        (await AuthorizationService.AuthorizeAsync(
-            (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem")).Succeeded;
-
     /// <summary>Module id for the servicer grant. Must match the catalog descriptor.</summary>
     private const string ServicerModuleId = "MailboxPermissions";
 
@@ -521,14 +504,6 @@
 
                 if (location == "OnPrem")
                 {
-                    var onPremAuth = await AuthorizationService.AuthorizeAsync(
-                        (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem");
-                    if (!onPremAuth.Succeeded)
-                    {
-                        result = PermissionResult.Fail(Refused($"{target} is an on-premises mailbox. Please escalate this ticket to the Exchange team. Nothing was written."));
-                        return;
-                    }
-
                     onPremTarget = target;
                     onPremUser = user;
                     onPremTicket = ticket;
@@ -782,7 +757,7 @@
             // is exempt from the gate and can null bulkResult while this handler is suspended, and
             // every read below would then throw into the catch and report a bulk run that succeeded
             // as a failure.
-            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync, HoldsOnPremPermissionAsync, ReauthorizeOnPremAsync);
+            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -878,13 +853,11 @@
         var ownRecordWritten = false; // whether the change's own rows are in the audit log, for that catch
         try
         {
-            var authCheck = await AuthorizationService.AuthorizeAsync(
-                (await AuthStateProvider.GetAuthenticationStateAsync()).User, "MailboxPermissionsOnPrem");
-            if (!authCheck.Succeeded)
+            if (await ReauthorizeAsync() is { } denied)
             {
-                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.OnPremNotAuthorized,
+                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
                     () => Audit.LogMailboxPermission(currentUser, clientIpAddress, action, target, user, permType, false, ticket,
-                        errorDetail: SelfGrantRefusalRecord.OnPremNotAuthorized),
+                        errorDetail: denied),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
@@ -921,7 +894,7 @@
             // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
             var namesNoAccount = MailboxPermissionService.NamesNoAccount(user, removal: !isAdd);
             var sendAsExchangeOnline = sendAs && onPremValidation.Mailbox?.Synced == true && !namesNoAccount
-                ? new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeOnPremAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
+                ? new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
                 : null;
             // A change that is not bound on both sides is written on-premises alone, and still for the grantee's on-premises
             // account, bound here from the forest: the name typed is never handed to on-premises Exchange to resolve.

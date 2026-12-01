@@ -130,7 +130,7 @@ Admin Event Log is not an AdminGroups system module. It uses the `EventLog` sect
 | Module Id | PascalCase, no spaces | `MailboxPermissions` |
 | Route | kebab-case | `mailbox-permissions` |
 | Main PolicyAlias | Same as Id or legacy name | `MailboxPermissions`, `MigrationCheck` |
-| Granular PolicyAlias | ParentId + PermissionName | `MailboxPermissionsOnPrem`, `MigrationCreate` |
+| Granular PolicyAlias | ParentId + PermissionName | `GroupManagementOnPrem`, `MigrationCreate` |
 | Icon CSS | `bi bi-{name}-nav-menu` | `bi bi-person-fill-nav-menu` |
 
 ## Configuration

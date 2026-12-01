@@ -2716,7 +2716,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator);
 
         Assert.Equal(0, bulk.SuccessCount);
-        Assert.Equal(MailboxPermissionService.SendAsOnPremHalfNotPrepared(SyncedBox), Assert.Single(bulk.Entries).Message);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Assert.Single(bulk.Entries).Message);
         Assert.Empty(_h.Writes);
     }
 
@@ -2727,10 +2727,10 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
         _h.Calls.Clear();
 
-        // The operator may use the module as the run starts and as the row's Exchange Online side is written, and no
-        // longer when its on-premises side is about to be: the page's own re-check, run through its compiled code.
+        // The operator may use the module as the run starts, as the row is routed and as its Exchange Online side is
+        // written, and no longer when its on-premises side is about to be: the page's own re-check, run through its code.
         var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, new Service(_h), validator, Mail(), grant: true,
-            (policy, before) => policy != "MailboxPermissions" || before < 2,
+            (policy, before) => policy != "MailboxPermissions" || before < 3,
             $"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n");
 
         var entry = Assert.Single(run.Bulk!.Entries);
@@ -2739,7 +2739,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             + $"({SelfGrantRefusalRecord.ReauthorizationDenied.TrimEnd('.')}). Nothing was written on-premises.", entry.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
         Assert.Empty(_h.CallsTo("Add-ADPermission"));
-        Assert.Equal(["MailboxPermissions", "MailboxPermissions", "MailboxPermissions"], run.PoliciesAsked);
+        Assert.Equal(["MailboxPermissions", "MailboxPermissions", "MailboxPermissions", "MailboxPermissions"], run.PoliciesAsked);
     }
 
     // ---- the page hands the service what the on-premises half needs ------------------------------------------------
@@ -2757,7 +2757,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
-        Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync, HoldsOnPremPermissionAsync, ReauthorizeOnPremAsync)", page, StringComparison.Ordinal);
+        Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", page, StringComparison.Ordinal);
     }
