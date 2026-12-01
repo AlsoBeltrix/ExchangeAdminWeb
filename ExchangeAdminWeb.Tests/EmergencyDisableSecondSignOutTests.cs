@@ -917,7 +917,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["Nothing in the cloud: the cloud account could not be read, so it will NOT be disabled or signed out, and the run will be INCOMPLETE with a sign-out owed at once"],
             CloudLookupText.WillDoInTheCloud(unread, nameOnlyMatchIncluded: false, NameOnlyMatchRule.Offered));
         var shown = CloudLookupText.Shown(unread, NameOnlyMatchRule.Offered);
-        Assert.StartsWith("Cloud account: could not be read (Graph API returned 503 reading user state). ", shown, StringComparison.Ordinal);
+        Assert.StartsWith("Cloud account: could not be read. Graph API returned 503 reading user state. ", shown, StringComparison.Ordinal);
         Assert.Contains("runs the on-premises steps and writes nothing in the cloud", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("refused", shown, StringComparison.Ordinal);
     }

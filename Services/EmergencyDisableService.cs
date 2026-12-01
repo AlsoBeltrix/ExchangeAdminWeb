@@ -630,7 +630,7 @@ public static class CloudLookupText
             },
         { Kind: CloudLookupKind.None } none => $"Cloud account: none found. {none.Detail}",
         { Kind: CloudLookupKind.Unreadable } unread =>
-            $"Cloud account: could not be read ({unread.Detail?.Trim().TrimEnd('.')}). A disable now runs the on-premises steps and writes nothing in the cloud: "
+            $"Cloud account: could not be read. {unread.Detail} A disable now runs the on-premises steps and writes nothing in the cloud: "
             + "the cloud account is NOT disabled or signed out, and a sign-out is owed at once. Look the account up again to see whether Entra ID answers.",
         { } other => $"Cloud account: nothing will be written to it. {other.Detail}",
     };
