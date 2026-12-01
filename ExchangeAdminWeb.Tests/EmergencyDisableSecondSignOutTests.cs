@@ -925,6 +925,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.False(Field<bool>(page, "secondSignOutDone"));
         Assert.True(PageSaysASignOutIsOwed(page));
         Assert.Contains(SecondSignOutText.AnotherObject(another, CloudId), Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+
+        // The record and the notice say the same: B's revoke is filed as one with more owed, never "Done", and the
+        // sign-out owed for A is a row of its own again.
+        var signOutRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SignOutNow");
+        Assert.Equal("Owed", Text(signOutRow, "secondSignOut"));
+        Assert.Equal(another, Text(signOutRow, "cloudObjectId"));
+        Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "secondSignOut") == "Done");
+        var stillOwed = AuditRows(_h.Root).Where(row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed").ToList();
+        Assert.Equal(2, stillOwed.Count);
+        Assert.Equal(CloudId, Text(stillOwed[^1], "cloudObjectId"));
+        var notices = Mails().Where(mail => mail.Action == "EmergencyDisable_SignOutNow").ToList();
+        Assert.NotEmpty(notices);
+        Assert.All(notices, mail =>
+        {
+            Assert.Equal("STILL OWED", mail.Details["Second sign-out"]);
+            Assert.StartsWith($"cloud object {CloudId}: STILL OWED", mail.Details["Sign-out owed for"], StringComparison.Ordinal);
+        });
     }
 
     [Fact]

@@ -1360,8 +1360,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
     sessions are revoked and the sign-out is done. A sign-out a disable left owed is owed for the cloud object it
     acted on - the owed row carries its `cloudObjectId` and `tenant` - and the page counts it done only for a revoke
-    of that object in that tenant; one of another object (the name or the SID leads elsewhere now) says that the
-    owed sign-out is STILL OWED;
+    of that object in that tenant. The page hands that object to the run, so a revoke of another object (the name
+    or the SID leads elsewhere now) is never done: it is filed `EmergencyDisable_SignOutNow`, an owed row names the
+    first object again, and the page and the notice (`Sign-out owed for`) say that one is STILL OWED;
   - the cloud shows it disabled and the directory shows it ENABLED: its sessions are revoked, and the run is a
     warning, never done - the next directory sync re-enables a synced account in the cloud, so the account has to
     be disabled again. Filed `EmergencyDisable_SignOutNow` with an owed row; the notice states

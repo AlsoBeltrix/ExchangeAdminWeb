@@ -3187,10 +3187,15 @@ public class EmergencyDisableService
     /// The cloud account as the check showed it and the operator confirmed it. Required: the revoke goes only
     /// to that object, found that way, and a match by name only is signed out only when it was included.
     /// </param>
+    /// <param name="owedFor">
+    /// The cloud object, and the tenant of its id, a disable left this sign-out owed for, when it acted on one: a revoke of
+    /// another object settles nothing owed for it, and the row and the notice say it is still owed.
+    /// </param>
     public Task<SecondSignOutResult> SignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation confirmedCloud) =>
-        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmedCloud);
+        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation confirmedCloud,
+        (string ObjectId, string? Tenant)? owedFor = null) =>
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmedCloud, owedFor);
 
     /// <summary>
     /// The check before the confirmation: the same ticket, protection and credential gates and the same reads
@@ -3212,7 +3217,8 @@ public class EmergencyDisableService
     /// <param name="confirmedCloud">What the operator confirmed, for the run that sends; null for the check, which sends nothing.</param>
     private async Task<SecondSignOutResult> RunSignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation? confirmedCloud)
+        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation? confirmedCloud,
+        (string ObjectId, string? Tenant)? owedFor = null)
     {
         var confirmed = confirmedCloud is not null;
         ticket = TicketGate.Sanitize(ticket);
@@ -3334,6 +3340,17 @@ public class EmergencyDisableService
                     $"{plan.State} Its sessions were not revoked. {revokeResult.Detail} The sign-out is still owed.",
                     plan.MatchedByName)),
             };
+            // A revoke of another object than the one a disable left this sign-out owed for settles nothing owed for that
+            // one: it is never "done", and the row, the owed row and the notice say the first is STILL OWED.
+            var owedElsewhere = revoke == RevokeOutcome.Revoked && owedFor is { } owed
+                && !(string.Equals(owed.ObjectId, cloud.ObjectId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(owed.Tenant ?? "", graphClient.TenantId ?? "", StringComparison.OrdinalIgnoreCase));
+            if (owedElsewhere)
+            {
+                if (outcome == SecondSignOutOutcome.Done)
+                    outcome = SecondSignOutOutcome.SignedOutNowStillOwed;
+                message = $"{message} {SecondSignOutText.AnotherObject(cloud.ObjectId, owedFor!.Value.ObjectId)}";
+            }
             var done = outcome == SecondSignOutOutcome.Done;
             var revoked = revoke == RevokeOutcome.Revoked;
 
@@ -3367,7 +3384,8 @@ public class EmergencyDisableService
             // to be disabled again: what is still owed is its own durable row, as after a disable. A row that
             // cannot be written is logged and does not stop the notice, which carries what is owed too.
             if (outcome is SecondSignOutOutcome.SignedOutNowStillOwed or SecondSignOutOutcome.SignedOutEnabledOnPremises)
-                TryLogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message, cloud.ObjectId, graphClient.TenantId);
+                TryLogSecondSignOutOwed(target, performedBy, ip, ticket, SecondSignOutState.Owed, revoke, message,
+                    owedElsewhere ? owedFor!.Value.ObjectId : cloud.ObjectId, owedElsewhere ? owedFor!.Value.Tenant : graphClient.TenantId);
 
             var details = new Dictionary<string, string>
             {
@@ -3385,6 +3403,9 @@ public class EmergencyDisableService
             };
             if (plan.OnPremises is { } onPremisesState)
                 details["On-premises account"] = onPremisesState;
+            if (owedFor is { } owedObject)
+                details["Sign-out owed for"] = $"cloud object {owedObject.ObjectId}: " + (owedElsewhere ? "STILL OWED - this revoke went to another object"
+                    : done ? "settled by this revoke" : "not settled by this run");
             if (plan.MatchedByName is { } match)
                 details["CloudAccount"] = $"MATCHED BY NAME - {match}";
             var notification = await DispatchNoticeAsync(
