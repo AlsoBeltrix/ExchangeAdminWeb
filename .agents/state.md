@@ -1059,7 +1059,8 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and branch removed. The eligibility check says nothing of Send As, as in the deployed version; the read-back's
   reading tests moved to `MailboxPermissionSendAsReadingTests.cs`; the listing-only pieces left in
   `MailboxPermissionService.cs` are dead code the permissions agent (`r4`) deletes at its merge. One blind review
-  dispatched (Opus; the code commit was written by Fable). (m) HAND-OVERS DONE: every Fable coder has handed its
+  (Opus, 2026-12-01): nothing above LOW - the check is byte-identical to its state before the listing; queued:
+  two Migration tests (an archive over the limit through the full check; the check's session count). (m) HAND-OVERS DONE: every Fable coder has handed its
   branch to an Opus agent (`h7`, `r4`, `dc3`, `d1b`; `swap` is built by Opus from the Fable plan 1c58bd3f;
   briefs `brief-*-finish.md` / `brief-r4-cont.md` in the new scratchpad). (n) THE SWAP keeps nothing in the
   folder that holds prod: staged build, old versions and journal live under the backup root (owner ruling,
