@@ -1274,7 +1274,11 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `EndpointNotFoundException`, seven remote-host socket errors and the ConnectionError category - every other
   communication failure is unrecognised (one failed read, no second controller); the stalled-discovery text.
   AGENT-GATED on b4dbe856, whose tree is the merge's apart from records: build 19 warnings; 11401 xUnit (11386 +
-  15); format; diff-check; ASCII. Codex review of 086f4fd7..b4de05e1 running (one pass, the fail-open lens).
+  15); format; diff-check; ASCII. REVIEWED BY CODEX (`.agents/review/session-recheck-dc5-codex-2026-12-01.md`):
+  the sequencing is sound; four findings (a refusal in a later child of an aggregate failure missed; a publication
+  at the very end of the bound returned uncharged; a forced discovery counted under the request's key; one
+  sentence). SIXTH ROUND, small: an Opus agent in worktree `dc6`, branch `fix/session-recheck-dc-retry-6`
+  (scratchpad `brief-dc6.md`).
   Left as they are, said by the agent: a second controller's answer after a real failure of the first stands
   (the owner's request); two discoveries begun at the same instant under the empty name and a domain's name are
   both made; a forced discovery whose caller gave up starts no window. DEV CHECKS: `-Properties Enabled` with

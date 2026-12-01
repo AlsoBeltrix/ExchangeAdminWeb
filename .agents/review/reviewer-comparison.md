@@ -1303,3 +1303,26 @@ CAUSE for G1, the supervisor's: the brief for B3 said "well-known principals" wi
 from an account that carries the same word; the agent's hand-back said "bare name" plainly and the supervisor
 merged it without asking what a bare `network` binds to. Repairs: sent to the Opus agent already in those
 files (`r6`) as a new Part 0, G1 first and alone in its commit. Not part of the like-for-like tally.
+## Session re-check, fifth round, merge 91343c79 - cross-family (Codex), one pass with the fail-open lens
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 086f4fd7 .. head
+b4de05e1; 2026-12-01; capability proof passed. Verbatim: `.agents/review/session-recheck-dc5-codex-2026-12-01.md`.
+
+Result: the sequencing is sound (the first attempt awaited before its ending is read; slowness and silence
+start nothing; a first answer of "disabled" ends the session at once). 2 HIGH (reviewer), 1 MEDIUM, 1 LOW.
+Triage by the supervisor (2026-12-01), findings 1 and 2 read in the code and found as quoted; all ADMITTED:
+
+- F2 (reviewer HIGH; supervisor MEDIUM - the shape is not shown to occur, the direction is fail-open and the
+  repair is small): the walk of what a failure carries follows `InnerException` only, so a refusal in a later
+  child of an aggregate is missed and a socket error beside it reads as "did not answer".
+- F1 (reviewer HIGH; supervisor LOW - what is accepted is a real directory answer that arrived at the very end
+  of the bound, not a stale one; still one decision should make it): a publication that takes the lock after
+  the 60-second wait expired, before the timeout handler, is recorded and returned uncharged.
+- F3 MEDIUM: a forced discovery is counted under the request's key, not the domain the answer named; an unnamed
+  request then suppresses a forced discovery in every other domain for a window.
+- F4 LOW: "no second domain controller was available" says more than was established.
+
+The reviewer repeats that a failover to a stale second controller can extend a session past what a single
+controller allows: declined before as the owner's request itself; unchanged. Repairs: an Opus agent, worktree
+`dc6`, branch `fix/session-recheck-dc-retry-6` (scratchpad `brief-dc6.md`) - a deliberately small round. Not
+part of the like-for-like tally.
