@@ -1142,9 +1142,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `-ProdRepair`, the plan record with a 13-step hand rehearsal for a throwaway IIS application. Agent slips,
   self-reported: one `sed -i` rename and an `rm` of its backup file; an edit made while a suite ran. ONE
   UNEXPLAINED FAILURE: "T5: a failure after rename 4 finishes the swap" failed once in a full run at 6f6bc363 and
-  passed alone - to be explained before any merge. Both Codex reviews of bfb64380..722a9c41 running (general;
-  narrow on prod left stopped, a misreported state, anything left beside prod). NOT merged: the owner's word,
-  after the reviews and the rehearsal.
+  passed alone - to be explained before any merge. BOTH CODEX REVIEWS BLOCK IT
+  (`.agents/review/promotion-swap-codex-2026-12-01.md`; triage in `reviewer-comparison.md`): retention and
+  clean-up after the lock is released; a stop during the adoption of a dead journal deletes it; a failed start
+  is not retried and the journal is deleted with prod down; the repair starts whatever pool it is told; a backup
+  root can be created beside prod; folders owned by name; weak checks before a swap back; untrue sentences;
+  seven tests that cannot fail. NEXT: a Fable xhigh planning agent amends the plan on the branch with one design
+  answer (scratchpad `brief-swap-plan2.md`), then Opus builds it in slices, then two Codex reviews again. OWNER
+  QUESTION PUT 2026-12-01, not answered: a temporary scheduled task (SYSTEM, at boot and each minute, present
+  only while a promotion runs) that finishes or undoes the swap and starts prod if the promoting process is
+  killed - or none, and a killed promotion leaves prod down until the repair command is run. NOT merged: the
+  owner's word, after clean reviews and the rehearsal. (z) EMERGENCY DISABLE TRIAL GATE GREEN on 6fb39731
+  (master bbaeca70 + the branch): build 19 warnings; 11539 xUnit (11282 + 257); format; diff-check; ASCII. Both
+  Codex passes on bbaeca70..6fb39731 running BEFORE merge. Master has since moved in code (the permissions
+  merge): a new trial merge and gate are needed before it lands.
   (y) PERMISSIONS ROUND, FIRST PART MERGED ea03df81, app 2.37.34 at 60f37dbf (2026-12-01; Mailbox Permissions
   1.8.12, Calendar Permissions 1.4.25): branch `fix/hybrid-review-repairs-4` at a6282ca0 - the OWNER'S RULINGS on
   the calendar's `Default` and `Anonymous` entries (changeable on cloud mailboxes as on-premises, named in

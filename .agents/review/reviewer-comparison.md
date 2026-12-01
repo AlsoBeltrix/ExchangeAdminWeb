@@ -1142,3 +1142,33 @@ with the connection held and on an eligible retry; MFA's order, per-delete ask a
 editor's single write after the last ask with read-back. Repairs: an Opus agent, worktree `d1c`, branch
 `fix/recheck-codex-repairs` (scratchpad `brief-d1c.md`), one finding per commit. First review of this range by
 any reviewer; not part of the like-for-like tally.
+## Promotion swap, branch feat/promotion-swap at 722a9c41 (NOT merged) - cross-family (Codex), two passes before merge
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base bfb64380 .. head 722a9c41; 2026-12-01T17:28Z and 17:37Z; capability proof passed in both. Verbatim:
+`.agents/review/promotion-swap-codex-2026-12-01.md`. Code written by Opus from a Fable plan.
+
+Result: BLOCKED. First pass: 3 CRITICAL, 11 HIGH, 4 MEDIUM and a table of seven tests that cannot fail. Second
+pass (narrow): 1 CRITICAL, 8 HIGH, 5 MEDIUM, most of them the first pass's again from a second trace. Triage by
+the supervisor (2026-12-01): the script read at the quoted lines for the four worst - each as quoted:
+
+- retention (and the repair's removal of the staged folder) runs AFTER the journal is released, so a second
+  run can hold the lock while the first deletes a folder the second is using;
+- a stop while a dead journal is being adopted reaches the clean-up with no record and `$whole = $true`: the
+  journal is deleted; before the stop obligation is set, the start is skipped as well;
+- a failed start marks the run closed, the outer `finally` does not try again, the journal is deleted on the
+  folder outcome alone, and the repair then says "Nothing to repair" with prod down;
+- the journal does not record the pool; the repair starts the pool named on its own command line.
+
+The rest (a backup root created beside prod; the publication check passing an unresolvable path; folders owned
+by name; a repair that calls an incomplete folder whole; a swap back to an unstartable version; an earlier
+transaction's result reported as this run's; kept versions ordered by the wall clock; a settle that could not
+read the state ending in exit 0; staging dropping an explicit grant on a file; untrue sentences) is to be
+confirmed finding by finding, with quoted lines, by the planning agent; a dispute comes back to the supervisor.
+None declined. One finding is not a defect of the code but a limit of any script: a process killed between two
+renames cannot start prod. Put to the owner as one question (a temporary scheduled task that finishes or
+undoes the swap and starts prod, or none).
+
+Next: a Fable xhigh planning agent amends `docs/PromotionSwap-Plan.md` on the branch with one coherent design
+answer (scratchpad `brief-swap-plan2.md`); then Opus builds it in slices; then two Codex reviews again. First
+review of this range by any reviewer; not part of the like-for-like tally.
