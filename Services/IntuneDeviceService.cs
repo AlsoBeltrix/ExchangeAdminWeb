@@ -238,6 +238,13 @@ public sealed class IntuneDeviceService
         {
             sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(client, token));
         }
+        catch (Exception ex) when (GraphTokenClient.ProvablyNotSent(ex))
+        {
+            _logger.LogError(ex, "{Write} was not sent: Graph could not be reached", write);
+            return new IntuneDeviceActionResult(false,
+                $"The request for {write} was not sent, because Graph could not be reached ({ex.Message.TrimEnd('.')}). "
+                + "Nothing was changed.", null);
+        }
         catch (Exception ex)
         {
             // Sent with the token in hand, so what throws is the request itself: it may have reached Graph.

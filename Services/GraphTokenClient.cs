@@ -158,6 +158,24 @@ public sealed class GraphTokenClient
         or System.Net.HttpStatusCode.RequestTimeout;
 
     /// <summary>
+    /// A write that threw is unknown unless the throw proves the request never left: the transport says it could not
+    /// resolve the host, connect, secure the connection or open a proxy tunnel - each before the request is written.
+    /// Every other throw may have followed the request reaching Graph. The rule beside
+    /// <see cref="LeavesTheOutcomeUnknown"/>, for a write with no answer to read.
+    /// </summary>
+    public static bool ProvablyNotSent(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError
+                or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError })
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// <see cref="DeleteWithStatusAsync(string, CancellationToken)"/> sent with a token already in hand
     /// (<see cref="TakeTokenAsync"/>): nothing is fetched first, so what throws here is the request itself.
     /// </summary>
@@ -273,11 +291,15 @@ public sealed class GraphTokenClient
 
         try
         {
+            // Read as optional detail whatever the body's shape: a root, an error or a field that is not what Graph
+            // documents gives no detail, and never a throw - the answer's status is what decides it, not its detail.
             using var doc = JsonDocument.Parse(responseBody);
-            if (doc.RootElement.TryGetProperty("error", out var error))
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.Object)
             {
-                var code = error.TryGetProperty("code", out var c) ? c.GetString() : null;
-                var message = error.TryGetProperty("message", out var m) ? m.GetString() : null;
+                var code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+                var message = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
                 var combined = string.Join(": ", new[] { code, message }.Where(s => !string.IsNullOrWhiteSpace(s)));
                 return string.IsNullOrWhiteSpace(combined) ? null : combined;
             }

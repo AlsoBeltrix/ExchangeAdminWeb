@@ -210,6 +210,28 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Contains(StatusRow("NOT CONFIRMED"), mails[1].Body, StringComparison.Ordinal);
     }
 
+    // A refusal whose body is of a shape Graph does not document is still Graph's refusal, and a request that could not
+    // leave changed nothing: both are failures, never "could not be confirmed".
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusalWithANullErrorBody_OrARetireThatNeverLeft_IsAFailure_NotUndetermined(bool refused)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        if (refused)
+            _h.Graph[Retire] = (HttpStatusCode.Forbidden, "{\"error\":null}");
+        else
+            _h.Graph.Faults[Retire] = new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known.");
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.DoesNotContain("could not be confirmed", message, StringComparison.Ordinal);
+    }
+
     // The same lost answer with "Email the user" ticked: Intune may have accepted the retire, so it is not an action that
     // changed nothing. No mail goes to the user, and the screen and the row say it was withheld for that reason.
     [Fact]

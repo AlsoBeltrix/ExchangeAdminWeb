@@ -295,6 +295,11 @@ public sealed class RiskyUsersService
             sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a risk remediation",
                 () => client.PostNoContentWithStatusAsync(ActionEndpoint(action), new { userIds = new[] { userId } }, token));
         }
+        catch (Exception ex) when (GraphTokenClient.ProvablyNotSent(ex))
+        {
+            _logger.LogError(ex, "{Action} for risky user {UserId} was not sent: Graph could not be reached", action, userId);
+            return new RiskyUserActionResult(userId, false, NotSentMessage(action, ex.Message));
+        }
         catch (Exception ex)
         {
             // Sent with the token in hand, so what throws is the request itself: it may have reached Graph.
@@ -318,6 +323,10 @@ public sealed class RiskyUsersService
 
         return new RiskyUserActionResult(userId, false, $"{ActionDisplayName(action)} failed. Graph rejected the request for this user - check the user's current riskState.");
     }
+
+    /// <summary>What an action whose request never left says: a failure, with nothing changed.</summary>
+    internal static string NotSentMessage(RiskyUserAction action, string why) =>
+        $"{ActionDisplayName(action)} failed: the request was not sent, because Graph could not be reached ({why.TrimEnd('.')}). Nothing was changed.";
 
     /// <summary>What an action sent whose outcome is not known says: that, why, and to check before trying again.</summary>
     internal static string UnconfirmedMessage(RiskyUserAction action, string why) =>

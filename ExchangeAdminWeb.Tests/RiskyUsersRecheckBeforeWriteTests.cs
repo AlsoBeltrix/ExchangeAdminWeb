@@ -262,6 +262,39 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         AssertTheProtectedRefusal(page, foundAtRecheck: false);
     }
 
+    // A refusal whose body is of a shape Graph does not document is still Graph's refusal, and a request that could not
+    // leave - the host not resolved - changed nothing: both are failures, never "could not be confirmed".
+    [Theory]
+    [InlineData("403-null-error")]
+    [InlineData("403-string-error")]
+    [InlineData("no-such-host")]
+    public async Task ARefusalOfAnyBodyShape_OrARequestThatNeverLeft_IsAFailure_NotUndetermined(string how)
+    {
+        var page = PageWithATicket();
+        switch (how)
+        {
+            case "403-null-error":
+                _h.Graph[Dismiss] = (System.Net.HttpStatusCode.Forbidden, "{\"error\":null}");
+                break;
+            case "403-string-error":
+                _h.Graph[Dismiss] = (System.Net.HttpStatusCode.Forbidden, "{\"error\":\"Forbidden\"}");
+                break;
+            default:
+                _h.Graph.Faults[Dismiss] = new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known.");
+                break;
+        }
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        var (success, message) = Shown(page);
+        Assert.False(success);
+        Assert.DoesNotContain("could not be confirmed", message, StringComparison.Ordinal);
+        var (subject, _) = Assert.Single(_h.AdminMails());
+        Assert.Contains(" - FAILED - ", subject, StringComparison.Ordinal);
+    }
+
     // The request was sent and its answer was lost, or Graph answered with an error that does not say whether it was
     // applied: not a failure. Filed Undetermined, said as could not be confirmed, and the row names the grant that held
     // at the last ask - the request may have been applied under it.
