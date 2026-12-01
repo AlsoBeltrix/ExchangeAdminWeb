@@ -1645,6 +1645,14 @@ public class ADAttributeEditorService
 
         var reReadUser = reReadResult[0];
         var reReadGuid = reReadUser.Properties["ObjectGUID"]?.Value?.ToString();
+        // The write is sent by this objectGUID, so an object that answers with none cannot be written.
+        if (string.IsNullOrEmpty(reReadGuid))
+        {
+            const string noGuidMsg = "The account read before the write carried no objectGUID, so the account to write cannot be established. Nothing was written.";
+            LogAudit(target, [], performedBy, ip, ticket, false, noGuidMsg);
+            return Ended(new(false, noGuidMsg, null));
+        }
+
         if (!string.IsNullOrEmpty(target.ObjectGuid) && !string.Equals(reReadGuid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
         {
             const string mismatchMsg = "Bound-object mismatch: the resolved object no longer matches the lookup snapshot.";
@@ -1719,9 +1727,12 @@ public class ADAttributeEditorService
                 replace[change.Name] = change.NewValue;
         }
 
-        // Single Set-ADUser call with both -Replace and -Clear to avoid partial-write risk
+        // Single Set-ADUser call with both -Replace and -Clear to avoid partial-write risk. It names the account by the
+        // objectGUID the re-read verified, as the read-back does: the DN the re-read was sent can name another account by
+        // the time this is sent (the account renamed and another given its old name), the objectGUID cannot. The search
+        // base was checked on the re-read; an account moved out of it after that is still written - what remains.
         ps.AddCommand("Set-ADUser")
-          .AddParameter("Identity", target.DistinguishedName)
+          .AddParameter("Identity", prepared.ObjectGuid)
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
         if (server is not null) ps.AddParameter("Server", server);

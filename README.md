@@ -950,7 +950,9 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
 - Choice attributes take extra choices and their descriptions from the legend in the config database
   (`attribute_legend`). A legend that cannot be read is logged as an error and the editor says, above the
   attribute table, that choices are missing; an attribute's own configured choices are still offered
-- **A save is done when it reads back as written.** The re-read before the write, the write and the read-back all go to one
+- **A save is done when it reads back as written.** The write and the read-back name the account by the objectGUID the
+  re-read verified, never by its DN, so an account renamed and another given its old name meanwhile is not the one
+  written; an account that answers with no objectGUID is not written. The re-read before the write, the write and the read-back all go to one
   writable domain controller of the object's domain, located at the time of the save and confirmed by its RootDSE
   (logged) - never a read-only one, whose writes would all be refused. Each value
   is compared in the syntax the schema gives the attribute: a Boolean or an integer by its value, whatever form the

@@ -94,11 +94,11 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
             });
 
         // The stand-in took the import, so nothing real was loaded; then one re-read BY DN, one write
-        // carrying the replace and the clear together, and the read of what it wrote by the object's
-        // GUID (aud-a26j).
-        Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{alex.Dn}|", $"Set-ADUser|{alex.Dn}", $"Get-ADUser|{alex.Guid}|"], _h.Ad.Calls);
+        // carrying the replace and the clear together, sent by the objectGUID the re-read verified, and
+        // the read of what it wrote by that same GUID (aud-a26j).
+        Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{alex.Dn}|", $"Set-ADUser|{alex.Guid}", $"Get-ADUser|{alex.Guid}|"], _h.Ad.Calls);
         var write = Assert.Single(_h.Ad.Sets);
-        Assert.Equal(alex.Dn, write.Identity);
+        Assert.Equal(alex.Guid.ToString(), write.Identity);
         Assert.Equal("Lead Analyst", Assert.Single(write.Replace, kv => kv.Key == "title").Value);
         Assert.Single(write.Replace);
         Assert.Equal(["department"], write.Clear);
@@ -385,7 +385,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains(refusal, result.Error, StringComparison.Ordinal);
         Assert.Null(result.AppliedChanges);
-        Assert.Contains($"Set-ADUser|{alex.Dn}", _h.Ad.Calls);
+        Assert.Contains($"Set-ADUser|{alex.Guid}", _h.Ad.Calls);
         Assert.Empty(_h.Ad.Sets);
         Assert.Equal("Analyst", alex.Attributes["title"]);
 
@@ -497,7 +497,7 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
         var result = await Save(alex, new() { ["title"] = "Lead Analyst", ["department"] = "" });
 
         Assert.True(result.Success, result.Error);
-        Assert.Equal($"Set-ADUser|{alex.Dn}", _h.Ad.Calls[^2]);
+        Assert.Equal($"Set-ADUser|{alex.Guid}", _h.Ad.Calls[^2]);
         Assert.Equal($"Get-ADUser|{alex.Guid}|", _h.Ad.Calls[^1]);
         var readBack = _h.Ad.Reads[^1];
         Assert.Equal(alex.Guid.ToString(), readBack.Identity);
