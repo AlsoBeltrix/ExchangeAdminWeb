@@ -1239,7 +1239,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     (`INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED`, `cloudAccount: PlanChanged`), saying to
     look the account up again;
   - it carries this account's on-premises SID (`onPremisesSecurityIdentifier`), or is the object the lookup bound
-    the account to: it is the account's own, and nothing more is asked;
+    the account to: it is the account's own, and nothing more is asked - unless the two disagree (it carries the SID
+    and the lookup bound another object id): then nothing is written to either, the run is INCOMPLETE
+    (`cloudAccount: NotTouched`) and says which two object ids disagree;
   - it carries no on-premises identifier (an account outside the sync whose cloud account was created in the cloud,
     or a synced object Entra ID reports no SID for): it is matched BY NAME ONLY. Nothing but its name ties it to
     this account - a name that was reused is another person's account - so it is written only when the operator

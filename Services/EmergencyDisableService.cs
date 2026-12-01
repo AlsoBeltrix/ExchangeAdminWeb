@@ -559,6 +559,11 @@ public static class CloudLookupText
     public const string NotComparable =
         "The cloud account under this name carries an on-premises identifier that could not be compared with this account's, so it is NOT touched.";
 
+    /// <summary>A cloud object that carries this account's SID and is not the object the lookup bound the account to.</summary>
+    public static string IdentifiersDisagree(string foundObjectId, string boundObjectId) =>
+        $"The cloud account found under this account's on-premises SID (object id {foundObjectId}) is not the object the lookup bound the account to "
+        + $"(object id {boundObjectId}): the SID and the object id disagree, so neither is touched.";
+
     /// <summary>A synced cloud account under the name whose on-premises source is not shown to be this account.</summary>
     public static string SourceNotEstablished(CloudAccount found) =>
         $"A cloud account under this name was found ({found.Named}; object id {found.ObjectId}). It is synced from on-premises, Entra ID reports no SID for it, "
@@ -2172,9 +2177,15 @@ public class EmergencyDisableService
 
         if (wanted is not null && reported is not null)
         {
-            return string.Equals(wanted, reported, StringComparison.Ordinal)
-                ? new CloudLookup(CloudLookupKind.Bound, account, null)
-                : new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.AnotherAccounts);
+            if (!string.Equals(wanted, reported, StringComparison.Ordinal))
+                return new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.AnotherAccounts);
+
+            // Every immutable identifier held must agree: the SID matching does not outweigh an object id the lookup
+            // bound the account to that is not this object's.
+            return ProtectedPrincipalIdEntry.CanonicalGuid(target.EntraObjectId) is { } bound
+                && !string.Equals(bound, ProtectedPrincipalIdEntry.CanonicalGuid(cloudObjectId), StringComparison.Ordinal)
+                ? new CloudLookup(CloudLookupKind.NotTouched, null, CloudLookupText.IdentifiersDisagree(cloudObjectId, target.EntraObjectId!))
+                : new CloudLookup(CloudLookupKind.Bound, account, null);
         }
 
         // No SID on both sides to decide it. The object the lookup bound the account to is the account's; any

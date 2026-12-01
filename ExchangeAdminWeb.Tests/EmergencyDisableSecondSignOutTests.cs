@@ -1398,6 +1398,22 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         + "none under its on-premises SID and none under the name alex.doe@example.test. Nothing was done in the cloud. A cloud account "
         + "this person has under another name, or a deleted one, is not covered: check Entra ID.";
 
+    [Fact]
+    public async Task ACloudObjectUnderThisAccountsSid_ThatIsNotTheObjectTheLookupBound_IsNotTouched_AndTheRunSaysWhichTwoDisagree()
+    {
+        const string boundElsewhere = "00000000-0000-4000-8000-0000000000b0";
+        var bound = Account with { EntraObjectId = boundElsewhere };
+
+        var result = await DisableAsShown(bound);
+
+        Assert.Equal(CloudLookupKind.NotTouched, result.Cloud);
+        Assert.Equal(CloudLookupText.IdentifiersDisagree(CloudId, boundElsewhere), result.CloudDetail);
+        Assert.Contains($"object id {CloudId}", result.CloudDetail, StringComparison.Ordinal);
+        Assert.Contains($"object id {boundElsewhere}", result.CloudDetail, StringComparison.Ordinal);
+        Assert.Empty(_graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+    }
+
     // ---- the cloud account is looked for by the account's on-premises SID first ------------------------
 
     [Fact]
@@ -1693,6 +1709,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [InlineData(AccountSid, null, "s-1-5-21-1000000000-1000000000-1000000000-1107", CloudLookupKind.Bound, null)]
     [InlineData(AccountSid, null, AnotherSid, CloudLookupKind.NotTouched, CloudLookupText.AnotherAccounts)]
     [InlineData(AccountSid, CloudId, AnotherSid, CloudLookupKind.NotTouched, CloudLookupText.AnotherAccounts)]
+    [InlineData(AccountSid, CloudId, AccountSid, CloudLookupKind.Bound, null)]
     // No SID on both sides. The object the resolver bound the account to is its own; another object is not.
     [InlineData(AccountSid, CloudId, null, CloudLookupKind.Bound, null)]
     [InlineData(null, CloudId, null, CloudLookupKind.Bound, null)]
