@@ -1363,6 +1363,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   SID only; a bare word is bound like any grantee, and one that binds nobody is refused with a hint). The
   installer changed, so the supervisor is running Pester on the branch before merging. NOT DONE: Part 0b (G2-G10
   of the second permissions review), Part 2 (P2-P12), Part 3 (A9, A10, half of A11, B4-B10, Part C).
+  (as) PERMISSIONS `r6` MERGED 1c09e867, app 2.37.40 at 9f37993d (2026-12-01): the "OnPrem" permission removed
+  (owner ruling), a CSV run asking the permission before each row, and the FAIL-OPEN HIGH of the second
+  permissions merge CLOSED (a bare word is always an account). Agent-gated on e3e5ffd2, whose tree is the
+  merge's apart from records (11473 xUnit = 11447 + 26); SUPERVISOR: Pester 703 passed, 0 failed, on the branch
+  (the installer's seed list changed). Codex review of 06a86d84..9f37993d running (general, then writes). NEXT,
+  an Opus agent in worktree `r7`, branch `fix/hybrid-review-repairs-7` (scratchpad `brief-r7.md`): (A) the rest
+  of the second permissions review; (B) P2-P12 of the first; (C) A9, A10, half of A11, B4-B10, Part C. DEV
+  CHECKS for this merge: someone in a module's main group only can change an on-premises mailbox, single and
+  CSV, both modules; a CSV whose operator leaves the group mid-run refuses the later rows; prod on the old
+  version still reads the old OnPrem groups; `NT AUTHORITY\SELF` and `S-1-1-0` are written as the principal and
+  an account named like one as itself.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1429,7 +1440,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.39). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.40). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
