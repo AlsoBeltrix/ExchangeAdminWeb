@@ -350,21 +350,6 @@ public sealed class GraphTokenClient
         }
     }
 
-    /// <summary>
-    /// Whether a failed send shows that the request never left this machine: the name did not resolve, the
-    /// connection was refused or never made, the secure channel was not set up, or the proxy would not open a
-    /// tunnel. Each happens before a byte of the request is written. Anything else - a timeout, a connection
-    /// that ended, a response that could not be read - does not show it.
-    /// </summary>
-    internal static bool ProvablyNotSent(Exception failure) =>
-        failure is HttpRequestException
-        {
-            HttpRequestError: HttpRequestError.NameResolutionError
-                or HttpRequestError.ConnectionError
-                or HttpRequestError.SecureConnectionError
-                or HttpRequestError.ProxyTunnelError
-        };
-
     public async Task<bool> PostNoContentAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
     {
         var (ok, _, _) = await PostNoContentWithStatusAsync(endpoint, body, cancellationToken);
