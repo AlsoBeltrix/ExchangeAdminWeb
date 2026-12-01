@@ -1,0 +1,71 @@
+# Session re-check, sixth round (merge 94cdeca4) - review by Codex, 2026-12-01
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` (the envelope carries no resolved
+id) / xhigh / standard. Read-only, blind, with the fail-open lens. Range: base 19392aa0 .. head
+27b72eacc08dda07dfa3a1254fbb8e41c46e5ade. Capability proof passed. 2.21M in (2.11M cached), 11.7K out.
+The supervisor's triage is in `.agents/review/reviewer-comparison.md`. The answer follows, verbatim.
+
+---
+1. The first heading in `AGENTS.md` at the requested head is `# Agent Guidance`.
+2. `git rev-parse 27b72eac` printed `27b72eacc08dda07dfa3a1254fbb8e41c46e5ade`.
+
+**The range does not preserve the single-controller session-lifetime guarantee.** The changed discovery window makes a stale replica eligible to confirm access in a case where the base would charge a failure. I also found a mixed-error case that can trigger rediscovery after the first controller replied, and a deadline race that can discard a timely denial.
+
+### 1. HIGH — A newly eligible replica can keep a removed operator signed in
+
+Suppose an operator already has one charged failure. Another operator’s lookup has just forced discovery for the host domain. The first operator’s remembered account-domain controller then goes down, and its replacement has not received the operator’s group removal. At the base, the recent discovery under the empty domain name suppressed another force. If ordinary discovery returned the same unavailable controller, this was the second failure and ended the session.
+
+At the head, the first discovery is counted under the domain it reported. The account domain is eligible for a separate force immediately. The replacement’s stale membership is accepted and can reset the failure count. The new integration test demonstrates this change in eligibility and explicitly expects `Account2` to supply the membership. The production code says `if (second.Membership is { } retried)` followed by `return retried;`. [DomainControllerLocator.cs, lines 289–299](D:/source/ExchangeAdminWeb/Services/DomainControllerLocator.cs:289) · [OperatorMembershipDirectory.cs, lines 518–524](D:/source/ExchangeAdminWeb/Services/OperatorMembershipDirectory.cs:518) · [MembershipReadSecondControllerTests.cs, lines 790–805](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:790)
+
+This case has genuine evidence that the first controller failed. The conflict is between accepting a positive answer from a lagging replica and the absolute session-lifetime requirement. The README acknowledges replication lag. To enforce the requirement, retain the controller that last confirmed the session and charge its failed read when an alternate can supply only an unverified positive answer. That rule must survive Windows remembering the replacement for subsequent checks. A denial from the replacement can still end access immediately. [README, lines 2109–2115](D:/source/ExchangeAdminWeb/README.md:2109)
+
+### 2. HIGH — A transport error in a later aggregate child can override evidence of a reply
+
+The new traversal enqueues every aggregate child with `foreach (var child in aggregate.InnerExceptions)`. The classifier then uses `if (carried.Any(ShowsNoAnswer)) return DirectoryFailureKind.DidNotAnswer;` once its short list of recognized answer markers has missed. [DirectoryFailure.cs, lines 100–115](D:/source/ExchangeAdminWeb/Services/DirectoryFailure.cs:100) · [DirectoryFailure.cs, lines 157–166](D:/source/ExchangeAdminWeb/Services/DirectoryFailure.cs:157)
+
+A concrete input is an aggregate whose first child is a WCF `ProtocolException` raised over a received reply with the wrong content type, and whose second child is a connection reset. The repository already uses that protocol exception as an example of a reply that must stop the lookup. At the base, traversal of the first child produced `Unrecognised`, which ended the read. At the head, the reset in the second child produces `DidNotAnswer`. The application can force rediscovery and accept a stale membership from another controller. [DirectoryFailureTests.cs, lines 120–131](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/DirectoryFailureTests.cs:120) · [OperatorMembershipDirectory.cs, lines 790–799](D:/source/ExchangeAdminWeb/Services/OperatorMembershipDirectory.cs:790)
+
+Classify independent aggregate branches separately. A recognized answer should settle the read. Permit a retry only when every substantive branch supports non-response. An ambiguous branch beside a transport failure should end the read conservatively. This preserves support for ordinary exception wrappers around a single transport failure.
+
+### 3. HIGH — A denial received before 60 seconds can lose to local publication delay
+
+The directory records `MembershipAskState.Answered` before returning the membership. The revalidator later acquires the process-wide `_answersSync` lock and checks `Clock.GetElapsedTime(state.CheckStarted) < _options.LookupTimeout`. If that test fails, it calls `FallBackOrFail(state, TimedOut(state))` without comparing the membership it already has. [OperatorMembershipDirectory.cs, lines 702–705](D:/source/ExchangeAdminWeb/Services/OperatorMembershipDirectory.cs:702) · [CircuitMembershipRevalidator.cs, lines 476–493](D:/source/ExchangeAdminWeb/Authorization/CircuitMembershipRevalidator.cs:476)
+
+For example, the first controller reports **disabled** just before the deadline. Publication waits for the lock until just after the deadline and acquires it before the timeout path settles. At the base, publication winning that ordering recorded the denial. At the head, a previous enabled answer can grant another interval if this is the first charged failure. The administrator can also see “The directory did not answer within … seconds” in a report whose account entry says “which answered.” [CircuitMembershipRevalidator.cs, lines 283–295](D:/source/ExchangeAdminWeb/Authorization/CircuitMembershipRevalidator.cs:283) · [CircuitMembershipRevalidator.cs, lines 553–560](D:/source/ExchangeAdminWeb/Authorization/CircuitMembershipRevalidator.cs:553)
+
+Capture the completed answer and its monotonic arrival time in per-check state before contending for the shared cache lock. Let timeout and publication settle from that state once. A timely denial must be available to either path, while an answer arriving after the deadline must never refresh access.
+
+### 4. MEDIUM — A learned host-domain name can cause a controller to be handed to the wrong domain
+
+An implicit request uses `_hostDomain` as its in-flight key. A waiter receives `return (shared, Rediscovery.Shared);` without checking the domain in the completed answer. `End(key, ...)` receives the substituted key, so after learning domain A, the key is nonempty and a later implicit discovery reporting B cannot correct `_hostDomain`. [DomainControllerLocator.cs, lines 189–203](D:/source/ExchangeAdminWeb/Services/DomainControllerLocator.cs:189) · [DomainControllerLocator.cs, lines 213–239](D:/source/ExchangeAdminWeb/Services/DomainControllerLocator.cs:213) · [DomainControllerLocator.cs, lines 289–303](D:/source/ExchangeAdminWeb/Services/DomainControllerLocator.cs:289)
+
+The triggering condition is a later implicit locator result that disagrees with the learned name, while an explicit lookup for A waits on it. The waiter receives B’s controller even though the returned domain identifies the mismatch. `Replace` checks the host against the failed host, then constructs `new Controller(answer.Host, avoid.Request, answer.Domain)`. The likely result is an account lookup in the wrong domain and a spurious failed check. The base kept the implicit and explicit in-flight keys separate in this case. [OperatorMembershipDirectory.cs, lines 876–884](D:/source/ExchangeAdminWeb/Services/OperatorMembershipDirectory.cs:876)
+
+Preserve whether the original request was implicit separately from the accounting key. Validate the returned domain before sharing it with a named waiter, and invalidate a learned mapping when fresh evidence contradicts it.
+
+### 5. MEDIUM — The new deadline test can pass without proving which path settled the check
+
+The test uses `releaseTimeout.Wait(TimeSpan.FromSeconds(15));` and ignores the Boolean result. It then treats `FallbackCount` becoming nonzero as proof that publication charged the failure. The timeout path can release itself and increment that same counter. In the opposite ordering, the test calls `releasePublication.Set()` and checks the next verdict without waiting for publication to finish. Both the recorded and late memberships also contain the same groups. [PageRequestRevalidationTests.cs, lines 495–511](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/PageRequestRevalidationTests.cs:495) · [PageRequestRevalidationTests.cs, lines 520–556](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/PageRequestRevalidationTests.cs:520)
+
+Consequently, a wrong return from the publication path can go unseen because the public wait has already timed out. A late cache write can also occur after the assertions. Use explicit completion signals for both paths, fail the test if a gate expires, and give the late answer distinguishable membership. Include one case where the monotonic deadline passes and the worker returns before the timeout callback runs.
+
+### 6. LOW — The revised README overstates the forced-discovery limit
+
+The README says “at most once in 60 seconds for a domain” and gives the concurrent named/implicit case as the exception. A forced discovery that names no controller starts no window. The existing test expressly expects `Assert.Equal(2, forced);` for two successive reads at the same instant. Also, once the host domain has been learned, a later implicit discovery that omits its domain is charged to the learned name, rather than to every domain as the paragraph says. These differences matter when an administrator is interpreting repeated host-wide rediscovery during an outage. [README, lines 2119–2129](D:/source/ExchangeAdminWeb/README.md:2119) · [DomainControllerLocator.cs, lines 192–203](D:/source/ExchangeAdminWeb/Services/DomainControllerLocator.cs:192) · [MembershipReadSecondControllerTests.cs, lines 716–730](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:716)
+
+Describe the window as starting when a forced discovery **returns a controller**, and qualify the all-domain rule with whether the host domain is still unknown. The changed stalled-discovery message itself is accurate. It says this read obtained no second controller. No in-app help file changed in the supplied range.
+
+### What the tests establish
+
+| Changed test at the head | Could it pass with the property broken? |
+|---|---|
+| Aggregate classification, [DirectoryFailureTests.cs:95](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/DirectoryFailureTests.cs:95) | **Yes** for a reply outside the recognized markers. The reversed-child cases would catch a regression to inspecting only the first child for the three answer shapes supplied. |
+| Deleted account beside a reset, [MembershipReadSecondControllerTests.cs:248](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:248) | **No** for a retry on the tested typed deletion. It checks the failure, session count, force flag and second host. **Yes** for the protocol-reply case in finding 2. |
+| Host discovery followed by an account-domain outage, [MembershipReadSecondControllerTests.cs:779](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:779) | **Yes** for extending a removed operator’s session. It expects the second controller’s positive answer and never removes the group or checks a session verdict. |
+| Learned-domain accounting, [MembershipReadSecondControllerTests.cs:1031](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:1031) | **No** for the old blanket cooldown in its sequential example. **Yes** for cross-domain sharing. Every call finishes before the next begins, and the host domain stays constant. |
+| Answer and timeout at the bound, [PageRequestRevalidationTests.cs:478](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/PageRequestRevalidationTests.cs:478) | **Yes** for the settlement and late-write cases in finding 5. It also never supplies a timely denial delayed in publication. |
+| Stalled discovery wording, [MembershipReadSecondControllerTests.cs:1520](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:1520) | **No** for the former “available” wording or a waiter that never returns in this case. **Yes** for an owner worker retaining its slot indefinitely. The test releases that worker explicitly. |
+
+**Checked and sound:** The ordinary read awaits the first attempt before starting a second. A slow or silent command alone does not enter `Replace`. An explicit disabled result ends the account read immediately. The existing slow, silent, deletion and disabled-account tests inspect which hosts were actually called. The two-failed-read tests inspect the session verdict as well as the counter. Cancellation detaches the caller from a hung native command, and the abandoned worker retains its slot until it exits. Four permanently hung native workers can therefore exhaust all four slots until recycle. That behavior predates this range and is documented. [OperatorMembershipDirectory.cs, lines 500–524](D:/source/ExchangeAdminWeb/Services/OperatorMembershipDirectory.cs:500) · [OperatorMembershipDirectory.cs, lines 965–971](D:/source/ExchangeAdminWeb/Services/OperatorMembershipDirectory.cs:965) · [PageRequestRevalidationTests.cs:694](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/PageRequestRevalidationTests.cs:694) · [MembershipReadSecondControllerTests.cs:1598](D:/source/ExchangeAdminWeb/ExchangeAdminWeb.Tests/MembershipReadSecondControllerTests.cs:1598)
+
+This was a static review of the requested Git objects. Test assessments describe their assertions and possible outcomes. No builds, tests, or repository scripts were run, and no files were changed.

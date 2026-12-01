@@ -85,6 +85,49 @@ public class DirectoryFailureTests
         Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(answerOutside));
     }
 
+    [Theory]
+    [InlineData("no such object, by the module's own type", true)]
+    [InlineData("no such object, by the module's own type", false)]
+    [InlineData("no such object, by its category", true)]
+    [InlineData("no such object, by its category", false)]
+    [InlineData("access denied", true)]
+    [InlineData("access denied", false)]
+    public void AnAnswerInAnyChildOfAnAggregate_IsAnAnswer_WhateverItsSiblingSays_AndInEitherOrder(string answer, bool answerFirst)
+    {
+        var reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+        Exception[] children = answerFirst ? [Answer(answer), reset] : [reset, Answer(answer)];
+
+        var error = new CmdletInvocationException("The command failed.", new AggregateException(children));
+
+        // The reset alone is evidence that the server did not answer; beside an answer it is not.
+        Assert.Equal(DirectoryFailureKind.DidNotAnswer,
+            DirectoryFailure.Read(new CmdletInvocationException("The command failed.", new AggregateException(reset))));
+        Assert.Equal(DirectoryFailureKind.Answered, DirectoryFailure.Read(error));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AReceivedReplyInOneChildOfAnAggregate_BesideALostConnection_IsUnrecognised_InEitherOrder(bool replyFirst)
+    {
+        var reply = Stopped(
+            new System.ServiceModel.ProtocolException("The content type of the response message does not match the binding."),
+            ErrorCategory.NotSpecified);
+        var reset = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+        Exception[] children = replyFirst ? [reply, reset] : [reset, reply];
+
+        var error = new CmdletInvocationException("The command failed.", new AggregateException(children));
+
+        // Each branch is judged by itself: the reset alone did not answer, the reply alone is unrecognised, and the
+        // whole is no evidence that the server did not answer.
+        Assert.Equal(DirectoryFailureKind.Unrecognised, DirectoryFailure.Read(reply));
+        Assert.Equal(DirectoryFailureKind.Unrecognised, DirectoryFailure.Read(error));
+
+        // A plain chain of wrappers round one transport failure is one branch, and did not answer.
+        Assert.Equal(DirectoryFailureKind.DidNotAnswer, DirectoryFailure.Read(
+            new DirectoryUnavailableException("The account lookup failed.", new CmdletInvocationException("x", new AggregateException(reset)))));
+    }
+
     // ------------------------------------------------------------------ nothing this reading recognises
 
     [Theory]

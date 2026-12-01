@@ -1369,3 +1369,140 @@ supervisor (2026-12-01): G1, G3 and G5 read in the code and found as quoted. All
 Seven of the twelve are in code the first repair round wrote. Repairs: an Opus agent, worktree `d1d`, branch
 `fix/recheck-codex-repairs-2` (scratchpad `brief-d1d.md`), told to change nothing beyond the findings. Not part
 of the like-for-like tally.
+## Delegate Settings plan, revision 4 (29456a0e, branch only) - cross-family (Codex), closure review of the diff
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base c171dc3f .. head 29456a0e, the
+plan file; 2026-12-01; capability proof passed. Verbatim:
+`.agents/review/delegate-settings-plan-r4-codex-2026-12-01.md`.
+
+Result: NOT ready. Of revision 3's 18 findings: 4 closed, 13 closed in part, 1 not closed (a room's approver
+list replaced whole). 8 regressions in the changed text, 7 of them HIGH. Blockers in four groups: authority and
+credentials; accurate write outcomes (Send on Behalf above all); permissions and rooms; audit recovery.
+
+The supervisor's reading (2026-12-01): four reviews, and the document still does not converge. The findings
+that keep coming back sit in machinery the owner never asked for, added by earlier revisions to answer
+findings: a journal of writes in flight with a recovery pass (audit duplicates across midnight; ownership of a
+live operation), an override for the Exchange Web Services address (a dev address promoted to prod; where the
+key lives), a second route for Send on Behalf by writing the directory attribute (a different authority). The
+Constitution asks for an audit event per mutation and says an audit failure must not make a completed
+operation look failed; it asks for no crash recovery. REVISION 5: remove those three and state the limit each
+leaves, then close the rest in the smallest way (scratchpad `brief-plan-delegates-5.md`). Nothing the owner
+asked for is removed. Of the reviewer's four owner questions: the first (how he sets Send on Behalf on-premises
+for a cloud mailbox today) is already put to him; the second falls with the removed route; the third and
+fourth are answered by stating the limit and by the Send on Behalf contract.
+## Session re-check, sixth round, merge 94cdeca4 - cross-family (Codex), one pass with the fail-open lens
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 19392aa0 .. head
+27b72eac; 2026-12-01; capability proof passed. Verbatim: `.agents/review/session-recheck-dc6-codex-2026-12-01.md`.
+
+Result: 3 HIGH (reviewer), 2 MEDIUM, 1 LOW. Triage by the supervisor (2026-12-01):
+
+- F1 (reviewer HIGH): DECLINED. A second controller's "member" after a real failure of the first stands,
+  replication lag included: it is the owner's request ("if one call fails, does it try a different one") and
+  README's limits say so. The reviewer has raised it in three reviews; here it follows from the sixth round's
+  repair that the reviewer itself asked for (a forced discovery counted under the domain it names). Reason
+  recorded here; the next dispatch states the ruling so that it is not reported again.
+- F3 (reviewer HIGH; supervisor MEDIUM): ADMITTED. The sixth round decides "inside the deadline" when the
+  publication holds the lock, so a timely answer that waited for the lock is a timeout - and a timely DENIAL
+  can then be covered by the older answer. A consequence of the fifth round's finding 1 repair.
+- F2 (reviewer HIGH; supervisor LOW-MEDIUM, the shape is not shown to occur): ADMITTED. With every aggregate
+  child walked, a transport error in one child makes "did not answer" of a failure whose other child shows a
+  reply that is not a recognised answer. A consequence of the fifth round's finding 2 repair.
+- F4 MEDIUM: ADMITTED in the small (a discovery is shared with a named waiter only when its answer's domain is
+  the waiter's). F5 MEDIUM (the bound test can pass without proving which path settled): ADMITTED, repaired
+  with F3's tests. F6 LOW (README): ADMITTED.
+
+Three of the six follow from the previous round's repairs. SEVENTH ROUND, held to four narrow changes: an Opus
+agent, worktree `dc7`, branch `fix/session-recheck-dc-retry-7` (scratchpad `brief-dc7.md`). Not part of the
+like-for-like tally.
+## Delegate Settings plan, revision 5 (1fee14ad, branch only) - cross-family (Codex), closure review of the diff
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base 29456a0e .. head 1fee14ad, the
+plan file; 2026-12-01; capability proof passed. Verbatim:
+`.agents/review/delegate-settings-plan-r5-codex-2026-12-01.md`.
+
+Result: NOT ready, and CONVERGING. The three removals are accepted (the audit rule is met without a journal:
+"None of this calls for a new journal"; no override; no direct directory write). Of the rows left open by the
+fourth review most are closed. Ten findings remain, F1-F10 (6 HIGH, 4 MEDIUM), which the reviewer calls
+bounded changes to the draft. The supervisor's triage (2026-12-01): accepted as written; two are decided by
+recorded rulings and need no question - F1 (a side that sync already brought to the asked-for state: "both.
+always both." means the second command is still sent, so revision 5's exception goes) and F4 (the
+directory-read prerequisite binds every grant, built-in entries included; their exemption is from Prevent
+Self-Grant only). The reviewer's two owner questions: the first is already with the owner (how he sets Send on
+Behalf on-premises for a cloud mailbox today); the second is answered by the ruling. REVISION 6: ten bounded
+changes and three wordings (scratchpad `brief-plan-delegates-6.md`), then a closure review again.
+## Permissions: the OnPrem removal and the bare-name repair, merge 1c09e867 - cross-family (Codex), two passes
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 06a86d84 .. head
+9f37993d; 2026-12-01; capability proof passed in both. Verbatim:
+`.agents/review/permissions-r6-codex-2026-12-01.md`. Code written by Opus.
+
+Result: no CRITICAL. General pass 3 HIGH, 1 MEDIUM, 3 LOW; narrow pass 1 HIGH, 2 MEDIUM (W1 = G3, W2 = G2, W3
+is the earlier P12). Triage by the supervisor (2026-12-01), all ADMITTED:
+
+- G3 = W1 HIGH, FAIL-OPEN, ON MASTER: the last repair stopped a bare word being taken for a Windows principal
+  by its spelling, but the forest binder still resolves `Users` or `Administrators` to the built-in group's own
+  directory object and binds it by GUID - the grant goes to `BUILTIN\Users`, the banner says "Users", and the
+  categorical Prevent Self-Grant refusal is skipped. Repair: the SID of whatever was bound is checked against
+  the list; a listed principal reached by a bare word is refused, naming what it resolved to.
+- G1 HIGH: a CSV row's permission is asked before the mailbox's location is read; the on-premises write that
+  follows the wait for a session is not asked again. (Before the removal, the on-premises check sat after the
+  location read.) Repair: asked again immediately before the mutation, through the shared re-check piece.
+- G2 = W2 HIGH/MEDIUM: the Send As side checks use the raw ask, not the run's remembered refusal; a refusal at
+  a side does not stop later rows.
+- G4 MEDIUM: rows after a refusal are still validated against the directory before being refused.
+- G5, G6, G7 LOW.
+
+Sent to the Opus agent in `r7` as a new Part 0, G3 first and alone in its commit. Not part of the tally.
+## Emergency Disable, branch at 2af53163 (NOT merged) - cross-family (Codex), second pair of passes before merge
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base d6f0c3b6 .. head
+2af53163; 2026-12-01; capability proof passed in both. Verbatim:
+`.agents/review/emergency-disable-h7b-codex-2026-12-01.md`.
+
+Result: REQUEST CHANGES. General pass 6 HIGH, 8 MEDIUM, 3 LOW; narrow pass 5 HIGH, 6 MEDIUM, 2 LOW; about
+twenty-two distinct (W1 = G1, W2 = G3, W4 = G5, W6 = G7, W7 = G9, W9 = G17, W10 = G13). The first pair found
+twenty; this pair's are narrower and most sit at the edges of the first round's repairs: the cloud account
+matched before the directory account is re-read (Sign out again); an account held without a GUID; the last
+cloud read before the revoke not classified again; a source matched by a distinguished name, which can be
+reused; one read after a lost answer making OK or FAILED; the controller located after the first read; the
+sign-out's audit row; the stamp read-back; sentences. Triage by the supervisor (2026-12-01): ADMITTED as
+written, none declined; evidence to be confirmed finding by finding by the repair agent, disputes back to the
+supervisor. Direction given: the smallest correct change, and "NOT CONFIRMED with the sign-out owed" in
+preference to new machinery. Repairs: an Opus agent on the branch (scratchpad `brief-h7-codex-2.md`); then the
+trial merge, the gates and Codex again. Not part of the like-for-like tally.
+## Session re-check, seventh round, merge ae05a111 - cross-family (Codex), one pass - AND THE LINE IS STOPPED HERE
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base f448e540 .. head
+e48cf3e1; 2026-12-01; capability proof passed. Verbatim: `.agents/review/session-recheck-dc7-codex-2026-12-01.md`.
+
+Result: 3 HIGH (reviewer), 2 MEDIUM, 2 LOW - every one at the edge of the seventh round's own repairs. It is
+the fifth review in a row of which that is true: rounds five, six and seven each repaired the previous
+review's finding about a check at its 60-second bound, and each repair opened the next (decide under the lock
+-> a timely answer lost to the lock -> an arrival time taken before the lock -> an older answer settling after
+a newer one). THE SUPERVISOR STOPS THE ROUNDS HERE (2026-12-01) and records the triage; no eighth round is
+dispatched. Reasons, finding by finding:
+
+- F1 (reviewer HIGH), DECLINED as a defect to repair now: two tabs read the same account; A's "member" arrives
+  just inside its 60 seconds, B's later read records "disabled" first, A settles on its own answer and stays
+  open until its next check. What A keeps is one more interval (five minutes by default) on an answer that was
+  true when it was read. The design's granularity is the interval: a tab whose check completed one second
+  before the disablement keeps the same five minutes. Not a new exposure.
+- F2 (reviewer HIGH), DECLINED likewise: an abandoned page request records a positive answer that arrived
+  inside its bound; later page requests use it within the interval. That is what the answer cache is for; the
+  answer is at most 60 seconds older than one recorded by a live request.
+- F3 (reviewer HIGH), QUEUED LOW, not repaired: an aggregate of a received-reply protocol error and a reset,
+  carried by an error record categorised ConnectionError, reads as "did not answer". No evidence the directory
+  module produces the shape; the consequence is the accepted failover.
+- F4 MEDIUM, QUEUED LOW: a discovery that omits its domain is still shared with a named waiter while the
+  host's learned domain is stale - it needs the server's own domain to change while the app runs.
+- F5 MEDIUM, QUEUED LOW: the classifier's walk can repeat work on aggregates whose children share exceptions.
+- F6, F7 LOW (two sentences): queued; to be corrected with the next change that touches those files.
+
+Why stopping is the correct thing and not a shortcut: four consecutive repair rounds each produced a HIGH in
+the code they had just written; the remaining findings are bounded by one re-check interval or rest on shapes
+not shown to occur; another round would again rewrite the same forty lines of the revalidator. The owner has
+been asked (2026-12-01) whether to KEEP the retry or REMOVE it and has not answered; a removal would delete
+most of the code these findings sit in. If he keeps it, the queued items stand as known limits in
+`docs/SessionRecheckDcRetry-Plan.md` and README; if he removes it, the session re-check goes back to the
+deployed behaviour. Not part of the like-for-like tally.

@@ -413,12 +413,13 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// aud-a43: the self-grant check is handed it too, and finds the operator in the directory by it;
     /// null refuses every set row there as a check that could not be completed.
     /// </param>
-    /// <param name="onPremPermission">
-    /// Whether the operator holds the on-premises permission, asked for each row whose mailbox lives on-premises, before
-    /// anything of that row is written. A run given none, and an answer that cannot be read, refuse those rows.
+    /// <param name="reauthorize">
+    /// The module's permission: null when the operator may still make the change, otherwise the refusal. Asked before
+    /// each row is written, wherever its mailbox lives. A run given none refuses every row before anything is written,
+    /// and a refusal refuses that row and every later one.
     /// </param>
     public async Task<BulkOperationResult> ProcessCalendarPermissionsCsvAsync(Stream csvStream, bool isSet, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser,
-        Func<Task<bool>>? onPremPermission = null)
+        Func<Task<string?>>? reauthorize = null)
     {
         var records = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
@@ -429,6 +430,9 @@ public class CalendarPermissionService : ExchangeServiceBase
 
         // aud-a61. One run of the self-grant check for the whole file, as the Mailbox Permissions loop has.
         var selfGrantRun = new SelfGrantRun();
+
+        // The module's permission, asked before each row is written, as the Mailbox Permissions loop asks it.
+        var permission = new CsvRunPermission(reauthorize, _logger);
 
         // kd-88. One operation for the whole file, as the Mailbox Permissions loop has: one directory-read credential fetch.
         using var directoryRead = DirectoryReadOperation.Begin();
@@ -568,10 +572,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var level = access.ToString();
                 var permType = isSet ? level : "Remove";
 
-                // Where this row's mailbox lives decides which side it is written on, as it does for a single change:
-                // read per row, and a mailbox that lives on-premises needs the on-premises permission. A location or a
-                // permission that could not be read refuses the row with nothing written; the next row still runs.
-                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, onPremPermission);
+                // The module's permission is asked for this row, and where its mailbox lives decides which side it is
+                // written on, as it does for a single change. A location that could not be read refuses the row with
+                // nothing written and the next row still runs; a permission refused refuses this row and every later one.
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, permission);
                 if (route.Refusal is { } notRouted)
                 {
                     var unrecorded = Unrecorded(() => audit.LogCalendarPermission(

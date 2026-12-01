@@ -472,6 +472,143 @@ public class PageRequestRevalidationTests
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
+    [Theory]
+    [InlineData("the answer takes the lock first")]
+    [InlineData("the timeout takes the lock first")]
+    public async Task AnAnswerAtTheChecksBound_WithItsTimeoutPendingToo_IsOneFailedRead_ChargedOnce(string order)
+    {
+        // A check with an answer recorded by the previous one. The next check's "member" comes once its time is up,
+        // while its timeout is waiting to settle it as well: whichever takes the lock first, the check is one failed
+        // read - the late answer is not recorded and does not start the count again - so the check after it, failing
+        // too, is the second in a row and ends the session.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromMilliseconds(300));
+        var gates = new SettlingGates(h);
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var recorded = Membership(enabled: true, SectionGroupSid, DomainUsersSid);
+        var late = new TaskCompletionSource<OperatorDirectoryMembership>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => Task.FromResult(recorded),
+            _ => late.Task,
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var captured = new HashSet<AuthorizationGrant>();
+
+        Assert.True((await h.Revalidator.RevalidateAsync(user, captured, Ct)).IsValid);
+
+        gates.Armed = true;
+        var racing = h.Revalidator.RevalidateAsync(user, captured, Ct);
+        await WaitForReadsAsync(h, 2);
+
+        // The check's time is up when the answer comes; then both paths are at the lock, and each is let go in turn.
+        h.Clock.Advance(h.Options.LookupTimeout);
+        late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid, LaterGrantedGroupSid));
+        var verdict = await gates.SettleAsync(racing, order == "the answer takes the lock first");
+
+        Assert.True(verdict.IsValid);
+        Assert.True(verdict.FromRecordedAnswer);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+        Assert.Same(recorded, h.Revalidator.RecordedMembershipFor(OperatorSid));
+
+        var next = await h.Revalidator.RevalidateAsync(user, captured, Ct);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, next.Reason);
+        Assert.Equal(2, h.Revalidator.FallbackCount);
+    }
+
+    [Theory]
+    [InlineData("the answer takes the lock first")]
+    [InlineData("the timeout takes the lock first")]
+    public async Task ADisabledAnswerThatCameInTime_EndsTheSession_ThoughItsPublicationWaitedPastTheBound(string order)
+    {
+        // A check with an "enabled" answer recorded by the previous one. The next check's "disabled" comes just inside
+        // its time, and its publication waits for the lock until the time is up: whichever path takes the lock first,
+        // the denial is the check's result, never a fallback to the older answer.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromMilliseconds(300));
+        var gates = new SettlingGates(h);
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var late = new TaskCompletionSource<OperatorDirectoryMembership>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)),
+            _ => late.Task);
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var captured = new HashSet<AuthorizationGrant>();
+
+        Assert.True((await h.Revalidator.RevalidateAsync(user, captured, Ct)).IsValid);
+
+        gates.Armed = true;
+        var racing = h.Revalidator.RevalidateAsync(user, captured, Ct);
+        await WaitForReadsAsync(h, 2);
+
+        h.Clock.Advance(h.Options.LookupTimeout - TimeSpan.FromMilliseconds(1));
+        late.SetResult(Membership(enabled: false, SectionGroupSid, DomainUsersSid));
+        var verdict = await gates.SettleAsync(racing, order == "the answer takes the lock first");
+
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, verdict.Reason);
+        Assert.False(verdict.FromRecordedAnswer);
+        Assert.Equal(0, h.Revalidator.FallbackCount);
+        Assert.False(h.Revalidator.RecordedMembershipFor(OperatorSid)!.AccountEnabled);
+    }
+
+    // Holds both paths that can settle one check at the lock, then - once the check's time is up - lets them go one
+    // at a time, each seen to finish before the next. Every gate fails the test if it expires.
+    private sealed class SettlingGates
+    {
+        private static readonly TimeSpan Limit = TimeSpan.FromSeconds(15);
+        private readonly Harness _h;
+        private readonly Dictionary<CircuitMembershipRevalidator.SettlingPath, (ManualResetEventSlim Waiting, ManualResetEventSlim Release, ManualResetEventSlim Settled)> _gates = new()
+        {
+            [CircuitMembershipRevalidator.SettlingPath.Publication] = (new(), new(), new()),
+            [CircuitMembershipRevalidator.SettlingPath.Timeout] = (new(), new(), new()),
+        };
+        private volatile bool _expired;
+        private volatile bool _armed;
+
+        public SettlingGates(Harness h)
+        {
+            _h = h;
+            h.BeforeSettling = path =>
+            {
+                if (!Armed)
+                    return;
+
+                _gates[path].Waiting.Set();
+                if (!_gates[path].Release.Wait(Limit))
+                    _expired = true;
+            };
+            h.AfterSettling = path =>
+            {
+                if (Armed)
+                    _gates[path].Settled.Set();
+            };
+        }
+
+        public bool Armed
+        {
+            get => _armed;
+            set => _armed = value;
+        }
+
+        public async Task<MembershipRevalidationResult> SettleAsync(Task<MembershipRevalidationResult> racing, bool answerFirst)
+        {
+            var publication = CircuitMembershipRevalidator.SettlingPath.Publication;
+            var timeout = CircuitMembershipRevalidator.SettlingPath.Timeout;
+            Assert.True(_gates[publication].Waiting.Wait(Limit, Ct), "The answer's publication did not come to the lock.");
+            Assert.True(_gates[timeout].Waiting.Wait(Limit, Ct), "The check's timeout did not come to the lock.");
+
+            // Both are held; the check's time is now up, whenever the answer came.
+            _h.Clock.Advance(_h.Options.LookupTimeout);
+            foreach (var path in answerFirst ? new[] { publication, timeout } : new[] { timeout, publication })
+            {
+                _gates[path].Release.Set();
+                Assert.True(_gates[path].Settled.Wait(Limit, Ct), $"The {path} path did not finish settling.");
+            }
+
+            var verdict = await racing.WaitAsync(Limit, Ct);
+            Armed = false;
+            Assert.False(_expired, "A settling path was held until its gate expired.");
+            return verdict;
+        }
+    }
+
     [Fact]
     public async Task TwoFailedChecksInARow_EndTheSession()
     {
@@ -1651,7 +1788,13 @@ public class PageRequestRevalidationTests
         public CircuitMembershipRevalidator Revalidator =>
             _revalidator ??= new CircuitMembershipRevalidator(
                 Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options)
-            { Clock = Clock };
+            { Clock = Clock, BeforeSettling = BeforeSettling, AfterSettling = AfterSettling };
+
+        /// <summary>Set before the revalidator is first used, to hold one settling path while the other settles.</summary>
+        public Action<CircuitMembershipRevalidator.SettlingPath>? BeforeSettling { get; set; }
+
+        /// <summary>Set before the revalidator is first used, to see each settling path finish.</summary>
+        public Action<CircuitMembershipRevalidator.SettlingPath>? AfterSettling { get; set; }
 
         public MembershipRevalidatingAuthenticationStateProvider Provider(CircuitRevocation revocation) =>
             new(NullLoggerFactory.Instance, Revalidator, revocation, Options, Audit, new ClientInfoService { IpAddress = "192.0.2.10" });

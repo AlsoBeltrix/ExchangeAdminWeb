@@ -116,8 +116,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
             rig.Location?.Invoke(mailbox) ?? base.GetMailboxLocationAsync(mailbox, cancellationToken);
 
-        public Task<CsvRowRoute> Route(string target, ValidatedMailbox? mailbox, Func<Task<bool>>? onPremPermission) =>
-            RouteCsvRowAsync(target, mailbox, onPremPermission);
+        public Task<CsvRowRoute> Route(string target, ValidatedMailbox? mailbox, Func<Task<string?>>? permission) =>
+            RouteCsvRowAsync(target, mailbox, new CsvRunPermission(permission, NullLogger.Instance));
     }
 
     private sealed class CalendarService(ExchangeWriteHarness h, Rig rig, ExoConnectionPool? pool = null)
@@ -135,23 +135,24 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         public override Task<string> GetMailboxLocationAsync(ValidatedMailbox? mailbox, CancellationToken cancellationToken = default) =>
             rig.Location?.Invoke(mailbox) ?? base.GetMailboxLocationAsync(mailbox, cancellationToken);
 
-        public Task<CsvRowRoute> Route(string target, ValidatedMailbox? mailbox, Func<Task<bool>>? onPremPermission) =>
-            RouteCsvRowAsync(target, mailbox, onPremPermission);
+        public Task<CsvRowRoute> Route(string target, ValidatedMailbox? mailbox, Func<Task<string?>>? permission) =>
+            RouteCsvRowAsync(target, mailbox, new CsvRunPermission(permission, NullLogger.Instance));
     }
 
-    private static Task<bool> Held() => Task.FromResult(true);
+    // The module's permission as the page asks it: null while held, otherwise the refusal.
+    private static Task<string?> Held() => Task.FromResult<string?>(null);
 
-    private static Task<bool> NotHeld() => Task.FromResult(false);
+    private static Task<string?> NotHeld() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
 
     /// <summary>The User cell of every row a run is given: the trustee, unless a test names another.</summary>
     private string _rowUser = Trustee;
 
     /// <summary>One CSV run: Full Access rows for Mailbox Permissions, Reviewer rows for Calendar Permissions.</summary>
-    private Task<BulkOperationResult> Run(bool mailbox, bool grant, Func<Task<bool>>? onPremPermission, params string[] targets) =>
-        RunRows(mailbox, grant, onPremPermission, [.. targets.Select(target => (target, _rowUser))]);
+    private Task<BulkOperationResult> Run(bool mailbox, bool grant, Func<Task<string?>>? permission, params string[] targets) =>
+        RunRows(mailbox, grant, permission, [.. targets.Select(target => (target, _rowUser))]);
 
     /// <summary>As <see cref="Run"/>, each row naming its own user.</summary>
-    private Task<BulkOperationResult> RunRows(bool mailbox, bool grant, Func<Task<bool>>? onPremPermission, params (string Target, string User)[] rows)
+    private Task<BulkOperationResult> RunRows(bool mailbox, bool grant, Func<Task<string?>>? permission, params (string Target, string User)[] rows)
     {
         var csv = new StringBuilder(mailbox ? "Target,User,FullAccess,SendAs,AutoMapping\n" : "Target,User,AccessRight\n");
         foreach (var (target, user) in rows)
@@ -160,10 +161,9 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         return mailbox
             ? new MailboxService(_h, _rig).ProcessMailboxPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
-                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null), onPremPermission: onPremPermission,
-                reauthorizeOnPrem: () => Task.FromResult<string?>(null))
+                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: permission)
             : new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
-                _email, Ip, Ticket, actingUser: _h.Operator, onPremPermission: onPremPermission);
+                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: permission);
     }
 
     /// <summary>The write command of the module and direction, as Exchange is sent it on either side.</summary>
@@ -236,8 +236,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Contains(CloudGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[0], "Identity")!.ToString(), StringComparison.Ordinal);
         Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(writes[1], "Identity")!.ToString(), StringComparison.Ordinal);
 
-        // The permission is asked for the on-premises row alone; the cloud row opens no on-premises session.
-        Assert.Equal(1, asked);
+        // The module's permission is asked for each row, on either side; the cloud row opens no on-premises session.
+        Assert.Equal(2, asked);
         Assert.Equal(2, _rig.Connects); // the on-premises row's location read and its write
 
         var cloudRow = Assert.Single(Rows(Action(mailbox, grant)));
@@ -332,11 +332,57 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, "network", false, false)]
+    [InlineData(false, "network", true, false)]
+    [InlineData(true, "system", true, false)]
+    [InlineData(false, "self", false, false)]
+    [InlineData(true, "Users", false, true)]
+    [InlineData(false, "Users", true, true)]
+    [InlineData(true, "Everyone", true, true)]
+    [InlineData(false, "Everyone", false, true)]
+    public async Task AnAccountOrGroupNamedLikeAWindowsPrincipal_IsBoundAndWrittenAsItself_OnPremises_WhateverPreventSelfGrantSays(
+        bool mailbox, string name, bool selfGrantsPrevented, bool group)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = selfGrantsPrevented ? "true" : "false" });
+        var account = group
+            ? _h.Forest.AddGroup(name, mail: $"{name.ToLowerInvariant()}@contoso.test")
+            : _h.Forest.AddUser(name, upn: $"{name}@contoso.test", mail: $"{name}@contoso.test", proxies: [$"SMTP:{name}@contoso.test"]);
+        _h.HoldsACalendarEntry(name, account.Guid.ToString("D"));
+        _rowUser = name;
+
+        var bulk = await Run(mailbox, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.True(entry.Status == "SUCCESS", entry.Message);
+        var writes = OnPremWrites();
+        Assert.NotEmpty(writes);
+        Assert.All(writes, write => Assert.Equal(account.Guid, Guid.Parse(ExchangeWriteHarness.Argument(write, 1)!)));
+        Assert.Equal(account.Guid.ToString("D"),
+            Assert.Single(Rows(Action(mailbox, grant: true, onPrem: true))).GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ABareWindowsPrincipalNameThatBindsNoAccount_IsRefused_SayingHowToTypeThePrincipal(bool mailbox, bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = "network";
+
+        var bulk = await Run(mailbox, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK).",
+            entry.Message, StringComparison.Ordinal);
+        Assert.Empty(OnPremWrites());
+    }
+
+    [Theory]
     [MemberData(nameof(EveryModuleAndDirection))]
     public async Task AnOnPremisesRowForAWellKnownPrincipal_IsWrittenByItsOwnName_WithNothingBoundOrLookedUp_AndNoGranteeTold(bool mailbox, bool grant)
     {
         _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
-        _rowUser = "authenticated users";
+        _rowUser = @"nt authority\authenticated users";
         _h.FolderPermissionUsers.Add(@"NT AUTHORITY\Authenticated Users");
 
         var bulk = await Run(mailbox, grant, Held, OnPremBox);
@@ -348,7 +394,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.DoesNotContain(_h.Forest.Searches, search => search.Contains("authenticated", StringComparison.OrdinalIgnoreCase));
         var row = Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
         Assert.Equal("Success", row.GetProperty("result").GetString());
-        Assert.Equal("authenticated users", row.GetProperty("affectedUser").GetString());
+        Assert.Equal(@"nt authority\authenticated users", row.GetProperty("affectedUser").GetString());
         Assert.False(row.TryGetProperty(MailboxPermissionService.GranteeDirectoryAuditKey, out _));
         await _email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
         await _email.DidNotReceiveWithAnyArgs().SendUserDigestNotificationAsync(default!, default!, default!, default);
@@ -427,39 +473,72 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     }
 
     [Theory]
-    [MemberData(nameof(EveryModuleAndDirection))]
-    public async Task AnOperatorWithoutTheOnPremisesPermission_HasThatRowRefused_InTheSingleChangesWords_AndTheOtherRowsStillRun(bool mailbox, bool grant)
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    public async Task ThePermissionWithdrawnBetweenTwoRows_RefusesEveryLaterRow_OnEitherSide_WithNothingSent_AndSaysWhy(bool mailbox, bool grant, bool disable)
     {
-        var bulk = await Run(mailbox, grant, NotHeld, OnPremBox, CloudBox, OtherOnPremBox, OtherCloudBox);
+        {
+            var bulk = await RunWithdrawingAfterTheFirstRow(mailbox, grant, disable);
 
-        Assert.Equal(["FAILED", "SUCCESS", "FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
-        Assert.Equal(4, bulk.TotalRows);
-        Assert.Equal(2, bulk.SuccessCount);
-        Assert.Equal(2, bulk.FailedCount);
-        Assert.Equal("Processed 4 rows: 2 succeeded, 2 failed", bulk.Summary);
+            // The first row - on-premises - was asked and written; the access goes; the cloud row after it and every
+            // later row is refused, on either side, and the permission is not asked again.
+            Assert.Equal(["SUCCESS", "FAILED", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+            Assert.Equal(1, bulk.SuccessCount);
+            Assert.Equal(3, bulk.FailedCount);
+            Assert.All(bulk.Entries.Skip(1), entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+            Assert.Equal([$"{CloudBox}/{Trustee}: {SelfGrantRefusalRecord.ReauthorizationDenied}",
+                $"{OtherOnPremBox}/{Trustee}: {SelfGrantRefusalRecord.ReauthorizationDenied}",
+                $"{OtherCloudBox}/{Trustee}: {SelfGrantRefusalRecord.ReauthorizationDenied}"], bulk.Errors);
 
-        var refusal = $"{OnPremBox} is an on-premises mailbox. Please escalate this ticket to the Exchange team. Nothing was written.";
-        Assert.Equal(refusal, ExchangeServiceBase.OnPremEscalation(OnPremBox));
-        Assert.Equal(refusal, bulk.Entries[0].Message);
-        Assert.Equal(ExchangeServiceBase.OnPremEscalation(OtherOnPremBox), bulk.Entries[2].Message);
-        Assert.Equal([$"{OnPremBox}/{Trustee}: {refusal}", $"{OtherOnPremBox}/{Trustee}: {ExchangeServiceBase.OnPremEscalation(OtherOnPremBox)}"], bulk.Errors);
+            // Nothing of a later row was sent to either side, nor its location read.
+            Assert.Single(OnPremWrites());
+            Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(mailbox, grant))), "Identity")!.ToString(),
+                StringComparison.Ordinal); // the first row's write alone
 
-        // Nothing of the refused rows was sent to either side; the cloud rows were written.
-        Assert.Empty(OnPremWrites());
-        var writes = _h.CallsTo(Write(mailbox, grant));
-        Assert.Equal(2, writes.Count);
-        Assert.DoesNotContain(writes, call => ExchangeWriteHarness.Bound(call, "Identity")!.ToString()!.Contains(OnPremGuid.ToString("D"), StringComparison.Ordinal));
+            // Each refused row is recorded as the row's own change, refused at the authorization step, nothing attempted.
+            var refused = Rows(Action(mailbox, grant));
+            Assert.Equal(3, refused.Count);
+            Assert.All(refused, row =>
+            {
+                Assert.Equal("Failed", row.GetProperty("result").GetString());
+                Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, row.GetProperty("error").GetString());
+                Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString());
+                Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+            });
+            Assert.Contains($"FAILED - data row 2: {CloudBox} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
+            Assert.False(bulk.AnyUnconfirmed);
+        }
+    }
 
-        // Each refused row is recorded as the row's own change, failed, nothing attempted.
-        var rows = Rows(Action(mailbox, grant));
-        Assert.Equal(["Failed", "Success", "Failed", "Success"], rows.Select(row => row.GetProperty("result").GetString()));
-        Assert.Equal(refusal, rows[0].GetProperty("error").GetString());
-        Assert.Equal(ExchangeServiceBase.OnPremPermissionRefusalStep, rows[0].GetProperty("refusedAt").GetString());
-        Assert.False(rows[0].GetProperty("mutationAttempted").GetBoolean());
-        Assert.Empty(Rows(Action(mailbox, grant, onPrem: true)));
+    // A run over the four boxes, on-premises first, whose permission is asked as the page asks it - the module's policy
+    // decided by the application's own handler over real stores - and withdrawn once the first row was written: the
+    // operator's group is taken off the module, or the module is disabled.
+    private async Task<BulkOperationResult> RunWithdrawingAfterTheFirstRow(bool mailbox, bool grant, bool disable)
+    {
+        var module = mailbox ? "MailboxPermissions" : "CalendarPermissions";
+        using var stores = new JobAuthorizationStores(module, module);
+        var policies = stores.Policies();
+        var holder = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, ExchangeWriteHarness.OperatorLogonName),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+        var asks = 0;
+        async Task<string?> Ask()
+        {
+            if (++asks == 2)
+            {
+                if (disable) stores.DisableModule();
+                else stores.RemoveAccess();
+            }
+            return (await policies.AuthorizeAsync(holder, null, module)).Succeeded ? null : SelfGrantRefusalRecord.ReauthorizationDenied;
+        }
 
-        // The refused rows' people are told nothing.
-        Assert.DoesNotContain(PeopleTold(), text => text.Contains(OnPremBox, StringComparison.Ordinal) || text.Contains(OtherOnPremBox, StringComparison.Ordinal));
+        var bulk = await Run(mailbox, grant, Ask, OnPremBox, CloudBox, OtherOnPremBox, OtherCloudBox);
+        Assert.Equal(2, asks);
+        return bulk;
     }
 
     [Theory]
@@ -467,18 +546,17 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [InlineData(true, false, true)]
     [InlineData(false, true, true)]
     [InlineData(false, false, false)]
-    public async Task AnOnPremisesPermissionThatCannotBeRead_RefusesTheRow_AndIsNeverTakenAsHeld(bool mailbox, bool grant, bool throws)
+    public async Task APermissionThatCannotBeAsked_RefusesEveryRow_OnEitherSide_AndIsNeverTakenAsHeld(bool mailbox, bool grant, bool throws)
     {
-        Func<Task<bool>>? permission = throws ? () => Task.FromException<bool>(new InvalidOperationException("the stand-in policy store is unreadable")) : null;
+        Func<Task<string?>>? permission = throws ? () => Task.FromException<string?>(new InvalidOperationException("the stand-in policy store is unreadable")) : null;
 
         var bulk = await Run(mailbox, grant, permission, OnPremBox, CloudBox);
 
-        Assert.Equal(["FAILED", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
-        Assert.Equal($"{OnPremBox} is an on-premises mailbox, and whether you may change on-premises mailboxes could not be checked. Nothing was written.",
-            bulk.Entries[0].Message);
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, entry.Message));
         Assert.Empty(OnPremWrites());
-        Assert.Single(_h.CallsTo(Write(mailbox, grant)));
-        Assert.Equal(1, bulk.FailedCount);
+        Assert.Empty(_h.CallsTo(Write(mailbox, grant)));
+        Assert.Equal(2, bulk.FailedCount);
     }
 
     // ---- a location that cannot be read refuses the row; it is never taken for a cloud mailbox ------------------------
@@ -555,7 +633,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var locationReads = 0;
         var asked = 0;
         _rig.Location = _ => { locationReads++; return Task.FromResult("Cloud"); };
-        Func<Task<bool>> permission = () => { asked++; return Held(); };
+        Func<Task<string?>> permission = () => { asked++; return Held(); };
 
         var route = mailbox
             ? await new MailboxService(_h, _rig).Route(CloudBox, null, permission)
@@ -578,6 +656,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
             : await new CalendarService(_h, _rig).Route(CloudBox, ExchangeWriteHarness.Validated(CloudGuid), permission);
         Assert.Null(routed.Refusal);
         Assert.Equal(1, locationReads);
+        Assert.Equal(1, asked); // a cloud row is asked the module's permission too
     }
 
     [Theory]
@@ -733,7 +812,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     private Task<BulkOperationResult> RunCalendarLevels(params (string Target, string Level)[] rows) =>
         new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + string.Concat(rows.Select(row => $"{row.Target},{Trustee},\"{row.Level}\"\n")))),
-            isSet: true, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, Ip, Ticket, actingUser: _h.Operator, onPremPermission: Held);
+            isSet: true, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: Held);
 
     [Theory]
     [InlineData("2")]
@@ -834,7 +913,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         try
         {
             bulk = await new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(csv, grant, _validator, ExchangeWriteHarness.OperatorLogonName, audit,
-                _email, Ip, Ticket, actingUser: _h.Operator, onPremPermission: Held);
+                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: Held);
         }
         finally
         {
@@ -893,7 +972,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var refused = await Run(mailbox, grant: true, NotHeld, OnPremBox);
         Assert.False(refused.AnyUnconfirmed);
-        Assert.Equal($"1 of 1 row(s) failed.\nFAILED - data row 1: {OnPremBox} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")}): {ExchangeServiceBase.OnPremEscalation(OnPremBox)}\n{ReportPointer}",
+        Assert.Equal($"1 of 1 row(s) failed.\nFAILED - data row 1: {OnPremBox} / {Trustee} ({(mailbox ? "FullAccess" : "Reviewer")}): {SelfGrantRefusalRecord.ReauthorizationDenied}\n{ReportPointer}",
             refused.AdminMailDetail());
     }
 
@@ -905,10 +984,10 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     /// <paramref name="holds"/> says.
     /// </summary>
     private async Task<(BulkOperationResult? Bulk, PermissionResult? Banner, IReadOnlyList<string> PoliciesAsked)> ProcessBulkOnThePage(bool mailbox, bool grant,
-        Func<string, bool> holds, string csv)
+        Func<string, int, bool> holds, string csv)
     {
         var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, mailbox ? new MailboxService(_h, _rig) : new CalendarService(_h, _rig), _validator, _email,
-            grant, (policy, _) => holds(policy), csv, Ip, Ticket);
+            grant, holds, csv, Ip, Ticket);
         return (run.Bulk, run.Banner, run.PoliciesAsked);
     }
 
@@ -922,7 +1001,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     {
         _h.OnPremTransportFailures[Write(mailbox, grant)] = "The stand-in session was lost.";
 
-        var (bulk, banner, _) = await ProcessBulkOnThePage(mailbox, grant, _ => true, Csv(mailbox, CloudBox, NowhereBox, OnPremBox));
+        var (bulk, banner, _) = await ProcessBulkOnThePage(mailbox, grant, (_, _) => true, Csv(mailbox, CloudBox, NowhereBox, OnPremBox));
 
         Assert.Null(banner);
         Assert.NotNull(bulk);
@@ -943,57 +1022,52 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [InlineData(false)]
     public async Task ThePage_SendsTheRunsMailUnmarked_ForFailuresThatAreKnown_AndWithNoDetailForACleanRun(bool mailbox)
     {
-        var (failed, _, _) = await ProcessBulkOnThePage(mailbox, grant: true, _ => true, Csv(mailbox, CloudBox, NowhereBox));
+        var (failed, _, _) = await ProcessBulkOnThePage(mailbox, grant: true, (_, _) => true, Csv(mailbox, CloudBox, NowhereBox));
         var action = mailbox ? "BulkAdd" : "BulkSetCalendar";
         await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "2 rows", false, Ticket,
             failed!.AdminMailDetail());
         Assert.StartsWith("1 of 2 row(s) failed.\nFAILED - data row 2: ", failed.AdminMailDetail(), StringComparison.Ordinal);
 
         _email.ClearReceivedCalls();
-        await ProcessBulkOnThePage(mailbox, grant: true, _ => true, Csv(mailbox, OtherCloudBox));
+        await ProcessBulkOnThePage(mailbox, grant: true, (_, _) => true, Csv(mailbox, OtherCloudBox));
         await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "1 rows", true, Ticket, null);
     }
 
-    // ---- the page asks its own on-premises policy for each on-premises row, and hands the run the means to ask it --------
+    // ---- the page hands the run its module's own permission, asked before each row on either side ------------------------
 
     private static string ModulePolicy(bool mailbox) => mailbox ? "MailboxPermissions" : "CalendarPermissions";
 
     [Theory]
     [MemberData(nameof(EveryModuleAndDirection))]
-    public async Task ThePage_AsksItsOwnOnPremisesPolicy_OncePerOnPremisesRow_AndARowWithoutItIsRefused_WhileTheOthersRun(bool mailbox, bool grant)
+    public async Task ThePage_AsksItsModulesPermission_BeforeEachRow_OnEitherSide_AndOneWithdrawnMidRunRefusesTheRest(bool mailbox, bool grant)
     {
-        var onPremPolicy = ModulePolicy(mailbox) + "OnPrem";
-
-        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, policy => policy != onPremPolicy,
-            Csv(mailbox, OnPremBox, CloudBox, OtherOnPremBox, OtherCloudBox));
+        // Held for the run's own check and the first row, then withdrawn.
+        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, (policy, before) => policy == ModulePolicy(mailbox) && before < 2,
+            Csv(mailbox, OnPremBox, CloudBox, OtherOnPremBox));
 
         Assert.Null(banner);
-        Assert.Equal(["FAILED", "SUCCESS", "FAILED", "SUCCESS"], bulk!.Entries.Select(entry => entry.Status));
-        Assert.Equal(ExchangeServiceBase.OnPremEscalation(OnPremBox), bulk.Entries[0].Message);
-        Assert.Equal(ExchangeServiceBase.OnPremEscalation(OtherOnPremBox), bulk.Entries[2].Message);
-        Assert.Empty(OnPremWrites());
-        Assert.Equal(2, _h.CallsTo(Write(mailbox, grant)).Count);
+        Assert.Equal(["SUCCESS", "FAILED", "FAILED"], bulk!.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries.Skip(1), entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+        Assert.Single(OnPremWrites());
+        Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(mailbox, grant))), "Identity")!.ToString(),
+            StringComparison.Ordinal); // the first row's write alone
 
-        // The run's own re-authorization, then this module's on-premises policy once for each on-premises row - asked by
-        // the page of its own authorization service - and never the other module's, nor for a cloud row.
-        Assert.Equal([ModulePolicy(mailbox), onPremPolicy, onPremPolicy], asked);
+        // The run's own check, then the module's policy for the first row and for the row it refused - asked by the page of
+        // its own authorization service - and nothing after the refusal.
+        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
     }
 
     [Theory]
     [MemberData(nameof(EveryModuleAndDirection))]
-    public async Task ThePage_WritesAnOnPremisesRow_ForAnOperatorWhoHoldsItsOnPremisesPolicy_AndAsksNothingOfItForACloudRow(bool mailbox, bool grant)
+    public async Task ThePage_WritesARowOnEitherSide_UnderItsModulesPermissionAlone(bool mailbox, bool grant)
     {
-        var (bulk, _, asked) = await ProcessBulkOnThePage(mailbox, grant, _ => true, Csv(mailbox, CloudBox, OnPremBox));
+        var (bulk, _, asked) = await ProcessBulkOnThePage(mailbox, grant, (policy, _) => policy == ModulePolicy(mailbox), Csv(mailbox, CloudBox, OnPremBox));
 
         Assert.Equal(["SUCCESS", "SUCCESS"], bulk!.Entries.Select(entry => entry.Status));
         Assert.Single(OnPremWrites());
         Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
-        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox) + "OnPrem"], asked);
-
-        _h.Calls.Clear();
-        var (cloudOnly, _, askedForCloud) = await ProcessBulkOnThePage(mailbox, grant, _ => true, Csv(mailbox, OtherCloudBox));
-        Assert.Equal("SUCCESS", Assert.Single(cloudOnly!.Entries).Status);
-        Assert.Equal([ModulePolicy(mailbox)], askedForCloud);
+        Assert.Equal(2, _h.CallsTo(Write(mailbox, grant)).Count); // one per side
+        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
     }
 
     [Theory]
@@ -1001,7 +1075,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [InlineData(false)]
     public async Task ThePage_RefusesTheWholeRun_BeforeTheFileIsRead_WhenTheOperatorMayNoLongerUseTheModule(bool mailbox)
     {
-        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant: true, _ => false, Csv(mailbox, CloudBox, OnPremBox));
+        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant: true, (_, _) => false, Csv(mailbox, CloudBox, OnPremBox));
 
         Assert.Null(bulk);
         Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, banner!.Message);
@@ -1023,7 +1097,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var note = page[start..page.IndexOf("</p>", start, StringComparison.Ordinal)];
 
         Assert.Equal("Each row is checked and written as a single change is, on the side its mailbox lives on. "
-            + "A row for an on-premises mailbox needs the on-premises permission and runs with no confirmation prompt; a refused or failed row does not stop the others. "
+            + "Your permission is asked before each row and, once refused, refuses the rest; an on-premises row runs with no confirmation prompt, and a failed row does not stop the others. "
             + "A run cannot be cancelled once started; README has the rest.", note);
         Assert.True(note.Length < 350, "a pane note is under 350 characters");
         Assert.Equal(3, note.Count(c => c == '.'));
@@ -1042,6 +1116,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         {
             "- **No confirmation prompt** for a row whose mailbox is on-premises: uploading the file is the confirmation.",
             "- **No cancel**: once started, a run goes through every row.",
+            "- **Permission, per row**: the module's permission is asked before each row is sent to Exchange, cloud and",
             "- **One email per person, after the run**",
             "- **One administrator email for the whole run**",
             "`BulkSetCalendar_InvalidAccessRight`",
@@ -1060,24 +1135,21 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     // ---- the pages hand the run what an on-premises row needs, and say the single change's words -----------------------
 
     [Theory]
-    [InlineData("MailboxPermissions.razor", "MailboxPermissionsOnPrem", ", bulkAuthState.User, ReauthorizeAsync, HoldsOnPremPermissionAsync, ReauthorizeOnPremAsync);")]
-    [InlineData("CalendarPermissions.razor", "CalendarPermissionsOnPrem", ", bulkAuthState.User, HoldsOnPremPermissionAsync);")]
-    public void ThePage_HandsTheRunItsOwnOnPremisesPermission_AndRefusesASingleChangeInTheWordsARowIsRefusedIn(string file, string policy, string handed)
+    [InlineData("MailboxPermissions.razor")]
+    [InlineData("CalendarPermissions.razor")]
+    public void ThePage_HandsTheRunItsModulesPermission_AsksNoOtherForAnOnPremisesMailbox_AndRefusesASingleChangeInTheWordsARowIsRefusedIn(string file)
     {
         var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file));
 
         var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
         bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
-        Assert.Contains(handed, bulk, StringComparison.Ordinal);
+        Assert.Contains(", bulkAuthState.User, ReauthorizeAsync);", bulk, StringComparison.Ordinal);
 
-        var holds = page[page.IndexOf("private async Task<bool> HoldsOnPremPermissionAsync()", StringComparison.Ordinal)..];
-        holds = holds[..holds.IndexOf(";", StringComparison.Ordinal)];
-        Assert.Contains("AuthorizationService.AuthorizeAsync(", holds, StringComparison.Ordinal);
-        Assert.Contains("(await AuthStateProvider.GetAuthenticationStateAsync()).User", holds, StringComparison.Ordinal);
-        Assert.Contains($"\"{policy}\")).Succeeded", holds, StringComparison.Ordinal);
+        // One permission covers a mailbox on either side: no policy of its own is asked for an on-premises one.
+        Assert.DoesNotContain("PermissionsOnPrem\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("escalate", page, StringComparison.OrdinalIgnoreCase);
 
-        // The single change's two refusals are the sentences a CSV row is refused with.
-        Assert.Contains("$\"" + ExchangeServiceBase.OnPremEscalation("{target}") + "\"", page, StringComparison.Ordinal);
+        // The single change's refusal of a mailbox neither side holds is the sentence a CSV row is refused with.
         Assert.Contains("$\"" + ExchangeServiceBase.LocationUnknown("{target}") + "\"", page, StringComparison.Ordinal);
     }
 }

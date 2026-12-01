@@ -502,7 +502,7 @@ Use granular policies for sub-actions when needed. Examples:
 
 - `MigrationCreate`
 - `MigrationManage`
-- `MailboxPermissionsOnPrem`
+- `GroupManagementOnPrem`
 - `ADAttributeEditorLevel1`
 - `ADAttributeEditorLevel2`
 - `ADAttributeEditorLevel3`

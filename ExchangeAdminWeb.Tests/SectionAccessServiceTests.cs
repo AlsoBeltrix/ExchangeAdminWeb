@@ -155,7 +155,7 @@ public class SectionAccessServiceTests : IDisposable
     [InlineData("MigrationCreate")]
     [InlineData("MigrationManage")]
     [InlineData("OutOfOffice")]
-    [InlineData("MailboxPermissionsOnPrem")]
+    [InlineData("GroupManagementOnPrem")]
     public void GetGroupsForSection_NeitherExists_MutatingSection_ReturnsEmpty(string section)
     {
         // Mutating modules are FailClosed: with no section-access config at all, they must deny

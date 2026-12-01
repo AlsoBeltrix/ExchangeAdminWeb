@@ -308,8 +308,10 @@ lives first, and reads or writes on that side.
 
 When a target mailbox is detected as on-premises:
 
-- **Regular users** see an escalation message directing them to contact the Exchange team.
-- **Power users** (members of the `MailboxPermissionsOnPrem` or `CalendarPermissionsOnPrem` section-access groups) are prompted with a confirmation dialog and can proceed. Every on-premises write - a mailbox right or a calendar permission, a grant or a removal - is made for the grantee's own on-premises account, found from the name typed, or refused (see "The grantee a permission write names" below); on a directory-synced mailbox Send As is written on each side where the grantee exists - on-premises, and in Exchange Online when Exchange Online holds the grantee (see "Send As on a synced mailbox" below).
+- **Permission:** the module's one permission (`MailboxPermissions`, `CalendarPermissions`) covers a mailbox on
+  either side; there is no separate on-premises permission. The operator is prompted with a confirmation dialog, and
+  the permission is asked again before the write (see "Retired keys" under Section access).
+- Every on-premises write - a mailbox right or a calendar permission, a grant or a removal - is made for the grantee's own on-premises account, found from the name typed, or refused (see "The grantee a permission write names" below); on a directory-synced mailbox Send As is written on each side where the grantee exists - on-premises, and in Exchange Online when Exchange Online holds the grantee (see "Send As on a synced mailbox" below).
 - Execution uses an on-prem PowerShell remoting session (`New-PSSession`) authenticated with credentials retrieved from Delinea Secret Server at runtime.
 - Concurrency is throttled to 2 simultaneous on-prem operations.
 - The on-premises Exchange endpoint runs one command per call (no-language mode), so each step is its own command. A
@@ -340,10 +342,11 @@ What a run does, row by row:
   single change uses. A cloud mailbox is written in Exchange Online as before, and no on-premises session is opened
   for it. A location that cannot be read, or a mailbox neither side holds, refuses that row with nothing written; a
   row is never taken for a cloud mailbox because the read failed.
-- **On-premises rows**: the operator must hold `MailboxPermissionsOnPrem` (or `CalendarPermissionsOnPrem`), asked for
-  each such row immediately before it is written. Without it the row is refused with the single change's escalation
-  message; if the permission cannot be read the row is refused. There is no per-row confirmation prompt: uploading
-  the file is the confirmation. The row then runs the single on-premises write itself, for the grantee's bound
+- **Permission, per row**: the module's permission is asked before each row is sent to Exchange, cloud and
+  on-premises rows alike. A row it refuses, or one it cannot be asked for, is refused with nothing sent (`refusedAt`
+  `Authorization`, `mutationAttempted` false), and every later row of the run is refused in the same words without
+  being sent or asked again.
+- **On-premises rows**: there is no per-row confirmation prompt: uploading the file is the confirmation. The row runs the single on-premises write itself, for the grantee's bound
   on-premises account - for Mailbox Permissions including auto-mapping and, on a directory-synced mailbox, Send As
   on both sides with read-back.
 - **Missing credential or server**: with the module's on-premises secret or `OnPremExchange:ServerUri` unset, every
@@ -432,7 +435,10 @@ is refused with nothing written.
   how an orphaned entry is shown. Which form Exchange accepts is a dev check.
 - **Well-known principals** - `Everyone`, `NT AUTHORITY\SELF`, `NT AUTHORITY\Authenticated Users`, `NT AUTHORITY\SYSTEM`
   and the other `NT AUTHORITY\` principals, the `BUILTIN\` groups, `CREATOR OWNER` - are recognised from a fixed list,
-  typed by their full name, their name without the `NT AUTHORITY\` / `BUILTIN\` half, or their SID (`S-1-5-11`). They
+  typed by their SID (`S-1-5-11`) or their full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
+  and `CREATOR OWNER` (`S-1-3-0`), which have no such half, by their SID alone. A bare word such as `network`, `Users`
+  or `Everyone` is bound as any grantee is, since an account or a group may carry that name; when it binds no one, the
+  refusal says how to type the principal. They
   are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
   full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
@@ -538,8 +544,8 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   secret not set or not readable. Only what happens from the on-premises session on - it cannot be reached, it refuses
   the write, the read-back does not confirm - can leave the Exchange Online half in place.
 - **Permission and credential**: the on-premises half runs under the operator's ordinary Mailbox Permissions
-  permission, re-checked immediately before each side is written; the `MailboxPermissionsOnPrem` group and its
-  confirmation still gate mailboxes that live on-premises. It uses the module's own on-premises Exchange secret and
+  permission, re-checked immediately before each side is written; the same permission covers a mailbox that lives
+  on-premises, which also asks for a confirmation. It uses the module's own on-premises Exchange secret and
   `OnPremExchange:ServerUri`; with either unset the change is refused with that reason before anything is written.
 - **Records**: the change's audit row carries the Exchange Online side (`sendAsSide`, `sendAsSideState`), and the
   on-premises side has its own row (`OnPrem_AddSendAs` / `OnPrem_RemoveSendAs`; `BulkAdd_OnPrem_SendAs` /
@@ -567,8 +573,7 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   Exchange Online half was already in place (already absent, for a removal), only the administrators' follow-up
   goes, and it says which of those it was. Nothing is sent when the Exchange Online half is not confirmed.
 
-**A mailbox that lives on-premises** (by an operator in the `MailboxPermissionsOnPrem` group: a single change after
-the confirmation, or a CSV row):
+**A mailbox that lives on-premises** (a single change after the confirmation, or a CSV row):
 
 - **Not synced**: written on-premises only, for the grantee's bound on-premises account ("The grantee a permission
   write names" above), and Exchange Online is not called.
@@ -619,8 +624,8 @@ the confirmation, or a CSV row):
   be asked, or Graph holds more than one such object, the change is refused as "could not be determined", with
   nothing written. A recipient found by a name or by the object is used as the grantee only when it is synced from
   that same object (by the on-premises SID Microsoft Graph reports); otherwise the change is refused.
-- **Permission**: the `MailboxPermissionsOnPrem` gate and the protection check run where they did; both permissions
-  are re-checked before the Exchange Online side. No separate permission is needed for it.
+- **Permission**: the module's permission and the protection check run where they did; the permission is re-checked
+  before the Exchange Online side. No separate permission is needed for it.
 - **Records and mail**: one row per side - `OnPrem_AddSendAs` / `OnPrem_RemoveSendAs` for the on-premises side and
   `AddSendAs` / `RemoveSendAs` for the Exchange Online side, each with `sendAsSide`, `sendAsSideState` and its own
   result; the Exchange Online row's `writtenIdentity` and `writtenRecipient` are the recipient its write named (the
@@ -2032,8 +2037,6 @@ Each application feature is independently gated by AD group membership via its s
 "SectionAccess": {
   "MailboxPermissions": ["DOMAIN\\Exchange-Admins"],
   "CalendarPermissions": ["DOMAIN\\Exchange-Admins"],
-  "MailboxPermissionsOnPrem": ["DOMAIN\\Exchange-Admins"],
-  "CalendarPermissionsOnPrem": ["DOMAIN\\Exchange-Admins"],
   "MigrationCheck": ["DOMAIN\\Exchange-Admins", "DOMAIN\\Migration-Team"],
   "MigrationCreate": ["DOMAIN\\Exchange-Admins", "DOMAIN\\Migration-Team"],
   "MigrationManage": ["DOMAIN\\Exchange-Admins"],
@@ -2053,7 +2056,8 @@ Each application feature is independently gated by AD group membership via its s
 ```
 
 - **Fail-closed:** when section access is configured, missing or empty section keys deny access to that feature for all users
-- **On-prem sections** (`MailboxPermissionsOnPrem`, `CalendarPermissionsOnPrem`) are always fail-closed even when no `SectionAccess` configuration exists at all
+- **Fail-closed sections** (those the catalog marks fail-closed, among them `MailboxPermissions` and `CalendarPermissions`) deny even when no `SectionAccess` configuration exists at all
+- **Retired keys:** `MailboxPermissionsOnPrem` and `CalendarPermissionsOnPrem` were removed (Mailbox Permissions and Calendar Permissions have one permission each for both sides); their stored rows are left in place for an older version sharing the database, are not shown, grant nothing, are no group in use for session revalidation, and are left out of the SID migration
 - **Migration hierarchy:** `MigrationCreate` requires MigrationCheck groups AND MigrationCreate groups; `MigrationManage` requires MigrationCheck groups AND MigrationManage groups
 - NavMenu links and Home page cards are hidden for unauthorized sections
 - Section access is managed per-module via `/module-config/{ModuleId}` (collapsible tree in sidebar)
@@ -2138,12 +2142,15 @@ rendered (aud-a29g).
   the app tells Windows to discard the one it remembers for the domain
   (`Get-ADDomainController -Discover -ForceDiscover`); that changes the controller every program
   on the server is handed for that domain, so the session re-check does it only after a call
-  that failed to be answered, and at most once in 60 seconds for a domain: lookups that need it
-  at the same moment share the one discovery, later ones inside the 60 seconds ask without
-  discarding, and where Windows does not say which domain a controller is of, a discovery for the
-  server's own domain counts against every domain for those 60 seconds, since it could be any of
-  them (two lookups that each need one at the same moment, one by the domain's name and one for
-  the server's own domain, are each made, since neither can be handed the other's controller); a discovery that has been under way for 60 seconds without ending is waited
+  that failed to be answered, and at most once in 60 seconds for a domain - except that, until a
+  discovery has said which domain is the server's own, two lookups that each need one at the same
+  moment, one by the domain's name and one for the server's own domain, are each made, since
+  neither can be handed the other's controller: lookups that need it at the same moment share the
+  one discovery, the 60 seconds start when a discovery returns a controller (one that returns none
+  starts nothing) and later ones inside them ask without discarding, a discovery counts for
+  the domain Windows says its controller is of, and where Windows does not say, a discovery for
+  the server's own domain counts against every domain for those 60 seconds, since it could be any
+  of them - but only until a discovery has said which domain is the server's own; a discovery that has been under way for 60 seconds without ending is waited
   for by no one and leaves those lookups with no second controller until it returns. (Conference Rooms
   discovers again on its own, outside this limit.) When Windows can name no controller, the read
   is made by the domain's name, where Windows picks the controller, and the log says so; a

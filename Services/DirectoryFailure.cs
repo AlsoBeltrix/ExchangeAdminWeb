@@ -107,7 +107,7 @@ internal static class DirectoryFailure
         if (carried.Any(ShowsAnAnswer))
             return DirectoryFailureKind.Answered;
 
-        if (carried.Any(ShowsNoAnswer))
+        if (ShowsNoAnswerInEveryBranch(error, new HashSet<Exception>(ReferenceEqualityComparer.Instance)))
             return DirectoryFailureKind.DidNotAnswer;
 
         return carried.All(e => e is DirectoryUnavailableException)
@@ -136,8 +136,10 @@ internal static class DirectoryFailure
 
     /// <summary>
     /// Every exception an error carries, each once and outermost first: itself, the exception of each error record
-    /// PowerShell attached, and its inner exceptions. Under <c>-ErrorAction Stop</c> the cmdlet's own exception sits
-    /// in the thrown exception's error record, not in its inner exception; a terminating error carries it in both.
+    /// PowerShell attached, and its inner exceptions - every child of an <see cref="AggregateException"/>, not the
+    /// first alone, so that an answer in any of them is seen before anything is decided. Under <c>-ErrorAction Stop</c>
+    /// the cmdlet's own exception sits in the thrown exception's error record, not in its inner exception; a
+    /// terminating error carries it in both.
     /// </summary>
     internal static IEnumerable<Exception> ExceptionsCarriedBy(Exception error)
     {
@@ -154,8 +156,15 @@ internal static class DirectoryFailure
 
             if (e is IContainsErrorRecord { ErrorRecord.Exception: { } recorded })
                 pending.Enqueue(recorded);
-            if (e.InnerException is { } inner)
+            if (e is AggregateException aggregate)
+            {
+                foreach (var child in aggregate.InnerExceptions)
+                    pending.Enqueue(child);
+            }
+            else if (e.InnerException is { } inner)
+            {
                 pending.Enqueue(inner);
+            }
         }
     }
 
@@ -178,6 +187,34 @@ internal static class DirectoryFailure
         || IsNamed(e, EndpointNotFound)
         || e is SocketException { SocketErrorCode: var code } && NoReply.Contains(code)
         || CategoryOf(e) == ErrorCategory.ConnectionError;
+
+    // Whether a failure, judged by itself, shows that its server did not answer. What one failure is carried in - its
+    // error record's exception, its inner one - is one branch, which shows it where any of them does; each child of an
+    // aggregate is a branch of its own, and the aggregate shows it only where every child does, so a branch that is
+    // unrecognised on its own leaves the whole unrecognised. path guards against a cycle.
+    private static bool ShowsNoAnswerInEveryBranch(Exception e, HashSet<Exception> path)
+    {
+        if (!path.Add(e))
+            return false;
+
+        try
+        {
+            if (ShowsNoAnswer(e))
+                return true;
+
+            if (e is IContainsErrorRecord { ErrorRecord.Exception: { } recorded } && ShowsNoAnswerInEveryBranch(recorded, path))
+                return true;
+
+            if (e is AggregateException aggregate)
+                return aggregate.InnerExceptions.Count > 0 && aggregate.InnerExceptions.All(child => ShowsNoAnswerInEveryBranch(child, path));
+
+            return e.InnerException is { } inner && ShowsNoAnswerInEveryBranch(inner, path);
+        }
+        finally
+        {
+            path.Remove(e);
+        }
+    }
 
     private static ErrorCategory? CategoryOf(Exception e) => (e as IContainsErrorRecord)?.ErrorRecord?.CategoryInfo.Category;
 

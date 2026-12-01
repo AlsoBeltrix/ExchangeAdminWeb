@@ -277,6 +277,21 @@ public class CircuitRevalidationTests
     }
 
     [Fact]
+    public void ARetiredAliasesStoredGroup_IsNoGrant()
+    {
+        // The rows stay stored for an older version sharing the database; no gate reads them, so they grant nothing.
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.Grant("MailboxPermissionsOnPrem", "S-1-5-21-900-900-900-1001");
+        h.Grant("CalendarPermissionsOnPrem", "S-1-5-21-900-900-900-1002");
+
+        var inventory = h.Inventory().Read();
+
+        Assert.Equal(new[] { SectionGroupSid }, inventory.Grants.Select(grant => grant.Sid).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        Assert.DoesNotContain(inventory.Grants, grant => grant.Source.EndsWith("PermissionsOnPrem", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void TheInventoryHoldsOnlyUsableDomainSids()
     {
         using var h = new Harness(adminGroups: ["S-1-5-32-544", NamedAdminGroup]);

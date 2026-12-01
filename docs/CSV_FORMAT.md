@@ -4,7 +4,7 @@
 
 ### Columns
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName)
-- `User` - User to grant/revoke permissions (accepts SMTP, UPN, or SamAccountName, or a well-known principal such as `NT AUTHORITY\SELF` or `Everyone` on a mailbox that lives on-premises; for a removal, also the entry's SID)
+- `User` - User to grant/revoke permissions (accepts SMTP, UPN, or SamAccountName, or, on a mailbox that lives on-premises, a well-known principal by its SID or full name, such as `NT AUTHORITY\SELF` or `S-1-1-0` for Everyone - a bare word such as `self` or `Everyone` is bound as an account; for a removal, also the entry's SID)
 - `FullAccess` - Grant/revoke Full Access permission (True/False)
 - `SendAs` - Grant/revoke Send As permission (True/False)
 - `AutoMapping` - (Optional) Auto-add to Outlook for Full Access (True/False, defaults to True)
@@ -30,7 +30,7 @@ finance@example.com,jdoe,True,False
 
 ### Columns (Set Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to grant access (accepts SMTP, UPN, or SamAccountName, or `Default` / `Anonymous` for the calendar's built-in entries, on a mailbox on either side; Prevent Self-Grant does not apply to them and no grantee notice is sent; or a well-known principal such as `Everyone` on a mailbox that lives on-premises)
+- `User` - User to grant access (accepts SMTP, UPN, or SamAccountName, or `Default` / `Anonymous` for the calendar's built-in entries, on a mailbox on either side; Prevent Self-Grant does not apply to them and no grantee notice is sent; or, on a mailbox that lives on-premises, a well-known principal by its SID or full name, such as `S-1-1-0` for Everyone or `NT AUTHORITY\Authenticated Users` - a bare word is bound as an account)
 - `AccessRight` - Permission level (see values below)
 
 ### Columns (Remove Mode)
