@@ -1394,6 +1394,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   CSV, both modules; a CSV whose operator leaves the group mid-run refuses the later rows; prod on the old
   version still reads the old OnPrem groups; `NT AUTHORITY\SELF` and `S-1-1-0` are written as the principal and
   an account named like one as itself.
+  (at) SESSION RE-CHECK SEVENTH ROUND MERGED ae05a111, app 2.37.41 at e48cf3e1 (2026-12-01): branch
+  `fix/session-recheck-dc-retry-7` at 6042d14c - four narrow repairs, one commit each with a guard proof: an
+  answer's arrival time is taken before it waits for the lock, so a timely answer (a denial above all) is the
+  check's result whichever path takes the lock first, and one that arrived after the deadline is never
+  recorded; "did not answer" needs every branch of an aggregate failure to show it; a discovery under way is
+  shared with a named waiter only when its answer's domain is the waiter's; one README sentence. Production
+  lines: revalidator +36/-19, classifier +29/-1, locator +8/-1. AGENT-GATED on 6042d14c, whose tree is the
+  merge's apart from records: build 19 warnings; 11480 xUnit (11473 + 7); format; diff-check; ASCII. Codex
+  review of f448e540..e48cf3e1 running (one pass; the dispatch states the owner's ruling on a second
+  controller's answer so that it is not reported again). OWNER ASKED 2026-12-01 what the retry is and whether
+  it compromises the app; answered with the trade-off and the choice KEEP or REMOVE (remove = back to what prod
+  does: a controller down for maintenance can sign operators out after two failed checks); NOT ANSWERED - work
+  continues on "keep".
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1460,7 +1473,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.40). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.41). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
