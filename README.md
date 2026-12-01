@@ -1253,10 +1253,11 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   when every step it made worked - it records what was done, with `secondSignOut` and `revoke` saying what was not -
   and its notice is NOT sent as a success: the subject, header and Status row state
   `INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED`, and it carries what to do. One mail carries both; there is no
-  separate follow-up. A cloud account that is NOT synced and whose cloud disable this run did not make (refused,
-  failed, not answered) is left owed in the same way: no sync will ever disable it, so the row, the mail
-  (`FAILED - SECOND SIGN-OUT OWED`) and the page say to disable it in Entra ID or run the disable again, and then
-  use Sign out again
+  separate follow-up. A cloud account that is NOT synced and whose cloud disable this run did not make (refused, or
+  found still enabled when it was read back after an error) is left owed in the same way: no sync will ever disable
+  it, so the row, the mail (`FAILED - SECOND SIGN-OUT OWED`) and the page say to disable it in Entra ID or run the
+  disable again, and then use Sign out again. One whose cloud disable is not confirmed ("A write that ended in an
+  error is read back", below) is owed too, and is not said to be still enabled
 - **A run whose own sign-out was not made** (Entra ID refused the revoke, it was never sent, or it was sent and not
   answered) left the account's refresh tokens and session cookies valid, which no sync changes. The step row, the owed row, the
   notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to
@@ -1307,6 +1308,24 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   caught among the writes is itself a step (`UnexpectedError`): the run still writes its closing row, decides what
   is owed on the cautious reading (the cloud account taken as still enabled, the sign-out as made only if the
   revoke was answered) and sends its notice, saying where it stopped
+- **A write that ended in an error is read back.** An error that comes once a write has been sent - a session that
+  dropped, a timeout, a 5xx - does not say that the write was not made. The on-premises disable and the lockdown
+  move then read the account back by its GUID, and the cloud disable reads the cloud object back by its id (a 4xx
+  is Entra ID's answer that it was not made, and a request that never left was not made: neither is read back).
+  Found as asked, the step is OK and its detail opens `Found in place after an error`, the error kept - and a move
+  found in place still gets its previous-OU stamp. Found as it was, the step is FAILED and says what the read
+  showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
+  one the directory did not answer (the server could not be reached, a timeout, a failed connection) is NOT
+  CONFIRMED, one it answered with an error is FAILED. What depends on a step that is not confirmed takes the
+  cautious reading for it: an account whose disable is not confirmed is not moved to the lockdown OU, and is owed
+  its sign-out as if it were disabled; a cloud account whose own disable is not confirmed is owed as if still
+  enabled, and is not said to be. A run in which only such steps are in doubt is not a success and not a known
+  failure: it is filed Undetermined and its notice states `NOT CONFIRMED - CHECK THE ACCOUNT` (with what is owed);
+  beside a step that failed, the run is a failure and its result names the steps that are not confirmed. The
+  notice's Lockdown line then opens DISABLE NOT CONFIRMED ON-PREMISES, or DISABLED - LOCKDOWN NOT CONFIRMED. One
+  limit: a read-back answered by another domain controller than the one that took the write, before replication,
+  shows the state before the write - the step then says FAILED and what was read, and running the disable again
+  is safe
 - **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
   check, a credential that is missing, a state that could not be read - leaves an `EmergencyDisable_Refused` row
   naming the step. A check or a Graph credential fetch that throws is that refusal too, not an error with no row

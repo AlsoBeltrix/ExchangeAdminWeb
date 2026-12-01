@@ -182,28 +182,52 @@ public static class SecondSignOutText
         "The cloud account is not synced from on-premises and is still ENABLED: no sync will disable it, and new sign-in may remain possible. "
         + "Disable it in Entra ID, or run the disable again.";
 
-    public const string OwedNotSynced =
-        NotSyncedLeftEnabled + " A sign-out is OWED once it is disabled: look the account up on the Emergency Disable page and use " + Control + ".";
+    private const string OwedOnceDisabled =
+        " A sign-out is OWED once it is disabled: look the account up on the Emergency Disable page and use " + Control + ".";
+
+    public const string OwedNotSynced = NotSyncedLeftEnabled + OwedOnceDisabled;
+
+    /// <summary>
+    /// The same for a cloud account whose cloud disable was sent, ended in an error and could not be read back:
+    /// it is not said to be still enabled, which is not known, and what to do starts with looking.
+    /// </summary>
+    public const string NotSyncedDisableNotConfirmed =
+        "The cloud account is not synced from on-premises, and whether this run disabled it is NOT confirmed: no sync will disable it, and new sign-in may remain possible. "
+        + "Check it in Entra ID and disable it there if it is still enabled, or run the disable again.";
+
+    /// <summary>What to do about an on-premises disable that was sent, ended in an error and could not be read back.</summary>
+    public const string CheckOnPremises = "Check the account on-premises, and run the disable again if it is still enabled.";
+
+    /// <summary>What a run says beside what is owed when its on-premises disable is not confirmed.</summary>
+    public const string OnPremisesDisableNotConfirmed = "Whether the on-premises disable was made is NOT confirmed. " + CheckOnPremises;
 
     /// <summary>
     /// What is owed after a disable, and when: the step row, the audit row and the mail all say this. A cloud
     /// account left enabled is owed whichever way it would have been disabled: a synced one once the sync has
     /// disabled it, one that is not synced once someone has.
     /// </summary>
-    public static string For(SecondSignOutState state, RevokeOutcome revoke, bool synced = true) => state switch
+    /// <param name="cloudDisableNotConfirmed">
+    /// Whether this run's own disable of a cloud account that is not synced is not confirmed: then the account
+    /// is not said to be still enabled.
+    /// </param>
+    public static string For(SecondSignOutState state, RevokeOutcome revoke, bool synced = true, bool cloudDisableNotConfirmed = false)
     {
-        SecondSignOutState.Owed => synced ? Owed : OwedNotSynced,
-        SecondSignOutState.OwedNow =>
-            $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW.",
-        SecondSignOutState.OwedNowAndAfterSync when synced =>
-            $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW, not after the sync. "
-            + $"{Window} A further sign-out is OWED once the cloud shows the account disabled.",
-        SecondSignOutState.OwedNowAndAfterSync =>
-            $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW. "
-            + $"{NotSyncedLeftEnabled} A further sign-out is OWED once it is disabled.",
-        SecondSignOutState.OwedByHand => OwedByHand,
-        _ => "",
-    };
+        var notSynced = cloudDisableNotConfirmed ? NotSyncedDisableNotConfirmed : NotSyncedLeftEnabled;
+        return state switch
+        {
+            SecondSignOutState.Owed => synced ? Owed : notSynced + OwedOnceDisabled,
+            SecondSignOutState.OwedNow =>
+                $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW.",
+            SecondSignOutState.OwedNowAndAfterSync when synced =>
+                $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW, not after the sync. "
+                + $"{Window} A further sign-out is OWED once the cloud shows the account disabled.",
+            SecondSignOutState.OwedNowAndAfterSync =>
+                $"{FirstSignOutNotMade(revoke)}: look the account up on the Emergency Disable page and use {Control} NOW. "
+                + $"{notSynced} A further sign-out is OWED once it is disabled.",
+            SecondSignOutState.OwedByHand => OwedByHand,
+            _ => "",
+        };
+    }
 
     /// <summary>
     /// What is said of a synced cloud account that was matched by its name only, wherever a run would otherwise
@@ -228,20 +252,30 @@ public static class SecondSignOutText
     /// where the account is disabled, then what became of its sign-out - made, not made, or not confirmed.
     /// It says "disabled" only of the side that is, and "NOT signed out" only when that is known.
     /// </summary>
+    /// <param name="onPremisesDisableNotConfirmed">
+    /// Whether the on-premises disable was sent, ended in an error and could not be read back: the account is
+    /// then said to be neither disabled nor not disabled on-premises, and what to do about it is said.
+    /// </param>
+    /// <param name="cloudDisableNotConfirmed">The same for this run's own disable of a cloud account that is not synced.</param>
     public static string Headline(
-        string displayName, SecondSignOutState state, RevokeOutcome revoke, bool synced = true, bool disabledOnPremises = true)
+        string displayName, SecondSignOutState state, RevokeOutcome revoke, bool synced = true, bool disabledOnPremises = true,
+        bool onPremisesDisableNotConfirmed = false, bool cloudDisableNotConfirmed = false)
     {
-        var where = disabledOnPremises
-            ? $"Account {displayName} is disabled on-premises"
-            : $"Account {displayName} is NOT disabled on-premises - its cloud account is disabled";
+        var where = onPremisesDisableNotConfirmed
+            ? $"Whether account {displayName} was disabled on-premises is NOT confirmed"
+            : disabledOnPremises
+                ? $"Account {displayName} is disabled on-premises"
+                : $"Account {displayName} is NOT disabled on-premises - its cloud account is disabled";
         var signOut = state == SecondSignOutState.Owed ? ". NOT COMPLETE in the cloud"
             : revoke == RevokeOutcome.Undetermined ? ", and whether it was signed out is NOT confirmed"
             : ", and it is NOT signed out";
-        return $"{where}{signOut}: {For(state, revoke, synced)}";
+        return $"{where}{signOut}: {For(state, revoke, synced, cloudDisableNotConfirmed)}"
+            + (onPremisesDisableNotConfirmed ? $" {CheckOnPremises}" : "");
     }
 
-    public static string OwedFor(string upn, SecondSignOutState state, RevokeOutcome revoke, bool synced = true) =>
-        $"{(state == SecondSignOutState.Owed ? "Second sign-out" : "Sign-out")} owed for {upn}. {For(state, revoke, synced)}";
+    public static string OwedFor(
+        string upn, SecondSignOutState state, RevokeOutcome revoke, bool synced = true, bool cloudDisableNotConfirmed = false) =>
+        $"{(state == SecondSignOutState.Owed ? "Second sign-out" : "Sign-out")} owed for {upn}. {For(state, revoke, synced, cloudDisableNotConfirmed)}";
 
     /// <summary>A run that sent nothing: why, that no session was ended by it, and that the sign-out stays owed.</summary>
     public static string StillOwed(string reason) =>
@@ -352,6 +386,56 @@ public static class SessionRevokeText
 
     public static string AnsweredWithoutSaying(int status, string? graphError) =>
         $"Whether the sessions were revoked could not be confirmed: Entra ID answered {status}{(string.IsNullOrWhiteSpace(graphError) ? "" : $" ({graphError})")}, which does not say whether the revoke was made.";
+}
+
+/// <summary>
+/// What a step says of a write that ended in an error once it had been sent. An error then does not say that
+/// the write was not made, so the state is read back and the step says what the read showed: found as asked,
+/// the write is made and the error is kept beside it; found as it was, the write failed; not readable, the
+/// step is not confirmed - neither made nor failed. A password reset cannot be read back.
+/// </summary>
+public static class ReadBackText
+{
+    /// <summary>The status of a step whose write was sent and whose outcome is not known.</summary>
+    public const string NotConfirmed = "NOT CONFIRMED";
+
+    private static string Said(string error) => $"{error.Trim().TrimEnd('.')}.";
+
+    private static string FoundInPlace(string inPlace, string error) =>
+        $"Found in place after an error: {inPlace}. The error: {Said(error)}";
+
+    private static string NotInPlace(string error, string asItWas) =>
+        $"{Said(error)} Read back after the error: {asItWas}.";
+
+    private static string Unreadable(string error, string whether, string notRead, string toDo) =>
+        $"{Said(error)} Whether {whether} is NOT confirmed: it could not be read back ({notRead.Trim().TrimEnd('.')}). {toDo}";
+
+    public static string DisableFoundInPlace(string error) => FoundInPlace("the account is disabled on-premises", error);
+
+    public static string DisableNotInPlace(string error) => NotInPlace(error, "the account is still enabled on-premises");
+
+    public static string DisableNotConfirmed(string error, string notRead) =>
+        Unreadable(error, "the account was disabled on-premises", notRead, SecondSignOutText.CheckOnPremises);
+
+    public static string MoveFoundInPlace(string lockdownOu, string error) => FoundInPlace($"the account is in {lockdownOu}", error);
+
+    public static string MoveNotInPlace(string error, string whereItIs) =>
+        NotInPlace(error, $"the account was NOT moved - it is at {whereItIs}");
+
+    public static string MoveNotConfirmed(string error, string notRead) =>
+        Unreadable(error, "the account was moved to the lockdown OU", notRead,
+            "Check where the account is: outside the lockdown OU it may still be re-enabled through routine delegation.");
+
+    /// <summary>A password reset the directory did not answer: nothing can be read back, so it is not confirmed.</summary>
+    public static string ResetNotConfirmed(string error) =>
+        $"{Said(error)} The directory did not answer the password reset, and a reset cannot be read back: whether the password was reset is NOT confirmed. Run the disable again to reset it.";
+
+    public static string CloudDisableFoundInPlace(string error) => FoundInPlace("the cloud account is disabled", error);
+
+    public static string CloudDisableNotInPlace(string error) => NotInPlace(error, "the cloud account is still enabled");
+
+    public static string CloudDisableNotConfirmed(string error, string notRead) =>
+        Unreadable(error, "the cloud account was disabled", notRead, "Check it in Entra ID, and disable it there if it is still enabled.");
 }
 
 /// <summary>
@@ -826,7 +910,13 @@ public enum LockdownOutcome
     Moved,
     AlreadyInPlace,
     Skipped,
-    Failed
+    Failed,
+
+    /// <summary>
+    /// The move was sent, ended in an error, and where the account is could not be read back: it may be in
+    /// the lockdown OU or where it was. Not a success, and not a failure that is known.
+    /// </summary>
+    NotConfirmed
 }
 
 /// <summary>
@@ -1145,6 +1235,10 @@ public class EmergencyDisableService
         var disableEntraResult = NotReached("DisableEntra");
         var secondSignOut = SecondSignOutState.NotNeeded;
         var disabledOnPremises = false;
+
+        // The on-premises disable sent, ended in an error and not readable back: possibly made and possibly
+        // not. Each decision below that depends on it takes the reading that is the cautious one for it.
+        var disableNotConfirmed = false;
         string? stoppedOn = null;
         var lockdownOuDn = _moduleConfig.GetValue("EmergencyDisable", "LockdownOuDn");
 
@@ -1178,9 +1272,11 @@ public class EmergencyDisableService
 
                     // The move is gated on the AD disable only. A failed password reset or Entra
                     // step does not make the move wrong, but moving a still-enabled account into a
-                    // lockdown OU produces an object that lies to whoever reads it next.
+                    // lockdown OU produces an object that lies to whoever reads it next. A disable that is
+                    // not confirmed may have left the account enabled, so it is not moved either.
                     var lockdownDecision = DecideLockdown(
-                        moveToLockdownOu, disableAdResult.Status == "OK", lockdownOuDn, target.DistinguishedName);
+                        moveToLockdownOu, disableAdResult.Status == "OK", lockdownOuDn, target.DistinguishedName,
+                        disableNotConfirmed: disableAdResult.Status == ReadBackText.NotConfirmed);
 
                     if (lockdownDecision.Proceed)
                     {
@@ -1203,6 +1299,11 @@ public class EmergencyDisableService
             }
 
             disabledOnPremises = disableAdResult.Status == "OK";
+            disableNotConfirmed = disableAdResult.Status == ReadBackText.NotConfirmed;
+
+            // For what is owed, a disable that is not confirmed is taken as possibly made: of the two mistakes,
+            // the one that leaves a sign-out owed for an account that turns out enabled is the safe one.
+            var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed;
 
             if (cloud is null)
             {
@@ -1217,9 +1318,10 @@ public class EmergencyDisableService
 
                 // Nothing written is not always nothing owed: accounts under this account's own SID keep their
                 // sessions, which is owed by hand, and an account not shown to be this one's leaves it not known.
-                secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises);
+                secondSignOut = CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises);
                 if (secondSignOut == SecondSignOutState.OwedByHand)
-                    steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.OwedByHand));
+                    steps.Add(new DisableStepResult("SecondSignOut", "OWED",
+                        SecondSignOutText.OwedByHand + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
             }
             else
             {
@@ -1229,7 +1331,7 @@ public class EmergencyDisableService
                 // would read as "no window" for a run whose revoke was made while sign-in was still possible -
                 // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
                 BetweenSteps("CloudStateBeforeTheRevoke");
-                var cloudEnabledAtTheRevoke = isSynced && disabledOnPremises
+                var cloudEnabledAtTheRevoke = isSynced && possiblyDisabledOnPremises
                     ? await IsCloudStillEnabledAsync(target, cloud, graphClient)
                     : preEntraEnabled;
 
@@ -1244,7 +1346,8 @@ public class EmergencyDisableService
                     steps.Add(revokeResult);
                     BetweenSteps("DisableEntra");
 
-                    var skipReason = SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName);
+                    var skipReason = SyncedCloudDisableSkipped(
+                        disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName, disableNotConfirmed);
                     _operationTrace.Step("DisableEntra", "Skipped", backend: "MicrosoftGraph", target: target.UserPrincipalName, details: new Dictionary<string, object?> { ["reason"] = "onPremisesSyncEnabled" });
                     disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
                     steps.Add(disableEntraResult);
@@ -1272,18 +1375,21 @@ public class EmergencyDisableService
                 // what this run's own cloud disable came to.
                 // And on whether this run's own sign-out was made: one that was not leaves the sessions the account
                 // already had, which no sync ends, so a sign-out is owed now and the row says so.
+                // A cloud disable of this run's own that is not confirmed leaves the account as it was read
+                // before the run, for what is owed: still enabled, if it was.
                 var cloudEnabledNow = isSynced
                     ? cloudEnabledAtTheRevoke
                     : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
-                secondSignOut = DecideSecondSignOut(disabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
+                secondSignOut = DecideSecondSignOut(possiblyDisabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
                 if (secondSignOut != SecondSignOutState.NotNeeded)
                 {
                     _operationTrace.Step("SecondSignOut", "Owed", backend: "MicrosoftGraph", target: target.UserPrincipalName,
                         details: new Dictionary<string, object?> { ["owed"] = secondSignOut.ToString(), ["revoke"] = revokeOutcome.ToString() });
                     // For a synced account matched by name only, "after the sync" is said with what is not known of it.
                     steps.Add(new DisableStepResult("SecondSignOut", "OWED",
-                        SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)
-                        + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")));
+                        SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced, disableEntraResult.Status == ReadBackText.NotConfirmed)
+                        + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")
+                        + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
                 }
             }
         }
@@ -1305,11 +1411,14 @@ public class EmergencyDisableService
             // to sign out is taken as still enabled unless this run disabled it, and its sign-out as made only
             // if the revoke was answered.
             disabledOnPremises = disableAdResult.Status == "OK";
+            disableNotConfirmed = disableAdResult.Status == ReadBackText.NotConfirmed;
             secondSignOut = cloud is null
-                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises)
-                : DecideSecondSignOut(disabledOnPremises, disableEntraResult.Status != "OK", revokeOutcome == RevokeOutcome.Revoked);
+                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises || disableNotConfirmed)
+                : DecideSecondSignOut(disabledOnPremises || disableNotConfirmed, disableEntraResult.Status != "OK", revokeOutcome == RevokeOutcome.Revoked);
             if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
-                steps.Add(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced)));
+                steps.Add(new DisableStepResult("SecondSignOut", "OWED",
+                    SecondSignOutText.For(secondSignOut, revokeOutcome, isSynced, disableEntraResult.Status == ReadBackText.NotConfirmed)
+                    + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : "")));
         }
 
         // 7. Update snapshot with step results
@@ -1344,12 +1453,31 @@ public class EmergencyDisableService
         // not a success - the run says what it did, what it did not touch, and what is to be done about it.
         var incompleteInTheCloud = stoppedOn is null && cloudLeftUntouched && onPremisesDone;
 
+        // The writes that were sent, ended in an error and could not be read back - and the password reset the
+        // directory did not answer. Such a step is neither made nor failed: the run is not a success with one,
+        // and when every other step was made it is not a failure either - its outcome is not known.
+        var notConfirmed = NotConfirmedSteps(disableAdResult, resetPwResult, lockdownOutcome, disableEntraResult);
+
+        // A lockdown move withheld because the disable is not confirmed is that doubt's consequence, not a
+        // step that failed: the run says it was not made, and is not a known failure for it.
+        var lockdownWithheld = disableNotConfirmed && lockdownOutcome == LockdownOutcome.Skipped;
+        var stepsUnconfirmedOnly = stoppedOn is null && notConfirmed.Count > 0 && !cloudLeftUntouched && IsOverallSuccess(
+            AsIfMade(disableAdResult.Status), AsIfMade(resetPwResult.Status),
+            cloud is null || revokeOutcome == RevokeOutcome.Undetermined ? "OK" : revokeResult.Status,
+            cloud is null ? "SKIPPED" : AsIfMade(disableEntraResult.Status),
+            lockdownOutcome == LockdownOutcome.NotConfirmed || lockdownWithheld ? LockdownOutcome.Moved : lockdownOutcome);
+        var notConfirmedError = stoppedOn is not null || notConfirmed.Count == 0 ? null
+            : stepsUnconfirmedOnly
+                ? NotConfirmedError(
+                    revokeOutcome == RevokeOutcome.Undetermined ? [.. notConfirmed, "RevokeEntraSessions"] : notConfirmed, lockdownWithheld)
+                : FailedAndNotConfirmedError(notConfirmed);
+
         var overallSuccess = allMutationsSucceeded;
         var overallError = allMutationsSucceeded ? null
             : stoppedOn is not null ? StoppedAmongItsWrites(stoppedOn)
             : incompleteInTheCloud ? CloudLookupText.Incomplete(lookup.Detail!, lookup.Kind)
             : revokeUnconfirmedOnly ? RevokeUnconfirmedError
-            : "One or more steps failed. Review step details and escalate for manual follow-up.";
+            : notConfirmedError ?? "One or more steps failed. Review step details and escalate for manual follow-up.";
 
         // 8. Audit the operation. A row that cannot be written is logged and does not stop what follows it:
         // the owed row and the notice are not this row's to withhold, and the page is not sent back to its
@@ -1358,7 +1486,7 @@ public class EmergencyDisableService
         {
             LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
                 moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
-                revokeUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
+                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
         }
         catch (Exception ex)
         {
@@ -1373,16 +1501,18 @@ public class EmergencyDisableService
         // owed too; the disable's own row already says it in its extra.
         if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown))
             TryLogSecondSignOutOwed(target, performedBy, ip, ticket, secondSignOut, revokeOutcome,
-                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced)
+                SecondSignOutText.OwedFor(target.UserPrincipalName, secondSignOut, revokeOutcome, isSynced,
+                    disableEntraResult.Status == ReadBackText.NotConfirmed)
                 + (lookup.Kind == CloudLookupKind.MatchedByName ? $" {lookup.Detail}" : "")
-                + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : ""));
+                + (isSynced && lookup.Kind == CloudLookupKind.MatchedByName ? $" {SecondSignOutText.SyncNotKnownForNameOnly}" : "")
+                + (disableNotConfirmed ? $" {SecondSignOutText.OnPremisesDisableNotConfirmed}" : ""));
 
         // 9. Send security team notification. One notice: for a run that leaves a sign-out owed, or whose
         // own sign-out is unconfirmed, it is not sent as a plain SUCCESS or FAILED - its subject, header and
         // status say what is not finished, and it carries what to do - so no second mail is needed to say so.
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
             moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome, revokeUnconfirmedOnly,
-            incompleteInTheCloud ? overallError : null, lookup.Kind, isSynced);
+            incompleteInTheCloud ? overallError : null, lookup.Kind, isSynced, notConfirmedError, stepsUnconfirmedOnly);
 
         // An emergency disable the security team never heard about is exactly what someone
         // will later go looking for, so the gap is recorded durably rather than only shown
@@ -1408,6 +1538,33 @@ public class EmergencyDisableService
     internal static string StoppedAmongItsWrites(string error) =>
         $"The run stopped on an error it did not expect ({error.Trim().TrimEnd('.')}). What its steps did before that stands: "
         + "review the step details, check the account, and run the disable again for what is missing.";
+
+    /// <summary>The steps of a run whose write was sent and whose outcome is not known, in the order they ran. Pure.</summary>
+    internal static List<string> NotConfirmedSteps(
+        DisableStepResult disableAd, DisableStepResult resetPassword, LockdownOutcome lockdown, DisableStepResult disableEntra)
+    {
+        var steps = new List<string>();
+        if (disableAd.Status == ReadBackText.NotConfirmed) steps.Add(disableAd.Step);
+        if (resetPassword.Status == ReadBackText.NotConfirmed) steps.Add(resetPassword.Step);
+        if (lockdown == LockdownOutcome.NotConfirmed) steps.Add("LockdownMove");
+        if (disableEntra.Status == ReadBackText.NotConfirmed) steps.Add(disableEntra.Step);
+        return steps;
+    }
+
+    /// <summary>A step's status with "not confirmed" read as made: what the run would come to if it was.</summary>
+    private static string AsIfMade(string status) => status == ReadBackText.NotConfirmed ? "OK" : status;
+
+    /// <summary>What a disable says when no step is known to have failed and the outcome of some is not known.</summary>
+    /// <param name="lockdownWithheld">Whether the lockdown move was not made because the on-premises disable is not confirmed.</param>
+    internal static string NotConfirmedError(IEnumerable<string> steps, bool lockdownWithheld = false) =>
+        $"Whether these steps were made could not be confirmed: {string.Join(", ", steps)}. No step that the run's result depends on failed. "
+        + (lockdownWithheld ? "The account was NOT moved to the lockdown OU, because its disable is not confirmed. " : "")
+        + "Review the step details, check the account, and run the disable again for what is not in place.";
+
+    /// <summary>What a disable says when a step failed or was not made and the outcome of others is not known.</summary>
+    internal static string FailedAndNotConfirmedError(IEnumerable<string> steps) =>
+        $"One or more steps failed or were not made, and whether these were made could not be confirmed: {string.Join(", ", steps)}. "
+        + "Review step details and escalate for manual follow-up.";
 
     /// <summary>
     /// A point between two steps of a disable's writes. Production does nothing here. It is a test seam, as
@@ -1524,13 +1681,18 @@ public class EmergencyDisableService
     /// is read by the name it was resolved under. The answer carries the name the account has now, so the caller
     /// can tell that it moved.
     /// </remarks>
-    internal async Task<OnPremisesState> ReadAdEnabledState(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds)
+    /// <param name="adSlotHeld">
+    /// Whether the caller holds the directory slot already: a step that reads the account back after its own
+    /// write does, and the read takes none.
+    /// </param>
+    internal async Task<OnPremisesState> ReadAdEnabledState(
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false)
     {
         var identity = !string.IsNullOrWhiteSpace(target.ObjectGuid) ? target.ObjectGuid : target.DistinguishedName;
         if (string.IsNullOrWhiteSpace(identity))
             throw new InvalidOperationException(NoOnPremisesObject);
 
-        if (!await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
+        if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             throw new TimeoutException("AD throttle timeout while reading pre-state.");
 
         try
@@ -1578,7 +1740,8 @@ public class EmergencyDisableService
         }
         finally
         {
-            _adThrottle.Release();
+            if (!adSlotHeld)
+                _adThrottle.Release();
         }
     }
 
@@ -1986,8 +2149,12 @@ public class EmergencyDisableService
     /// Decides the lockdown step without touching the directory. Everything decidable from the
     /// request flag, the disable outcome and the two DNs lives here so it is testable. Pure.
     /// </summary>
+    /// <param name="disableNotConfirmed">
+    /// Whether the AD disable was sent, ended in an error and could not be read back. The account may still be
+    /// enabled, so it is not moved - and the row says that the disable is not confirmed, not that it failed.
+    /// </param>
     internal static LockdownDecision DecideLockdown(
-        bool requested, bool disableAdSucceeded, string? configuredOuDn, string? targetDn)
+        bool requested, bool disableAdSucceeded, string? configuredOuDn, string? targetDn, bool disableNotConfirmed = false)
     {
         if (!requested)
             return new LockdownDecision(false, LockdownOutcome.NotRequested, null);
@@ -1997,8 +2164,9 @@ public class EmergencyDisableService
                 "Lockdown was requested but no lockdown OU is configured for this module. The account was NOT moved.");
 
         if (!disableAdSucceeded)
-            return new LockdownDecision(false, LockdownOutcome.Skipped,
-                "AD disable did not succeed; the account was not moved.");
+            return new LockdownDecision(false, LockdownOutcome.Skipped, disableNotConfirmed
+                ? "Whether the AD disable was made is not confirmed; the account was not moved."
+                : "AD disable did not succeed; the account was not moved.");
 
         if (string.IsNullOrWhiteSpace(targetDn))
             return new LockdownDecision(false, LockdownOutcome.Failed,
@@ -2073,6 +2241,9 @@ public class EmergencyDisableService
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return new DisableStepResult("DisableAD", "FAILED", "AD throttle timeout.");
 
+        // Whether the write itself was sent. An error from then on does not say that the write was not made -
+        // a session that dropped, a timeout - so the account is read back and the step says what the read showed.
+        var writeSent = false;
         try
         {
             return await Task.Run(() =>
@@ -2098,15 +2269,12 @@ public class EmergencyDisableService
                   .AddParameter("Enabled", false)
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                writeSent = true;
                 ps.Invoke();
                 ps.Commands.Clear();
 
                 if (ps.HadErrors)
-                {
-                    var err = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser -Enabled $false failed.";
-                    _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", command: "Set-ADUser -Enabled $false");
-                    return new DisableStepResult("DisableAD", "FAILED", err);
-                }
+                    throw new InvalidOperationException(ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser -Enabled $false failed.");
 
                 _operationTrace.Step("DisableAD", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Enabled $false", target: target.DistinguishedName);
                 return new DisableStepResult("DisableAD", "OK", null);
@@ -2115,14 +2283,44 @@ public class EmergencyDisableService
         catch (Exception ex)
         {
             _logger.LogError(ex, "DisableAD step failed for {Target}", target.UserPrincipalName);
-            _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", exception: ex);
-            return new DisableStepResult("DisableAD", "FAILED", ex.Message);
+            _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", command: writeSent ? "Set-ADUser -Enabled $false" : null, exception: ex);
+            return writeSent
+                ? await ReadTheDisableBackAsync(target, creds, ex.Message)
+                : new DisableStepResult("DisableAD", "FAILED", ex.Message);
         }
         finally
         {
             if (!adSlotHeld)
                 _adThrottle.Release();
         }
+    }
+
+    /// <summary>
+    /// What the on-premises disable came to when it ended in an error after it was sent, by reading the account
+    /// back by its GUID under the slot the step holds: disabled, the write is made and the error is kept beside
+    /// it; still enabled, it failed; not readable, it is not confirmed.
+    /// </summary>
+    private async Task<DisableStepResult> ReadTheDisableBackAsync(
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string error)
+    {
+        OnPremisesState now;
+        try
+        {
+            now = await ReadAdEnabledState(target, creds, adSlotHeld: true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The on-premises account {Target} could not be read back after its disable ended in an error", target.UserPrincipalName);
+            _operationTrace.Step("DisableAD", "NotConfirmed", backend: "ActiveDirectory", exception: ex);
+            return new DisableStepResult("DisableAD", ReadBackText.NotConfirmed, ReadBackText.DisableNotConfirmed(error, ex.Message));
+        }
+
+        if (now.Enabled)
+            return new DisableStepResult("DisableAD", "FAILED", ReadBackText.DisableNotInPlace(error));
+
+        _operationTrace.Step("DisableAD", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Enabled $false", target: target.DistinguishedName,
+            details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
+        return new DisableStepResult("DisableAD", "OK", ReadBackText.DisableFoundInPlace(error));
     }
 
     /// <summary>
@@ -2141,6 +2339,9 @@ public class EmergencyDisableService
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return (Only("LockdownMove", "FAILED", "AD throttle timeout."), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
 
+        // Whether the move itself was sent: an error from then on does not say that the account was not moved,
+        // so where it is is read back.
+        var moveSent = false;
         try
         {
             return await Task.Run(() =>
@@ -2187,6 +2388,7 @@ public class EmergencyDisableService
                   .AddParameter("TargetPath", lockdownOuDn)
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                moveSent = true;
                 ps.Invoke();
                 var moveFailed = ps.HadErrors;
                 var moveError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2194,11 +2396,7 @@ public class EmergencyDisableService
                 ps.Streams.Error.Clear();
 
                 if (moveFailed)
-                {
-                    var err = moveError ?? "Move-ADObject failed.";
-                    _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", command: "Move-ADObject");
-                    return (Only("LockdownMove", "FAILED", err), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
-                }
+                    throw new InvalidOperationException(moveError ?? "Move-ADObject failed.");
 
                 _operationTrace.Step("LockdownMove", "Success", backend: "ActiveDirectory", command: "Move-ADObject", target: lockdownOuDn);
 
@@ -2220,14 +2418,84 @@ public class EmergencyDisableService
         catch (Exception ex)
         {
             _logger.LogError(ex, "LockdownMove step failed for {Target}", target.UserPrincipalName);
-            _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", exception: ex);
-            return (Only("LockdownMove", "FAILED", ex.Message), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
+            _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", command: moveSent ? "Move-ADObject" : null, exception: ex);
+            return moveSent
+                ? await ReadTheMoveBackAsync(target, creds, lockdownOuDn, ex.Message)
+                : (Only("LockdownMove", "FAILED", ex.Message), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
         }
         finally
         {
             if (!adSlotHeld)
                 _adThrottle.Release();
         }
+    }
+
+    /// <summary>
+    /// What the lockdown move came to when it ended in an error after it was sent, by reading where the account
+    /// is by its GUID under the slot the step holds: in the lockdown OU, the move is made, the error is kept
+    /// beside it and the breadcrumb is written; where it was, the move failed; not readable, it is not confirmed.
+    /// </summary>
+    private async Task<(List<DisableStepResult> Steps, LockdownOutcome Outcome, LockdownStampOutcome Stamp)> ReadTheMoveBackAsync(
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string lockdownOuDn, string error)
+    {
+        string? whereItIs;
+        string? notRead = null;
+        try
+        {
+            whereItIs = (await ReadAdEnabledState(target, creds, adSlotHeld: true)).DistinguishedName;
+            if (string.IsNullOrWhiteSpace(whereItIs))
+                notRead = "the directory did not say where the account is";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Where {Target} is could not be read back after its lockdown move ended in an error", target.UserPrincipalName);
+            whereItIs = null;
+            notRead = ex.Message;
+        }
+
+        if (notRead is not null)
+        {
+            _operationTrace.Step("LockdownMove", "NotConfirmed", backend: "ActiveDirectory",
+                details: new Dictionary<string, object?> { ["reason"] = notRead });
+            return (Only("LockdownMove", ReadBackText.NotConfirmed, ReadBackText.MoveNotConfirmed(error, notRead)),
+                LockdownOutcome.NotConfirmed, LockdownStampOutcome.NotAttempted);
+        }
+
+        if (!string.Equals(ParentDnOf(whereItIs), lockdownOuDn.Trim(), StringComparison.OrdinalIgnoreCase))
+            return (Only("LockdownMove", "FAILED", ReadBackText.MoveNotInPlace(error, whereItIs!)), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
+
+        _operationTrace.Step("LockdownMove", "Success", backend: "ActiveDirectory", command: "Move-ADObject", target: lockdownOuDn,
+            details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
+
+        // The breadcrumb is still to be written, in a session of its own: the one the move ran in is gone.
+        var previousParent = ParentDnOf(target.DistinguishedName) ?? "(unknown)";
+        var (stampOutcome, stampDetail) = await Task.Run(() =>
+        {
+            try
+            {
+                using var runspace = CreateDirectoryRunspace();
+                runspace.Open();
+                using var ps = PowerShell.Create();
+                ps.Runspace = runspace;
+
+                ActiveDirectoryModuleImport.Import(ps);
+
+                return StampPreviousOu(ps, target, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain), previousParent);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Lockdown stamp failed for {Target}", target.UserPrincipalName);
+                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}");
+            }
+        });
+
+        return (
+            [
+                new DisableStepResult("LockdownMove", "OK", ReadBackText.MoveFoundInPlace(lockdownOuDn, error)),
+                new DisableStepResult("LockdownStamp", stampOutcome == LockdownStampOutcome.Stamped ? "OK" : "FAILED", stampDetail)
+            ],
+            LockdownOutcome.Moved,
+            stampOutcome);
     }
 
     /// <summary>One step, as the list shape the move method returns.</summary>
@@ -2304,6 +2572,9 @@ public class EmergencyDisableService
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return new DisableStepResult("ResetPassword", "FAILED", "AD throttle timeout.");
 
+        // Whether the reset itself was sent. A password cannot be read back, so a reset the directory did not
+        // answer is not confirmed - neither made nor failed; one it answered with an error failed.
+        var resetSent = false;
         try
         {
             return await Task.Run(() =>
@@ -2334,6 +2605,7 @@ public class EmergencyDisableService
                   .AddParameter("Reset")
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
+                resetSent = true;
                 ps.Invoke();
                 ps.Commands.Clear();
 
@@ -2351,8 +2623,11 @@ public class EmergencyDisableService
         catch (Exception ex)
         {
             _logger.LogError(ex, "ResetPassword step failed for {Target}", target.UserPrincipalName);
-            _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", exception: ex);
-            return new DisableStepResult("ResetPassword", "FAILED", ex.Message);
+            var notAnswered = resetSent && DirectoryFailure.Read(ex) == DirectoryFailureKind.DidNotAnswer;
+            _operationTrace.Step("ResetPassword", notAnswered ? "NotConfirmed" : "Failed", backend: "ActiveDirectory", exception: ex);
+            return notAnswered
+                ? new DisableStepResult("ResetPassword", ReadBackText.NotConfirmed, ReadBackText.ResetNotConfirmed(ex.Message))
+                : new DisableStepResult("ResetPassword", "FAILED", ex.Message);
         }
         finally
         {
@@ -2898,30 +3173,61 @@ public class EmergencyDisableService
     }
 
     /// <summary>Disables the cloud account a run has bound, addressed by its object id, as the revoke is.</summary>
+    /// <remarks>
+    /// It says FAILED only where the disable is known not to have been made: the request provably never left,
+    /// or Entra ID answered that it was not carried out (a 4xx). A request that was sent and not answered, or
+    /// answered with a failure of the service (a 5xx, a 408), does not say whether the disable was made before
+    /// it failed, so the object is read back by its id: disabled, the write is made and the error is kept
+    /// beside it; still enabled, it failed; not readable, it is not confirmed.
+    /// </remarks>
     private async Task<DisableStepResult> ExecuteDisableEntra(CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
+        const string command = "PATCH /users/{id} accountEnabled=false";
+
+        GraphWriteAttempt attempt;
         try
         {
-            var escaped = Uri.EscapeDataString(cloud.ObjectId);
-            var (success, status, safeError) = await graphClient.PatchWithStatusAsync($"/users/{escaped}", new { accountEnabled = false });
-            if (!success)
-            {
-                var detail = $"Graph PATCH disable returned {(int)status} {status}"
-                    + (string.IsNullOrWhiteSpace(safeError) ? "." : $": {safeError}");
-                _operationTrace.Step("DisableEntra", "Failed", backend: "MicrosoftGraph", command: "PATCH /users/{id} accountEnabled=false",
-                    details: new Dictionary<string, object?> { ["status"] = (int)status, ["graphError"] = safeError });
-                return new DisableStepResult("DisableEntra", "FAILED", detail);
-            }
-
-            _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: "PATCH /users/{id} accountEnabled=false", target: upn);
-            return new DisableStepResult("DisableEntra", "OK", null);
+            attempt = await graphClient.PatchAttemptAsync($"/users/{Uri.EscapeDataString(cloud.ObjectId)}", new { accountEnabled = false });
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "DisableEntra step failed for {Upn}", upn);
-            _operationTrace.Step("DisableEntra", "Failed", backend: "MicrosoftGraph", exception: ex);
-            return new DisableStepResult("DisableEntra", "FAILED", ex.Message);
+            // The attempt reports its own failures; whatever still escapes it is not known to be before the send.
+            attempt = new GraphWriteAttempt(GraphWriteStage.Unanswered, null, null, ex);
         }
+
+        var answered = attempt.Stage == GraphWriteStage.Answered;
+        var status = attempt.Status is { } given ? (int)given : 0;
+        if (answered && status is >= 200 and < 300)
+        {
+            _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: command, target: upn);
+            return new DisableStepResult("DisableEntra", "OK", null);
+        }
+
+        var error = answered
+            ? $"Graph PATCH disable returned {status} {attempt.Status}" + (string.IsNullOrWhiteSpace(attempt.SafeError) ? "." : $": {attempt.SafeError}")
+            : attempt.Failure?.Message ?? "the request could not be made";
+        _logger.LogError(attempt.Failure, "DisableEntra step failed for {Upn} ({Stage}, status {Status})", upn, attempt.Stage, attempt.Status);
+        _operationTrace.Step("DisableEntra", "Failed", backend: "MicrosoftGraph", command: command, exception: attempt.Failure,
+            details: new Dictionary<string, object?> { ["stage"] = attempt.Stage.ToString(), ["status"] = (int?)attempt.Status, ["graphError"] = attempt.SafeError });
+
+        if (attempt.Stage == GraphWriteStage.NotSent || (answered && status is >= 400 and < 500 and not 408))
+            return new DisableStepResult("DisableEntra", "FAILED", error);
+
+        var now = await ReadCloudObjectAsync(graphClient, cloud.ObjectId, upn);
+        if (now.Object is not { } read)
+        {
+            _operationTrace.Step("DisableEntra", "NotConfirmed", backend: "MicrosoftGraph",
+                details: new Dictionary<string, object?> { ["reason"] = now.Problem });
+            return new DisableStepResult("DisableEntra", ReadBackText.NotConfirmed,
+                ReadBackText.CloudDisableNotConfirmed(error, now.Problem ?? "Entra ID gave no answer"));
+        }
+
+        if (read.Account.Enabled)
+            return new DisableStepResult("DisableEntra", "FAILED", ReadBackText.CloudDisableNotInPlace(error));
+
+        _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: command, target: upn,
+            details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
+        return new DisableStepResult("DisableEntra", "OK", ReadBackText.CloudDisableFoundInPlace(error));
     }
 
     private void PersistSnapshot(DisableSnapshot snapshot)
@@ -2968,6 +3274,7 @@ public class EmergencyDisableService
         LockdownOutcome.AlreadyInPlace => "SKIPPED",
         LockdownOutcome.Skipped => "SKIPPED",
         LockdownOutcome.Failed => "FAILED",
+        LockdownOutcome.NotConfirmed => ReadBackText.NotConfirmed,
         _ => "NOT REQUESTED"
     };
 
@@ -2982,7 +3289,7 @@ public class EmergencyDisableService
     {
         "OK" => "table-success",
         "SKIPPED" or "NOT REQUESTED" or "NONE" => "table-secondary",
-        "OWED" or "UNDETERMINED" or "MATCHED BY NAME" or "NOT TOUCHED" => "table-warning",
+        "OWED" or "UNDETERMINED" or ReadBackText.NotConfirmed or "MATCHED BY NAME" or "NOT TOUCHED" => "table-warning",
         _ => "table-danger"
     };
 
@@ -3173,7 +3480,11 @@ public class EmergencyDisableService
         // How the cloud side stood at the write: what is to be done about an untouched account follows from it.
         CloudLookupKind cloud = CloudLookupKind.Bound,
         // Whether the cloud account is synced from on-premises: what is owed for one left enabled differs with it.
-        bool cloudSynced = true)
+        bool cloudSynced = true,
+        // Set for a run with a step that was sent and whose outcome is not known: its result, which says which.
+        string? notConfirmedError = null,
+        // Whether such steps are all that keeps the run from a success: then it is not sent as FAILED.
+        bool stepsUnconfirmedOnly = false)
     {
         try
         {
@@ -3187,7 +3498,8 @@ public class EmergencyDisableService
                 // It says DISABLED only for an account whose on-premises disable was made: the line is the one
                 // the security team reads, and must not contradict the DisableAD row beside it.
                 ["Lockdown"] = LockdownSummary(lockdownRequested, lockdownOutcome, lockdownStampOutcome,
-                    steps.Any(step => step is { Step: "DisableAD", Status: "OK" })),
+                    steps.Any(step => step is { Step: "DisableAD", Status: "OK" }),
+                    steps.Any(step => step is { Step: "DisableAD", Status: ReadBackText.NotConfirmed })),
             };
 
             foreach (var step in steps.Where(s => IsReportedStep(s.Step)))
@@ -3203,11 +3515,11 @@ public class EmergencyDisableService
                     ?? SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
 
             var errorDetail = success ? null
-                : incompleteInTheCloud ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
+                : incompleteInTheCloud ?? notConfirmedError ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
                 : "One or more steps failed. Manual follow-up required.");
 
             return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail,
-                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly, incompleteInTheCloud is not null, cloud),
+                DisableNoticeState(success, secondSignOut, revoke, revokeUnconfirmedOnly, incompleteInTheCloud is not null, cloud, stepsUnconfirmedOnly),
                 SecurityNotificationText.DisableNoticeFor(secondSignOut));
         }
         catch (Exception ex)
@@ -3234,14 +3546,25 @@ public class EmergencyDisableService
     /// mail: sent as one - green header, "Status SUCCESS" - the lag was one row in the body. A run whose own
     /// sign-out was not made is not just "failed" either: the one thing to do about it, now, is its headline.
     /// </remarks>
+    /// <param name="stepsUnconfirmedOnly">
+    /// Whether all that keeps the run from a success is a step that was sent and whose outcome is not known - the
+    /// on-premises disable, the password reset, the lockdown move or the cloud disable. Such a run is not a
+    /// failure that is known, and its notice says what it is, with what is owed beside it.
+    /// </param>
     internal static ModuleNoticeState? DisableNoticeState(
         bool success, SecondSignOutState secondSignOut, RevokeOutcome revoke, bool revokeUnconfirmedOnly,
-        bool incompleteInTheCloud = false, CloudLookupKind cloud = CloudLookupKind.NotTouched) => incompleteInTheCloud
+        bool incompleteInTheCloud = false, CloudLookupKind cloud = CloudLookupKind.NotTouched, bool stepsUnconfirmedOnly = false) => incompleteInTheCloud
             ? new ModuleNoticeState(cloud switch
             {
                 CloudLookupKind.PlanChanged => CloudPlanChangedNotice,
                 CloudLookupKind.SeveralUnderTheSid => SeveralUnderTheSidNotice,
                 _ => IncompleteInTheCloudNotice,
+            })
+            : stepsUnconfirmedOnly ? new ModuleNoticeState(secondSignOut switch
+            {
+                SecondSignOutState.Owed => StepsNotConfirmedNotice + " - SECOND SIGN-OUT OWED",
+                SecondSignOutState.OwedNow or SecondSignOutState.OwedNowAndAfterSync => StepsNotConfirmedNotice + " - SIGN OUT AGAIN NOW",
+                _ => StepsNotConfirmedNotice,
             })
             // Done on-premises with no cloud account found: what was done is said, and that none was found -
             // not a plain SUCCESS, which would say more of the cloud than the lookup knows.
@@ -3264,6 +3587,9 @@ public class EmergencyDisableService
                     : new ModuleNoticeState("FAILED - SIGN-OUT NOT CONFIRMED", IsFailure: true),
                 _ => null,
             };
+
+    /// <summary>What the notice states for a run in which no step is known to have failed and the outcome of some is not known.</summary>
+    internal const string StepsNotConfirmedNotice = "NOT CONFIRMED - CHECK THE ACCOUNT";
 
     /// <summary>What the notice states for a run that disabled the account on-premises and left a cloud account under its name untouched.</summary>
     internal const string IncompleteInTheCloudNotice = "INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED";
@@ -3487,8 +3813,14 @@ public class EmergencyDisableService
     /// Whether the synced cloud account is tied to this account by its name only: then nothing shows that this
     /// account is what it is synced from, and the row does not promise that the sync will carry the disable.
     /// </param>
-    internal static string SyncedCloudDisableSkipped(bool disabledOnPremises, bool matchedByNameOnly = false) =>
-        !disabledOnPremises
+    /// <param name="disableNotConfirmed">
+    /// Whether the on-premises disable was sent, ended in an error and could not be read back: then the row says
+    /// neither that the sync will carry the disable nor that it will not.
+    /// </param>
+    internal static string SyncedCloudDisableSkipped(bool disabledOnPremises, bool matchedByNameOnly = false, bool disableNotConfirmed = false) =>
+        disableNotConfirmed
+            ? "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. Whether the on-premises disable was made is NOT confirmed, so whether the next directory sync disables the account in Entra is not known."
+        : !disabledOnPremises
             ? "Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. The on-premises disable was NOT made, so the account is NOT disabled and no directory sync will disable it in Entra."
             : matchedByNameOnly
                 ? $"Skipped: the cloud account is synced, and Entra ID refuses a direct disable of a synced account. {SecondSignOutText.SyncNotKnownForNameOnly}"
@@ -3501,9 +3833,20 @@ public class EmergencyDisableService
     /// Whether this run's on-premises disable was made. The line opens DISABLED only when it was: with the
     /// disable failed it says NOT DISABLED, as the DisableAD row and the subject do.
     /// </param>
+    /// <param name="disableNotConfirmed">
+    /// Whether the on-premises disable was sent, ended in an error and could not be read back: the line then
+    /// says neither DISABLED nor NOT DISABLED.
+    /// </param>
     internal static string LockdownSummary(
-        bool requested, LockdownOutcome outcome, LockdownStampOutcome stamp, bool disabledOnPremises = true)
+        bool requested, LockdownOutcome outcome, LockdownStampOutcome stamp, bool disabledOnPremises = true, bool disableNotConfirmed = false)
     {
+        if (disableNotConfirmed)
+        {
+            return requested
+                ? "DISABLE NOT CONFIRMED ON-PREMISES - the on-premises disable ended in an error and the account could not be read back; it was not moved to the lockdown OU. Check the account: manual follow-up required."
+                : "DISABLE NOT CONFIRMED ON-PREMISES - the on-premises disable ended in an error and the account could not be read back. The operator did not request the lockdown move. Check the account: manual follow-up required.";
+        }
+
         if (!disabledOnPremises)
         {
             return requested
@@ -3516,6 +3859,7 @@ public class EmergencyDisableService
             LockdownOutcome.Moved => "DISABLED AND LOCKED DOWN - the account was moved to the lockdown OU.",
             LockdownOutcome.AlreadyInPlace => "DISABLED AND LOCKED DOWN - the account was already in the lockdown OU.",
             LockdownOutcome.NotRequested => "DISABLED WITHOUT LOCKDOWN - the operator did not request the lockdown move.",
+            LockdownOutcome.NotConfirmed => "DISABLED - LOCKDOWN NOT CONFIRMED - the move to the lockdown OU ended in an error and where the account is could not be read back. Outside the lockdown OU it may still be re-enabled through routine delegation. Check where it is: manual follow-up required.",
             _ => requested
                 ? "DISABLED WITHOUT LOCKDOWN - the lockdown move was requested but did NOT happen. The account may still be re-enabled through routine delegation. Manual follow-up required."
                 : "DISABLED WITHOUT LOCKDOWN - the operator did not request the lockdown move."

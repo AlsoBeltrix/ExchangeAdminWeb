@@ -3,7 +3,10 @@ using System.Text.Json;
 
 namespace ExchangeAdminWeb.Services;
 
-/// <summary>How far a Graph write got (<see cref="GraphTokenClient.PostNoContentAttemptAsync"/>).</summary>
+/// <summary>
+/// How far a Graph write got (<see cref="GraphTokenClient.PostNoContentAttemptAsync"/>,
+/// <see cref="GraphTokenClient.PatchAttemptAsync"/>).
+/// </summary>
 public enum GraphWriteStage
 {
     /// <summary>The request provably never left: nothing can have been written.</summary>
@@ -187,7 +190,17 @@ public sealed class GraphTokenClient
     /// <see cref="GraphWriteStage.Answered"/> carries the status, whatever it is - what a status means for the
     /// write is the caller's reading, not this client's.
     /// </remarks>
-    public async Task<GraphWriteAttempt> PostNoContentAttemptAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default)
+    public Task<GraphWriteAttempt> PostNoContentAttemptAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default) =>
+        WriteAttemptAsync(HttpMethod.Post, endpoint, body, cancellationToken);
+
+    /// <summary>
+    /// PATCH that says how far the write got, as <see cref="PostNoContentAttemptAsync"/> does for a POST: the
+    /// same three stages, read the same way.
+    /// </summary>
+    public Task<GraphWriteAttempt> PatchAttemptAsync(string endpoint, object body, CancellationToken cancellationToken = default) =>
+        WriteAttemptAsync(HttpMethod.Patch, endpoint, body, cancellationToken);
+
+    private async Task<GraphWriteAttempt> WriteAttemptAsync(HttpMethod method, string endpoint, object? body, CancellationToken cancellationToken)
     {
         string token;
         try
@@ -199,7 +212,7 @@ public sealed class GraphTokenClient
             return new GraphWriteAttempt(GraphWriteStage.NotSent, null, null, ex);
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphBaseUrl}{endpoint}");
+        using var request = new HttpRequestMessage(method, $"{GraphBaseUrl}{endpoint}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (body != null)
             request.Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");

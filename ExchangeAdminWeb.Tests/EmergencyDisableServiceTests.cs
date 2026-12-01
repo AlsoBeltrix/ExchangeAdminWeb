@@ -226,6 +226,19 @@ public class EmergencyDisableServiceTests : IDisposable
     }
 
     [Fact]
+    public void DecideLockdown_RequestedButAdDisableNotConfirmed_SkipsTheMove_AndDoesNotSayTheDisableFailed()
+    {
+        // The account may still be enabled, so it is not moved; but the disable is not known to have failed.
+        var d = EmergencyDisableService.DecideLockdown(
+            requested: true, disableAdSucceeded: false, "OU=Lockdown,DC=example,DC=test", "CN=u,OU=Staff,DC=example,DC=test",
+            disableNotConfirmed: true);
+
+        Assert.False(d.Proceed);
+        Assert.Equal(LockdownOutcome.Skipped, d.Outcome);
+        Assert.Equal("Whether the AD disable was made is not confirmed; the account was not moved.", d.Detail);
+    }
+
+    [Fact]
     public void DecideLockdown_AlreadyInTheLockdownOu_IsASkipNotAFailure()
     {
         var d = EmergencyDisableService.DecideLockdown(
@@ -376,6 +389,7 @@ public class EmergencyDisableServiceTests : IDisposable
     [InlineData(LockdownOutcome.AlreadyInPlace, true)]
     [InlineData(LockdownOutcome.Skipped, false)]
     [InlineData(LockdownOutcome.Failed, false)]
+    [InlineData(LockdownOutcome.NotConfirmed, false)]
     public void IsOverallSuccess_LockdownOutcome_DecidesTheVerdict(LockdownOutcome outcome, bool expected)
     {
         // Everything else OK. A requested move that did not happen must fail the operation:
@@ -395,6 +409,7 @@ public class EmergencyDisableServiceTests : IDisposable
     [InlineData(LockdownOutcome.AlreadyInPlace, "SKIPPED")]
     [InlineData(LockdownOutcome.Skipped, "SKIPPED")]
     [InlineData(LockdownOutcome.Failed, "FAILED")]
+    [InlineData(LockdownOutcome.NotConfirmed, "NOT CONFIRMED")]
     [InlineData(LockdownOutcome.NotRequested, "NOT REQUESTED")]
     public void StepStatusFor_MapsEveryOutcome(LockdownOutcome outcome, string expected)
     {
@@ -620,6 +635,9 @@ public class EmergencyDisableServiceTests : IDisposable
         Assert.Equal("table-secondary", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.Skipped)));
         Assert.Equal("table-secondary", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.NotRequested)));
         Assert.Equal("table-danger", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.Failed)));
+
+        // A move that was sent and could not be read back is neither made nor failed: a warning, not a red row.
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.NotConfirmed)));
     }
 
     [Theory]

@@ -103,6 +103,22 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private bool _directoryRefusesTheDisable;
     private bool _directoryRefusesThePasswordReset;
 
+    // A write that ends in an error once it was sent - the directory session times out. "made": the write is in
+    // the directory all the same; "not made": it is not. Unset, the write answers. And whether the directory then
+    // answers the read that looks for it: a read after such a write that cannot be made.
+    private string? _disableEndsInAnError;
+    private string? _moveEndsInAnError;
+    private bool _passwordResetIsNotAnswered;
+    private bool _readBackCannotBeMade;
+    private const string TimedOut = "The operation timed out";
+
+    // The cloud disable is in the tenant whatever Entra ID answers it, or no answer to it comes back at all; and
+    // whether a read of the account after it is answered.
+    private bool _cloudDisableIsMadeAllTheSame;
+    private bool _cloudDisableConnectionDrops;
+    private bool _cloudReadAfterTheDisableFails;
+    private bool _cloudDisableWasSent;
+
     // The on-premises account as the directory answers it: its enabled state before this test's own disable is sent,
     // and whether the directory answers a read at all.
     // Until a test says otherwise it is what the cloud shows: the cloud takes its state from the directory, so an
@@ -3533,6 +3549,365 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains("NOW", SecondSignOutText.For(SecondSignOutState.OwedNowAndAfterSync, RevokeOutcome.Undetermined), StringComparison.Ordinal);
     }
 
+    // ---- a write that ended in an error once it was sent is read back -----------------------------------
+
+    private JsonElement ClosingRow() => Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+
+    /// <summary>The directory call that followed a write that timed out, its session's import left out.</summary>
+    private string AfterTheWriteThatTimedOut() =>
+        _directoryCalls.Skip(_directoryCalls.IndexOf("Attempted") + 1).FirstOrDefault(call => !call.StartsWith("Import-Module|", StringComparison.Ordinal)) ?? "";
+
+    [Fact]
+    public async Task AnOnPremisesDisableThatEndedInAnError_AndIsFoundInPlace_IsMade_WithTheErrorKept()
+    {
+        // The directory session times out on the disable, and the disable is in the directory all the same.
+        _disableEndsInAnError = "made";
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(
+            new DisableStepResult("DisableAD", "OK", $"Found in place after an error: the account is disabled on-premises. The error: {TimedOut}."),
+            Assert.Single(result.Steps, step => step.Step == "DisableAD"));
+        Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", AfterTheWriteThatTimedOut());
+
+        // Made is made for all that follows from it: the run is the success it would have been, and the synced
+        // cloud account, still enabled, is owed its second sign-out.
+        Assert.True(result.Success);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal("Success", Text(ClosingRow(), "result"));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.StartsWith("OK - Found in place after an error: ", mail.Details["DisableAD"], StringComparison.Ordinal);
+            Assert.StartsWith("DISABLED WITHOUT LOCKDOWN", mail.Details["Lockdown"], StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task AnOnPremisesDisableThatEndedInAnError_AndIsNotInPlace_Failed_AndSaysWhatTheReadShowed()
+    {
+        _disableEndsInAnError = "not made";
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(
+            new DisableStepResult("DisableAD", "FAILED", $"{TimedOut}. Read back after the error: the account is still enabled on-premises."),
+            Assert.Single(result.Steps, step => step.Step == "DisableAD"));
+        Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", AfterTheWriteThatTimedOut());
+        Assert.False(result.Success);
+        Assert.Equal(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.Equal("Failed", Text(ClosingRow(), "result"));
+    }
+
+    [Theory]
+    [InlineData("made")]
+    [InlineData("not made")]
+    public async Task AnOnPremisesDisableThatEndedInAnError_AndCannotBeReadBack_IsNotConfirmed_NeitherMadeNorFailed(string inTheDirectory)
+    {
+        // Whichever it is in the directory, the run cannot know: the read that would say is not answered.
+        ConfigureTheLockdownOu();
+        _disableEndsInAnError = inTheDirectory;
+        _readBackCannotBeMade = true;
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        var disable = Assert.Single(result.Steps, step => step.Step == "DisableAD");
+        Assert.Equal(
+            new DisableStepResult("DisableAD", "NOT CONFIRMED",
+                $"{TimedOut}. Whether the account was disabled on-premises is NOT confirmed: it could not be read back (The server is not operational). "
+                + "Check the account on-premises, and run the disable again if it is still enabled."),
+            disable);
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor(disable.Status));
+
+        // Possibly still enabled: it is not moved to the lockdown OU, and the row says why.
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal));
+        Assert.Equal(
+            new DisableStepResult("LockdownMove", "SKIPPED", "Whether the AD disable was made is not confirmed; the account was not moved."),
+            Assert.Single(result.Steps, step => step.Step == "LockdownMove"));
+
+        // Possibly disabled: the cloud account, still enabled, is owed its second sign-out, and what is owed
+        // says what is not confirmed.
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Equal($"{SecondSignOutText.Owed} {SecondSignOutText.OnPremisesDisableNotConfirmed}", result.Steps[^1].Detail);
+        var owedRow = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.EndsWith(SecondSignOutText.OnPremisesDisableNotConfirmed, Text(owedRow, "error"), StringComparison.Ordinal);
+
+        // The run is not a success and not a failure that is known: nothing says the account is disabled, and
+        // nothing says it is not.
+        Assert.False(result.Success);
+        Assert.Equal(
+            "Whether these steps were made could not be confirmed: DisableAD. No step that the run's result depends on failed. "
+            + "The account was NOT moved to the lockdown OU, because its disable is not confirmed. "
+            + "Review the step details, check the account, and run the disable again for what is not in place.",
+            result.Error);
+        Assert.Equal("Undetermined", Text(ClosingRow(), "result"));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal(new ModuleNoticeState("NOT CONFIRMED - CHECK THE ACCOUNT - SECOND SIGN-OUT OWED"), mail.State);
+            Assert.Equal(
+                "DISABLE NOT CONFIRMED ON-PREMISES - the on-premises disable ended in an error and the account could not be read back; "
+                + "it was not moved to the lockdown OU. Check the account: manual follow-up required.",
+                mail.Details["Lockdown"]);
+            Assert.StartsWith("NOT CONFIRMED - ", mail.Details["DisableAD"], StringComparison.Ordinal);
+            Assert.Equal(
+                "SKIPPED - Skipped: user is synced from on-prem AD; accountEnabled is on-prem mastered. Whether the on-premises disable was "
+                + "made is NOT confirmed, so whether the next directory sync disables the account in Entra is not known.",
+                mail.Details["DisableEntra"]);
+            Assert.Equal(result.Error, mail.Error);
+        });
+    }
+
+    [Fact]
+    public void ThePage_AfterADisableWhoseOnPremisesDisableIsNotConfirmed_SaysNeitherDisabledNorNotDisabled()
+    {
+        _disableEndsInAnError = "made";
+        _readBackCannotBeMade = true;
+        var page = PageFor();
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var notice = Field<string>(page, "secondSignOutNotice")!;
+        Assert.StartsWith(
+            $"Whether account Alex Doe was disabled on-premises is NOT confirmed. NOT COMPLETE in the cloud: {SecondSignOutText.Owed} {SecondSignOutText.CheckOnPremises}",
+            notice, StringComparison.Ordinal);
+        Assert.DoesNotContain("Account Alex Doe is", notice, StringComparison.Ordinal);
+        Assert.True(PageSaysASignOutIsOwed(page));
+    }
+
+    [Fact]
+    public async Task ARunWithAStepThatFailed_BesideOneThatIsNotConfirmed_IsAFailure_AndSaysBoth()
+    {
+        _disableEndsInAnError = "made";
+        _readBackCannotBeMade = true;
+        _directoryRefusesThePasswordReset = true;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal("NOT CONFIRMED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.Equal(new DisableStepResult("ResetPassword", "FAILED", "Access is denied."), Assert.Single(result.Steps, step => step.Step == "ResetPassword"));
+        Assert.Equal(
+            "One or more steps failed or were not made, and whether these were made could not be confirmed: DisableAD. "
+            + "Review step details and escalate for manual follow-up.",
+            result.Error);
+        Assert.Equal("Failed", Text(ClosingRow(), "result"));
+        Assert.All(Mails(), mail => Assert.Equal(new ModuleNoticeState("FAILED - SECOND SIGN-OUT OWED", IsFailure: true), mail.State));
+    }
+
+    [Fact]
+    public async Task ALockdownMoveThatEndedInAnError_AndIsFoundInPlace_IsMade_AndItsBreadcrumbIsWritten()
+    {
+        ConfigureTheLockdownOu();
+        _moveEndsInAnError = "made";
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Equal(
+            new DisableStepResult("LockdownMove", "OK", $"Found in place after an error: the account is in {LockdownOu}. The error: {TimedOut}."),
+            Assert.Single(result.Steps, step => step.Step == "LockdownMove"));
+        Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", AfterTheWriteThatTimedOut());
+
+        // The move is made, so its breadcrumb is written - by the account's GUID, its name having changed - and
+        // the account is handed back under the name it has now.
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownStamp").Status);
+        Assert.Contains($"Set-ADUser|{Account.ObjectGuid}", _directoryCalls);
+        Assert.True(result.Success);
+        Assert.Equal(Account with { DistinguishedName = InTheLockdownOu }, result.Target);
+        Assert.Equal("Moved", Text(ClosingRow(), "lockdownOutcome"));
+    }
+
+    [Fact]
+    public async Task ALockdownMoveThatEndedInAnError_AndIsNotInPlace_Failed_AndSaysWhereTheAccountIs()
+    {
+        ConfigureTheLockdownOu();
+        _moveEndsInAnError = "not made";
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Equal(
+            new DisableStepResult("LockdownMove", "FAILED",
+                $"{TimedOut}. Read back after the error: the account was NOT moved - it is at {Account.DistinguishedName}."),
+            Assert.Single(result.Steps, step => step.Step == "LockdownMove"));
+        Assert.DoesNotContain(result.Steps, step => step.Step == "LockdownStamp");
+        Assert.False(result.Success);
+        Assert.Equal(Account, result.Target);
+        Assert.Equal("Failed", Text(ClosingRow(), "result"));
+    }
+
+    [Theory]
+    [InlineData("made")]
+    [InlineData("not made")]
+    public async Task ALockdownMoveThatEndedInAnError_AndCannotBeReadBack_IsNotConfirmed_AndTheRunIsFiledAsNotKnown(string inTheDirectory)
+    {
+        ConfigureTheLockdownOu();
+        _moveEndsInAnError = inTheDirectory;
+        _readBackCannotBeMade = true;
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Equal(
+            new DisableStepResult("LockdownMove", "NOT CONFIRMED",
+                $"{TimedOut}. Whether the account was moved to the lockdown OU is NOT confirmed: it could not be read back (The server is not operational). "
+                + "Check where the account is: outside the lockdown OU it may still be re-enabled through routine delegation."),
+            Assert.Single(result.Steps, step => step.Step == "LockdownMove"));
+        Assert.DoesNotContain(result.Steps, step => step.Step == "LockdownStamp");
+
+        // Every other step was made: the run is not a success, and not a failure that is known.
+        Assert.False(result.Success);
+        Assert.Equal(
+            "Whether these steps were made could not be confirmed: LockdownMove. No step that the run's result depends on failed. "
+            + "Review the step details, check the account, and run the disable again for what is not in place.",
+            result.Error);
+        var closing = ClosingRow();
+        Assert.Equal("Undetermined", Text(closing, "result"));
+        Assert.Equal("NotConfirmed", Text(closing, "lockdownOutcome"));
+        Assert.All(Mails(), mail =>
+        {
+            Assert.Equal(new ModuleNoticeState("NOT CONFIRMED - CHECK THE ACCOUNT - SECOND SIGN-OUT OWED"), mail.State);
+            Assert.StartsWith("DISABLED - LOCKDOWN NOT CONFIRMED - ", mail.Details["Lockdown"], StringComparison.Ordinal);
+            Assert.StartsWith("NOT CONFIRMED - ", mail.Details["LockdownMove"], StringComparison.Ordinal);
+            Assert.Equal(result.Error, mail.Error);
+        });
+
+        // Where the account is now is not known, so it is handed back as it was: what reads it next goes by its GUID.
+        Assert.Equal(Account, result.Target);
+    }
+
+    [Fact]
+    public async Task APasswordResetTheDirectoryDidNotAnswer_IsNotConfirmed_AndNothingIsReadBackForIt()
+    {
+        _passwordResetIsNotAnswered = true;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(
+            new DisableStepResult("ResetPassword", "NOT CONFIRMED",
+                $"{TimedOut}. The directory did not answer the password reset, and a reset cannot be read back: whether the password was reset "
+                + "is NOT confirmed. Run the disable again to reset it."),
+            Assert.Single(result.Steps, step => step.Step == "ResetPassword"));
+        Assert.NotEqual($"Get-ADUser|{Account.ObjectGuid}", AfterTheWriteThatTimedOut());
+        Assert.False(result.Success);
+        Assert.Equal(
+            "Whether these steps were made could not be confirmed: ResetPassword. No step that the run's result depends on failed. "
+            + "Review the step details, check the account, and run the disable again for what is not in place.",
+            result.Error);
+        Assert.Equal("Undetermined", Text(ClosingRow(), "result"));
+    }
+
+    [Fact]
+    public async Task APasswordResetTheDirectoryAnsweredWithARefusal_Failed()
+    {
+        _directoryRefusesThePasswordReset = true;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(new DisableStepResult("ResetPassword", "FAILED", "Access is denied."), Assert.Single(result.Steps, step => step.Step == "ResetPassword"));
+        Assert.Equal("One or more steps failed. Review step details and escalate for manual follow-up.", result.Error);
+        Assert.Equal("Failed", Text(ClosingRow(), "result"));
+    }
+
+    [Theory]
+    // Whether no answer came back (or a 503 did), whether the disable is in the tenant all the same, and whether the
+    // read that looks for it is answered.
+    [InlineData(true, true, true, "OK", SecondSignOutState.NotNeeded)]
+    [InlineData(false, true, true, "OK", SecondSignOutState.NotNeeded)]
+    [InlineData(true, false, true, "FAILED", SecondSignOutState.Owed)]
+    [InlineData(false, false, true, "FAILED", SecondSignOutState.Owed)]
+    [InlineData(true, true, false, "NOT CONFIRMED", SecondSignOutState.Owed)]
+    [InlineData(false, false, false, "NOT CONFIRMED", SecondSignOutState.Owed)]
+    public async Task ACloudDisableThatWasSentAndNotAnsweredWithARefusal_IsReadBackByTheObjectsId(
+        bool noAnswer, bool made, bool readBackAnswered, string status, SecondSignOutState owed)
+    {
+        // Not synced: the run disables the cloud account itself.
+        _synced = false;
+        _cloudDisableConnectionDrops = noAnswer;
+        if (!noAnswer)
+            _cloudDisableStatus = HttpStatusCode.ServiceUnavailable;
+        _cloudDisableIsMadeAllTheSame = made;
+        _cloudReadAfterTheDisableFails = !readBackAnswered;
+
+        var result = await DisableAsShown(Account);
+
+        var error = noAnswer ? "The connection was closed before an answer was received." : "Graph PATCH disable returned 503 ServiceUnavailable.";
+        var said = status switch
+        {
+            "OK" => $"Found in place after an error: the cloud account is disabled. The error: {error}",
+            "FAILED" => $"{error} Read back after the error: the cloud account is still enabled.",
+            _ => $"{error} Whether the cloud account was disabled is NOT confirmed: it could not be read back (Graph API returned 503 reading user state). "
+                + "Check it in Entra ID, and disable it there if it is still enabled.",
+        };
+        Assert.Equal(new DisableStepResult("DisableEntra", status, said), Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+
+        // Read back by the object's id, straight after the disable; and the revoke is sent whatever it showed.
+        var disable = _graphRequests.IndexOf($"PATCH /v1.0/users/{CloudId}");
+        Assert.Equal(
+            [$"GET /v1.0/users/{CloudId}", $"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
+            _graphRequests.Skip(disable + 1));
+
+        Assert.Equal(owed, result.SecondSignOut);
+        Assert.Equal(status == "OK", result.Success);
+        Assert.Equal(status switch { "OK" => "Success", "FAILED" => "Failed", _ => "Undetermined" }, Text(ClosingRow(), "result"));
+
+        if (status == "NOT CONFIRMED")
+        {
+            // Owed, on the cautious reading - and the account is not said to be still enabled, which is not known.
+            var whatIsOwed = result.Steps[^1].Detail!;
+            Assert.StartsWith(SecondSignOutText.NotSyncedDisableNotConfirmed, whatIsOwed, StringComparison.Ordinal);
+            Assert.DoesNotContain("still ENABLED", whatIsOwed, StringComparison.Ordinal);
+            Assert.Equal(
+                "Whether these steps were made could not be confirmed: DisableEntra. No step that the run's result depends on failed. "
+                + "Review the step details, check the account, and run the disable again for what is not in place.",
+                result.Error);
+            Assert.All(Mails(), mail =>
+                Assert.Equal(new ModuleNoticeState("NOT CONFIRMED - CHECK THE ACCOUNT - SECOND SIGN-OUT OWED"), mail.State));
+            Assert.Contains(
+                SecondSignOutText.NotSyncedDisableNotConfirmed,
+                SecondSignOutText.Headline(Account.DisplayName, result.SecondSignOut, result.Revoke, result.CloudSynced, cloudDisableNotConfirmed: true),
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task ACloudDisableEntraIdRefused_Failed_AndIsNotReadBack()
+    {
+        // A 4xx says the request was not carried out: there is nothing to look for.
+        _synced = false;
+        _cloudDisableStatus = HttpStatusCode.Forbidden;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(
+            new DisableStepResult("DisableEntra", "FAILED", "Graph PATCH disable returned 403 Forbidden."),
+            Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        var disable = _graphRequests.IndexOf($"PATCH /v1.0/users/{CloudId}");
+        Assert.Equal([$"POST /v1.0/users/{CloudId}/revokeSignInSessions"], _graphRequests.Skip(disable + 1));
+    }
+
+    [Theory]
+    [InlineData(SecondSignOutState.NotNeeded, "NOT CONFIRMED - CHECK THE ACCOUNT")]
+    [InlineData(SecondSignOutState.Owed, "NOT CONFIRMED - CHECK THE ACCOUNT - SECOND SIGN-OUT OWED")]
+    [InlineData(SecondSignOutState.OwedNow, "NOT CONFIRMED - CHECK THE ACCOUNT - SIGN OUT AGAIN NOW")]
+    [InlineData(SecondSignOutState.OwedNowAndAfterSync, "NOT CONFIRMED - CHECK THE ACCOUNT - SIGN OUT AGAIN NOW")]
+    public void TheNoticeOfADisableWhoseOnlyDoubtIsAStepNotConfirmed_StatesThat_AndIsNotSentAsAFailure(SecondSignOutState owed, string stated)
+    {
+        Assert.Equal(
+            new ModuleNoticeState(stated),
+            EmergencyDisableService.DisableNoticeState(
+                success: false, owed, RevokeOutcome.Revoked, revokeUnconfirmedOnly: false, cloud: CloudLookupKind.Bound, stepsUnconfirmedOnly: true));
+    }
+
+    [Fact]
+    public void TheLineTheSecurityTeamReads_SaysNotConfirmed_ForADisableOrAMoveThatCouldNotBeReadBack()
+    {
+        Assert.Equal(
+            "DISABLE NOT CONFIRMED ON-PREMISES - the on-premises disable ended in an error and the account could not be read back. "
+            + "The operator did not request the lockdown move. Check the account: manual follow-up required.",
+            EmergencyDisableService.LockdownSummary(
+                requested: false, LockdownOutcome.NotRequested, LockdownStampOutcome.NotAttempted, disabledOnPremises: false, disableNotConfirmed: true));
+        Assert.Equal(
+            "DISABLED - LOCKDOWN NOT CONFIRMED - the move to the lockdown OU ended in an error and where the account is could not be read back. "
+            + "Outside the lockdown OU it may still be re-enabled through routine delegation. Check where it is: manual follow-up required.",
+            EmergencyDisableService.LockdownSummary(requested: true, LockdownOutcome.NotConfirmed, LockdownStampOutcome.NotAttempted));
+    }
+
     // ---- stand-ins -------------------------------------------------------------------------------------
 
     /// <summary>
@@ -3592,10 +3967,17 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         if (request.Method == HttpMethod.Patch)
         {
             _graphCalls.Add("PATCH user");
+            _cloudDisableWasSent = true;
+            if (_cloudDisableIsMadeAllTheSame)
+                _cloudEnabled = false;
+            if (_cloudDisableConnectionDrops)
+                throw new HttpRequestException("The connection was closed before an answer was received.");
             return new HttpResponseMessage(_cloudDisableStatus ?? HttpStatusCode.NoContent);
         }
 
         _graphCalls.Add("GET user");
+        if (_cloudReadAfterTheDisableFails && _cloudDisableWasSent)
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         if (!_cloudExists || _notFoundAt.Contains(Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..])))
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         if (_notAnAccountFromRead is { } from && _cloudReads + 1 >= from)
@@ -3646,12 +4028,32 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // The stand-in directory with the account's enabled state made real: it reads enabled as the test set it, until
         // this run's own disable has been sent - which is what Sign out again reads after a disable.
+        // A write that times out once it was sent: it leaves a mark the stand-in's read looks for, and throws.
+        const string timesOut = $"$global:DirectoryCalls.Add('Attempted'); throw [System.TimeoutException]::new('{TimedOut}.')";
+        const string disableTimesOut = "if ($PSBoundParameters.ContainsKey('Enabled')) { " + timesOut + " }";
+
+        // The read that looks for such a write - by the account's GUID, after it - is not answered.
+        var readBackFails = "if ($global:DirectoryCalls -contains 'Attempted' -and \"$Identity\" -eq '" + Account.ObjectGuid
+            + "') { throw 'The server is not operational.' }";
+        var resetReplaced = _directoryRefusesThePasswordReset || _passwordResetIsNotAnswered;
         (string Name, string Body)[] directory =
         [
             .. DirectoryModuleImportTests.DisableDirectory.Where(command =>
-                command.Name is not ("Get-ADUser" or "Set-ADUser") && !(_directoryRefusesThePasswordReset && command.Name == "Set-ADAccountPassword")),
-            .. _directoryRefusesThePasswordReset
-                ? new[] { ("Set-ADAccountPassword", "[CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential)\nthrow 'Access is denied.'") }
+                command.Name is not ("Get-ADUser" or "Set-ADUser") && !(resetReplaced && command.Name == "Set-ADAccountPassword")
+                && !(_moveEndsInAnError is not null && command.Name == "Move-ADObject")),
+            .. resetReplaced
+                ? new[]
+                {
+                    ("Set-ADAccountPassword", "[CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential)\n"
+                        + (_passwordResetIsNotAnswered ? timesOut : "throw 'Access is denied.'")),
+                }
+                : Array.Empty<(string, string)>(),
+            .. _moveEndsInAnError is { } move
+                ? new[]
+                {
+                    ("Move-ADObject", "[CmdletBinding()] param($Identity, $TargetPath, $Credential)\n"
+                        + (move == "made" ? "$global:DirectoryCalls.Add(\"Move-ADObject|$Identity|$TargetPath\")\n" : "") + timesOut),
+                }
                 : Array.Empty<(string, string)>(),
             // The account is where a directory would hold it: under the name it was looked up by until it is moved - by
             // this test's own lockdown move, or already, by someone else - and under its new name after. It answers to
@@ -3660,6 +4062,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 [CmdletBinding()] param($Identity, $Properties, $Credential)
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
+                {{(_readBackCannotBeMade ? readBackFails : "")}}
                 $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
                 $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
                 if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
@@ -3669,9 +4072,11 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 """),
             ("Set-ADUser", _directoryRefusesTheDisable
                 ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)\nthrow 'Access is denied.'"
-                : """
+                : $$"""
                     [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)
+                    {{(_disableEndsInAnError == "not made" ? disableTimesOut : "")}}
                     $global:DirectoryCalls.Add("Set-ADUser|$Identity")
+                    {{(_disableEndsInAnError == "made" ? disableTimesOut : "")}}
                     """),
         ];
 
