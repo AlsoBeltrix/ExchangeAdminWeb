@@ -1314,8 +1314,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   separate follow-up. A cloud account that is NOT synced and whose cloud disable this run did not make (refused, or
   found still enabled when it was read back after an error) is left owed in the same way: no sync will ever disable
   it, so the row, the mail (`FAILED - SECOND SIGN-OUT OWED`) and the page say to disable it in Entra ID or run the
-  disable again, and then use Sign out again. One whose cloud disable is not confirmed ("A write that ended in an
-  error is read back", below) is owed too, and is not said to be still enabled
+  disable again, and then use Sign out again. What is owed follows the cloud state last observed, not the reading
+  taken before the run: a read back that found the account enabled keeps it owed even if it was read disabled
+  before. One whose cloud disable is not confirmed ("A write that ended in an error is read back", below) is owed
+  too, and is not said to be still enabled
 - **A run whose own sign-out was not made** (Entra ID refused the revoke, it was never sent, or it was sent and not
   answered) left the account's refresh tokens and session cookies valid, which no sync changes. The step row, the owed row, the
   notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to

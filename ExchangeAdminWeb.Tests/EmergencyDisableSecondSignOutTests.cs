@@ -627,6 +627,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         });
 
     [Fact]
+    public async Task ACloudDisableReadBackThatFoundTheAccountEnabled_KeepsASignOutOwed_WhateverTheEarlierReadingSaid()
+    {
+        // Not synced, read disabled before the run, re-enabled before the PATCH; the PATCH ends in a 503 and the read
+        // back finds it enabled. The earlier reading said disabled: it is not what decides what is owed.
+        _synced = false;
+        _cloudEnabledByRead = [false, true];
+        _cloudDisableStatus = HttpStatusCode.ServiceUnavailable;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableEntra").Status);
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+    }
+
+    [Fact]
     public void ASignOutOfAnotherCloudObject_DoesNotSettleTheSignOutTheDisableLeftOwed_ForTheObjectItActedOn()
     {
         // The disable acts on cloud object A and leaves its sign-out owed now: its revoke is refused.

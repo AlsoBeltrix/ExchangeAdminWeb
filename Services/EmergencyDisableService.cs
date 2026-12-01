@@ -1308,6 +1308,7 @@ public class EmergencyDisableService
         var revokeResult = NotReached("RevokeEntraSessions");
         var revokeOutcome = RevokeOutcome.NotAttempted;
         var disableEntraResult = NotReached("DisableEntra");
+        bool? cloudEnabledAfterTheDisable = null;
         var secondSignOut = SecondSignOutState.NotNeeded;
         var disabledOnPremises = false;
 
@@ -1434,7 +1435,7 @@ public class EmergencyDisableService
                     // nothing owed. A disable that is not made does not hold the revoke back - it is still sent,
                     // and the account, left enabled, is owed.
                     BetweenSteps("DisableEntra");
-                    disableEntraResult = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
+                    (disableEntraResult, cloudEnabledAfterTheDisable) = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
                     steps.Add(disableEntraResult);
 
                     BetweenSteps("RevokeEntraSessions");
@@ -1450,11 +1451,12 @@ public class EmergencyDisableService
                 // what this run's own cloud disable came to.
                 // And on whether this run's own sign-out was made: one that was not leaves the sessions the account
                 // already had, which no sync ends, so a sign-out is owed now and the row says so.
-                // A cloud disable of this run's own that is not confirmed leaves the account as it was read
-                // before the run, for what is owed: still enabled, if it was.
+                // For an account that is not synced, what is owed follows the cloud state last OBSERVED, kept
+                // apart from whether this run's write was made: a read back that found it enabled stands over the
+                // earlier reading, and a state nothing observed - a disable not confirmed - is taken as still enabled.
                 var cloudEnabledNow = isSynced
                     ? cloudEnabledAtTheRevoke
-                    : (disableEntraResult.Status == "OK" ? false : preEntraEnabled);
+                    : cloudEnabledAfterTheDisable ?? true;
                 secondSignOut = DecideSecondSignOut(possiblyDisabledOnPremises, cloudEnabledNow, revokeOutcome == RevokeOutcome.Revoked);
                 if (secondSignOut != SecondSignOutState.NotNeeded)
                 {
@@ -3360,7 +3362,11 @@ public class EmergencyDisableService
     /// it failed, so the object is read back by its id: disabled, the write is made and the error is kept
     /// beside it; still enabled, it failed; not readable, it is not confirmed.
     /// </remarks>
-    private async Task<DisableStepResult> ExecuteDisableEntra(CloudAccount cloud, string upn, GraphTokenClient graphClient)
+    /// <returns>
+    /// The step, and the cloud account's enabled state as last observed: false once it is disabled, true when a read
+    /// back found it enabled, the earlier reading for a request that did nothing, and null when nothing says which.
+    /// </returns>
+    private async Task<(DisableStepResult Step, bool? EnabledAfter)> ExecuteDisableEntra(CloudAccount cloud, string upn, GraphTokenClient graphClient)
     {
         const string command = "PATCH /users/{id} accountEnabled=false";
 
@@ -3380,7 +3386,7 @@ public class EmergencyDisableService
         if (answered && status is >= 200 and < 300)
         {
             _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: command, target: upn);
-            return new DisableStepResult("DisableEntra", "OK", null);
+            return (new DisableStepResult("DisableEntra", "OK", null), false);
         }
 
         var error = answered
@@ -3391,23 +3397,23 @@ public class EmergencyDisableService
             details: new Dictionary<string, object?> { ["stage"] = attempt.Stage.ToString(), ["status"] = (int?)attempt.Status, ["graphError"] = attempt.SafeError });
 
         if (attempt.Stage == GraphWriteStage.NotSent || (answered && status is >= 400 and < 500 and not 408))
-            return new DisableStepResult("DisableEntra", "FAILED", error);
+            return (new DisableStepResult("DisableEntra", "FAILED", error), cloud.Enabled);
 
         var now = await ReadCloudObjectAsync(graphClient, cloud.ObjectId, upn);
         if (now.Object is not { } read)
         {
             _operationTrace.Step("DisableEntra", "NotConfirmed", backend: "MicrosoftGraph",
                 details: new Dictionary<string, object?> { ["reason"] = now.Problem });
-            return new DisableStepResult("DisableEntra", ReadBackText.NotConfirmed,
-                ReadBackText.CloudDisableNotConfirmed(error, now.Problem ?? "Entra ID gave no answer"));
+            return (new DisableStepResult("DisableEntra", ReadBackText.NotConfirmed,
+                ReadBackText.CloudDisableNotConfirmed(error, now.Problem ?? "Entra ID gave no answer")), null);
         }
 
         if (read.Account.Enabled)
-            return new DisableStepResult("DisableEntra", "FAILED", ReadBackText.CloudDisableNotInPlace(error));
+            return (new DisableStepResult("DisableEntra", "FAILED", ReadBackText.CloudDisableNotInPlace(error)), true);
 
         _operationTrace.Step("DisableEntra", "Success", backend: "MicrosoftGraph", command: command, target: upn,
             details: new Dictionary<string, object?> { ["foundInPlaceAfter"] = error });
-        return new DisableStepResult("DisableEntra", "OK", ReadBackText.CloudDisableFoundInPlace(error));
+        return (new DisableStepResult("DisableEntra", "OK", ReadBackText.CloudDisableFoundInPlace(error)), false);
     }
 
     private void PersistSnapshot(DisableSnapshot snapshot)
