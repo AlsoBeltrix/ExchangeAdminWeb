@@ -786,7 +786,9 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   by the apply; closing it needs a shared recogniser for that answer (queued with the permissions round's
   shared names repair). The "Dr. Session Host" limit stays for every group but the arbiter (the apply holds no
   display name for the others). ONE blind review of rounds 4 and 5 together, with the misreported-outcome
-  lens, dispatched 2026-12-01. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
+  lens (Opus, 2026-12-01): no CRITICAL, HIGH or MEDIUM - no step is reported done when the state asked for is
+  absent; five LOW (.agents/review/reviewer-comparison.md), queued as one small follow-up with the permissions
+  round's shared-names repair. HYBRID SLICE 4 (Conference Rooms) is reviewed through its fifth round. The stand-in calendar folder now keeps state and answers as Exchange does in the recorded shape
   (55 cases in seven other modules' test files had their ARRANGE changed, no assertion); a first grant is
   proven under the recorded shape for names and addresses holding the three words and for the CEO apply; a
   mail tip that could not be read on-premises is "not checked" and the apply Partial. SUPERVISOR'S REFINEMENT

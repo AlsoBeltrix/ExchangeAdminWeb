@@ -584,3 +584,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-11-17 deploy packet A: a fresh Fable agent with a named read set, 377,644 tokens, 139 tool calls, three findings in one commit; merged into the branch by fast-forward. 2026-11-17 07:27 all agents cut off by the individual spend limit; resumed 2026-12-01 after the owner reset it; packet C started.
 - 2026-12-01 deploy packet B (locks): 301,772 tokens, 66 tool calls after the resume; merged into the branch at b8c05a8f. Packet C stopped by the supervisor after the owner's always-start ruling. Deploy branch paused.
 - 2026-12-01 Conference Rooms fifth round: the same Fable agent, 223,126 tokens, 59 tool calls after the resume; merged 40266ab1, app 2.37.30; one blind review of rounds 4 and 5 dispatched.
+- 2026-12-01 Conference Rooms rounds 4+5 review: one Opus pass. Nothing above LOW; five LOW queued.

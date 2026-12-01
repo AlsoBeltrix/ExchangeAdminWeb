@@ -929,9 +929,32 @@ review's result is added here, the fourth round's commits (a747f144..5b050219, f
 recorded as unreviewed.
 
 Fifth round merged 40266ab1 (2026-12-01). One blind review (Claude Opus, read-only, with the misreported-outcome
-lens) of both rounds' own commits (a747f144..5b050219 and 8d0d20c7..446c37a1) dispatched the same day; until its
-result is added here both are recorded as unreviewed.
+lens) of both rounds' own commits (a747f144..5b050219 and 8d0d20c7..446c37a1), the same day.
 
+Result (2026-12-01, one Opus pass with the misreported-outcome lens over both rounds): no CRITICAL, no HIGH,
+no MEDIUM. No path was found that reports a step done when the state asked for is absent: the removal's
+re-listing compares one form on both sides and every doubt counts as a failed removal; a refused Add reads
+back in place only at exactly the right asked for; Room Finder's membership is read by the list's GUID and a
+failed or stale read rethrows the failure; a read after a failed write never re-sends it. Verified as claimed:
+the not-checked and not-managed outcomes and their statuses, the audit rows carrying no unread mail tip
+values, the stop wording, the page note (347 characters), the arrange-only changes in other modules' tests
+(ten spot-checked). LOW, triaged by the supervisor from the quoted code:
+
+- an Add answered "already exists" in the recorded shape is counted as written by the apply while the same
+  answer in a recognised shape is "not counted as written" - opposite attributions for one state (status and
+  counts right either way); README says "never as written";
+- Room Finder says "Exchange answered that it is already in place" for any failed add that is not a lost
+  answer, though this row's add most likely made it; the run-wide tracker may also carry an earlier read's
+  lost answer into that wording (unconfirmed);
+- the arbiter's display name is removed from the whole failure text, so a name such as "ON" or "Session"
+  blanks the dead-session words and an Add can go out on a dead session (it then fails and the apply stops
+  Undetermined; no false success);
+- with no on-premises Exchange server set, a no-tip type is a green success even when Exchange Online's copy
+  shows a room-type tip; the clear-by-hand sentence is not in the apply's own audit row or the job's notice;
+- the server setting is read once per circuit or job, not per apply (README's wording).
+
+Both rounds are REVIEWED. The LOW items are queued as one small follow-up with the shared-names repair of the
+permissions round (same recogniser). Not part of the like-for-like tally.
 ## Session re-check, second domain controller - review repairs, merge 3d1b5c02 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
