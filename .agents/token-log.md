@@ -618,3 +618,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex review of the session re-check seventh round: 1.64M in (1.54M cached), 12.8K out; seven findings, all in the round's own repairs; rounds stopped by the supervisor (two declined, five queued).
 - 2026-12-01 Delegate Settings plan revision 6: Fable xhigh (ten bounded changes); parked, no sixth review dispatched pending the owner's answer on a stop rule.
 - 2026-12-01 check-on-action plan: Fable xhigh 403K tokens; one Codex review dispatched.
+- 2026-12-01 re-check repairs, second round: Opus agent; merged, app 2.37.42; no further review pass (repair).

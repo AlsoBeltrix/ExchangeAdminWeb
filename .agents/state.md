@@ -1439,6 +1439,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   operator keeps showing what it showed until touched; a job the server runs after the tab is closed is not
   checked. Its one Codex review (c2eb5148..4710017c) is running; then the exec summary goes to the owner. NOT
   approved; no code.
+  (ax) RE-CHECK REPAIRS, SECOND ROUND, MERGED - app 2.37.42 (2026-12-01): branch `fix/recheck-codex-repairs-2`
+  at e1fcb433, all twelve findings of Codex's passes on merge 802d745e, one commit each with a guard proof: the
+  AD save writes by the GUID its re-read verified (refused when none); an Intune action of unknown outcome
+  withholds the user mail, says so, and shows the macOS recovery PIN once; Risky Users, Intune and Entra mails
+  say NOT CONFIRMED for an unknown outcome; a Graph refusal keeps its status whatever the body's shape, and a
+  failure proven before the request left is a plain failure (`GraphTokenClient.ProvablyNotSent`); MFA Reset keeps
+  the grant of the last delete issued; a failed undo lists what its read-back confirmed; the MFA confirmation
+  says the count is of the methods found at lookup; an unreadable servicer entry said as such at Blocked
+  Senders' gate, the AD lookup and the undo preview; every write is built before its last check and claimed
+  under the revocation's own lock (`CircuitRevocation.TryClaimWrite`). Module patch bumps: Intune Devices
+  1.6.14, Risky Users 1.6.14, MFA Reset 1.6.15, AD Attribute Editor 1.7.23, Event Log 1.5.12, Blocked Senders
+  1.5.12. AGENT-GATED on e1fcb433, whose tree is the merge's apart from records: build 19 warnings; 11520 xUnit
+  (11480 + 40); format; diff-check; ASCII. NO further Codex pass (a repair: gates and guard proofs - rule (av)).
+  The agent's slips, self-reported: one edit while a filtered run was going (rebuilt and re-run after), one
+  `sed -i`. Not in scope, noted: MFA's delete catch does not use `ProvablyNotSent`; Blocked Senders' command is
+  still built after the claim. DEV CHECKS: `Set-ADUser -Identity <objectGUID>`; real Graph error bodies; the
+  NOT CONFIRMED mails; the Intune lost-reply wipe screen.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1505,7 +1522,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.41). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.42). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
