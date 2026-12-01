@@ -94,15 +94,6 @@ internal sealed class MigrationStubExchange : IDisposable
     /// <summary>Get-MigrationBatch answers these; Set-MigrationBatch -CompleteAfter writes their CompleteAfter.</summary>
     public Hashtable Batches { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>Exchange Online's Get-RecipientPermission answers these: a mailbox to the list of its Send As entries.</summary>
-    public Hashtable SendAsEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
-
-    /// <summary>
-    /// On-premises Get-ADPermission answers these: the Identity of the mailbox piped to it to the list of that account's
-    /// permission entries, Send As or not; none for a mailbox it holds no entries for.
-    /// </summary>
-    public Hashtable OnPremPermissionEntries { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
-
     /// <summary>
     /// Switches: SetBatchChangesNothing - Set-MigrationBatch reports success and writes nothing; ReadBackRefused (a factory) -
     /// Get-MigrationBatch refuses a batch once it holds a completion time, so only a read-back fails;
@@ -482,7 +473,6 @@ internal sealed class MigrationStubExchange : IDisposable
         proxy.SetVariable("OnPremMailboxes", OnPremMailboxes);
         proxy.SetVariable("OnPremRemoteMailboxes", OnPremRemoteMailboxes);
         proxy.SetVariable("OnPremRecipients", OnPremRecipients);
-        proxy.SetVariable("OnPremPermissionEntries", OnPremPermissionEntries);
 
         var definitions = new System.Text.StringBuilder();
         definitions.AppendLine("function global:Invoke-Command { [CmdletBinding()] param($Session, [scriptblock] $ScriptBlock, [object[]] $ArgumentList) & $ScriptBlock @ArgumentList }");
@@ -533,15 +523,9 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($OnPremRemoteMailboxes.ContainsKey($Identity)) { return [pscustomobject]@{ RecipientType = 'MailUser'; RecipientTypeDetails = 'RemoteUserMailbox' } }
             {{Lookup}}
             """),
-        // The permission entries of the mailbox piped in, by its Identity (OnPremPermissionEntries), as
-        // Get-Mailbox | Get-ADPermission reads them: another mailbox's entries are never answered.
-        // OnPremSendAsReadThrows (an exception): thrown as it is. OnPremSendAsReadWarns (text): a warning written.
-        ("Get-ADPermission", "[Parameter(ValueFromPipeline = $true)] $InputObject", """
-            if ($null -ne $Behaviour['OnPremSendAsReadThrows']) { throw $Behaviour['OnPremSendAsReadThrows'] }
-            if ($null -ne $Behaviour['OnPremSendAsReadWarns']) { Write-Warning ([string]$Behaviour['OnPremSendAsReadWarns']) }
-            $account = [string]$InputObject.Identity
-            if ($account -and $OnPremPermissionEntries.ContainsKey($account)) { foreach ($row in @($OnPremPermissionEntries[$account])) { $row } }
-            """),
+        // A read of an account's permission entries, as Get-Mailbox | Get-ADPermission makes it. Nothing here makes
+        // one: it answers nothing, and is here so that a read that was sent shows in the call list.
+        ("Get-ADPermission", "[Parameter(ValueFromPipeline = $true)] $InputObject", ""),
     ];
 
     /// <summary>
@@ -705,7 +689,6 @@ internal sealed class MigrationStubExchange : IDisposable
         state.Variables.Add(new SessionStateVariableEntry("Mailboxes", Mailboxes, null));
         state.Variables.Add(new SessionStateVariableEntry("Recipients", Recipients, null));
         state.Variables.Add(new SessionStateVariableEntry("Batches", Batches, null));
-        state.Variables.Add(new SessionStateVariableEntry("SendAsEntries", SendAsEntries, null));
         state.Variables.Add(new SessionStateVariableEntry("Behaviour", Behaviour, null));
         state.Variables.Add(new SessionStateVariableEntry("Calls", Calls, null));
         state.Variables.Add(new SessionStateVariableEntry("NotFound", NotFound, null));
@@ -775,21 +758,9 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($Behaviour['CompletionStatus']) { $Batches[$Identity].Status = [string]$Behaviour['CompletionStatus'] }
             """),
         ("Start-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
-        // Exchange Online's Send As entries of a mailbox: the rows held for it in SendAsEntries, none when it holds none.
-        // SendAsReadThrows (an exception): thrown as it is. SendAsDefaultResultSize (a number): asked without
-        // -ResultSize Unlimited, the list is cut at that many rows with a warning and no error, as the cmdlet cuts one
-        // at its default. SendAsReadWarns (text): a warning written whatever was asked.
-        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee, [string] $ResultSize", """
-            if ($null -ne $Behaviour['SendAsReadThrows']) { throw $Behaviour['SendAsReadThrows'] }
-            if ($null -ne $Behaviour['SendAsReadWarns']) { Write-Warning ([string]$Behaviour['SendAsReadWarns']) }
-            $rows = @(if ($SendAsEntries.ContainsKey($Identity)) { foreach ($row in @($SendAsEntries[$Identity])) { $row } })
-            $limit = $Behaviour['SendAsDefaultResultSize']
-            if ($null -ne $limit -and $ResultSize -ne 'Unlimited' -and $rows.Count -gt $limit) {
-                Write-Warning 'There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter.'
-                $rows = @($rows | Select-Object -First $limit)
-            }
-            $rows
-            """),
+        // A read of a mailbox's Send As entries in Exchange Online. Nothing here makes one: it answers nothing, and is
+        // here so that a read that was sent shows in the call list.
+        ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee, [string] $ResultSize", ""),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
         // A batch that is created is held from then on, as Exchange holds it: Get-MigrationBatch finds it and
