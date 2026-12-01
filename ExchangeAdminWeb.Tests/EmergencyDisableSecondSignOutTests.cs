@@ -3006,6 +3006,19 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(recorded, Text(gap, "notification"));
     }
 
+    [Fact]
+    public async Task NoAdministratorConfigured_IsAGapOfItsOwn_WhenTheSecurityTeamIsConfiguredAndSent()
+    {
+        _email.AdminRecipients.Returns(Array.Empty<string>());
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
+        var gap = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_NotificationGap");
+        Assert.Equal("administrators", Text(gap, "recipients"));
+        Assert.Equal("NotConfigured", Text(gap, "notification"));
+    }
+
     // ---- the cloud showing the account disabled is not the whole answer: the on-premises account is read -----
 
     [Theory]
@@ -3517,7 +3530,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // And the header promises a notice only for a run that writes: a refusal mails nobody.
         var html = await Drawn(page);
-        Assert.Contains("The security team and the administrators are notified of every run that writes.", html, StringComparison.Ordinal);
+        Assert.Contains("The configured recipients are notified of every run that writes.", html, StringComparison.Ordinal);
         Assert.DoesNotContain("notified immediately", html, StringComparison.Ordinal);
     }
 
@@ -4283,8 +4296,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         "Use Sign out again when the result says to: at once if it says NOW, and after the next directory sync for a synced account";
 
     [Theory]
-    [InlineData(true, "The security team and the administrators are notified of every run that writes.")]
-    [InlineData(false, "NO security-team recipient is configured: tell the security team; administrators are notified.")]
+    [InlineData(true, "The configured recipients are notified of every run that writes.")]
+    [InlineData(false, "NO security-team recipient is configured: tell the security team; configured administrators are told.")]
     public async Task ThePagesTopNote_AsItIsDrawn_IsThreeShortSentences_AndSaysWhenToSignOutAgain(bool recipientConfigured, string ending)
     {
         if (!recipientConfigured)

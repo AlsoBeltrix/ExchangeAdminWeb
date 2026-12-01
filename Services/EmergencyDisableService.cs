@@ -4293,10 +4293,12 @@ public class EmergencyDisableService
                     TryLogNotificationGap(target, performedBy, ip, ticket, adminOutcome, action, notice, administrators: true);
                 }
             }
-            else if (securityTeam.Count == 0)
+            else
             {
+                // No administrator configured is a gap of its own, whatever the security team's list holds.
                 _logger.LogWarning("{Action} notice for {Target}: no administrator address is configured (Email:AdminNotificationEmail)",
                     action, target.UserPrincipalName);
+                TryLogNotificationGap(target, performedBy, ip, ticket, SecurityNotificationOutcome.NotConfigured, action, notice, administrators: true);
             }
 
             if (securityTeam.Count == 0)
