@@ -182,7 +182,13 @@ public class MfaResetService
             };
         }
 
-        return NotEveryMethodRemoved(userPrincipalName, "MFA reset finished without removing every method.", outcomes, deletesSent);
+        // A method whose delete was sent and whose outcome is not known may be gone: the reset is not said to have left
+        // it, only that it could not be confirmed.
+        return NotEveryMethodRemoved(userPrincipalName,
+            outcomes.Any(o => o.Fate == MfaMethodFate.OutcomeUnknown)
+                ? "MFA reset could not be confirmed."
+                : "MFA reset finished without removing every method.",
+            outcomes, deletesSent);
     }
 
     /// <summary>
@@ -279,7 +285,7 @@ public class MfaResetService
         var removed = Of(MfaMethodFate.Removed);
         var said = new List<string>
         {
-            $"Removed {removed.Length} of {outcomes.Count} method(s): {(removed.Length == 0 ? "none" : string.Join(", ", removed))}.",
+            $"Confirmed removals: {removed.Length} of {outcomes.Count} method(s): {(removed.Length == 0 ? "none" : string.Join(", ", removed))}.",
         };
 
         void Say(string heading, string[] methods)
@@ -408,6 +414,13 @@ public class MfaResetResult
     public bool OutcomeUnknown => Methods.Any(method => method.Fate == MfaMethodFate.OutcomeUnknown);
 
     /// <summary>
+    /// The one outcome the page's banner, the audit record and the administrators' mail are all told from: every
+    /// method removed, not every method removed, or could not be confirmed.
+    /// </summary>
+    public MfaResetOutcome Outcome =>
+        Success ? MfaResetOutcome.Removed : OutcomeUnknown ? MfaResetOutcome.CouldNotBeConfirmed : MfaResetOutcome.NotRemoved;
+
+    /// <summary>
     /// What became of each method, in the order the reset tried them. Empty when the reset never reached its
     /// deletes: the methods could not be read, there were none, or the re-check refused before the first.
     /// </summary>
@@ -418,6 +431,19 @@ public class MfaResetResult
         .Where(method => method.Fate == fate)
         .Select(method => method.Answer is null ? method.Method : $"{method.Method} ({method.Answer})")
         .ToArray();
+}
+
+/// <summary>What a reset came to, as a whole.</summary>
+public enum MfaResetOutcome
+{
+    /// <summary>Every method was removed, or there was none to remove.</summary>
+    Removed,
+
+    /// <summary>At least one method is known still to be registered, or was never attempted.</summary>
+    NotRemoved,
+
+    /// <summary>A delete was sent and nothing says whether it was applied: whether every method is gone is not known.</summary>
+    CouldNotBeConfirmed,
 }
 
 /// <summary>What became of one method in a reset.</summary>

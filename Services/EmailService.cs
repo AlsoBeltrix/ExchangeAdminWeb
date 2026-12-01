@@ -170,7 +170,8 @@ public class EmailService
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
-        string? errorDetail = null)
+        string? errorDetail = null,
+        bool outcomeUnknown = false)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
@@ -179,7 +180,7 @@ public class EmailService
         }
 
         await SendModuleNotificationAsync(
-            _adminEmail, performedBy, ipAddress, action, success, ticketNumber, details, errorDetail);
+            _adminEmail, performedBy, ipAddress, action, success, ticketNumber, details, errorDetail, outcomeUnknown);
     }
 
     /// <summary>
@@ -205,14 +206,35 @@ public class EmailService
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
-        string? errorDetail = null)
+        string? errorDetail = null,
+        bool outcomeUnknown = false)
     {
         var addresses = SplitAddresses(recipients);
 
         if (addresses.Count == 0)
             return NotificationDispatch.NoRecipient;
 
-        var subject = $"[Admin] {action} - {(success ? "SUCCESS" : "FAILED")} - Ticket #{ticketNumber}";
+        var (subject, body) = ModuleNotificationMail(performedBy, ipAddress, action, success, ticketNumber, details, errorDetail, outcomeUnknown);
+        return await DispatchAsync(addresses, subject, body, action);
+    }
+
+    /// <summary>
+    /// The module notification as it is sent: its subject and its body. Its status is one of three: SUCCESS, FAILED, or -
+    /// for an action not a success whose outcome is not known (<paramref name="outcomeUnknown"/>) - NOT CONFIRMED.
+    /// </summary>
+    internal static (string Subject, string Body) ModuleNotificationMail(
+        string performedBy,
+        string ipAddress,
+        string action,
+        bool success,
+        string ticketNumber,
+        IReadOnlyDictionary<string, string> details,
+        string? errorDetail = null,
+        bool outcomeUnknown = false)
+    {
+        var unconfirmed = !success && outcomeUnknown;
+        var status = success ? "SUCCESS" : unconfirmed ? "NOT CONFIRMED" : "FAILED";
+        var subject = $"[Admin] {action} - {status} - Ticket #{ticketNumber}";
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
 
         var detailRows = string.Join("\n", details.Select(kv =>
@@ -223,7 +245,7 @@ public class EmailService
 <head>
     <style>
         body {{ font-family: Arial, sans-serif; }}
-        .header {{ background: {(success ? "#28a745" : "#dc3545")}; color: white; padding: 10px; }}
+        .header {{ background: {(success ? "#28a745" : unconfirmed ? "#fd7e14" : "#dc3545")}; color: white; padding: 10px; }}
         .content {{ padding: 20px; }}
         table {{ border-collapse: collapse; width: 100%; }}
         td {{ padding: 8px; border-bottom: 1px solid #ddd; }}
@@ -232,13 +254,13 @@ public class EmailService
 </head>
 <body>
     <div class=""header"">
-        <h2>{(success ? "✓" : "✗")} {h(action)}</h2>
+        <h2>{(success ? "✓" : unconfirmed ? "?" : "✗")} {h(action)}</h2>
     </div>
     <div class=""content"">
         <table>
             <tr><td>Ticket Number</td><td><strong>{h(ticketNumber)}</strong></td></tr>
             <tr><td>Action</td><td>{h(action)}</td></tr>
-            <tr><td>Status</td><td>{(success ? "SUCCESS" : "FAILED")}</td></tr>
+            <tr><td>Status</td><td>{status}</td></tr>
             {detailRows}
             <tr><td>Performed By</td><td>{h(performedBy)}</td></tr>
             <tr><td>IP Address</td><td>{h(ipAddress)}</td></tr>
@@ -249,6 +271,12 @@ public class EmailService
 </body>
 </html>";
 
+        return (subject, body);
+    }
+
+    // Sends one notification to each address, every failure counted rather than the first one ending the run.
+    private async Task<NotificationDispatch> DispatchAsync(IReadOnlyList<string> addresses, string subject, string body, string action)
+    {
         var delivered = 0;
         string? firstError = null;
 

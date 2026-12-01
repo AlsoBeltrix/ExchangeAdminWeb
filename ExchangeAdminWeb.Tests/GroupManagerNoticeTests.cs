@@ -178,7 +178,8 @@ public sealed class GroupManagerNoticeTests : IDisposable
         public List<(string Recipients, string Action, IReadOnlyDictionary<string, string> Details)> Sent { get; } = [];
 
         public override Task<NotificationDispatch> SendModuleNotificationAsync(string recipients, string performedBy, string ipAddress,
-            string action, bool success, string ticketNumber, IReadOnlyDictionary<string, string> details, string? errorDetail = null)
+            string action, bool success, string ticketNumber, IReadOnlyDictionary<string, string> details, string? errorDetail = null,
+            bool outcomeUnknown = false)
         {
             Sent.Add((recipients, action, details));
             return Task.FromResult(new NotificationDispatch(1, 1, null));

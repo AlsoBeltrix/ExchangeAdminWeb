@@ -73,7 +73,7 @@
             <div class="col-md-6">
                 <div class="alert alert-warning">
                     <strong>Confirm MFA Reset for @listedUpn</strong>
-                    <p class="mb-2">This will remove @methods.Count authentication method(s). The user will be required to re-register MFA at their next sign-in.</p>
+                    <p class="mb-2">This will attempt to remove @methods.Count authentication method(s). The user will be required to re-register MFA at their next sign-in.</p>
                     <button class="btn btn-danger btn-sm me-2" @onclick="ExecuteReset" disabled="@isLoading">
                         Reset MFA
                     </button>
@@ -87,7 +87,7 @@
     {
         <div class="row mt-3">
             <div class="col-md-6">
-                <div class="alert @(result.Success ? "alert-success" : result.OutcomeUnknown ? "alert-warning" : "alert-danger") alert-dismissible">
+                <div class="alert @(result.Outcome switch { MfaResetOutcome.Removed => "alert-success", MfaResetOutcome.CouldNotBeConfirmed => "alert-warning", _ => "alert-danger" }) alert-dismissible">
                     @result.Message
                     <button type="button" class="btn-close" @onclick="() => result = null"></button>
                 </div>
@@ -538,14 +538,16 @@
                 try
                 {
                     var details = new Dictionary<string, string> { ["Target User"] = upn };
-                    // The mail has two states. A reset that could not be confirmed is sent as not a success, and
-                    // says in its own row what it is.
-                    if (completed?.OutcomeUnknown == true)
+                    // The reset's one outcome decides the mail as it decides the banner and the record: a reset that
+                    // could not be confirmed is sent NOT CONFIRMED, never FAILED, and says so in its own row too.
+                    var couldNotBeConfirmed = completed?.Outcome == MfaResetOutcome.CouldNotBeConfirmed;
+                    if (couldNotBeConfirmed)
                         details["Outcome"] = "Could not be confirmed - a method may or may not have been removed";
 
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "MfaReset_Execute",
                         completedOk, ticket, details,
-                        completedOk ? null : completed?.Message);
+                        completedOk ? null : completed?.Message,
+                        outcomeUnknown: couldNotBeConfirmed);
                 }
                 catch (Exception ex)
                 {
