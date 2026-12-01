@@ -4631,6 +4631,24 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task TheWritesOfADisable_LandWithTheValueTheyCarry_AtTheControllerLocatedForThem()
+    {
+        // Not synced: the run disables the cloud account itself, and the tenant holds what its PATCH said.
+        _synced = false;
+        ConfigureTheLockdownOu();
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.True(result.Success, result.Error);
+        Assert.False(_cloudEnabled);
+
+        // Every on-premises write went to the located controller: none landed anywhere else.
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Elsewhere|", StringComparison.Ordinal));
+        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(_directoryCalls, call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ACloudDisableEntraIdRefused_Failed_AndIsNotReadBack()
     {
         // A 4xx says the request was not carried out: there is nothing to look for.
@@ -4735,8 +4753,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         {
             _graphCalls.Add("PATCH user");
             _cloudDisableWasSent = true;
-            if (_cloudDisableIsMadeAllTheSame)
-                _cloudEnabled = false;
+
+            // The tenant applies the value the PATCH carries - whatever it is - when the write lands.
+            using var sent = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var accountEnabled = sent.RootElement.GetProperty("accountEnabled").GetBoolean();
+            var lands = _cloudDisableIsMadeAllTheSame
+                || (!_cloudDisableConnectionDrops && (_cloudDisableStatus is null || (int)_cloudDisableStatus < 300));
+            if (lands)
+                _cloudEnabled = accountEnabled;
             if (_cloudDisableConnectionDrops)
                 throw new HttpRequestException("The connection was closed before an answer was received.");
             return new HttpResponseMessage(_cloudDisableStatus ?? HttpStatusCode.NoContent);
@@ -4805,6 +4829,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         const string timesOut = $"$global:DirectoryCalls.Add('Attempted'); throw [System.TimeoutException]::new('{TimedOut}.')";
         const string disableTimesOut = "if ($PSBoundParameters.ContainsKey('Enabled')) { " + timesOut + " }";
 
+        // The directory keeps its state per controller for writes as for reads: with a controller located, a write sent
+        // anywhere else - another controller, or none named - lands there, changes nothing the located one shows, and
+        // is noted as that.
+        var elsewhere = _noControllerLocated ? ""
+            : "if (\"$Server\" -ne '" + WriteController + "') { $global:DirectoryCalls.Add(\"Elsewhere|$Server|$Identity\"); return }";
+
         // The read that looks for such a write - by the account's GUID, after it - is not answered.
         var readBackFails = "if ($global:DirectoryCalls -contains 'Attempted' -and \"$Identity\" -eq '" + Account.ObjectGuid
             + "') { throw 'The server is not operational.' }";
@@ -4813,7 +4843,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         [
             .. DirectoryModuleImportTests.DisableDirectory.Where(command =>
                 command.Name is not ("Get-ADUser" or "Set-ADUser") && !(resetReplaced && command.Name == "Set-ADAccountPassword")
-                && !(_moveEndsInAnError is not null && command.Name == "Move-ADObject")),
+                && command.Name != "Move-ADObject"),
             .. resetReplaced
                 ? new[]
                 {
@@ -4826,10 +4856,14 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             .. _moveEndsInAnError is { } move
                 ? new[]
                 {
-                    ("Move-ADObject", "[CmdletBinding()] param($Identity, $TargetPath, $Credential, $Server)\n"
+                    ("Move-ADObject", "[CmdletBinding()] param($Identity, $TargetPath, $Credential, $Server)\n" + elsewhere + "\n"
                         + (move == "made" ? "$global:DirectoryCalls.Add(\"Move-ADObject|$Identity|$TargetPath\")\n" : "") + timesOut),
                 }
-                : Array.Empty<(string, string)>(),
+                : new[]
+                {
+                    ("Move-ADObject", "[CmdletBinding()] param($Identity, $TargetPath, $Credential, $Server)\n" + elsewhere + "\n"
+                        + "$global:DirectoryCalls.Add(\"Move-ADObject|$Identity|$TargetPath\")"),
+                },
             // The account is where a directory would hold it: under the name it was looked up by until it is moved - by
             // this test's own lockdown move, or already, by someone else - and under its new name after. It answers to
             // its object GUID wherever it is, and to a distinguished name only while that is its name.
@@ -4861,6 +4895,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 ? "[CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)\nthrow 'Access is denied.'"
                 : $$"""
                     [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)
+                    {{elsewhere}}
+                    if ($PSBoundParameters.ContainsKey('Enabled') -and $Enabled -ne $false) { $global:DirectoryCalls.Add("Set-ADUser-Enabled|$Enabled|$Identity"); return }
                     {{(_disableEndsInAnError == "not made" ? disableTimesOut : "")}}
                     {{(_stampEndsInAnError is { } stampWrite
                         ? "if ($PSBoundParameters.ContainsKey('Replace')) { " + (stampWrite == "made" ? "$global:StampedInfo = $Replace['info']; " : "") + timesOut + " }"
