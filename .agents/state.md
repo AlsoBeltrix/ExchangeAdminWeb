@@ -1378,16 +1378,17 @@ lines not marked otherwise were carried as they stood.
 
 ## Next
 
-- **OWNER ASKED TO BE REMINDED BEFORE DEPLOYMENT (2026-12-01): "remind me before deployment to verify the app
-  permissions on the app."** When the work is handed to him for the dev deployment - and again before any
-  deployment that carries Delegate Settings - say, first thing: verify the permissions on the app registration.
-  What was told to him that day: the Exchange Online connection's app must be allowed to run `Set-Mailbox` (Send
-  on Behalf) and `Set-CalendarProcessing` (room approvers) besides the mailbox and folder permission commands it
-  runs today - the supervisor has NOT checked which Exchange role it holds; and Delegate Settings needs an app
-  registration with the Microsoft Graph APPLICATION permission `MailboxSettings.ReadWrite`, admin consent, a
-  client secret, and a vault secret with fields named Tenant ID, Application ID, Client Secret whose id goes in
-  the module's "Graph App Delinea Secret ID" field. Do not drop this line until he has been reminded at a
-  deployment hand-over and has answered.
+- **DO NOT REMIND THE OWNER ABOUT APP PERMISSIONS (2026-12-01).** He asked to be reminded before deployment to
+  verify the app's permissions, then corrected it: "no, I don't want to be nagged every fucking time. just tell
+  me once what needs to be added." He was told ONCE, that day, and it is not to be raised again at any
+  hand-over: (1) the Microsoft Graph APPLICATION permission `MailboxSettings.ReadWrite`, admin consent, on an app
+  registration whose client secret is in the vault (fields Tenant ID, Application ID, Client Secret; its id in
+  Delegate Settings' "Graph App Delinea Secret ID" field); (2) the `ApplicationImpersonation` role for the
+  on-premises Exchange account Mailbox Permissions uses (he reuses it for Delegate Settings). Nothing to add in
+  Exchange Online: its app already runs `Set-Mailbox` and `Set-CalendarProcessing` for Conference Rooms. Not
+  knowable from code, told to him the same once: whether that on-premises account can run `Set-Mailbox` and
+  `Set-CalendarProcessing` on-premises (Recipient Management covers them). Only if the list CHANGES is he told,
+  once, what changed. General rule from this: a thing he must set up is told once, completely, not repeated.
 - **Behind the work in `## Now`** (the order between these groups is the owner's): the new module
   the owner has waiting (`.agents/decisions.md` 2026-10-23); and three plans approved 2026-10-12
   and not started, in his stated order (`.agents/decisions.md` 2026-10-12 - scope is not a gate,
