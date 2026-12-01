@@ -201,7 +201,7 @@ public sealed class MailboxPermissionSendAsReadingTests
 
         var denied = ReadBackOfAnAcceptedGrant(allow, deny);
         Assert.Equal("Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online. "
-            + "The grant was written: it is in effect only once that Deny entry is removed.",
+            + "The command was accepted and the read-back shows the Deny: Send As is in effect only once that Deny entry is removed.",
             denied.Outcome.Error);
         Assert.True(denied.Outcome.AcceptedNotConfirmed); // written, not refused
         Assert.Equal(0, denied.Pauses);

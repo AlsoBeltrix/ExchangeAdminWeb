@@ -541,9 +541,11 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
   attempted. A half a side accepted and whose read-back does not confirm - not shown, or left in doubt by a Deny -
-  is "NOT confirmed" on either side, never "FAILED": nothing refused it, the entry was written, and the message
-  says so and what to check. Its row is filed Failed with `sendAsSideState` `NotConfirmed`, as the on-premises
-  side's always was, and the other half is then not attempted, whichever side came first. On a cloud-only mailbox
+  is "NOT confirmed" on either side, never "FAILED": nothing refused it. The message says only what Exchange
+  established - "The command was accepted", or, when Exchange answered so, that nothing changed - and what the
+  read-back showed, and what to check; never that an entry was written. Its row is filed Failed with `sendAsSideState` `NotConfirmed`, as the on-premises
+  side's always was. When the side written first is not confirmed, the other half is not attempted, whichever side
+  that is; when the second is not confirmed, the first is left as it was written. On a cloud-only mailbox
   the change's own row carries that one side. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
   is said as that, in the message and in the administrators' follow-up email, never as granted, removed or confirmed
   by this change.
@@ -590,9 +592,9 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   (refused, or never sent): "NOT completed", the change recorded as failed, complete it by hand or run the change
   again. Outcome not known (the write was sent and its answer or its read-back never came): "is NOT known", the
   change recorded as undetermined, check that side's entries before anything else - the mail never says it failed
-  and never says to run the change again. Written and not confirmed (accepted; not shown yet, or left in doubt by a
-  Deny): "it was written ... where it is NOT confirmed", check the entries against the reason, and the grantee and
-  the owner are told that part "has been written as well, and IT is checking that it is in effect". The change's
+  and never says to run the change again. Accepted and not confirmed (not shown yet, or left in doubt by a
+  Deny): "the write was accepted ... where it is NOT confirmed", check the entries against the reason, and the grantee and
+  the owner are told that part "has been accepted as well, and IT is checking that it is in effect". The change's
   own message follows the same three: senders "will be refused until this is fixed" only when nothing was written;
   otherwise they "may be refused until this is checked".
 - **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators

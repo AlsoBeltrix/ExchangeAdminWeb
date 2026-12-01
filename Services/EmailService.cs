@@ -1308,9 +1308,9 @@ public class EmailService
                 : $"Send As on {targetMailbox} for {grantee} {settled} and whether the removal was completed {w.OwedWhere} is NOT known: the write was sent there, and what became of it could not be established. "
                   + $"An {w.Owed} entry may still let {grantee} send as the mailbox from {w.NotFrom}.",
             SendAsOwed.WrittenNotConfirmed => isGrant
-                ? $"Send As on {targetMailbox} for {grantee} {settled} and it was written {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
+                ? $"Send As on {targetMailbox} for {grantee} {settled} and the write was accepted {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
                   + $"{grantee} can send as the mailbox from {w.WorksFrom} now; sending from {w.NotFrom} may not work until the {w.Owed} entry has been checked."
-                : $"Send As on {targetMailbox} for {grantee} {settled} and the removal was written {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
+                : $"Send As on {targetMailbox} for {grantee} {settled} and the removal was accepted {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
                   + $"An {w.Owed} entry that still shows may let {grantee} send as the mailbox from {w.NotFrom} until it is gone.",
             _ => isGrant
                 ? $"Send As on {targetMailbox} for {grantee} {settled} but it was NOT completed {w.OwedWhere}. "
@@ -1327,7 +1327,7 @@ public class EmailService
                 + "against the reason below - an entry that does not show yet may only be late, and one a Deny puts in doubt is in effect only once that Deny is dealt with. ",
             _ => $"The change is recorded as failed. Complete the {w.Owed} half by hand, or run the change again once the cause is fixed. ",
         };
-        var pending = owed == SendAsOwed.WrittenNotConfirmed ? "was written and is being checked" : "is pending";
+        var pending = owed == SendAsOwed.WrittenNotConfirmed ? "was accepted and is being checked" : "is pending";
         return (subject, PlainMail(heading, "#dc3545",
             [
                 said + stillThere,
@@ -1363,17 +1363,17 @@ public class EmailService
         {
             (false, false) when stillAllowed => $"{entryRemoved} An {w.Owed} entry may still allow "
                 + $"sending as this mailbox from {w.NotFrom} until IT completes the removal. IT has been told; you do not need to do anything.",
-            (false, true) when stillAllowed => $"{entryRemoved} The {w.Owed} removal has been written as well, and IT is checking "
-                + $"that it is in effect: until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
+            (false, true) when stillAllowed => $"{entryRemoved} The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
             (true, false) => $"You have been granted Send As on the mailbox below. It works now when you send from {w.WorksFromSaidToPeople}. "
                 + $"Sending as this mailbox from {w.NotFrom} will not work until IT completes the {w.Owed} part. IT has been told; you do not need to do anything.",
             (true, true) => $"You have been granted Send As on the mailbox below. It works now when you send from {w.WorksFromSaidToPeople}. "
-                + $"The {w.Owed} part has been written as well, and IT is checking that it is in effect: until then, sending as this mailbox from {w.NotFrom} may not work. "
+                + $"The {w.Owed} part has been accepted as well, and IT is checking that it is in effect: until then, sending as this mailbox from {w.NotFrom} may not work. "
                 + "IT has been told; you do not need to do anything.",
             (false, false) => $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. An {w.Owed} entry may still allow "
                 + $"sending as this mailbox from {w.NotFrom} until IT completes the removal. IT has been told; you do not need to do anything.",
-            (false, true) => $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. The {w.Owed} removal has been written as well, and IT is checking "
-                + $"that it is in effect: until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
+            (false, true) => $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
         };
         return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part {waits}" : $"{removed} - {w.Owed} removal {waits}",
             isGrant ? "#0078d4" : "#dc3545",
@@ -1405,16 +1405,16 @@ public class EmailService
         {
             (false, false) when stillAllowed => $"{entryRemoved} An {w.Owed} entry may still let them "
                 + $"send as your mailbox from {w.NotFrom} until IT completes the removal.",
-            (false, true) when stillAllowed => $"{entryRemoved} The {w.Owed} removal has been written as well, and IT is checking "
-                + $"that it is in effect: until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
+            (false, true) when stillAllowed => $"{entryRemoved} The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
             (true, false) => $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from {w.WorksFromSaidToPeople}. "
                 + $"Sending as your mailbox from {w.NotFrom} will not work until IT completes the {w.Owed} part.",
             (true, true) => $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from {w.WorksFromSaidToPeople}. "
-                + $"The {w.Owed} part has been written as well, and IT is checking that it is in effect: until then, sending as your mailbox from {w.NotFrom} may not work.",
+                + $"The {w.Owed} part has been accepted as well, and IT is checking that it is in effect: until then, sending as your mailbox from {w.NotFrom} may not work.",
             (false, false) => $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. An {w.Owed} entry may still let them "
                 + $"send as your mailbox from {w.NotFrom} until IT completes the removal.",
-            (false, true) => $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. The {w.Owed} removal has been written as well, and IT is checking "
-                + $"that it is in effect: until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
+            (false, true) => $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
         };
         return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part {waits}" : $"{(stillAllowed ? "Send As Entry Removed" : "Mailbox Access Removed")} - {w.Owed} removal {waits}",
             isGrant ? "#ffc107" : "#28a745",

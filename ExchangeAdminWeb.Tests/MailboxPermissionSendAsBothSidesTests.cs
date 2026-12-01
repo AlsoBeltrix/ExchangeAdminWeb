@@ -824,16 +824,18 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(result.Success);
         Assert.False(result.Unconfirmed);
         Assert.Empty(result.AppliedRights ?? []);
-        var written = grant ? "The grant was written: " : "The removal was written: ";
+        // What Exchange established - the command was accepted - and what the read-back showed; never that an entry was
+        // written, which the stand-in that drops the write shows is not known.
         Assert.Contains(grant ? "Exchange Online accepted the grant, but " : "Exchange Online accepted the removal, but ", result.Message, StringComparison.Ordinal);
-        Assert.Contains(written + how switch
+        Assert.Contains("The command was accepted and " + how switch
         {
-            "a Deny" => "it is in effect only once that Deny entry is removed.",
-            "in doubt" => "check the Deny entry that puts it in doubt.",
+            "a Deny" => "the read-back shows the Deny: Send As is in effect only once that Deny entry is removed.",
+            "in doubt" => "the read-back leaves it in doubt: check the Deny entry that puts it in doubt.",
             _ => grant
-                ? "check the mailbox's Send As entries in Exchange Online, where it may yet show."
-                : "check the mailbox's Send As entries in Exchange Online, where the entry may yet go.",
+                ? "the entry does not show: check the mailbox's Send As entries in Exchange Online, where it may yet show."
+                : "the entry still shows: check the mailbox's Send As entries in Exchange Online, where the entry may yet go.",
         }, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(grant ? "The grant was written" : "The removal was written", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("refused", result.Message, StringComparison.OrdinalIgnoreCase);
 
         var cloud = Side(result, SendAsSide.ExchangeOnline);
@@ -864,6 +866,26 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("NotConfirmed", row.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
         Assert.StartsWith("SendAs (Send As - Exchange Online: NOT confirmed (Exchange Online accepted the ", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant),
             StringComparison.Ordinal);
+    }
+
+    // A grant Exchange Online answers as changing nothing - the entry already there - beside a Deny that overrides it:
+    // Exchange's answer is kept, and nothing is said to have been accepted as a change or written.
+    [Fact]
+    public async Task AnExchangeOnlineGrantAnsweredAsChangingNothing_BesideADeny_KeepsThatAnswer_AndIsNotConfirmed()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsDenies[ExoEntry] = true;
+        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+
+        var result = await Change(new Service(_h), grant: true, CloudOnly(), onPrem: null);
+
+        Assert.False(result.Success);
+        Assert.Contains("Exchange Online answered that the grant changed nothing, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed "
+            + "in Exchange Online. Exchange answered that nothing changed and the read-back shows the Deny: Send As is in effect only once that Deny entry is removed.",
+            result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("accepted the grant", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("was written", result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.ExchangeOnline).State);
     }
 
     // A Deny need not name Send As to deny it: one that denies full control of the account, or every extended right on
@@ -1804,16 +1826,16 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var (owed, owedWhere) = exchangeOnlineOwed ? ("Exchange Online", "in Exchange Online") : ("on-premises", "on-premises");
         Assert.Contains($", {owed} half written, not confirmed - shared@contoso.test", adminSubject, StringComparison.Ordinal);
         Assert.Contains(grant
-            ? $"and it was written {owedWhere} as well, where it is NOT confirmed: the reason below says why."
-            : $"and the removal was written {owedWhere} as well, where it is NOT confirmed: the reason below says why.", adminBody, StringComparison.Ordinal);
+            ? $"and the write was accepted {owedWhere} as well, where it is NOT confirmed: the reason below says why."
+            : $"and the removal was accepted {owedWhere} as well, where it is NOT confirmed: the reason below says why.", adminBody, StringComparison.Ordinal);
         Assert.Contains($"The change is recorded as failed, with the {owed} side marked not confirmed: the {owed} write was accepted. Check the {owed} entries for the grantee against the reason below",
             adminBody, StringComparison.Ordinal);
-        Assert.Contains($"The grantee and the mailbox owner have been told that the {owed} part was written and is being checked.", adminBody, StringComparison.Ordinal);
+        Assert.Contains($"The grantee and the mailbox owner have been told that the {owed} part was accepted and is being checked.", adminBody, StringComparison.Ordinal);
 
         Assert.EndsWith(grant ? $"{owed} being checked" : $"{owed} removal being checked", userSubject, StringComparison.Ordinal);
         Assert.EndsWith(grant ? $"{owed} part being checked" : $"{owed} removal being checked", ownerSubject, StringComparison.Ordinal);
         Assert.All(new[] { userBody, ownerBody }, body => Assert.Contains(
-            grant ? $"The {owed} part has been written as well, and IT is checking that it is in effect: until then, sending as " : $"The {owed} removal has been written as well, and IT is checking that it is in effect: until then, an {owed} entry may still ",
+            grant ? $"The {owed} part has been accepted as well, and IT is checking that it is in effect: until then, sending as " : $"The {owed} removal has been accepted as well, and IT is checking that it is in effect: until then, an {owed} entry may still ",
             body, StringComparison.Ordinal));
 
         Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>

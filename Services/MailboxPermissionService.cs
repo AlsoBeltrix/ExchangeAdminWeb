@@ -578,19 +578,22 @@ public class MailboxPermissionService : ExchangeServiceBase
             if (!written.Succeeded)
                 return written;
 
-            // Accepted, and the read-back does not bear it out. Exchange refused nothing: the entry was written, and what
-            // is not confirmed is that it is in effect. Said as that, with what to look at - never as a refusal.
+            // Accepted, and the read-back does not bear it out. Exchange refused nothing: what is said is what Exchange
+            // established - it accepted the command, or answered that it changed nothing - and what the read-back
+            // showed, with what to look at. Never a refusal, and never that an entry was written.
+            var answered = written.Unchanged ? $"Exchange Online answered that the {accepted} changed nothing" : $"Exchange Online accepted the {accepted}";
+            var established = written.Unchanged ? "Exchange answered that nothing changed" : "The command was accepted";
             return RightOutcome.Failed("SendAs", (!granted
-                ? "Exchange Online accepted the removal, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online. "
-                  + "The removal was written: check the mailbox's Send As entries in Exchange Online, where the entry may yet go."
+                ? $"{answered}, but reading it back still shows the entry, so Send As is NOT confirmed removed in Exchange Online. "
+                  + $"{established} and the entry still shows: check the mailbox's Send As entries in Exchange Online, where the entry may yet go."
                 : last.Doubt is { } doubt
-                    ? $"Exchange Online accepted the grant, but reading it back leaves it in doubt ({doubt}), so Send As is NOT confirmed in Exchange Online. "
-                      + "The grant was written: check the Deny entry that puts it in doubt."
+                    ? $"{answered}, but reading it back leaves it in doubt ({doubt}), so Send As is NOT confirmed in Exchange Online. "
+                      + $"{established} and the read-back leaves it in doubt: check the Deny entry that puts it in doubt."
                 : last.Denies
-                    ? "Exchange Online accepted the grant, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online. "
-                      + "The grant was written: it is in effect only once that Deny entry is removed."
-                    : "Exchange Online accepted the grant, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online. "
-                      + "The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show.")
+                    ? $"{answered}, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed in Exchange Online. "
+                      + $"{established} and the read-back shows the Deny: Send As is in effect only once that Deny entry is removed."
+                    : $"{answered}, but reading it back does not show it, so Send As is NOT confirmed in Exchange Online. "
+                      + $"{established} and the entry does not show: check the mailbox's Send As entries in Exchange Online, where it may yet show.")
                 + otherSide) with
             { AcceptedNotConfirmed = true };
         }

@@ -775,11 +775,11 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(["SendAs"], result.HalfAppliedRights);
         Assert.Equal(grant
             ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the grant, but reading it back "
-              + "does not show it, so Send As is NOT confirmed in Exchange Online. The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show. "
+              + "does not show it, so Send As is NOT confirmed in Exchange Online. The command was accepted and the entry does not show: check the mailbox's Send As entries in Exchange Online, where it may yet show. "
               + "Senders whose mailbox is in Exchange Online may be refused until this is checked. "
               + "The on-premises grant was left in place"
             : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the removal, but reading it back "
-              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. The removal was written: check the mailbox's Send As entries in Exchange Online, "
+              + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. The command was accepted and the entry still shows: check the mailbox's Send As entries in Exchange Online, "
               + "where the entry may yet go. An Exchange Online entry that is still there lets "
               + $"{Trustee} send as this mailbox from Exchange Online until it is removed. The on-premises removal was left in place",
             result.Message);
