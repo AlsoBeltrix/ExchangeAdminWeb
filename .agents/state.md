@@ -1093,6 +1093,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   at every rename under both editions. A second Opus agent has slices 4-6 (`-SwapBack`, the pipeline's new
   modes, the plan record; new scratchpad `brief-swap-finish.md`). Not merged; two blind reviews first; the
   plan's exec summary says merging waits for the owner's word.
+  (s) DELEGATE SETTINGS MODULE: the Fable xhigh planning agent wrote `docs/DelegateSettings-Plan.md` (Draft,
+  awaiting owner approval; merged to master as a document). Eleven slices; three owner decisions in its exec
+  summary (how far 'what this person can act on' goes; the meeting-request choice on cloud mailboxes, which
+  needs a Graph app; the Outlook-only options on on-premises mailboxes, which need Exchange Web Services with
+  an impersonation role) and six assumptions about Exchange for him to correct; put to the owner 2026-12-01.
+  The planner also found: Mailbox Permissions and Calendar Permissions each still carry a separate on-premises
+  permission, against the owner's 'never permissioned apart' (the 2026-11-12 ruling kept the first) - put to
+  the owner; the module spec and guide headers are stale (2.37.4); the servicer breakout is a section-access
+  key kept by hand in `ModuleConfig.razor`, not a descriptor permission.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
