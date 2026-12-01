@@ -125,7 +125,7 @@ public sealed class ConferenceRoomPowerShellLifecycleTests : IDisposable
         // Reflection reaches the existing switch and caught-failure continuation; no modeled loop.
         typeof(ConferenceRoomService).GetMethod("SetCalendarPermissionsForType", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(service, [ps, new ExchangeServiceBase.ConnectionErrorTracker(), Folder,
-                RoomType.Exception, "", "arbiter@example.test", result]);
+                RoomType.Exception, "", "arbiter@example.test", Array.Empty<string>(), result]);
 
         Assert.Empty(ps.Commands.Commands);
         Assert.Empty(ps.Streams.Error);

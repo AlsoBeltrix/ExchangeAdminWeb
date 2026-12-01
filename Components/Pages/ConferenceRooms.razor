@@ -254,7 +254,7 @@
                 <div class="card mb-3">
                     <div class="card-header"><strong>Set Room Type</strong></div>
                     <div class="card-body">
-                        <p class="text-muted small mb-3">A type's mail tip replaces the room's; a type with none clears only one that matches a room-type template or current setting. A synced room's tag is written on its AD account and withheld when a step fails; its mail tip needs on-premises Exchange. The result names what was written and what was not; README has the detail.</p>
+                        <p class="text-muted small mb-3">A type's mail tip replaces the room's; a type with none clears only one that matches a room-type template or current setting. A synced room's tag is written on its AD account and withheld when a step fails; its mail tip is managed only if an on-premises Exchange server is set. The result names what was and was not written; README has the detail.</p>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Room Email</label>
                             <RecipientAutocomplete @bind-Value="typeRoomEmail" Placeholder="room@company.com" Disabled="@IsBusy" />
