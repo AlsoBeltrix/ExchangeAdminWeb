@@ -1252,3 +1252,23 @@ read in the code and found as quoted. All ADMITTED except one half of finding 1:
 
 Repairs: an Opus agent, worktree `dc5`, branch `fix/session-recheck-dc-retry-5` (scratchpad `brief-dc5.md`).
 Not part of the like-for-like tally.
+## Delegate Settings plan, revision 2 (2138728e, branch only) - cross-family (Codex), second review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only; base bbaeca70 .. head 2138728e;
+2026-12-01; capability proof passed. Verbatim: `.agents/review/delegate-settings-plan-r2-codex-2026-12-01.md`.
+
+Result: NOT ready - 2 CRITICAL, 13 HIGH, 5 MEDIUM. The two CRITICAL: the first write is not bound to the
+mailbox and person the confirmation showed (a re-resolution between preview and submit can land on another);
+the protection and self-grant decisions are made once per part and can be stale at a later write inside it.
+The rest cluster where the first review's did: Exchange Web Services (whole-object updates overwriting a
+concurrent edit; failure rules), Send on Behalf across the two sides, what a removal can leave or even raise
+(removing a `None` entry or a Deny), read-backs promised and not designed for folder levels and Full Access,
+the Send As reader losing entries, credentials the summary omits, slice order. Supervisor's triage (2026-12-01):
+plan-side evidence accepted as quoted for the two CRITICAL and findings 3, 4, 5, 19 (read against the
+planner's own hand-back, which states the same design); code-side evidence not yet checked. One finding
+answered by record: 20's first half (Default / Anonymous "as you ruled") - the record was corrected the same
+day, the owner's words being unscoped. NOT yet sent back for a third revision: three of the five owner
+decisions (the Graph app, the web-services account, where Send on Behalf is written) decide whether the parts
+most of these findings sit in are built at all, so the owner is asked first and the revision follows his
+answers. Supervisor's recommendation to the owner changed after this review: a smaller first version without
+the Graph and web-services parts.

@@ -5,6 +5,23 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions is removed
+
+Put to him as: on the Access tab of each of the two modules there is a main group box (who may use the page) and
+an "OnPrem" box (who may ALSO change a mailbox that lives on the on-premises Exchange servers); today someone in
+the main box only is refused on an on-premises mailbox and told to escalate; that is the two sides permissioned
+apart, built before his ruling "on-prem and cloud? those are never split permissioned."; remove the "OnPrem" box
+from both, so the main box covers mailboxes on either side? Owner: "yes". So: `MailboxPermissionsOnPrem` and
+`CalendarPermissionsOnPrem` (both in the deployed version 337aaccd) are removed; the module's main permission
+authorises the write wherever the mailbox lives. This supersedes the clause of the 2026-11-12 hybrid ruling that
+kept the `MailboxPermissionsOnPrem` gate "for mailboxes that live on-premises". Everything else stands: the
+on-premises credential, the protected-principal check on the target, the servicer breakout, Prevent Self-Grant,
+the ticket, the re-check before the write. CONSTRAINT for the build: dev and prod share one configuration
+database and prod runs the old version until it is promoted, so the stored group rows of the two removed
+permissions are LEFT in place (the old version still reads them); the new version simply stops reading them. No
+other module has a separate on-premises permission (Out of Office was built with one permission); if one is
+found, it falls under the same rule and is reported, not silently changed.
+
 ### 2026-12-01 - Owner ruling: the promotion swap is dropped; the promotion stays as it is
 
 After both Codex reviews blocked the swap branch and the scheduled-task question, the owner asked: "we don't

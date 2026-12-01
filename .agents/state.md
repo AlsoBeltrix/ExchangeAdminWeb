@@ -1213,6 +1213,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   planner also found the calendar folder look-up takes the first row and defaults to `\Calendar` on LIVE pages
   (a repair candidate) and that a module administrator can change which vault record a module reads. Codex is
   reviewing revision 2 (bbaeca70..2138728e); it goes to master and to the owner after that.
+  (ah) OWNER RULING 2026-12-01: the separate "OnPrem" permission of Mailbox Permissions and Calendar Permissions
+  is REMOVED - the main permission covers a mailbox on either side (`.agents/decisions.md`, top entry; the
+  stored group rows are left in the shared database because prod still runs the old version). NOT built yet:
+  it goes into the brief of the permissions repair agent that follows `r5` (same files), with Codex's P2-P12.
+  (ai) DELEGATE SETTINGS PLAN REVISION 2 REVIEWED BY CODEX: NOT ready - 2 CRITICAL, 13 HIGH, 5 MEDIUM
+  (`.agents/review/delegate-settings-plan-r2-codex-2026-12-01.md`). Revision 2 stays on its branch
+  (`plan/delegate-settings-2`, 2138728e; master still holds revision 1). No third revision is started: the
+  owner's five decisions come first, three of which decide whether the parts most findings sit in are built.
+  The supervisor now recommends a smaller first version (no Graph app, no web-services account).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
