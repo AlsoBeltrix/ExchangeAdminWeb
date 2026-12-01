@@ -1380,8 +1380,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   Found as asked, the step is OK and its detail opens `Found in place after an error`, the error kept - and a move
   found in place still gets its previous-OU stamp. Found as it was, the step is FAILED and says what the read
   showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
-  one the directory did not answer (the server could not be reached, a timeout, a failed connection) is NOT
-  CONFIRMED, one it answered with an error is FAILED. What depends on a step that is not confirmed takes the
+  once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
+  is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,
+  since the password may have been changed. What depends on a step that is not confirmed takes the
   cautious reading for it: an account whose disable is not confirmed is not moved to the lockdown OU, and is owed
   its sign-out as if it were disabled; a cloud account whose own disable is not confirmed is owed as if still
   enabled, and is not said to be. A run in which only such steps are in doubt is not a success and not a known

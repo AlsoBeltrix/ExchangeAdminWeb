@@ -118,6 +118,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private string? _disableEndsInAnError;
     private string? _moveEndsInAnError;
     private bool _passwordResetIsNotAnswered;
+
+    // The reset is sent and ends in an error that names no refusal (a bare thrown string).
+    private bool _passwordResetEndsInAnUnclassifiedError;
     private bool _readBackCannotBeMade;
 
     // A read of the account by its distinguished name is not answered - the re-read each write makes before it is
@@ -637,6 +640,22 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ["NotifySecurityTeam"] = SecurityTeam,
             ["LockdownOuDn"] = LockdownOu,
         });
+
+    [Fact]
+    public async Task APasswordResetThatEndsInAnErrorNamingNoRefusal_IsNotConfirmed_AndOneTheDirectoryRefused_Failed()
+    {
+        _passwordResetEndsInAnUnclassifiedError = true;
+        var unclassified = Assert.Single((await DisableAsShown(Account)).Steps, step => step.Step == "ResetPassword");
+        Assert.Equal(ReadBackText.NotConfirmed, unclassified.Status);
+        Assert.Equal(
+            ReadBackText.ResetNotConfirmed("The operation failed for a reason the module does not name.", answered: true),
+            unclassified.Detail);
+
+        _passwordResetEndsInAnUnclassifiedError = false;
+        _directoryRefusesThePasswordReset = true;
+        var refused = Assert.Single((await DisableAsShown(Account)).Steps, step => step.Step == "ResetPassword");
+        Assert.Equal("FAILED", refused.Status);
+    }
 
     [Fact]
     public async Task ADisableWhoseAnswerWasLost_IsReadBackFromTheControllerThatTookIt_NotFromAnotherThatStillShowsItDisabled()
@@ -4386,7 +4405,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         // The read that looks for such a write - by the account's GUID, after it - is not answered.
         var readBackFails = "if ($global:DirectoryCalls -contains 'Attempted' -and \"$Identity\" -eq '" + Account.ObjectGuid
             + "') { throw 'The server is not operational.' }";
-        var resetReplaced = _directoryRefusesThePasswordReset || _passwordResetIsNotAnswered;
+        var resetReplaced = _directoryRefusesThePasswordReset || _passwordResetIsNotAnswered || _passwordResetEndsInAnUnclassifiedError;
         (string Name, string Body)[] directory =
         [
             .. DirectoryModuleImportTests.DisableDirectory.Where(command =>
@@ -4396,7 +4415,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 ? new[]
                 {
                     ("Set-ADAccountPassword", "[CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential, $Server)\n"
-                        + (_passwordResetIsNotAnswered ? timesOut : "throw 'Access is denied.'")),
+                        + (_passwordResetIsNotAnswered ? timesOut
+                            : _passwordResetEndsInAnUnclassifiedError ? "throw 'The operation failed for a reason the module does not name.'"
+                            : "$PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new([System.UnauthorizedAccessException]::new('Access is denied.'), 'AccessDenied', 'PermissionDenied', $Identity))")),
                 }
                 : Array.Empty<(string, string)>(),
             .. _moveEndsInAnError is { } move

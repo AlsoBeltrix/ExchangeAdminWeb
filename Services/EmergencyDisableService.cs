@@ -438,8 +438,12 @@ public static class ReadBackText
             "Check where the account is: outside the lockdown OU it may still be re-enabled through routine delegation.");
 
     /// <summary>A password reset the directory did not answer: nothing can be read back, so it is not confirmed.</summary>
-    public static string ResetNotConfirmed(string error) =>
-        $"{Said(error)} The directory did not answer the password reset, and a reset cannot be read back: whether the password was reset is NOT confirmed. Run the disable again to reset it.";
+    /// <param name="answered">
+    /// Whether the directory answered with an error that names no refusal, rather than not answering: neither shows
+    /// that the reset was not made.
+    /// </param>
+    public static string ResetNotConfirmed(string error, bool answered = false) =>
+        $"{Said(error)} {(answered ? "The password reset ended in an error that does not show whether it was made" : "The directory did not answer the password reset")}, and a reset cannot be read back: whether the password was reset is NOT confirmed. Run the disable again to reset it.";
 
     public static string CloudDisableFoundInPlace(string error) => FoundInPlace("the cloud account is disabled", error);
 
@@ -2849,9 +2853,14 @@ public class EmergencyDisableService
 
                 if (ps.HadErrors)
                 {
-                    var err = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADAccountPassword failed.";
-                    _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", command: "Set-ADAccountPassword -Reset");
-                    return new DisableStepResult("ResetPassword", "FAILED", err);
+                    // The reset was sent: only an error record that shows the directory refused it is a failure.
+                    var record = ps.Streams.Error.FirstOrDefault();
+                    var err = record?.Exception?.Message ?? "Set-ADAccountPassword failed.";
+                    var refused = record?.Exception is { } recorded && ResetRefused(new RuntimeException(err, recorded, record));
+                    _operationTrace.Step("ResetPassword", refused ? "Failed" : "NotConfirmed", backend: "ActiveDirectory", command: "Set-ADAccountPassword -Reset");
+                    return refused
+                        ? new DisableStepResult("ResetPassword", "FAILED", err)
+                        : new DisableStepResult("ResetPassword", ReadBackText.NotConfirmed, ReadBackText.ResetNotConfirmed(err, answered: true));
                 }
 
                 _operationTrace.Step("ResetPassword", "Success", backend: "ActiveDirectory", command: "Set-ADAccountPassword -Reset", target: target.DistinguishedName);
@@ -2861,10 +2870,13 @@ public class EmergencyDisableService
         catch (Exception ex)
         {
             _logger.LogError(ex, "ResetPassword step failed for {Target}", target.UserPrincipalName);
-            var notAnswered = resetSent && DirectoryFailure.Read(ex) == DirectoryFailureKind.DidNotAnswer;
-            _operationTrace.Step("ResetPassword", notAnswered ? "NotConfirmed" : "Failed", backend: "ActiveDirectory", exception: ex);
-            return notAnswered
-                ? new DisableStepResult("ResetPassword", ReadBackText.NotConfirmed, ReadBackText.ResetNotConfirmed(ex.Message))
+            // Once the reset was sent, only an identifiable refusal is a failure: a lost reply, an unrecognised exception
+            // or an error that names no refusal leaves it not confirmed - the directory may have changed the password.
+            var notConfirmed = resetSent && !ResetRefused(ex);
+            _operationTrace.Step("ResetPassword", notConfirmed ? "NotConfirmed" : "Failed", backend: "ActiveDirectory", exception: ex);
+            return notConfirmed
+                ? new DisableStepResult("ResetPassword", ReadBackText.NotConfirmed,
+                    ReadBackText.ResetNotConfirmed(ex.Message, answered: DirectoryFailure.Read(ex) != DirectoryFailureKind.DidNotAnswer))
                 : new DisableStepResult("ResetPassword", "FAILED", ex.Message);
         }
         finally
@@ -2967,6 +2979,13 @@ public class EmergencyDisableService
             return false;
         }
     }
+
+    /// <summary>
+    /// Whether a password reset that was sent failed with the directory's own refusal - an answer
+    /// (<see cref="DirectoryFailureKind.Answered"/>: no such object, permission denied, a fault the server sent) - and so
+    /// was not made. Anything else does not show that the password was not changed.
+    /// </summary>
+    internal static bool ResetRefused(Exception error) => DirectoryFailure.Read(error) == DirectoryFailureKind.Answered;
 
     /// <summary>What a run is told when the module's Graph secret is missing or incomplete.</summary>
     private string GraphCredentialsUnavailable() =>
