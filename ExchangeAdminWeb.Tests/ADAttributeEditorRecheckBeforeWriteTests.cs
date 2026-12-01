@@ -272,7 +272,7 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
     // ---- the levels themselves, as the allowlist holds them when the write is due ----------------
 
     /// <summary>The allowlist as the harness seeds it, with Job Title at <paramref name="titleLevel"/> - or taken off it.</summary>
-    private void EditTheAllowlist(int? titleLevel)
+    private void EditTheAllowlist(int? titleLevel, bool titleMayBeCleared = true)
     {
         var rows = new List<ExchangeAdminWeb.Services.Storage.AttributeRow>
         {
@@ -280,8 +280,53 @@ public sealed class ADAttributeEditorRecheckBeforeWriteTests : IDisposable
             new("extensionAttribute5", "Cost Centre", "String", null, false, true, null, null, 2),
         };
         if (titleLevel is { } level)
-            rows.Add(new("title", "Job Title", "String", null, false, true, null, null, level));
+            rows.Add(new("title", "Job Title", "String", null, false, titleMayBeCleared, null, null, level));
         _h.Allowlist.SaveAllowlist(rows);
+    }
+
+    // Both of a row's rules change while the save prepares: an administrator lowers Job Title from level 3 to level 1
+    // and forbids clearing it, and the operator keeps only level 1. The level alone now allows the write; the row as it
+    // stands forbids what the write would do, and the write is held to the row as it stands.
+    [Fact]
+    public async Task ARowsLevelAndClearRuleChangedWhileTheSavePrepared_SendsNoClear_AndIsTheValidationRefusal()
+    {
+        var alex = _h.Ad.AddAlex();
+        EditTheAllowlist(titleLevel: 3);
+        _levelNow = 3;
+        DuringTheReRead(() =>
+        {
+            EditTheAllowlist(titleLevel: 1, titleMayBeCleared: false);
+            _levelNow = 1;
+        });
+
+        var result = await Save(alex, new() { ["title"] = "" }, Permission(), maxLevel: 3);
+
+        const string refused = "Attribute 'Job Title' cannot be cleared.";
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal(refused, result.Error);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "Validation");
+        AssertAnnouncedAsRefused(refused);
+    }
+
+    // A value rule changed the same way: a maximum length set while the save prepared is applied to the value the
+    // write would send.
+    [Fact]
+    public async Task AMaximumLengthSetWhileTheSavePrepared_SendsNoWrite_AndIsTheValidationRefusal()
+    {
+        var alex = _h.Ad.AddAlex();
+        _levelNow = 1;
+        DuringTheReRead(() => _h.Allowlist.SaveAllowlist(
+        [
+            new("title", "Job Title", "String", null, false, true, 4, null, 1),
+            new("department", "Department", "String", null, false, true, null, null, 1),
+        ]));
+
+        var result = await Save(alex, new() { ["title"] = "Lead Analyst" }, Permission(), maxLevel: 1);
+
+        const string refused = "Attribute 'Job Title' exceeds maximum length of 4.";
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal(refused, result.Error);
+        AssertRefusedForAuthorization(Assert.Single(_h.AuditEvents()), alex, refused, refusedAt: "Validation");
     }
 
     // The operator's level has not changed; the attribute's has. An administrator raises Job Title to level 2 while the

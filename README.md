@@ -908,9 +908,10 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   and judges by the values' own types, as before (a warning is logged)
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
-  permission, the level of the attributes actually being changed - by the levels the Editable Attributes table gives
-  them at that moment, so an attribute raised above the operator's level, or taken off the table, while the save was
-  under way is not written - and, for a protected account, the servicer grant.
+  permission, the changes actually being made - by the Editable Attributes rows as they stand at that moment, their
+  levels and every rule a save is checked against (may it be cleared, its length, its pattern, its choices), so an
+  attribute raised above the operator's level, taken off the table, or given a rule the value now breaks while the save
+  was under way is not written - and, for a protected account, the servicer grant.
   An operator who lost any of them meanwhile is refused and nothing is written. The refusal is recorded and announced
   by what refused, the same way whether the first check or the last found it: the module permission as the page's own
   authorization refusal, which mails nobody; an attribute above the operator's level, or a protected account, as the

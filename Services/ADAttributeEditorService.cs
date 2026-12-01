@@ -1131,22 +1131,41 @@ public class ADAttributeEditorService
 
     private static string NotInTheAllowlist(string attribute) => $"Attribute '{attribute}' is not in the allowlist.";
 
-    // The level question, asked at the re-check of the operator as read for that ask: the level they hold then,
-    // against the attributes the write is about to change, by the levels the store gives those attributes then -
-    // read afresh, past the cache, and not the ones this save read when it began. An allowlist that can no longer be
-    // read, or that no longer holds an attribute, refuses as it would have when the save began.
-    private async Task<WriteRefusal?> LevelRefusalAsync(WriteAsk ask, IReadOnlyCollection<string> changing)
+    // The allowlist's question, asked at the re-check of the operator as read for that ask, of the changes the write
+    // is about to make - the names and the values it will write - by the rows the store gives those attributes then:
+    // read afresh, past the cache, and not the ones this save read when it began. Where the save is held to a level,
+    // the level the operator holds then, against those rows' levels; then every rule the save's first check applies
+    // (a value that may not be cleared, its length, its pattern, its choices), by the same rows, of the rows the
+    // operator may edit. An allowlist that can no longer be read, or that no longer holds an attribute, refuses as it
+    // would have when the save began. Allowed, the rows are handed to decided: the write is made by them.
+    private async Task<WriteRefusal?> AllowlistRefusalAsync(
+        WriteAsk ask, IReadOnlyCollection<AttributeChange> changing, bool levelled, Action<List<EditableAttribute>> decided)
     {
-        var levelsNow = LoadAllowlistFromDisk();
-        if (levelsNow is null)
+        var rowsNow = LoadAllowlistFromDisk();
+        if (rowsNow is null)
             return new WriteRefusal(AllowlistCorrupt, AllowlistStep);
 
-        var gone = changing.FirstOrDefault(name => !levelsNow.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)));
+        var names = changing.Select(change => change.Name).ToList();
+        var gone = names.FirstOrDefault(name => !rowsNow.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)));
         if (gone is not null)
             return new WriteRefusal(NotInTheAllowlist(gone), ValidationStep);
 
-        var aboveLevelNow = AboveLevel(changing, levelsNow, await MaxLevelAsync(ask.Holds));
-        return aboveLevelNow.Count > 0 ? new WriteRefusal(LevelRefusal(aboveLevelNow), LevelStep) : null;
+        if (levelled)
+        {
+            var levelNow = await MaxLevelAsync(ask.Holds);
+            var aboveLevelNow = AboveLevel(names, rowsNow, levelNow);
+            if (aboveLevelNow.Count > 0)
+                return new WriteRefusal(LevelRefusal(aboveLevelNow), LevelStep);
+
+            rowsNow = rowsNow.Where(a => a.Level <= levelNow).ToList();
+        }
+
+        var written = changing.ToDictionary(change => change.Name, change => change.NewValue, StringComparer.OrdinalIgnoreCase);
+        if (ValidateProposedValues(written, rowsNow) is { } invalid)
+            return new WriteRefusal(invalid, ValidationStep);
+
+        decided(rowsNow);
+        return null;
     }
 
     // What this save refuses itself - an attribute above the operator's level or no longer editable, a protected
@@ -1261,13 +1280,13 @@ public class ADAttributeEditorService
             using (prepared)
             {
                 // Everything this write was allowed on, asked again of the operator as they are now, as one call:
-                // what the caller needs of them, the level of the attributes actually being changed - by the levels
-                // the allowlist gives them now - and, for a protected account, the servicer grant, from the servicer
-                // entry as it stands now.
-                var changing = prepared.Changes.Select(change => change.Name).ToList();
-                var needed = permission is not null && maxLevel.HasValue
-                    ? permission.Also(ask => LevelRefusalAsync(ask, changing))
-                    : permission;
+                // what the caller needs of them, the changes actually being made - by the rows the allowlist gives
+                // those attributes now, their levels and their rules - and, for a protected account, the servicer
+                // grant, from the servicer entry as it stands now. The rows that allowed the write are the ones it is
+                // made by.
+                var rowsForTheWrite = allowlist;
+                var needed = permission?.Also(ask => AllowlistRefusalAsync(ask, prepared.Changes, maxLevel.HasValue,
+                    rows => rowsForTheWrite = rows));
                 var authority = needed?.ForTarget(protectionResult.IsProtected
                     ? TargetProtection.Protected(_servicers, ServicerModuleId, protectionResult.MatchedRules, qualifier: null,
                         new WriteRefusal(ProtectedTargetRefusal, WriteRefusal.ProtectedPrincipalStep))
@@ -1275,7 +1294,7 @@ public class ADAttributeEditorService
 
                 // The write is issued on the pool, by the same thread that reads the circuit's revocation mark last.
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "an attribute write",
-                    () => WritePrepared(prepared, target, allowlist, performedBy, ip, ticket, authority?.ServicedNote));
+                    () => WritePrepared(prepared, target, rowsForTheWrite, performedBy, ip, ticket, authority?.ServicedNote));
                 if (sent.Refusal is { } refusal)
                 {
                     // Recorded by what refused, as the same refusal is wherever it is found. What this save refuses
