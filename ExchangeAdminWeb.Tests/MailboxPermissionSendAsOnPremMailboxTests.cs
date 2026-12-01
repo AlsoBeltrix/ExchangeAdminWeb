@@ -628,7 +628,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(grant
             ? $"Failed on {Typed} (on-premises): SendAs: Send As was granted on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the grant, but reading it back "
               + "does not show it, so Send As is NOT confirmed in Exchange Online. The grant was written: check the mailbox's Send As entries in Exchange Online, where it may yet show. "
-              + "Senders whose mailbox is in Exchange Online will be refused until this is fixed. "
+              + "Senders whose mailbox is in Exchange Online may be refused until this is checked. "
               + "The on-premises grant was left in place"
             : $"Failed on {Typed} (on-premises): SendAs: Send As was removed on-premises but is NOT confirmed in Exchange Online: Exchange Online accepted the removal, but reading it back "
               + "still shows the entry, so Send As is NOT confirmed removed in Exchange Online. The removal was written: check the mailbox's Send As entries in Exchange Online, "

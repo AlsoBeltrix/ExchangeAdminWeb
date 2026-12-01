@@ -590,6 +590,15 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   is applied, and only for what the run changed: a run that completes the missing side after a half-applied change
   names that side (for example "SendAs (completed on-premises; already in place in Exchange Online)"), and a run that
   changes nothing on either side emails them nothing.
+- **What the mails say of the half that is not settled** - three states, each in its own words. Not written
+  (refused, or never sent): "NOT completed", the change recorded as failed, complete it by hand or run the change
+  again. Outcome not known (the write was sent and its answer or its read-back never came): "is NOT known", the
+  change recorded as undetermined, check that side's entries before anything else - the mail never says it failed
+  and never says to run the change again. Written and not confirmed (accepted; not shown yet, or left in doubt by a
+  Deny): "it was written ... where it is NOT confirmed", check the entries against the reason, and the grantee and
+  the owner are told that part "has been written as well, and IT is checking that it is in effect". The change's
+  own message follows the same three: senders "will be refused until this is fixed" only when nothing was written;
+  otherwise they "may be refused until this is checked".
 - **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
   also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
   owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will

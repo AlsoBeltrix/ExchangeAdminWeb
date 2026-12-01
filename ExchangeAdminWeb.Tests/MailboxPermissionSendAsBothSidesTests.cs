@@ -1561,6 +1561,108 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the new mails are plain ASCII")));
     }
 
+    // ---- the half that is not settled is said as what is known of it: not written, not known, written and not confirmed --
+
+    private static readonly string[] SaidOnlyOfAHalfThatWasNotWritten =
+        ["NOT completed", "recorded as failed. Complete", "run the change again", "will not work until", "half owed", "is pending"];
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void TheFollowUp_ForAHalfWhoseOutcomeIsNotKnown_SaysSo_SaysToCheckItFirst_AndNeverThatItFailedOrToRunTheChangeAgain(bool grant, bool exchangeOnlineOwed)
+    {
+        var (subject, body) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "outcome unknown (the entries could not be read back)", "INC100", MailboxPermissionService.PeopleNotToldOutcomeUnknown, exchangeOnlineOwed,
+            owed: SendAsOwed.OutcomeUnknown);
+
+        var (owed, owedWhere) = exchangeOnlineOwed ? ("Exchange Online", "in Exchange Online") : ("on-premises", "on-premises");
+        Assert.Contains($", {owed} outcome not known - shared@contoso.test", subject, StringComparison.Ordinal);
+        Assert.Contains(grant
+            ? $"and whether it was completed {owedWhere} is NOT known: the write was sent there, and what became of it could not be established."
+            : $"and whether the removal was completed {owedWhere} is NOT known: the write was sent there, and what became of it could not be established.",
+            body, StringComparison.Ordinal);
+        Assert.Contains($"The change is recorded as undetermined, not as failed. Check the {owed} entries for the grantee before anything else is done: the write may have taken.",
+            body, StringComparison.Ordinal);
+        Assert.All(SaidOnlyOfAHalfThatWasNotWritten, wrong =>
+        {
+            Assert.DoesNotContain(wrong, body, StringComparison.Ordinal);
+            Assert.DoesNotContain(wrong, subject, StringComparison.Ordinal);
+        });
+        Assert.All(body, c => Assert.True(c < 128, "the mail is plain ASCII"));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void TheMails_ForAHalfThatWasWrittenAndIsNotConfirmed_SayItWasWritten_AndWhatIsBeingChecked_NeverThatItIsStillToBeDone(bool grant, bool exchangeOnlineOwed)
+    {
+        var (adminSubject, adminBody) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", grant,
+            "NOT confirmed (accepted, and reading the entries back does not show it)", "INC100", exchangeOnlineOwed: exchangeOnlineOwed, owed: SendAsOwed.WrittenNotConfirmed);
+        var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", grant, exchangeOnlineOwed, owedWrittenNotConfirmed: true);
+        var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", grant, exchangeOnlineOwed, owedWrittenNotConfirmed: true);
+
+        var (owed, owedWhere) = exchangeOnlineOwed ? ("Exchange Online", "in Exchange Online") : ("on-premises", "on-premises");
+        Assert.Contains($", {owed} half written, not confirmed - shared@contoso.test", adminSubject, StringComparison.Ordinal);
+        Assert.Contains(grant
+            ? $"and it was written {owedWhere} as well, where it is NOT confirmed: the reason below says why."
+            : $"and the removal was written {owedWhere} as well, where it is NOT confirmed: the reason below says why.", adminBody, StringComparison.Ordinal);
+        Assert.Contains($"The change is recorded as failed, with the {owed} side marked not confirmed: the {owed} write was accepted. Check the {owed} entries for the grantee against the reason below",
+            adminBody, StringComparison.Ordinal);
+        Assert.Contains($"The grantee and the mailbox owner have been told that the {owed} part was written and is being checked.", adminBody, StringComparison.Ordinal);
+
+        Assert.EndsWith(grant ? $"{owed} being checked" : $"{owed} removal being checked", userSubject, StringComparison.Ordinal);
+        Assert.EndsWith(grant ? $"{owed} part being checked" : $"{owed} removal being checked", ownerSubject, StringComparison.Ordinal);
+        Assert.All(new[] { userBody, ownerBody }, body => Assert.Contains(
+            grant ? $"The {owed} part has been written as well, and IT is checking that it is in effect: until then, sending as " : $"The {owed} removal has been written as well, and IT is checking that it is in effect: until then, an {owed} entry may still ",
+            body, StringComparison.Ordinal));
+
+        Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>
+            Assert.All(SaidOnlyOfAHalfThatWasNotWritten.Append("until IT completes").Append("pending"), wrong => Assert.DoesNotContain(wrong, said, StringComparison.Ordinal)));
+        Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the mails are plain ASCII")));
+    }
+
+    [Theory]
+    [InlineData("not read back", SendAsOwed.OutcomeUnknown)]
+    [InlineData("not shown", SendAsOwed.WrittenNotConfirmed)]
+    [InlineData("refused", SendAsOwed.NotWritten)]
+    public async Task TheMailsAndTheMessage_ForAnOnPremisesHalfThatIsNotSettled_SayWhichOfTheThreeItIs(string how, SendAsOwed owed)
+    {
+        switch (how)
+        {
+            case "not read back": _h.Failures["Get-ADPermission"] = "The stand-in could not read the entries."; break; // accepted, and the read-back throws
+            case "not shown": _h.LostWrites["Add-ADPermission"] = true; break;
+            default: _h.Failures["Add-ADPermission"] = ExchangeWriteHarness.RefusedOnPrem("Access is denied for the stand-in."); break;
+        }
+
+        var (email, result) = await Notified(new Service(_h), grant: true, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(owed, Side(result, SendAsSide.OnPremises).Owed);
+        Assert.Equal(owed == SendAsOwed.OutcomeUnknown, result.Unconfirmed); // filed Undetermined only when the outcome is not known
+        var followUp = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+        Assert.Equal(owed, followUp[11]);
+
+        // The people: not told while the outcome is not known; told it is being checked when it was written; told it
+        // is pending when it was not.
+        Assert.Equal(owed == SendAsOwed.OutcomeUnknown
+            ? ["SendHalfOwedAdminNotificationAsync"]
+            : ["SendHalfOwedAdminNotificationAsync", "SendHalfAppliedUserNotificationAsync", "SendHalfAppliedOwnerNotificationAsync"], Sent(email));
+        if (owed != SendAsOwed.OutcomeUnknown)
+        {
+            await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, true, false, owed == SendAsOwed.WrittenNotConfirmed);
+            await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, true, false, owed == SendAsOwed.WrittenNotConfirmed);
+        }
+
+        // And the change's own message: a sender is refused for certain only when nothing was written.
+        Assert.Contains(owed == SendAsOwed.NotWritten
+            ? "On-premises senders will be refused until this is fixed."
+            : "On-premises senders may be refused until this is checked.", result.Message, StringComparison.Ordinal);
+    }
+
     // A reading weighs the grantee's entries in the order Windows weighs an object's: a Deny written on the object, an
     // allow written on it, an inherited Deny, an inherited allow - the weighing the listing of a mailbox's holders reads.
     [Fact]

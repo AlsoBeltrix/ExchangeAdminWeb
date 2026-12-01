@@ -26,6 +26,22 @@ public enum SendAsSideState
 }
 
 /// <summary>
+/// What is known of a side that is not as the change wants it, for everyone who is told the other side has the right:
+/// three states, said in three ways, never one for another.
+/// </summary>
+public enum SendAsOwed
+{
+    /// <summary>Nothing was written there: the write was refused, or never sent. That half remains to be done.</summary>
+    NotWritten,
+
+    /// <summary>The write was sent and what became of it is not known: it is checked before anything else is done.</summary>
+    OutcomeUnknown,
+
+    /// <summary>The write was accepted and the read-back does not confirm it: it was written, and what is checked is whether it is in effect.</summary>
+    WrittenNotConfirmed,
+}
+
+/// <summary>
 /// One side of a Send As change on a directory-synced mailbox, wherever the mailbox lives: Exchange Online, or the
 /// mailbox's on-premises account. Directory sync does not carry Send As, so the right counts as applied only when every
 /// side it needs is <see cref="Settled"/>.
@@ -74,6 +90,14 @@ public sealed record SendAsSide(string Side, SendAsSideState State, string? Reas
     /// nothing says whether this change made it so. Said as found, never as already there and never as changed.
     /// </summary>
     public bool FoundAfterError { get; init; }
+
+    /// <summary>What is known of this side when it is not settled (<see cref="SendAsOwed"/>).</summary>
+    public SendAsOwed Owed => State switch
+    {
+        SendAsSideState.Unknown => SendAsOwed.OutcomeUnknown,
+        SendAsSideState.NotConfirmed => SendAsOwed.WrittenNotConfirmed,
+        _ => SendAsOwed.NotWritten,
+    };
 
     /// <summary>Whether a write was sent to this side. False for a side that was never asked to change anything.</summary>
     public bool Attempted => AnsweredByTheWrite || State is SendAsSideState.Confirmed or SendAsSideState.Failed

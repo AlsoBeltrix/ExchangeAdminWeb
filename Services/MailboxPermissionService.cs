@@ -1084,6 +1084,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// works for and which not yet. Sends nothing for any other result. Never throws for a failed send.
     /// </summary>
     /// <remarks>
+    /// The other half is said as what is known of it (<see cref="SendAsOwed"/>), in every mail: not written, to be
+    /// completed; outcome not known, to be checked before anything else, and never called failed; written and not
+    /// confirmed, to be checked for being in effect, and told to the people as written and being checked.
     /// A second half whose outcome is unknown tells the administrators only: the people are told when it is known (the
     /// rule for every unconfirmed change). A first half that was already in place - already absent, for a removal -
     /// changed nothing for the people, so they are not mailed again, and the follow-up says which it was; the administrators still are, because the other half is still owed. A first side that was
@@ -1109,7 +1112,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             await email.SendHalfOwedAdminNotificationAsync(performedBy, ipAddress, target, user, grant,
                 owed.Describe(grant), ticket, peopleNotTold, exchangeOnlineOwed,
                 settledSideUnchanged: !sides.Any(side => side.State == SendAsSideState.Confirmed),
-                settledSideFoundAfterError: foundAfterError);
+                settledSideFoundAfterError: foundAfterError,
+                owed: owed.Owed); // not written, outcome not known, or written and not confirmed: each said as it is
         }
         catch (Exception ex)
         {
@@ -1119,9 +1123,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (peopleNotTold is not null)
             return;
 
+        // A half that was written and is not confirmed is told as that: written, and being checked - not still to be done.
+        var writtenNotConfirmed = owed.Owed == SendAsOwed.WrittenNotConfirmed;
         try
         {
-            await email.SendHalfAppliedUserNotificationAsync(user, target, performedBy, grant, exchangeOnlineOwed);
+            await email.SendHalfAppliedUserNotificationAsync(user, target, performedBy, grant, exchangeOnlineOwed, writtenNotConfirmed);
         }
         catch (Exception ex)
         {
@@ -1130,7 +1136,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         try
         {
-            await email.SendHalfAppliedOwnerNotificationAsync(target, user, performedBy, grant, exchangeOnlineOwed);
+            await email.SendHalfAppliedOwnerNotificationAsync(target, user, performedBy, grant, exchangeOnlineOwed, writtenNotConfirmed);
         }
         catch (Exception ex)
         {
@@ -1338,8 +1344,13 @@ public class MailboxPermissionService : ExchangeServiceBase
             SendAsSideState.NotConfirmed => $"{settled} but is NOT confirmed {(unchanged && !grant ? "removed " : "")}{there}: {reason}.",
             _ => $"{settled}, and whether it was {done} {there} is unknown: {reason}.",
         };
+        // What it means for a sender, by what is known of the side that is not settled: one that was not written
+        // refuses them until it is; one whose outcome is not known, or that was written and is not confirmed, may -
+        // and is to be checked, not written again.
+        var senders = onPremMissing ? "On-premises senders" : "Senders whose mailbox is in Exchange Online";
+        var meanwhile = missing.Owed == SendAsOwed.NotWritten ? $"{senders} will be refused until this is fixed." : $"{senders} may be refused until this is checked.";
         return grant
-            ? $"{head} {(onPremMissing ? "On-premises senders" : "Senders whose mailbox is in Exchange Online")} will be refused until this is fixed. "
+            ? $"{head} {meanwhile} "
               + (unchanged ? $"The {written} entry was left as it was" : $"The {written} grant was left in place")
             : $"{head} An {missing.Side} entry that is still there lets {user} send as this mailbox from {missing.Side} until it is removed. "
               + (unchanged ? $"Nothing was changed {here}" : $"The {written} removal was left in place");
