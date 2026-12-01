@@ -1457,7 +1457,8 @@ public class EmergencyDisableService
 
             // For what is owed, a disable that is not confirmed is taken as possibly made: of the two mistakes,
             // the one that leaves a sign-out owed for an account that turns out enabled is the safe one.
-            var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed;
+            // So is an account whose state nothing read says: its check failed and it could not be read again.
+            var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed || adEnabledAfterTheDisable is null;
 
             // Whether a synced account's window is open is read BEFORE the revoke, after the on-premises disable.
             // The window is shut only if the cloud already showed the account disabled when the revoke was
@@ -2573,7 +2574,8 @@ public class EmergencyDisableService
     /// <returns>
     /// The step, and whether the account is enabled as last observed: false once it is disabled, true when a read
     /// back found it enabled, <paramref name="enabledBefore"/> - the reading before - for a write that was never
-    /// sent, and null when nothing says which (sent, and not readable back).
+    /// sent, what a fresh read by GUID shows when the check before the write failed, and null when nothing says which
+    /// (sent and not readable back, or that fresh read not made).
     /// </returns>
     /// <param name="server">
     /// The controller the write is sent to, and the one a write that ended in an error is read back from. Null: the
@@ -2589,9 +2591,10 @@ public class EmergencyDisableService
         // Whether the write itself was sent. An error from then on does not say that the write was not made -
         // a session that dropped, a timeout - so the account is read back and the step says what the read showed.
         var writeSent = false;
+        var verifyFailed = false;
         try
         {
-            return await Task.Run(() =>
+            var done = await Task.Run(() =>
             {
                 using var runspace = CreateDirectoryRunspace();
                 runspace.Open();
@@ -2602,12 +2605,16 @@ public class EmergencyDisableService
 
                 var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
+                // A check that throws has failed as one that answers "not this object" has.
+                verifyFailed = true;
                 var verifyError = VerifyBoundObject(ps, target, credential, server);
                 if (verifyError != null)
                 {
                     _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                    return (new DisableStepResult("DisableAD", "FAILED", verifyError), (bool?)enabledBefore);
+                    return (new DisableStepResult("DisableAD", "FAILED", verifyError), (bool?)null);
                 }
+
+                verifyFailed = false;
 
                 ps.AddCommand("Set-ADUser")
                   .AddParameter("Identity", target.DistinguishedName)
@@ -2625,6 +2632,9 @@ public class EmergencyDisableService
                 _operationTrace.Step("DisableAD", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Enabled $false", target: target.DistinguishedName);
                 return (new DisableStepResult("DisableAD", "OK", null), (bool?)false);
             });
+
+            // The check before the write failed: nothing was sent, and the account is read again.
+            return verifyFailed ? (done.Item1, await EnabledAsReadAgainAsync()) : done;
         }
         catch (Exception ex)
         {
@@ -2632,12 +2642,28 @@ public class EmergencyDisableService
             _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", command: writeSent ? "Set-ADUser -Enabled $false" : null, exception: ex);
             return writeSent
                 ? await ReadTheDisableBackAsync(target, creds, ex.Message, server)
-                : (new DisableStepResult("DisableAD", "FAILED", ex.Message), enabledBefore);
+                : (new DisableStepResult("DisableAD", "FAILED", ex.Message), verifyFailed ? await EnabledAsReadAgainAsync() : enabledBefore);
         }
         finally
         {
             if (!adSlotHeld)
                 _adThrottle.Release();
+        }
+
+        // The check before the write failed, so nothing was sent, and what was read before says nothing of the account
+        // now: another run may have disabled or moved it since. It is read again by its GUID before the run says anything of its state or decides what is
+        // owed; a read that cannot be made leaves its state not known.
+        async Task<bool?> EnabledAsReadAgainAsync()
+        {
+            try
+            {
+                return (await ReadAdEnabledState(target, creds, adSlotHeld: true, server)).Enabled;
+            }
+            catch (Exception readFailure)
+            {
+                _logger.LogError(readFailure, "{Target} could not be read again after its disable was not sent", target.UserPrincipalName);
+                return null;
+            }
         }
     }
 

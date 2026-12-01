@@ -177,6 +177,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
     // The user principal name the directory reads for the account now: renamed since it was looked up, once a test sets it.
     private string? _upnNow;
+
+    // Between this run's read and its pre-write check, another run disables the account and moves it: the check, by the
+    // distinguished name this run read, no longer finds it there.
+    private bool _anotherRunDisablesAndMovesItBeforeTheWrite;
     private readonly List<string?> _protectionAskedSam = [];
     private readonly HashSet<string> _protectedSam = new(StringComparer.OrdinalIgnoreCase);
 
@@ -775,6 +779,24 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // Read from the located controller it is disabled, so the sign-out is done - not "enabled on-premises".
         Assert.Equal(SecondSignOutOutcome.Done, signedOut.Outcome);
+    }
+
+    [Fact]
+    public async Task ADisableWhosePreWriteCheckFailed_ReadsTheAccountAgain_AndSaysAndOwesWhatThatReadShows()
+    {
+        // Read enabled; another run disables and moves it before this run's check, which then fails at the old name.
+        _anotherRunDisablesAndMovesItBeforeTheWrite = true;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        var reads = _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)).ToList();
+        Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", reads[reads.IndexOf($"Get-ADUser|{Account.DistinguishedName}") + 1]);
+
+        // Read again, it is disabled: the run does not say it is enabled, and owes the sign-out a disabled account is owed.
+        Assert.True(result.DisabledOnPremises);
+        Assert.NotEqual(SecondSignOutState.NotNeeded, result.SecondSignOut);
+        Assert.All(Mails(), mail => Assert.DoesNotContain("NOT DISABLED ON-PREMISES", mail.Details["Lockdown"], StringComparison.Ordinal));
     }
 
     [Fact]
@@ -4763,6 +4785,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
+                {{(_anotherRunDisablesAndMovesItBeforeTheWrite ? "if (\"$Identity\" -eq '" + Account.DistinguishedName + "' -and -not $global:OtherRun) { $global:OtherRun = $true; $global:DirectoryCalls.Add('Set-ADUser|CN=by another run'); $global:DirectoryCalls.Add('Move-ADObject|by another run') }" : "")}}
                 {{(_readBackCannotBeMade ? readBackFails : "")}}
                 {{(_readByNameFails ? "if (\"$Identity\" -ne '" + Account.ObjectGuid + "') { throw 'The server is not operational.' }" : "")}}
                 $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
