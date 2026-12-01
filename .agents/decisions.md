@@ -5,6 +5,20 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: no scheduled task for the promotion
+
+Asked whether the promotion should register a temporary Windows scheduled task (as SYSTEM, at boot and each
+minute, present only while a promotion runs) to finish or undo the swap and start prod if the promoting process
+is killed or the server loses power between two renames - the one case Codex's review showed no script can
+cover from inside its own process. Owner: "no scheduled tasks. if prod fails a promotion it's because of a code
+failure or something like it, yes? you've not illustrated how a scheduled task is going to resolve that." So:
+no scheduled task and no other recovery machinery outside the promoting process. Every failure the script can
+see (an error, a refusal, an operator stop) must end with prod on one whole version and its pool started by the
+script itself - that is the "prod is always started" rule, unchanged. A killed process or a power loss mid-swap
+leaves a journal; prod is then down until the repair command is run, which must put the folder right AND start
+prod. The plan's exec summary says so in one sentence. Lesson for the supervisor: the question did not say
+plainly that the task covered only a killed process, not a failed promotion.
+
 ### 2026-12-01 - Owner ruling: plans and code are reviewed with Codex (GPT-6.2-Astra, xhigh)
 
 Owner, on being shown the Delegate Settings plan: "review the plan with codex-commercial.cmd GPT-6.2-Astra xhigh

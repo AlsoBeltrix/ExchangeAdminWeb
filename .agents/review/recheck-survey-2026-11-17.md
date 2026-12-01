@@ -198,3 +198,10 @@ Related, not "none at all" but with no check of their own:
 - **Disclosures, not writes:** BitLocker `RevealAsync` (393) and `DownloadCsvAsync` (496), and Message Trace Reports `Download` (144), run on the page-load check alone.
 
 Two asides outside the question: Conference Rooms `CancelJob` cancels by bare job id (CR:843) while `RemoveJob` passes the module name (CR:959); and the Licensing Updates authorization denial (LU:390-394) returns without an audit row.
+
+## Added 2026-12-01 (Codex review of merge ea03df81, finding P1)
+
+Calendar Permissions' CSV: the page asks the permission once, before the file is opened, and hands the row loop only the
+on-premises check (`HoldsOnPremPermissionAsync`); a cloud row is written with no ask of its own. A module disabled or a
+permission withdrawn between rows does not stop the rows that follow. When this module's writes come to the shared ask, the
+row loop asks before EACH row's write and records a refusal for the rows it stops. Check Mailbox Permissions' CSV for the same.

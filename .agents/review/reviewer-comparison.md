@@ -1172,3 +1172,37 @@ undoes the swap and starts prod, or none).
 Next: a Fable xhigh planning agent amends `docs/PromotionSwap-Plan.md` on the branch with one coherent design
 answer (scratchpad `brief-swap-plan2.md`); then Opus builds it in slices; then two Codex reviews again. First
 review of this range by any reviewer; not part of the like-for-like tally.
+## Permissions round, first part, merge ea03df81 - cross-family (Codex), two passes
+
+Reviewer: codex-commercial (codex-cli 0.172.0) / dispatched `gpt-6.2-astra` / xhigh / standard; read-only,
+blind; base 26693a91 .. head 60f37dbf; 2026-12-01; capability proof passed in both. Verbatim:
+`.agents/review/permissions-r4-codex-2026-12-01.md`. Code written by Fable (first agent) and Opus.
+
+Result: no CRITICAL. General pass 3 HIGH, 5 MEDIUM, 1 LOW; narrow pass 3 HIGH, 4 MEDIUM; twelve distinct. Triage
+by the supervisor (2026-12-01): four read in the code at the quoted lines and found as quoted (the CSV re-asks
+permission once and hands the row loop only the on-premises check; "The removal was written" said of a read-back
+that still shows the entry; `var isGrant = isSet`; the on-premises removal read-back). All ADMITTED:
+
+- P1 HIGH: a running calendar CSV keeps writing cloud rows after the module is disabled or the operator loses
+  it - the permission is asked once before the file. Older than this range (which makes built-in entries
+  reachable by it). ROUTED to the second re-check batch, where Calendar Permissions' writes come to the shared
+  ask, with the row loop named.
+- P2 HIGH: a Send As removal that leaves an inherited allow on the first side and is unconfirmed on the second
+  mails the owner and the grantee "has been removed" for the first side.
+- P3 HIGH: on-premises, a grantee's inherited full control is dropped from the removal read-back, so the
+  notice is an ordinary "removed" though the grantee can still send.
+- P4 HIGH/MEDIUM: "The grant / removal was written" says more than Exchange established (an answer of "nothing
+  changed" is discarded; a test whose stand-in drops the write requires the sentence).
+- P5 MEDIUM: a cloud-only CSV removal with nothing to remove and an inherited allow says "did not have".
+- P6 MEDIUM: differing inherited outcomes on the two sides are told as one.
+- P7 MEDIUM: the follow-up mail says "It works now when you send from ..." on a confirmed entry a group Deny can
+  still stop, and "will be refused" where the entry may exist.
+- P8 MEDIUM: setting an entry to None (the help's advice for taking access away) mails "Access ... Granted".
+- P9 LOW: removing an orphaned entry by SID tries to mail the SID as the grantee.
+- P10 HIGH (reviewer) / MEDIUM (supervisor: the calendar Set was never read back for any grantee; this range
+  makes `Default` reachable in the cloud): a Set that returns normally and changes nothing is reported done.
+- P11 MEDIUM: a removal by SID whose first send was lost and whose replay answers "no entry" is filed failed.
+- P12 MEDIUM: re-applying the level an entry already has announces a change (single change; on-premises).
+
+Repairs: P2-P12 by a fresh Opus agent after the remainder agent (`r5`) hands back - same files. First review of
+this range by any reviewer; not part of the like-for-like tally.

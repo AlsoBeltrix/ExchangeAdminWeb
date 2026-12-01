@@ -594,3 +594,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 Codex reviews of the re-check merge 3cdb1f88: general pass 3.64M input (3.46M cached), 12.1K output; narrow pass 3.21M input (3.07M cached), 9.8K output. Eleven findings admitted; an Opus repair agent in `d1c`. Emergency Disable finish (Opus) 373K tokens; swap slices 4-6 (Opus) 288K tokens.
 - 2026-12-01 permissions round, first part: Opus continue agent 361K tokens; merged ea03df81, app 2.37.34; Codex two passes dispatched; a fresh Opus agent on the remainder (`r5`).
 - 2026-12-01 Codex reviews of the promotion swap (pre-merge): first pass 1.36M input (1.25M cached), 16.7K output; second pass 0.96M input (0.87M cached), 14.6K output. BLOCKED; a Fable xhigh planning agent amends the plan.
+- 2026-12-01 Codex reviews of the permissions merge ea03df81: general 2.93M in (2.78M cached), 9.9K out; writes 3.25M in (3.09M cached), 12.6K out. Twelve findings admitted.

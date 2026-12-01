@@ -1169,6 +1169,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Migration's), Part C. DEV CHECKS owed for this merge: whether Exchange Online accepts `-User Default` /
   `-User Anonymous` on Set and Remove; whether either side lets a built-in entry be removed and in what words
   it refuses; which orphaned-entry form each side's `-User` accepts.
+  (aa) OWNER RULING 2026-12-01: NO scheduled task for the promotion (`.agents/decisions.md`, top entry); the
+  swap's planning agent was told. (ab) CODEX ON THE PERMISSIONS MERGE ea03df81, two passes
+  (`.agents/review/permissions-r4-codex-2026-12-01.md`; triage in `reviewer-comparison.md`): no CRITICAL; twelve
+  distinct findings, all admitted - eleven are untrue or missing sentences in Send As and calendar results and
+  mails (an inherited allow that survives a removal not told; "was written" said of a write the read-back does
+  not show; None mailed as "Granted"; an unchanged Set announced; a calendar Set never read back), one is the
+  CSV row loop writing cloud rows on a permission asked once (routed to the second re-check batch; added to the
+  survey). Repairs P2-P12: a fresh Opus agent AFTER `r5` hands back (same files). (ac) CODEX ON EMERGENCY DISABLE
+  BEFORE MERGE, general pass: HOLD - ten HIGH, four MEDIUM (the protection re-check refreshes the DN but not the
+  name a rule matches; a name-only cloud match revoked with no protection verdict of its own; a SID match
+  overriding a conflicting object id; a sign-out-only confirmation that can become a disable when the account
+  stops being synced; an obligation cleared by signing out a different object; three wrong "not needed"
+  decisions from stale or other-controller readings; a revoke taken as made without reading the answer; the
+  missing-audit-row warning not reached on the real failure path). Three read in the code and found as quoted.
+  The narrow pass is running; then an Opus repair agent on the branch, a new trial merge and gate, Codex again.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
