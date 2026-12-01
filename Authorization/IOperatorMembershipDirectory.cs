@@ -85,19 +85,12 @@ public enum MembershipAskState
 /// fails puts it at the head of its own failure, and a read the caller gave up on - its time ran out - says nothing,
 /// so the caller reads here how far it got. Written by the read and read by the caller at any moment, so every
 /// member is safe to use from both.
-/// <para>
-/// It also carries the one thing a read can have and not return: <see cref="HeldAnswer"/>, the answer of a second
-/// domain controller, kept back for as long as the controller asked first may still answer. Only the caller knows
-/// when the read's time is up, so only the caller can take it.
-/// </para>
 /// </remarks>
 public sealed class MembershipReadReport
 {
     private readonly object _sync = new();
     private readonly List<Ask> _asks = [];
     private bool _begun;
-    private readonly List<string> _remarks = [];
-    private OperatorDirectoryMembership? _held;
     private Func<string>? _waiting;
 
     /// <summary>
@@ -176,69 +169,22 @@ public sealed class MembershipReadReport
     }
 
     /// <summary>
-    /// The answer of a second domain controller, asked because the one asked first had not answered, while the read
-    /// is still waiting for the first: the first asked is the one believed, so this is not the read's answer unless
-    /// the first stays silent for the whole of the read's time. Null when the read holds none - and once the read
-    /// has ended in any way but the caller giving it up.
-    /// </summary>
-    public OperatorDirectoryMembership? HeldAnswer
-    {
-        get
-        {
-            lock (_sync)
-                return _held;
-        }
-    }
-
-    /// <summary>Records the answer the read holds back (<see cref="HeldAnswer"/>).</summary>
-    public void Hold(OperatorDirectoryMembership membership)
-    {
-        ArgumentNullException.ThrowIfNull(membership);
-        lock (_sync)
-            _held = membership;
-    }
-
-    /// <summary>The read has its result, so nothing is held back any longer.</summary>
-    public void DropHeldAnswer()
-    {
-        lock (_sync)
-            _held = null;
-    }
-
-    /// <summary>
-    /// Records, as one whole sentence, something the read did that is not an ask of a domain controller: that a
-    /// second one was sought, and how that ended where none could be asked.
-    /// </summary>
-    public void Remark(string sentence)
-    {
-        if (string.IsNullOrWhiteSpace(sentence))
-            return;
-
-        lock (_sync)
-            _remarks.Add(sentence.Trim());
-    }
-
-    /// <summary>
     /// The read in words: which controller was asked for what, and which answered - or, where none was asked
-    /// because the read was still waiting to start, what it was waiting for; then whatever else the read recorded
-    /// of itself.
+    /// because the read was still waiting to start, what it was waiting for.
     /// </summary>
     public string Describe()
     {
         Ask[] asks;
-        string[] remarks;
         Func<string>? waiting;
         lock (_sync)
         {
             asks = _asks.ToArray();
-            remarks = _remarks.ToArray();
             waiting = _waiting;
         }
 
-        var asked = asks.Length > 0 ? "Asked: " + string.Join("; ", asks.Select(Said)) + "."
+        return asks.Length > 0 ? "Asked: " + string.Join("; ", asks.Select(Said)) + "."
             : waiting is null ? "No domain controller had been asked."
             : $"No domain controller had been asked, because {waiting()}.";
-        return remarks.Length == 0 ? asked : $"{asked} {string.Join(" ", remarks)}";
     }
 
     private static string Said(Ask ask)
