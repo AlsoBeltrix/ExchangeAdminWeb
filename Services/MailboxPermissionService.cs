@@ -1255,6 +1255,14 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string OnPremSendAsReadScript =
         "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -User $Trustee -ErrorAction Stop";
 
+    // The same removal and read on a mailbox that lives on-premises, bound by its mailbox GUID through Get-Mailbox, as every
+    // on-premises mailbox write here is.
+    internal const string OnPremMailboxSendAsRevokeScript =
+        "param($Identity, $Trustee) Get-Mailbox -Identity $Identity -ErrorAction Stop | Remove-ADPermission -User $Trustee -ExtendedRights 'Send As' -Confirm:$false -ErrorAction Stop";
+
+    internal const string OnPremMailboxSendAsReadScript =
+        "param($Identity, $Trustee) Get-Mailbox -Identity $Identity -ErrorAction Stop | Get-ADPermission -User $Trustee -ErrorAction Stop";
+
     /// <summary>
     /// Writes and reads back the Send As entry on the on-premises account of a synced cloud mailbox, under this module's
     /// own on-premises secret. Never throws: every way it can go is a <see cref="SendAsSide"/>.
@@ -1358,13 +1366,16 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
     }
 
-    private static SendAsSide RevokeSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause)
+    /// <param name="revokeScript">The removal's command; the account's by objectGUID unless a mailbox's own is given.</param>
+    /// <param name="readScript">The read that goes with <paramref name="revokeScript"/>.</param>
+    private static SendAsSide RevokeSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause,
+        string revokeScript = OnPremSendAsRevokeScript, string readScript = OnPremSendAsReadScript)
     {
         // Read first: an entry that was never there is nothing to remove, and is not a failure - so a mailbox put right
         // by hand on one side can still be cleaned up.
         try
         {
-            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid);
+            var before = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid, readScript: readScript);
             if (!before.Allows)
                 return WithInheritedLeft(new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Unchanged), before);
         }
@@ -1374,13 +1385,13 @@ public class MailboxPermissionService : ExchangeServiceBase
                 $"the account's on-premises Send As entries could not be read: {Reason(ex)}");
         }
 
-        if (SendOnPremSendAs(ps, session, OnPremSendAsRevokeScript, mailboxObjectGuid, granteeObjectGuid) is { } notRemoved)
+        if (SendOnPremSendAs(ps, session, revokeScript, mailboxObjectGuid, granteeObjectGuid) is { } notRemoved)
             return notRemoved;
 
         try
         {
             var last = default(SendAsReading);
-            return ReadBackShows(false, () => (last = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid)).Allows, pause)
+            return ReadBackShows(false, () => (last = ReadOnPremSendAs(ps, session, mailboxObjectGuid, granteeObjectGuid, readScript: readScript)).Allows, pause)
                 ? WithInheritedLeft(new SendAsSide(SendAsSide.OnPremises, SendAsSideState.Confirmed), last)
                 : new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotConfirmed,
                     "on-premises Exchange accepted the removal, but reading the account's Send As entries back still shows it");
@@ -1459,9 +1470,9 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     /// <param name="read">What the read's invoke classified of its own failure, for a caller that asks whether the session failed.</param>
     private static SendAsReading ReadOnPremSendAs(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid,
-        ConnectionErrorTracker? read = null)
+        ConnectionErrorTracker? read = null, string readScript = OnPremSendAsReadScript)
     {
-        AddOnPremSendAsCommand(ps, session, OnPremSendAsReadScript, mailboxObjectGuid, granteeObjectGuid, read: true);
+        AddOnPremSendAsCommand(ps, session, readScript, mailboxObjectGuid, granteeObjectGuid, read: true);
         try
         {
             return OnPremReading(Invoke(ps, read ?? new ConnectionErrorTracker()));
@@ -2338,6 +2349,16 @@ public class MailboxPermissionService : ExchangeServiceBase
         return first.State == SendAsSideState.Unknown ? RightOutcome.Unanswered("SendAs", said) : RightOutcome.Failed("SendAs", said);
     }
 
+    /// <summary>The right when its one side is the change's only one: as that side came out, with its reason.</summary>
+    private static RightOutcome OnlySideOutcome(SendAsSide side) => side.State switch
+    {
+        SendAsSideState.Confirmed => RightOutcome.Ok("SendAs"),
+        SendAsSideState.Unchanged => RightOutcome.Ok("SendAs", unchanged: true),
+        SendAsSideState.Unknown => RightOutcome.Unanswered("SendAs", side.Reason ?? "no reason was given"),
+        SendAsSideState.NotConfirmed => RightOutcome.Failed("SendAs", side.Reason ?? "no reason was given") with { AcceptedNotConfirmed = true },
+        _ => RightOutcome.Failed("SendAs", side.Reason ?? "no reason was given"),
+    };
+
     /// <summary>
     /// What a Send As on a synced mailbox that lives on-premises runs with, or null for any other change: the two
     /// accounts on-premises and the two recipients in Exchange Online - none there for a grantee Exchange Online does not
@@ -2603,20 +2624,30 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ? OnPremNotNeeded(user)
                         : RevokeSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
                 }
+                else if (sendAs && wellKnown is not null)
+                {
+                    // Read first and back, as a synced mailbox's side is: an entry the mailbox inherits for the principal
+                    // outlives the removal, and is said; a removal the read-back does not bear out is not called removed.
+                    onPremSide = RevokeSendAsOnPrem(ps, session, mailbox.Identity, grantee, pause, OnPremMailboxSendAsRevokeScript, OnPremMailboxSendAsReadScript);
+                }
                 else if (sendAs)
                 {
                     outcomes.Add(TryRightOnPrem(ps, "SendAs", sent =>
                     {
-                        var script = ScriptBlock.Create("param($Identity, $Trustee) Get-Mailbox -Identity $Identity -ErrorAction Stop | Remove-ADPermission -User $Trustee -ExtendedRights 'Send As' -Confirm:$false -ErrorAction Stop");
                         ps.AddCommand("Invoke-Command")
                           .AddParameter("Session", session)
-                          .AddParameter("ScriptBlock", script)
+                          .AddParameter("ScriptBlock", ScriptBlock.Create(OnPremMailboxSendAsRevokeScript))
                           .AddParameter("ArgumentList", new object[] { mailbox.Identity, grantee });
                         Invoke(ps, sent);
                     }));
                 }
 
                 written = outcomes;
+                if (both is null && onPremSide is { } only)
+                {
+                    outcomes.Add(OnlySideOutcome(only));
+                    return OverBothSides(grant: false, targetMailbox, user, outcomes, [only], onPrem: true);
+                }
                 return MailboxPermissionOutcome.ForRevoke(targetMailbox, user, outcomes, onPrem: true);
             }
             finally

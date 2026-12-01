@@ -313,19 +313,49 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         string typed, string named, bool fullAccess, bool sendAs, bool synced)
     {
         _h.AddMailbox(Primary, Mailbox);
+        _h.SendAsEntries[$"AD|OBJ:{Primary}|{named}"] = true; // an entry of its own to remove, so the removal is sent
         var service = new Service(_h);
 
         var result = await service.RemoveMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), typed,
             fullAccess, sendAs, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
-        Assert.Null(result.SendAsSides);
+        if (sendAs)
+            Assert.Equal(SendAsSideState.Confirmed, Assert.Single(result.SendAsSides!, side => side.Side == SendAsSide.OnPremises).State); // read back
+        else
+            Assert.Null(result.SendAsSides);
         Assert.Null(result.WrittenGrantee); // no directory object is recorded for it
         Assert.Empty(SentToExchangeOnline());
         var writes = _h.CallsTo("Remove-MailboxPermission").Concat(_h.CallsTo("Remove-ADPermission")).ToList();
         Assert.Equal((fullAccess ? 1 : 0) + (sendAs ? 1 : 0), writes.Count);
         Assert.All(writes, write => Assert.Equal(named, ExchangeWriteHarness.Bound(write, "User")?.ToString()));
         Assert.Empty(_h.CallsTo("Get-User"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASendAsRemovalOfAWellKnownPrincipal_IsReadBack_AndAnInheritedAllowItLeavesIsSaid_NeverAPlainRemoval(bool synced)
+    {
+        const string named = @"NT AUTHORITY\Authenticated Users";
+        var entry = $"AD|OBJ:{Primary}|{named}";
+        _h.AddMailbox(Primary, Mailbox);
+        _h.SendAsEntries[entry] = true;
+        _h.SendAsInherited[entry] = true; // the mailbox also inherits an allow for the principal, which no removal takes
+        var service = new Service(_h);
+
+        var result = await service.RemoveMailboxPermissionsOnPremAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, synced), "S-1-5-11",
+            fullAccess: false, sendAs: true, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message); // the entry of its own is gone, and that decides the removal
+        Assert.False(_h.SendAsEntries.ContainsKey(entry));
+        var side = Assert.Single(result.SendAsSides!);
+        Assert.Equal((SendAsSide.OnPremises, SendAsSideState.Confirmed, SendAsInherited.StillGrants), (side.Side, side.State, side.Inherited));
+        Assert.Contains("an inherited entry still grants Send As", result.Message, StringComparison.Ordinal);
+        Assert.Contains("the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
+            MailboxPermissionService.PeopleToTellOf(result, "SendAs", grant: false), StringComparison.Ordinal);
+        Assert.Equal(2, _h.CallsTo("Get-ADPermission").Count); // read before the removal and back after it
+        Assert.Empty(SentToExchangeOnline());
     }
 
     [Theory]
