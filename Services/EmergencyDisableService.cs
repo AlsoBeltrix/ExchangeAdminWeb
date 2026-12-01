@@ -1228,11 +1228,19 @@ public class EmergencyDisableService
         }
 
         // 4. Build pre-action snapshot
+        // One writable controller of the account's own domain is located first: the read before the writes, the
+        // snapshot built from it, every write and every read back go to it. None located: each goes to whichever
+        // answers, and a write that ended in an error stays not confirmed.
+        var (writeController, notLocated) = await LocateWriteControllerAsync(target);
+        if (writeController is null)
+            _operationTrace.Step("LocateDomainController", "Failed", backend: "ActiveDirectory",
+                details: new Dictionary<string, object?> { ["reason"] = notLocated });
+
         OnPremisesState onPremises;
 
         try
         {
-            onPremises = await ReadAdEnabledState(target, adCreds.Value);
+            onPremises = await ReadAdEnabledState(target, adCreds.Value, server: writeController);
         }
         catch (Exception ex)
         {
@@ -1406,14 +1414,7 @@ public class EmergencyDisableService
                 try
                 {
                     // 6a/6b/6c. Hold the AD slot across every AD mutation so another emergency op cannot interleave between disable, reset and the lockdown move.
-                    // One writable controller of the account's domain takes every write of the run, and a write that
-                    // ended in an error is read back from it. None located: the writes go to whichever answers, and
-                    // such a write stays not confirmed.
-                    var (writeController, notLocated) = await LocateWriteControllerAsync(target);
-                    if (writeController is null)
-                        _operationTrace.Step("LocateDomainController", "Failed", backend: "ActiveDirectory",
-                            details: new Dictionary<string, object?> { ["reason"] = notLocated });
-
+                    // The controller located before the first read takes every write of the run.
                     (disableAdResult, adEnabledAfterTheDisable) = await ExecuteDisableADObservedAsync(
                         target, adCreds.Value, adSlotHeld: true, preAdEnabled, writeController);
                     steps.Add(disableAdResult);
@@ -3609,7 +3610,10 @@ public class EmergencyDisableService
             if (adCreds == null)
                 return (null, AdCredentialsUnavailable(), "GetADCredentials");
 
-            return (await ReadAdEnabledState(target, adCreds.Value), null, "ReadADState");
+            // Read where the disable's writes went: from a writable controller of the account's own domain, located
+            // now - or, with none located, from whichever answers.
+            var (controller, _) = await LocateWriteControllerAsync(target);
+            return (await ReadAdEnabledState(target, adCreds.Value, server: controller), null, "ReadADState");
         }
         catch (Exception ex)
         {

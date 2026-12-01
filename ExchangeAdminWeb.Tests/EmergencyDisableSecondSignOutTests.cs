@@ -756,6 +756,28 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task TheReadBeforeTheWrites_AndSignOutAgainsRead_GoToTheControllerOfTheAccountsDomain_NotToAnotherThatShowsAStaleState()
+    {
+        // The account is enabled; every controller but the located one still shows it disabled.
+        _otherControllersShowEnabled = false;
+
+        var result = await DisableAsShown(Account);
+
+        Assert.StartsWith("AD=True", Assert.Single(result.Steps, step => step.Step == "ReadPreState").Detail, StringComparison.Ordinal);
+
+        // Sign out again for an account disabled on-premises, which every other controller still shows enabled.
+        _directoryCalls.Clear();
+        _enabledOnPremises = false;
+        _cloudEnabled = false;
+        _otherControllersShowEnabled = true;
+
+        var signedOut = await SignOutAsShown(Account);
+
+        // Read from the located controller it is disabled, so the sign-out is done - not "enabled on-premises".
+        Assert.Equal(SecondSignOutOutcome.Done, signedOut.Outcome);
+    }
+
+    [Fact]
     public async Task ADisableWhoseAnswerWasLost_WithNoControllerLocated_IsNotConfirmed_NeverOkOrFailed()
     {
         _disableEndsInAnError = "made";
@@ -2675,10 +2697,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         var result = await DisableAsShown(Account, lockdown: true);
 
-        // Not yet when the run read the account's state, and already when it opened the session of its first write.
+        // Not yet when the run located the controller and read the account's state, and already when it opened the
+        // session of its first write.
         Assert.False(_begunAtEachDirectorySession[0]);
-        Assert.True(_begunAtEachDirectorySession.Count >= 4, "the read, the disable, the reset and the move each open a session");
-        Assert.All(_begunAtEachDirectorySession.Skip(1), onRecord => Assert.True(onRecord));
+        Assert.False(_begunAtEachDirectorySession[1]);
+        Assert.True(_begunAtEachDirectorySession.Count >= 5, "the locator, the read, the disable, the reset and the move each open a session");
+        Assert.All(_begunAtEachDirectorySession.Skip(2), onRecord => Assert.True(onRecord));
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
 
         // One row, saying who, for which account, under which ticket, and what was about to be done.

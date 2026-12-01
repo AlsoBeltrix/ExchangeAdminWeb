@@ -1436,8 +1436,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   partially completed"), and its notice states `NOT CONFIRMED - CHECK THE ACCOUNT` (with what is owed);
   beside a step that failed, the run is a failure and its result names the steps that are not confirmed. The
   notice's Lockdown line then opens DISABLE NOT CONFIRMED ON-PREMISES, or DISABLED - LOCKDOWN NOT CONFIRMED. The
-  on-premises writes of a run go to one writable domain controller of the account's own domain, named by the
-  domain controller locator at the time of the run (the domain read from the account's distinguished name), and a
+  controller is located before the run's first read: that read, the snapshot built from it and the on-premises
+  writes of a run go to one writable domain controller of the account's own domain, named by the
+  domain controller locator at the time of the run (the domain read from the account's distinguished name) - Sign
+  out again reads the on-premises account from one located the same way - and a
   write that ended in an error is read back from that controller only - another may not yet show it, either way.
   With no controller located, the writes go to whichever answers and such a write stays NOT CONFIRMED, never OK
   or FAILED. A move found in place is stamped with where the account was, from the run's own snapshot
