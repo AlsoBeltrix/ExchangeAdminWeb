@@ -468,9 +468,7 @@ function Write-DeploymentManifest {
 function Get-ConfigurablePolicyAliases {
     return @(
         "MailboxPermissions",
-        "MailboxPermissionsOnPrem",
         "CalendarPermissions",
-        "CalendarPermissionsOnPrem",
         "MigrationCheck",
         "MigrationCreate",
         "MigrationManage",
