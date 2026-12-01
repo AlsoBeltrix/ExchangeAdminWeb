@@ -411,9 +411,11 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
     }
 
     // The Entra ID removal is a second write of the same device: it needs the primary user's servicer grant as the
-    // retire did, asked for itself. Removed once the retire has gone, the object stays and the retire keeps its verdict.
+    // retire did, asked for itself. Removed once the retire has gone, the object stays and the retire keeps its verdict;
+    // the refusal says both facts - the retire was accepted, the removal was refused before its request was sent - and
+    // never that the retire was not permitted.
     [Fact]
-    public async Task TheServicerEntryRemovedAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysSo()
+    public async Task TheServicerEntryRemovedAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysBothFacts()
     {
         var device = Laptop();
         _h.UserIsProtected = true;
@@ -435,10 +437,18 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(ServicedBy(ServicerGroup), Text(retire, "protectedPrincipalServiced"));
         var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
         Assert.Equal("Failed", Text(entra, "result"));
-        Assert.Equal(ProtectedRefused, Text(entra, "error"));
+        Assert.Equal(
+            "Entra ID device removal refused before its request was sent; the retire was accepted by Intune - "
+            + $"Protected principal (directory-unresolved) - matched rules: {ProtectionRule}",
+            Text(entra, "error"));
         Assert.Null(Text(entra, "protectedPrincipalServiced"));
         AssertRefusalRow(entra, "ProtectedPrincipalCheck", foundAtRecheck: true);
-        Assert.Equal(ProtectedRefused, EntraShown(page));
+
+        const string shown = "Retire was accepted by Intune. The Entra ID device object was not removed: its removal was "
+            + "refused before its request was sent, because the device's primary user is a protected principal.";
+        Assert.Equal(shown, EntraShown(page));
+        Assert.DoesNotContain("not permitted", EntraShown(page), StringComparison.Ordinal);
+        Assert.True(Shown(page).Success);
     }
 
     /// <summary>The verdict the page shows for the device.</summary>

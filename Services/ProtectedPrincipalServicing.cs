@@ -131,7 +131,9 @@ public static class ProtectedPrincipalServicing
         /// establish the user's protection - ambiguous, unavailable, failed, not found, or a servicer entry that could
         /// not be read - is no evidence of either, and stating it as a target throws rather than become "not protected".
         /// </remarks>
-        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal)
+        /// <param name="auditDetail">What that refusal's row records; <see cref="ProtectedAuditDetail"/> when not given.</param>
+        public TargetProtection ForRecheck(
+            ProtectedPrincipalServicerService servicers, string moduleId, string protectedRefusal, string? auditDetail = null)
         {
             if (Refusal is not (CloudUserRefusal.None or CloudUserRefusal.Protected))
             {
@@ -145,7 +147,7 @@ public static class ProtectedPrincipalServicing
             return MatchedRules.Count == 0
                 ? TargetProtection.NotProtected
                 : TargetProtection.Protected(servicers, moduleId, MatchedRules, Unresolved ? "directory-unresolved" : null,
-                    ProtectedRefusal(protectedRefusal));
+                    new WriteRefusal(protectedRefusal, WriteRefusal.ProtectedPrincipalStep, auditDetail ?? ProtectedAuditDetail));
         }
 
         /// <summary>

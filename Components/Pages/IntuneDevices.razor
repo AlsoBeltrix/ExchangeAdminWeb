@@ -1080,11 +1080,15 @@
             //    on only while the operator may service it, and every later ask decides that again
             //    from the servicer entry as it stands then.
             TargetProtection primaryUser;
+            // The same user, for the Entra ID removal: a second write, refused in its own words - by the time it is
+            // asked, the Intune action has been accepted.
+            TargetProtection entraPrimaryUser;
             try
             {
                 if (EntraIds.IsUnset(device.UserId) && string.IsNullOrWhiteSpace(upn))
                 {
                     primaryUser = TargetProtection.NotAPrincipal("the device has no primary user");
+                    entraPrimaryUser = primaryUser;
 
                     // A device with no primary user (shared, kiosk, or Autopilot pre-provisioned) is
                     // a DETERMINATE answer - there is no principal to protect, so the action
@@ -1125,6 +1129,9 @@
                     }
 
                     primaryUser = protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused);
+                    entraPrimaryUser = protection.ForRecheck(Servicers, ServicerModuleId, EntraProtectedRefused(action),
+                        $"Entra ID device removal refused before its request was sent; the {ActionLabel(action).ToLowerInvariant()} "
+                        + $"was accepted by Intune - {protection.ProtectedAuditDetail}");
                 }
             }
             catch (Exception ex)
@@ -1168,7 +1175,7 @@
             //    RemoveEntraObjectAsync), so the audit writes below stay reachable. It is a second
             //    write with its own permission, of the same device: it asks that permission, and
             //    the primary user's servicer grant, for itself - the Intune write above took time.
-            var entraAuthority = EntraRemovalPermission().ForTarget(primaryUser);
+            var entraAuthority = EntraRemovalPermission().ForTarget(entraPrimaryUser);
             if (removeEntraObject && applied.Success)
                 entraResult = await RemoveEntraObjectAsync(entraDeviceId, entraAuthority);
 
@@ -1215,7 +1222,9 @@
                 SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress,
                     AuditActionFor(IntuneDeviceAction.EntraDelete), "IntuneDevices",
                     EntraAuditTarget(deviceName, entraDeviceId), entraOutcome.Success, ticket,
-                    errorDetail: entraOutcome.Success ? null : entraOutcome.Message,
+                    // A protected primary user's refusal keeps the rules that matched, as every protected refusal's row does.
+                    errorDetail: entraOutcome.Success ? null
+                        : entraOutcome.RecheckRefusal is { OfTheTarget: true } targetRefusal ? targetRefusal.Recorded : entraOutcome.Message,
                     // The servicer note of the ask that let the removal go. A removal that was refused carries none:
                     // its row says where it was refused and that nothing was attempted, as every refusal's does.
                     extra: entraOutcome.RecheckRefusal is { } entraRefusal
@@ -1338,6 +1347,14 @@
                 $"The Entra ID device object could not be removed: {ex.Message}", null);
         }
     }
+
+    /// <summary>
+    /// What an operator who may not service the device's protected primary user is shown when the Entra ID removal is
+    /// refused: both facts, since it is asked only once the Intune action was accepted.
+    /// </summary>
+    internal static string EntraProtectedRefused(IntuneDeviceAction action) =>
+        $"{ActionLabel(action)} was accepted by Intune. The Entra ID device object was not removed: its removal was refused "
+        + "before its request was sent, because the device's primary user is a protected principal.";
 
     /// <summary>
     /// What the Entra ID removal run beside an Intune action needs of the operator: its own grant,

@@ -1345,7 +1345,9 @@ wipe a device via Microsoft Graph API.
   module's servicer group as it is configured at that moment: a grant withdrawn
   meanwhile refuses that request as a protected user's is, recorded and announced to
   administrators the same way, and the audit record of a request that was sent names the
-  grant that held at its last check. A servicer group that cannot be read is a check that
+  grant that held at its last check. An Entra ID removal refused this way says both
+  facts - the Intune action was accepted, the removal was refused before its request was
+  sent - and its record keeps the rules that matched. A servicer group that cannot be read is a check that
   could not be made, told and recorded as such and announced to nobody
 - A ticket number is required before any action runs
 - **Requires:** a dedicated Entra app registration, admin-consented, with
