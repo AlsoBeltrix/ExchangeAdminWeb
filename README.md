@@ -1364,9 +1364,11 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **A begun disable is on record.** Before its first write a disable writes an `EmergencyDisable_Begun` row - who,
   which account, which ticket, what it is about to do - and its closing `EmergencyDisable` row, written after its
   last write, carries the same `operationId` - and `targetDn`, where the account was when the run began, which
-  after a lockdown move is the location it came from. A Begun row with no closing row for the same operation is a run
-  that was cut off among its writes (the process ended): the account may be disabled, moved or neither, so check
-  it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
+  after a lockdown move is the location it came from. A Begun row with no closing row for the same operation needs
+  reconciling with the snapshot and the directory: the run may have been cut off among its writes, or finished
+  with a closing row the audit log could not take - the writer says when it drops a row, and the run then shows an
+  `AuditRow` FAILED step, the page and the notice say "The closing audit row of this run could NOT be written:
+  record it by hand". The account may be disabled, moved or neither, so check it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
   holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. Nothing
   recovers such a run; running the disable again is safe
 - **A disable that has written always closes.** Every step reports its own failure, and an error that no step

@@ -678,6 +678,17 @@
                 // Green only for a disable with nothing left to do; an owed second sign-out is the notice above.
                 operationResult = (true, $"Account {principal.DisplayName} has been disabled.{ofTheCloud} {DisableNoticeSentence}");
             }
+
+            // A closing audit row that could not be written is said with whatever the page says of the run.
+            if (disableResult.Steps.Any(row => row is { Step: "AuditRow", Status: "FAILED" }))
+            {
+                if (operationResult is { } said)
+                    operationResult = (said.success, $"{said.message} {EmergencyDisableService.ClosingRowNotWritten}");
+                if (secondSignOutNotice is not null)
+                    secondSignOutNotice = $"{secondSignOutNotice} {EmergencyDisableService.ClosingRowNotWritten}";
+                if (cloudNotice is not null)
+                    cloudNotice = $"{cloudNotice} {EmergencyDisableService.ClosingRowNotWritten}";
+            }
         }
         catch (Exception ex)
         {

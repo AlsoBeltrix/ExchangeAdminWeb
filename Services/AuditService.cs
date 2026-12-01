@@ -259,7 +259,8 @@ public class AuditService
     /// As <see cref="LogMailboxPermission"/>'s: Undetermined for a module write that was sent and whose answer was not
     /// received. Null, the default, files Success or Failed from <paramref name="success"/>, as every row was.
     /// </param>
-    public void LogModuleAction(
+    /// <returns>What became of the row, as the writer said: a caller that must say when its row is missing reads it.</returns>
+    public JsonlWriteOutcome LogModuleAction(
         string performedBy,
         string ipAddress,
         string action,
@@ -286,7 +287,8 @@ public class AuditService
         };
 
         MergeExtra(evt, extra);
-        WriteAuditEvent(evt);
+        WriteAuditEvent(evt, out var outcome);
+        return outcome;
     }
 
     public void LogLookupAction(

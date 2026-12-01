@@ -1594,15 +1594,20 @@ public class EmergencyDisableService
         // confirm form for a run that was made.
         try
         {
-            LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
+            // The writer does not throw for a row it could not write: it says so, and that is read here.
+            var written = LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
                 moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
                 revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
+            if (written != JsonlWriteOutcome.Written)
+            {
+                _logger.LogError("The closing audit row of the disable of {Upn} could not be written ({Outcome})", target.UserPrincipalName, written);
+                steps.Add(new DisableStepResult("AuditRow", "FAILED", ClosingRowNotWritten));
+            }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "The audit row of the disable of {Upn} could not be written", target.UserPrincipalName);
-            steps.Add(new DisableStepResult("AuditRow", "FAILED",
-                "The audit row of this run could NOT be written. The steps above are what the run did: record them by hand."));
+            steps.Add(new DisableStepResult("AuditRow", "FAILED", ClosingRowNotWritten));
         }
 
         // The owed second sign-out is a durable record of its own: the row above is the disable's, and
@@ -3747,7 +3752,12 @@ public class EmergencyDisableService
         LogSecondSignOut(target, performedBy, ip, TicketGate.Sanitize(ticket), SecondSignOutOutcome.Refused, reason,
             servicedNote: null, refusedAt: step);
 
-    internal virtual void LogAudit(
+    /// <summary>What a disable says when its closing audit row could not be written.</summary>
+    public const string ClosingRowNotWritten =
+        "The closing audit row of this run could NOT be written: record it by hand. The steps above are what the run did.";
+
+    /// <returns>What became of the row, as the writer said.</returns>
+    internal virtual JsonlWriteOutcome LogAudit(
         ResolvedDirectoryPrincipal target,
         string performedBy,
         string ip,
@@ -3805,7 +3815,7 @@ public class EmergencyDisableService
         //
         // It rides extra, never errorDetail: a serviced disable SUCCEEDS, and errorDetail is
         // written as null on success.
-        _audit.LogModuleAction(
+        return _audit.LogModuleAction(
             performedBy,
             ip,
             "EmergencyDisable",

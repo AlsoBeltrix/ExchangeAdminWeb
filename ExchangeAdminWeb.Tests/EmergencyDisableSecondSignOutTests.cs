@@ -266,6 +266,19 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     // "gap" (a notice that did not go). Writing one of them throws.
     private readonly HashSet<string> _rowsThatCannotBeWritten = [];
 
+    // While the closing row of a disable is written, the audit log file is held open by another process's lock: the
+    // real writer cannot append, and says so - it does not throw.
+    private bool _closingRowFileIsHeld;
+
+    private IDisposable HoldTheAuditLog()
+    {
+        _h.Log.LockWait = TimeSpan.FromMilliseconds(50);
+        _h.Log.AccessRefusalGrace = TimeSpan.Zero;
+        var file = Directory.GetFiles(Path.Combine(_h.Root, "ExchangeAdminWeb"), "exchangeadmin_*.jsonl")
+            .Single(path => !Path.GetFileNameWithoutExtension(path).EndsWith("_trace", StringComparison.OrdinalIgnoreCase));
+        return new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
     public void Dispose() => _h.Dispose();
 
     // ---- the disable -----------------------------------------------------------------------------------
@@ -2572,12 +2585,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     [Fact]
     public async Task ADisableWhoseClosingRowCannotBeWritten_StillWritesTheOwedRow_SendsItsNotice_AndSaysTheRowIsMissing()
     {
-        _rowsThatCannotBeWritten.Add("closing");
+        // The real writer, refused at its file: it says the row was not written, and throws nothing.
+        _closingRowFileIsHeld = true;
 
         var result = await DisableAsShown(Account);
 
         Assert.Equal(SecondSignOutState.Owed, result.SecondSignOut);
-        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "AuditRow").Status);
+        var missing = Assert.Single(result.Steps, step => step.Step == "AuditRow");
+        Assert.Equal(new DisableStepResult("AuditRow", "FAILED", EmergencyDisableService.ClosingRowNotWritten), missing);
+        Assert.All(Mails(), mail => Assert.Equal($"FAILED - {EmergencyDisableService.ClosingRowNotWritten}", mail.Details["AuditRow"]));
+        Assert.DoesNotContain(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
         Assert.Equal(["EmergencyDisable_SecondSignOutOwed"], AuditRows(_h.Root).Select(row => Text(row, "action")));
         Assert.Equal([Administrators, SecurityTeam], Mails().Select(mail => mail.Recipients));
         Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
@@ -4496,6 +4513,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             () => _owedRowCannotBeWritten,
             () => _stopBefore,
             row => _rowsThatCannotBeWritten.Contains(row),
+            () => _closingRowFileIsHeld ? HoldTheAuditLog() : null,
             new ModuleCredentialService(
                 _h.ModuleConfig, _directoryCredentialFetchThrows ? null! : _h.Delinea, NullLogger<ModuleCredentialService>.Instance),
             _h.ModuleConfig,
@@ -4649,7 +4667,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     /// </summary>
     private sealed class StandInDirectoryDisable(
         Func<System.Management.Automation.Runspaces.Runspace> open, Func<bool> owedRowCannotBeWritten, Func<string?> stopBefore,
-        Func<string, bool> rowCannotBeWritten,
+        Func<string, bool> rowCannotBeWritten, Func<IDisposable?> atTheClosingRow,
         ModuleCredentialService credentials, ModuleConfigService moduleConfig, ProtectedPrincipalService protection,
         ProtectedPrincipalServicerService servicers, OperationTraceService trace, AuditService audit, EmailService email,
         GraphClientFactory graphClients, IConfiguration config)
@@ -4664,7 +4682,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 throw new InvalidOperationException($"Stopped before {next}.");
         }
 
-        internal override void LogAudit(
+        internal override JsonlWriteOutcome LogAudit(
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, bool success, List<DisableStepResult> steps,
             string? errorDetail, string? servicedNote, bool lockdownRequested, LockdownOutcome lockdownOutcome,
             LockdownStampOutcome lockdownStampOutcome, SecondSignOutState secondSignOut, RevokeOutcome revoke, AuditResult? filedAs,
@@ -4672,7 +4690,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         {
             if (rowCannotBeWritten("closing"))
                 throw new IOException("The audit log could not be written.");
-            base.LogAudit(target, performedBy, ip, ticket, success, steps, errorDetail, servicedNote, lockdownRequested, lockdownOutcome,
+            using var held = atTheClosingRow();
+            return base.LogAudit(target, performedBy, ip, ticket, success, steps, errorDetail, servicedNote, lockdownRequested, lockdownOutcome,
                 lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId);
         }
 
