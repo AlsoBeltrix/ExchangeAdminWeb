@@ -72,6 +72,34 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
             e => e.TryGetProperty("result", out var outcome) ? outcome.GetString() : null));
     }
 
+    // The enablement store cannot be read, when the undo begins or at its last check before the write: a check that
+    // could not be made, said and recorded as one - never as the module being switched off.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEnablementStoreThatCannotBeRead_IsRefusedAsACheckThatCouldNotBeMade_NotAsModuleDisabled(bool atTheLastCheck)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var service = _h.CreateUndoService();
+        if (atTheLastCheck)
+        {
+            _h.Ad.ReadsAs = (_, stored) =>
+            {
+                _h.EnablementStore!.ReadsFail = true;
+                return stored;
+            };
+        }
+        else
+        {
+            _h.EnablementStore!.ReadsFail = true;
+        }
+
+        var result = await Undo(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"), service);
+
+        var record = AssertRefusalRecorded(result, AuthorizationRecheck.UnreadableNothingWritten, WriteRefusal.AuthorizationStep, alex.Upn);
+        Assert.Equal(atTheLastCheck, record.TryGetProperty(WriteRefusal.AtRecheckKey, out var found) && found.GetBoolean());
+    }
+
     [Fact]
     public async Task AFailedProtectionCheck_IsRefused_FailClosed_AndAudited()
     {

@@ -47,10 +47,17 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         _authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(call => _authorizationFailure is { } failure
                 ? Task.FromException<AuthorizationResult>(failure)
+                : _levelsUnreadable && call.ArgAt<string>(2).StartsWith("ADAttributeEditorLevel", StringComparison.Ordinal)
+                    ? Task.FromResult(AuthorizationResult.Failed(AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<IAuthorizationHandler>(), "The groups allowed for the level could not be read.")])))
                 : Task.FromResult(_granted.Contains(call.ArgAt<string>(2)) && call.ArgAt<ClaimsPrincipal>(0).Identity?.IsAuthenticated == true
                     ? AuthorizationResult.Success()
                     : AuthorizationResult.Failed()));
     }
+
+    /// <summary>The store that decides the level permissions cannot be read; the module permission still answers.</summary>
+    private bool _levelsUnreadable;
 
     public void Dispose()
     {
@@ -119,6 +126,25 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
     }
 
     // ---- refusals the page makes itself --------------------------------------------------------
+
+    // The level permissions' store cannot be read once the module permission has passed: nothing is known of the
+    // operator's level. The save is refused as a check that could not be made - not as an attribute above their level,
+    // which would be recorded and announced as one.
+    [Fact]
+    public async Task ALevelPermissionThatCannotBeRead_IsACheckThatCouldNotBeMade_NotAnAttributeAboveTheOperatorsLevel()
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        _levelsUnreadable = true;
+
+        await ConfirmSave(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal((false, AuthorizationRecheck.UnreadableNothingWritten), Shown(page));
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusal(record, WriteRefusal.AuthorizationStep, alex.Upn, AuthorizationRecheck.UnreadableNothingWritten);
+        Assert.Empty(_h.Notices);
+    }
 
     // Sweep item 41. The ticket was gated only by the Save button's markup, and SaveAsync has no ticket step: it is now checked
     // behind the button - presence by the shared rule, then ServiceNow where enabled - before the authorization re-check.

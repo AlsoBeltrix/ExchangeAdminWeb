@@ -379,6 +379,29 @@ public sealed class WritePermission
     }
 
     /// <summary>
+    /// A question of the operator as read now - a level worked out from the policies they hold - asked as every ask
+    /// here is: bounded, and fail closed. A policy whose store could not be read, an ask that throws or does not answer,
+    /// and a circuit marked revoked answer with the refusal, never with an answer worked out from a read that failed.
+    /// It authorizes nothing, and is not counted as one of the write's checks.
+    /// </summary>
+    /// <param name="question">Asked of the operator; <see cref="WriteAsk.Holds"/> answers each policy it asks.</param>
+    public async Task<(T? Answer, WriteRefusal? Refusal)> AskOfOperatorAsync<T>(Func<WriteAsk, Task<T>> question)
+    {
+        var (made, answer) = await AuthorizationRecheck.AskAsync(async () =>
+        {
+            if (_revocation.IsRevoked)
+                return (false, default(T));
+
+            var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
+            return (true, await question(new WriteAsk(operatorNow, policy => HoldsAsync(operatorNow, policy))));
+        }, _logger, _write, Bound);
+
+        if (!made)
+            return (default, WriteRefusal.NotMade(atRecheck: false));
+        return answer.Item1 ? (answer.Item2, null) : (default, PolicyRefusal(_policies[0]));
+    }
+
+    /// <summary>
     /// Everything the write was allowed on: this permission, and the protected-principal decision for the write's
     /// target. What a service takes and asks last.
     /// </summary>

@@ -261,9 +261,13 @@ internal sealed class AttributeEditorHarness : IDisposable
     public ADAttributeEditorUndoService CreateUndoServiceWhoseTraceFails(string failure) =>
         new TraceFailingUndoService(failure, Service, Protection, Servicers, Enablement(true), Audit, Trace, Email);
 
+    /// <summary>The store the last undo service created reads module enablement from: its reads can be made to fail.</summary>
+    public SwitchableStore? EnablementStore { get; private set; }
+
     private ModuleEnablementService Enablement(bool moduleEnabled)
     {
-        var enablementRepository = TestConfigStore.CreateModuleEnablement(_root);
+        EnablementStore = new SwitchableStore(TestConfigStore.Create(_root));
+        var enablementRepository = new ModuleEnablementRepository(EnablementStore);
         enablementRepository.SaveAll(new Dictionary<string, bool> { ["ADAttributeEditor"] = moduleEnabled });
         return new ModuleEnablementService(
             new ModuleCatalog(), Env, ModuleConfig, enablementRepository, Config, NullLogger<ModuleEnablementService>.Instance);
