@@ -3533,6 +3533,8 @@ public class EmergencyDisableService
         {
             SecondSignOutOutcome.Done => "Done",
             SecondSignOutOutcome.SignedOutNowStillOwed or SecondSignOutOutcome.SignedOutEnabledOnPremises => "Owed",
+            // Sent and not answered: whether it was made is not known, so the field says neither done nor not done.
+            SecondSignOutOutcome.RevokeUndetermined => "Undetermined",
             _ => "NotDone",
         };
 

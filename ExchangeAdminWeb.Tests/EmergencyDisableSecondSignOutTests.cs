@@ -845,6 +845,20 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task ASignOutRevokeSentAndNotAnswered_IsRecordedAsUndetermined_NeverAsNotDone()
+    {
+        _cloudEnabled = false;
+        _revokeConnectionDrops = true;
+
+        var result = await SignOutAsShown(Account);
+
+        Assert.Equal(SecondSignOutOutcome.RevokeUndetermined, result.Outcome);
+        var row = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable_SecondSignOut");
+        Assert.Equal("Undetermined", Text(row, "secondSignOut"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+    }
+
+    [Fact]
     public async Task ThePage_ForARunWhoseOnlyOpenStepIsUnconfirmed_SaysItIsNotConfirmed_NamingTheStep_NotFailed()
     {
         _passwordResetIsNotAnswered = true;
