@@ -46,7 +46,15 @@ public sealed record ResolvedDirectoryPrincipal(
     Guid? ExchangeGuid = null,
     string? ObjectSid = null,
     bool? ExistsOnPrem = null,
-    string? ObjectClass = null);
+    string? ObjectClass = null)
+{
+    /// <summary>
+    /// Whether <see cref="UserPrincipalName"/> is the value the directory returned. False when the directory read the
+    /// account with no user principal name and the field holds what was typed to look it up (a mail address, a
+    /// sAMAccountName): that is not the account's, and a later read that reports none has not lost one.
+    /// </summary>
+    public bool UserPrincipalNameFromDirectory { get; init; } = true;
+}
 
 /// <summary>
 /// One object the global catalog holds under an objectSid (<see cref="ProtectedPrincipalService.FindObjectsBySidAsync"/>),
@@ -1546,7 +1554,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             ObjectGuid: only.ObjectGuid,
             EntraObjectId: null,
             ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid),
-            ObjectClass: only.ObjectClass), ResolutionStatus.Resolved);
+            ObjectClass: only.ObjectClass) { UserPrincipalNameFromDirectory = !string.IsNullOrWhiteSpace(only.UserPrincipalName) },
+            ResolutionStatus.Resolved);
     }
 
     /// <summary>
@@ -1942,11 +1951,12 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
         }
 
         var adUser = users[0];
+        var upnFromDirectory = adUser.Properties["UserPrincipalName"]?.Value?.ToString();
 
         return new ResolvedDirectoryPrincipal(
             Source: "ProtectedPrincipalService-AD",
             DisplayName: adUser.Properties["DisplayName"]?.Value?.ToString() ?? identity,
-            UserPrincipalName: adUser.Properties["UserPrincipalName"]?.Value?.ToString() ?? identity,
+            UserPrincipalName: upnFromDirectory ?? identity,
             SamAccountName: adUser.Properties["SamAccountName"]?.Value?.ToString(),
             PrimarySmtpAddress: adUser.Properties["mail"]?.Value?.ToString(),
             DistinguishedName: adUser.Properties["DistinguishedName"]?.Value?.ToString(),
@@ -1954,7 +1964,10 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             EntraObjectId: null,
             // docs/ProtectedPrincipalIdentifiers-Plan.md C.2: what a user_sid row compares against.
             ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(
-                AccountLockoutRemediationService.SidText(adUser.Properties["objectSid"]?.Value)));
+                AccountLockoutRemediationService.SidText(adUser.Properties["objectSid"]?.Value)))
+        {
+            UserPrincipalNameFromDirectory = !string.IsNullOrWhiteSpace(upnFromDirectory),
+        };
     }
 
     /// <summary>

@@ -1236,6 +1236,23 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
+    public async Task AnAccountWithNoUserPrincipalName_LookedUpByItsMailAddress_IsDisabled_ForWhatWasTypedIsNotAMissingName()
+    {
+        // The directory holds no user principal name for it; the lookup was by mail, and the field holds what was typed.
+        var byMail = Account with { UserPrincipalName = "alex.doe@mail.example.test", UserPrincipalNameFromDirectory = false };
+        _upnNow = "";
+
+        var result = await DisableAsShown(byMail);
+
+        Assert.DoesNotContain(result.Steps, step => step is { Step: "ProtectedPrincipalCheck", Status: "BLOCKED" });
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+
+        // A name the directory did supply, and a read that has lost it, still refuses.
+        Assert.Equal(((ResolvedDirectoryPrincipal?)null, "user principal name"), EmergencyDisableService.AsItIsNow(Account,
+            new EmergencyDisableService.OnPremisesState(true, Account.DistinguishedName) { SamAccountName = "adoe", ObjectSid = AccountSid }));
+    }
+
+    [Fact]
     public async Task AnAccountRenamedSinceItWasLookedUp_ToANameThatIsProtected_IsRefused_BeforeAnythingIsWritten()
     {
         // Moved and renamed between the lookup and the click: the name it has now matches a protection rule by name,

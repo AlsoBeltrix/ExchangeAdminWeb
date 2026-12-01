@@ -1992,7 +1992,8 @@ public class EmergencyDisableService
     /// Everything the protection check reads of the account comes from the read: its distinguished name, its
     /// sAMAccountName, its user principal name, its SID and its mail address. A read that does not report one the
     /// check needs - the distinguished name, the sAMAccountName or the SID, which every directory account has, or a
-    /// user principal name the account was looked up with - gives no account to check, and <c>Missing</c> names it.
+    /// user principal name the directory supplied when the account was looked up - gives no account to check, and
+    /// <c>Missing</c> names it. What was typed to look the account up is not its user principal name.
     /// A mail address the read does not report leaves the one the lookup had. The account is handed back as the same
     /// instance when nothing differs.
     /// </remarks>
@@ -2002,7 +2003,10 @@ public class EmergencyDisableService
         if (string.IsNullOrWhiteSpace(read.DistinguishedName)) missing.Add("distinguished name");
         if (string.IsNullOrWhiteSpace(read.SamAccountName)) missing.Add("sAMAccountName");
         if (string.IsNullOrWhiteSpace(read.ObjectSid)) missing.Add("SID");
-        if (!string.IsNullOrWhiteSpace(target.UserPrincipalName) && string.IsNullOrWhiteSpace(read.UserPrincipalName))
+        // Only a user principal name the directory itself supplied can be missing from a read: one the field holds
+        // because the account was looked up by what was typed (its mail address) was never the account's.
+        if (target.UserPrincipalNameFromDirectory && !string.IsNullOrWhiteSpace(target.UserPrincipalName)
+            && string.IsNullOrWhiteSpace(read.UserPrincipalName))
             missing.Add("user principal name");
         if (missing.Count > 0)
             return (null, string.Join(", ", missing));
