@@ -1052,6 +1052,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   asked for by the owner - managing delegate settings for white-glove support (protected principals protected
   as targets, with a permission for staff who may service them); three clarifying questions put to him; a
   Fable xhigh planning agent starts when he answers.
+  LATER THE SAME DAY: (l) MIGRATION'S SEND AS LISTING REMOVED - merged bf82300f, app 2.37.31 at 35fe8e6c
+  (Migration 1.27.18). The Fable agent removed the code (f61a2391), an Opus agent finished README, the plan
+  lines, the version and the guard proofs; gates on the merged tree AGENT-RUN: 11140 xUnit (11209 - 96 + 27), 19
+  warnings, format, diff-check, ASCII clean; master's tree identical to the gated tree (verified by diff); worktree
+  and branch removed. The eligibility check says nothing of Send As, as in the deployed version; the read-back's
+  reading tests moved to `MailboxPermissionSendAsReadingTests.cs`; the listing-only pieces left in
+  `MailboxPermissionService.cs` are dead code the permissions agent (`r4`) deletes at its merge. One blind review
+  (Opus, 2026-12-01): nothing above LOW - the check is byte-identical to its state before the listing; queued:
+  two Migration tests (an archive over the limit through the full check; the check's session count). (m) HAND-OVERS DONE: every Fable coder has handed its
+  branch to an Opus agent (`h7`, `r4`, `dc3`, `d1b`; `swap` is built by Opus from the Fable plan 1c58bd3f;
+  briefs `brief-*-finish.md` / `brief-r4-cont.md` in the new scratchpad). (n) THE SWAP keeps nothing in the
+  folder that holds prod: staged build, old versions and journal live under the backup root (owner ruling,
+  `.agents/decisions.md`). (o) An orphaned test slot (left by the agent stopped at 10:10) had three agents
+  queuing behind one slot for 15 minutes; the supervisor removed it after checking no run was behind it.
+  (p) The delegate-settings planning agent is NOT started: the owner interrupted the step that makes its
+  worktree; his three answers are in - the module covers any mailbox (executives matter only as the requesters
+  and as protected principals), the list of delegate settings put to him is right, both directions.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1118,7 +1135,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.30). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.31). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

@@ -5,6 +5,17 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-01 - Owner ruling: the promotion puts nothing in the folder that holds prod
+
+Told that the swap would keep the staged build and the last three old versions as folders beside prod
+(`D:\inetpub\ExchangeAdminWeb.staged`, `...\ExchangeAdminWeb.previous.<stamp>`), the owner: "so you're cluttering
+up the D:\inetpub folder with more detritus? no." Rule: a deploy script never creates or leaves anything in the
+folder that holds a site's folder. The promotion's staged build, kept old versions and journal live under the
+backup root (`-BackupRoot`, default `D:\backups\ExchangeAdminWeb`), which must be on prod's volume so the swap
+stays a rename; a backup root on another volume is refused before anything is staged. Sent to the implementing
+agent, which amends `docs/PromotionSwap-Plan.md` first. General lesson: where a script will put files on the
+host is told to the owner, with the paths, before it is built.
+
 ### 2026-12-01 - Owner ruling: coding agents on Opus 5.5; only planning on Fable 5.2 xhigh
 
 Owner: "verify that the coding agents are opus 5.5 and not fable. only planning agent should be using fable 5.2

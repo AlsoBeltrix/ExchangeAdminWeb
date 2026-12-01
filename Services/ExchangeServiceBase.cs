@@ -994,14 +994,7 @@ public abstract class ExchangeServiceBase
     // Undetermined - visible, never a guess, and one dev check of that error record settles it.
     // kd-37: the token for its credential read. kd-58 E7: and for the server's queue, the session's runspace, each connect
     // attempt and the gaps between the reads; a read already sent finishes, and the session is still removed, with no token.
-    // thenInSession: a further read its caller makes in the same session once both sizes are settled, read or not, so a
-    // mailbox that needs both costs one session and one of the server's two slots, not two. It is handed the session's
-    // PowerShell, its pipeline clear, the session, and the sizes as they were just read - so it can tell, while the
-    // session is still open, whether its read is wanted at all - and it keeps its own result. Whatever it throws is logged
-    // and dropped - it cannot lose the sizes - unless the caller's token was cancelled. It is not run when no session
-    // could be opened. Null, the default - every caller but Migration's eligibility check - changes nothing.
-    protected async Task<MailboxSizes> GetOnPremMailboxSizeAsync(string emailAddress, CancellationToken cancellationToken = default,
-        Action<PowerShell, object?, MailboxSizes>? thenInSession = null)
+    protected async Task<MailboxSizes> GetOnPremMailboxSizeAsync(string emailAddress, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(_onPremServerUri))
         {
@@ -1065,21 +1058,7 @@ public abstract class ExchangeServiceBase
                     archiveUnreadable = $"Get-MailboxStatistics -Archive failed: {ResolveFailure(ex).primary.TrimEnd('.')}";
                 }
 
-                var sizes = new MailboxSizes(mailboxGB, mailboxUnreadable, archiveGB, archiveUnreadable) { ArchiveFound = archiveFound };
-                if (thenInSession is not null)
-                {
-                    cancellationToken.ThrowIfCancellationRequested(); // between the size reads and the caller's
-                    try
-                    {
-                        thenInSession(ps, session, sizes);
-                    }
-                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                    {
-                        _logger.LogWarning(ex, "The read made in the on-premises session after the size reads failed for {Email}; the sizes stand", emailAddress);
-                    }
-                }
-
-                return sizes;
+                return new MailboxSizes(mailboxGB, mailboxUnreadable, archiveGB, archiveUnreadable) { ArchiveFound = archiveFound };
             }
             catch (Exception ex) when (!IsCancellation(ex))
             {
