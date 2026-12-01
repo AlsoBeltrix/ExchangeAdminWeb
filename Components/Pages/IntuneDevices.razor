@@ -1284,8 +1284,11 @@
 
             // The Entra half's own admin notification, when it ran (AC13: an administrator
             // notification on every audited action). Separately wrapped, so neither send can change
-            // either reported result, and neither can suppress the other.
-            if (entraResult != null)
+            // either reported result, and neither can suppress the other. A removal refused before its
+            // request was sent is announced as every refusal on this page is: a protected primary
+            // user's only - a refused permission, or a check that could not be made, mails nobody. The
+            // accepted Intune action's notice above is sent regardless.
+            if (EntraRemovalAnnounced(entraResult))
             {
                 try
                 {
@@ -1354,6 +1357,13 @@
                 $"The Entra ID device object could not be removed: {ex.Message}", null);
         }
     }
+
+    /// <summary>
+    /// Whether the Entra ID removal beside an Intune action gets its own administrator notice: it ran, and was not
+    /// refused before its request for anything but its protected primary user.
+    /// </summary>
+    internal static bool EntraRemovalAnnounced(IntuneDeviceActionResult? entraResult) =>
+        entraResult is not null && entraResult.RecheckRefusal is not { OfTheTarget: false };
 
     /// <summary>What the screen and the Intune action's row say of an Entra ID removal selected and not sent.</summary>
     internal const string EntraRemovalNotSent =

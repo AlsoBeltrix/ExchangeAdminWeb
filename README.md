@@ -803,7 +803,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
   module's servicer group as it is configured at that moment. A grant withdrawn before the first delete refuses the
   reset as a protected user's is, recorded and announced to administrators the same way; withdrawn between deletes it
   stops the reset part-way. A servicer group that cannot be read, at any of the checks, is a check that could not be
-  made - "Authorization could not be re-checked", announced to nobody - not a protected user's refusal. The audit record names the
+  made - "Authorization could not be re-checked" - not a protected user's refusal. Before the first delete it is
+  announced to nobody; between deletes it stops the reset part-way, and that part-way reset is mailed to
+  administrators as every part-way reset is, naming the cause and what was removed and what was not. The audit record names the
   grant the last delete sent went under, whatever a later check found
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
@@ -1414,7 +1416,10 @@ wipe a device via Microsoft Graph API.
   one whose outcome is not known - names the grant that held at its last check. An Entra ID removal refused this way says both
   facts - the Intune action was accepted, the removal was refused before its request was
   sent - and its record keeps the rules that matched. A servicer group that cannot be read is a check that
-  could not be made, told and recorded as such and announced to nobody
+  could not be made, told and recorded as such and announced to nobody. An Entra ID removal refused before its
+  request was sent gets its own administrator notice only when the refusal is its protected primary user's; a
+  refused permission or a check that could not be made sends none, and the accepted Intune action's notice is sent
+  as always
 - A request sent whose answer was lost, or that Graph answered with a server or gateway
   error or a timeout (500, 502, 503, 504, 408), is not a failure: whether it was applied
   could not be confirmed. It is said so, with the advice to check the device before trying

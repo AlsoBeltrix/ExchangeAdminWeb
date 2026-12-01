@@ -98,6 +98,10 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(EntraGrantRefused, Text(entra, "error"));
         AssertRefusalRow(entra, "Authorization", foundAtRecheck: true);
         Assert.Equal(EntraGrantRefused, EntraShown(page));
+
+        // The retire's notice goes; the refused removal's own is sent to nobody, as every permission refusal here is.
+        var (retireAnnounced, _) = Assert.Single(_h.AdminNotices());
+        Assert.True(retireAnnounced);
     }
 
     // An Entra grant that cannot be read removes nothing either, at the page's ask or the service's, and is said in
@@ -137,6 +141,10 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(said, Text(entra, "error"));
         AssertRefusalRow(entra, "Authorization", foundAtRecheck: atTheServicesAsk);
         Assert.Equal(said, EntraShown(page));
+
+        // A check that could not be made is announced to nobody; the accepted retire's notice still goes.
+        var (retireAnnounced, _) = Assert.Single(_h.AdminNotices());
+        Assert.True(retireAnnounced);
     }
 
     // The order is the rule for the second write as for the first: its token in hand, its own grant asked, then
@@ -547,6 +555,21 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(shown, EntraShown(page));
         Assert.DoesNotContain("not permitted", EntraShown(page), StringComparison.Ordinal);
         Assert.True(Shown(page).Success);
+
+        // A protected primary user's refusal is announced, as it is wherever it is found, beside the retire's notice.
+        Assert.Equal([true, false], _h.AdminNotices().Select(n => n.Success));
+    }
+
+    [Fact]
+    public void TheEntraRemovalsOwnNotice_IsSentForAnythingButARefusalThatIsNotOfItsTarget()
+    {
+        Assert.False(Page.EntraRemovalAnnounced(null));
+        Assert.True(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(true, "removed", null)));
+        Assert.True(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(false, "unknown", null, OutcomeUnknown: true)));
+        Assert.True(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(false, "protected", null,
+            RecheckRefusal: new WriteRefusal("protected", WriteRefusal.ProtectedPrincipalStep))));
+        Assert.False(Page.EntraRemovalAnnounced(new IntuneDeviceActionResult(false, "denied", null,
+            RecheckRefusal: new WriteRefusal("denied", WriteRefusal.AuthorizationStep))));
     }
 
     /// <summary>The verdict the page shows for the device.</summary>
