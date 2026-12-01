@@ -58,7 +58,8 @@ public class BulkOperationResult
         var rows = Entries.Select((entry, index) => (Entry: entry, Row: index + 1)).ToList();
         var failed = rows.Where(row => row.Entry.Status != "SUCCESS").ToList();
         var notRecorded = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.AuditRowNotWritten).ToList();
-        if (failed.Count == 0 && notRecorded.Count == 0)
+        var noGrantee = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.NoGranteeNotified is not null).ToList();
+        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0)
             return null;
 
         var lines = new List<string>();
@@ -93,6 +94,12 @@ public class BulkOperationResult
             if (notRecorded.Count > AdminMailRowLimit)
                 lines.Add($"... and {notRecorded.Count - AdminMailRowLimit} more such row(s), not listed here.");
         }
+
+        // A row that changed a calendar's built-in entry: written, and no grantee told, because there is none.
+        foreach (var (entry, row) in noGrantee.Take(AdminMailRowLimit))
+            lines.Add($"NO GRANTEE NOTIFIED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {entry.NoGranteeNotified}");
+        if (noGrantee.Count > AdminMailRowLimit)
+            lines.Add($"... and {noGrantee.Count - AdminMailRowLimit} more such row(s), not listed here.");
 
         lines.Add(DataRowNumbering);
         lines.Add(notRecorded.Count > 0
@@ -155,6 +162,12 @@ public class BulkOperationEntry
     /// row. The run's administrator mail says it beside a failed row's reason.
     /// </summary>
     public string? SendAsSides { get; init; }
+
+    /// <summary>
+    /// For a row that changed a calendar's built-in entry, why no grantee was notified; null for every other row. The
+    /// run's administrator mail names such a row.
+    /// </summary>
+    public string? NoGranteeNotified { get; init; }
 }
 
 public class MailboxPermissionCsvRow

@@ -210,7 +210,7 @@ public sealed class ModuleCatalog
             ],
             ConfigFields = [
                 new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used for on-premises mailboxes and for the on-premises half of Send As on a synced cloud mailbox", Required: false),
-                new("PreventSelfGrant", "Prevent Self-Grant", "Block users from granting permissions to themselves - applies to all permission operations", Required: false, DefaultValue: "true", FieldType: ConfigFieldType.Boolean)
+                new("PreventSelfGrant", "Prevent Self-Grant", "Block users from granting permissions to themselves - applies to all permission operations but a grant to a calendar's built-in Default or Anonymous entry", Required: false, DefaultValue: "true", FieldType: ConfigFieldType.Boolean)
             ]
         },
         new()

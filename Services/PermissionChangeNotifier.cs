@@ -70,19 +70,23 @@ public sealed class PermissionChangeDigest
     /// <param name="trusteeLabel">How the target is named to the trustee.</param>
     /// <param name="ownerTarget">The mailbox or calendar owner's address.</param>
     /// <param name="user">The trustee.</param>
-    public void Record(IReadOnlyList<string> changedRights, string trusteeLabel, string ownerTarget, string user)
+    /// <param name="trusteeNotified">False for a trustee that is no person to mail - a calendar's built-in entry: only the owner is told.</param>
+    public void Record(IReadOnlyList<string> changedRights, string trusteeLabel, string ownerTarget, string user, bool trusteeNotified = true)
     {
         if (changedRights.Count == 0)
             return;
 
         var permType = string.Join("+", changedRights);
 
-        if (!_byTrustee.TryGetValue(user, out var granted))
+        if (trusteeNotified)
         {
-            _byTrustee[user] = granted = [];
-            _trusteeOrder.Add(user);
+            if (!_byTrustee.TryGetValue(user, out var granted))
+            {
+                _byTrustee[user] = granted = [];
+                _trusteeOrder.Add(user);
+            }
+            granted.Add((trusteeLabel, permType));
         }
-        granted.Add((trusteeLabel, permType));
 
         if (!_byOwner.TryGetValue(ownerTarget, out var onTheirs))
         {

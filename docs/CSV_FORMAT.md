@@ -30,12 +30,12 @@ finance@example.com,jdoe,True,False
 
 ### Columns (Set Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to grant access (accepts SMTP, UPN, or SamAccountName)
+- `User` - User to grant access (accepts SMTP, UPN, or SamAccountName, or `Default` / `Anonymous` for the calendar's built-in entries, on a mailbox on either side; Prevent Self-Grant does not apply to them and no grantee notice is sent)
 - `AccessRight` - Permission level (see values below)
 
 ### Columns (Remove Mode)
 - `Target` - Target mailbox (accepts SMTP, UPN, or SamAccountName). Calendar folder auto-detected.
-- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID)
+- `User` - User to revoke access (accepts SMTP, UPN, or SamAccountName, or the entry's SID, or `Default` / `Anonymous`; whether Exchange removes a built-in entry is not documented - set it to `None` to take its access away)
 
 ### AccessRight Values
 - `Owner` - Full control

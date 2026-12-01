@@ -494,10 +494,17 @@ is refused with nothing written.
   exactly: no lookup is made, and it is written on the side the mailbox lives on alone - a Send As removal on a
   synced mailbox does not go to the other side. Only a removal reads a SID, and only a SID a domain issues to its
   accounts. A removal refused for a grantee that was not found says this.
-- **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case) name no
-  account, so nothing is bound or looked up for them - on a mailbox that lives on-premises the write names the entry
-  as it is, except that a grant to one is refused while Prevent Self-Grant is on (it grants to everyone, the
-  operator included), and in Exchange Online the module does not change them and says so.
+- **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case, white space
+  round them aside; on Calendar Permissions only) name no account, so nothing is bound or looked up for them. On
+  either side - a mailbox in Exchange Online or one that lives on-premises, single change or CSV row - the command
+  names the entry by Exchange's own spelling (`-User Default`), the row keeps the user as typed and records no
+  directory object, and Exchange's answer is reported as for any change. Every calendar holds both, so a grant is
+  the ordinary Set. Prevent Self-Grant does not apply to them (owner ruling 2026-12-01); the authorization re-check,
+  the ticket rule and the protected-principal check on the target mailbox do. No grantee notice is sent for one -
+  there is no person to tell - and the administrators' mail says so (the owner is still told). Microsoft's
+  documentation of `Remove-MailboxFolderPermission` does not say whether a built-in entry can be removed; to take
+  its access away, set it to `None`. A removal Exchange refuses is reported in Exchange's words. On Mailbox
+  Permissions these names are ordinary grantee names, checked as any other.
 - **Records**: a row keeps the grantee as typed and, once a command was sent, names who it was sent for:
   `writtenGrantee` (the recipient's GUID) on a row written in Exchange Online, `writtenGranteeDirectoryObject` (the
   account's objectGUID, or the SID a removal was typed as) on a row written on-premises - Full Access, Send As and
