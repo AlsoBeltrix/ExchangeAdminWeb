@@ -86,6 +86,26 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudChange_WhosePermissionIsWithdrawnBeforeItsCommand_SendsNothing_AndIsRefusedAtAuthorization(bool set)
+    {
+        TheTrusteeHoldsAnEntry();
+        static Task<string?> Withdrawn() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
+
+        var result = set
+            ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken, Withdrawn)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, Withdrawn);
+
+        Assert.False(result.Success);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
+        Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")); // asked once the reads were done
+    }
+
     [Fact]
     public async Task ASetThatFallsBackToAdd_AddsOnTheValidatedMailboxsCalendar()
     {

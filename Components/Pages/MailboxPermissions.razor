@@ -520,8 +520,8 @@
                     : null;
                 step = PermissionChangeFailure.TheWrite;
                 var opResult = isAdd // kd-81: the activity's token, the one the navigation guard cancels - looked at as the change starts and once its connection is held, before its first write command
-                    ? await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem)
-                    : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem);
+                    ? await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)
+                    : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync);
                 step = PermissionChangeFailure.AfterTheWrite;
                 written = opResult;
                 var perms = new List<string>();
@@ -903,8 +903,8 @@
                 : null;
             step = PermissionChangeFailure.TheWrite;
             var opResult = isAdd // kd-59, kd-58 A6: the activity's token, the one the navigation guard cancels, to every step before the write's first command - its credential fetch, the server's queue, the session's open and the connect
-                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee)
-                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee);
+                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee, ReauthorizeAsync)
+                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee, ReauthorizeAsync);
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
             // Whether every row of the change was written. One row per right, each with that right's own result

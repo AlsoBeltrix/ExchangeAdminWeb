@@ -343,7 +343,8 @@ What a run does, row by row:
   for it. A location that cannot be read, or a mailbox neither side holds, refuses that row with nothing written; a
   row is never taken for a cloud mailbox because the read failed.
 - **Permission, per row**: the module's permission is asked before each row is sent to Exchange, cloud and
-  on-premises rows alike. A row it refuses, or one it cannot be asked for, is refused with nothing sent (`refusedAt`
+  on-premises rows alike, and again immediately before the row's first command - after the location read, the binding
+  and any wait for a connection, a session or a throttle slot; a single change is asked there too. A row it refuses, or one it cannot be asked for, is refused with nothing sent (`refusedAt`
   `Authorization`, `mutationAttempted` false), and every later row of the run is refused in the same words without
   being sent or asked again.
 - **On-premises rows**: there is no per-row confirmation prompt: uploading the file is the confirmation. The row runs the single on-premises write itself, for the grantee's bound

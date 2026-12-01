@@ -1282,6 +1282,26 @@ public abstract class ExchangeServiceBase
     }
 
     /// <summary>
+    /// A caller's re-check asked once: null when the operator may still make the change, otherwise the refusal. A CSV run's
+    /// own check (<see cref="CsvRunPermission"/>) is bounded and remembers a refusal for every later row, so it is asked as
+    /// it is and its answer is the run's; any other delegate is asked bounded and fail closed.
+    /// </summary>
+    internal static Task<string?> RefusalOfTheRecheck(Func<Task<string?>> reauthorize, ILogger logger, string write) =>
+        reauthorize.Target is CsvRunPermission run ? run.RefusalAsync() : AuthorizationRecheck.RefusalAsync(reauthorize, logger, write);
+
+    /// <summary>
+    /// The module's permission asked once more on the thread that issues a write, immediately before its first command -
+    /// after the location read, the binding and every wait for a connection, a session or a throttle slot: null when the
+    /// write may go, otherwise the refusal, and nothing is sent. Null when the caller handed no re-check.
+    /// </summary>
+    protected static string? RefusalAtTheCommand(CommandRecheck? recheck) =>
+        recheck is null ? null : recheck.AskAsync().GetAwaiter().GetResult() ?? recheck.AtTheCommand();
+
+    /// <summary>The last check of a write for <paramref name="reauthorize"/>, or none when the caller handed none.</summary>
+    protected CommandRecheck? RecheckAtTheCommand(Func<Task<string?>>? reauthorize, string write) =>
+        reauthorize is null ? null : new CommandRecheck(reauthorize, _logger, write);
+
+    /// <summary>
     /// Routes one CSV row as a single change is routed: the module's permission is asked through
     /// <paramref name="permission"/>, whichever side the mailbox lives on, and the validated mailbox's location is read
     /// by the same read. A check that validated no mailbox, a permission refused or not readable, a location that cannot
