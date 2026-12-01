@@ -1349,11 +1349,12 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   failed as well the run is a failure and its notice says both: `FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN
   NOW`, red, as the page and the audit row are
 - **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
-  write with a confirmation of its own. The button reads the account's state - the cloud account, found as above
-  (the confirmation shows the cloud account and how it is matched; one that is another account's is not signed
-  out; one matched by name only is signed out only when its box is ticked; and a confirmed run that finds another
-  object, or another kind of match, than the one shown sends nothing and says so),
-  and the on-premises account, whichever way the cloud stands, with the module's own directory secret -
+  write with a confirmation of its own. The button reads the account's state - first the on-premises account, by
+  its GUID with the module's own directory secret, put to the protection check again as it is now when it has
+  moved or been renamed; then the cloud account, found as above against that current identity, never the one the
+  page looked up (the confirmation shows the cloud account and how it is matched; one that is another account's
+  is not signed out; one matched by name only is signed out only when its box is ticked; and a confirmed run that
+  finds another object, or another kind of match, than the one shown sends nothing and says so) -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
   - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
     sessions are revoked and the sign-out is done. A sign-out a disable left owed is owed for the cloud object it
