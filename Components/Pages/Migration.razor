@@ -45,7 +45,6 @@
         <div class="card">
             <div class="card-body">
                 <h5 class="card-title">Check Single User Migration Eligibility</h5>
-                <p class="text-muted small">@MigrationService.SendAsPageNote(MigrationService.ListsHoldersThroughTheAccount)</p>
 
                 <div class="row g-3 mb-3">
                     <div class="col-md-4">
@@ -122,11 +121,6 @@
                                     <li class="text-warning">@warning</li>
                                 }
                             </ul>
-                        }
-                        @if (singleResult.SendAs is { } singleSendAs)
-                        {
-                            <hr />
-                            <p class="mb-1 @(singleSendAs.NeedsAttention ? "text-warning" : null)">@if (singleSendAs.NeedsAttention) { <strong>Warning: </strong> }@singleSendAs.Notice</p>
                         }
                         @if (singleResult.MailboxSizeGB > 0 || singleResult.ArchiveSizeGB > 0 || singleResult.MailboxSizeUnreadable != null || singleResult.ArchiveSizeUnreadable != null)
                         {
@@ -222,7 +216,7 @@
         <div class="card">
             <div class="card-body">
                 <h5 class="card-title">Bulk Migration Eligibility Check</h5>
-                <p class="text-muted">Upload a CSV file with EmailAddress column to check migration eligibility for multiple users. Each row that can be moved names who holds Send As on it today, which a move does not carry.</p>
+                <p class="text-muted">Upload a CSV file with EmailAddress column to check migration eligibility for multiple users.</p>
 
                 <div class="row g-3 mb-3">
                     <div class="col-md-4">
@@ -296,10 +290,6 @@
                                             @if (item.IsProtected)
                                             {
                                                 <div class="text-danger mt-1"><strong>⚠ Protected principal — will be excluded from the batch; escalate outside this tool.</strong></div>
-                                            }
-                                            @if (item.SendAs is { HasSomethingToSay: true } itemSendAs)
-                                            {
-                                                <div class="@(itemSendAs.NeedsAttention ? "text-warning" : "text-muted") mt-1">@if (itemSendAs.NeedsAttention) { <strong>Warning: </strong> }@itemSendAs.Notice</div>
                                             }
                                         </td>
                                         <td style="text-align: right;">
@@ -2024,20 +2014,14 @@
                 var protectedNote = $"PROTECTED PRINCIPAL — escalate (not migrated){(string.IsNullOrWhiteSpace(singleResult.ProtectionNote) ? "" : $": {singleResult.ProtectionNote}")}";
                 checkDetail = string.IsNullOrWhiteSpace(checkDetail) ? protectedNote : $"{checkDetail}; {protectedNote}";
             }
-            // The Send As warning goes on the record and in the mail in its own field, never in the reasons: it is not one.
-            // That field and the mail's "Send As" row are there only for a holder by name, or a read that could not say;
-            // holders through the account alone go under a name of their own (MigrationService.SendAsAuditExtra).
             try { Audit.LogMigrationCheck(currentUser, ipAddress, email, singleResult.Status.ToString(),
-                ticket, checkDetail, MigrationService.SendAsAuditExtra(singleResult.SendAs)); }
+                ticket, checkDetail); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the Migration eligibility check of {Email}", email); } // the audit is its own step
 
-            var checkRows = new Dictionary<string, string> { ["Mailbox"] = email, ["Eligibility"] = singleResult.Status.ToString() };
-            if (MigrationService.SendAsMailRow(singleResult.SendAs) is { } sendAsRow)
-                checkRows[sendAsRow.Key] = sendAsRow.Value;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, ipAddress, $"CheckMigrationEligibility_{direction}",
                 singleResult.Status == MigrationStatus.Eligible, ticket,
-                checkRows, checkDetail); }
+                new Dictionary<string, string> { ["Mailbox"] = email, ["Eligibility"] = singleResult.Status.ToString() }, checkDetail); }
             catch (Exception notifyEx)
             {
                 Logger.LogWarning(notifyEx, "Failed to send admin notification for the Migration eligibility check of {Email}", email);
