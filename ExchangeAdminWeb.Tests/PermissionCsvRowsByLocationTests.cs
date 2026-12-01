@@ -462,6 +462,27 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task AnOnPremisesMailboxRowExchangeAnswersAsChangingNothing_IsNoChange_InTheRowAndTheRecord_AndNobodyIsTold(bool grant)
+    {
+        _h.ModuleConfig.SaveModuleConfig("MailboxPermissions", new Dictionary<string, string> { ["PreventSelfGrant"] = "false" });
+        _rowUser = @"NT AUTHORITY\SELF";
+        _h.Warnings[Write(mailbox: true, grant)] = grant
+            ? "The appropriate access control entry is already present on the object for account \"NT AUTHORITY\\SELF\"."
+            : "Can't remove the access control entry on the object for account \"NT AUTHORITY\\SELF\" because the ACE isn't present.";
+
+        var bulk = await Run(mailbox: true, grant, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        Assert.StartsWith(@"No change: NT AUTHORITY\SELF ", entry.Message, StringComparison.Ordinal);
+        var row = Assert.Single(Rows(Action(mailbox: true, grant, onPrem: true)));
+        Assert.True(row.GetProperty(MailboxPermissionService.NothingChangedAuditKey).GetBoolean());
+        Assert.Empty(PeopleTold());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task WhileSelfGrantsArePrevented_AGrantToAWellKnownPrincipal_IsRefusedSayingWhy(bool mailbox)
     {
         _rowUser = "S-1-1-0";

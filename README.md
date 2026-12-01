@@ -474,6 +474,9 @@ is refused with nothing written.
   `writtenGrantee` (the recipient's GUID) on a row written in Exchange Online, `writtenGranteeDirectoryObject` (the
   account's objectGUID, or the SID a removal was typed as) on a row written on-premises - Full Access, Send As and
   calendar rows alike. A change refused before anything was sent names nobody as written.
+- **Nothing changed on-premises**: a Full Access or Send As right on-premises Exchange answers with its warning that
+  nothing changed (already in place, already absent) is said as "No change" in the banner and the row, never as
+  granted or removed; its record carries `nothingChanged`, and nobody is mailed for it.
 - **Not proven by tests**: that on-premises Exchange takes an account's objectGUID as `-User` on
   `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
   `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and

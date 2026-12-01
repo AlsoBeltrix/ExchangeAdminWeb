@@ -394,6 +394,32 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal("S-1-5-32-544", ExchangeWriteHarness.Bound(write, "User")?.ToString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesRightExchangeAnswersAsChangingNothing_IsSaidAsNoChange_AndNobodyIsToldOfIt(bool grant)
+    {
+        const string user = @"NT AUTHORITY\SELF";
+        _h.AddMailbox(Primary, Mailbox);
+        _h.Warnings[grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"] = grant
+            ? $"The appropriate access control entry is already present on the object \"{Primary}\" for account \"{user}\"."
+            : $"Can't remove the access control entry on the object \"{Primary}\" for account \"{user}\" because the ACE isn't present.";
+        var service = new Service(_h);
+        var mailbox = ExchangeWriteHarness.Validated(Mailbox, MailboxAccount, false);
+
+        var result = grant
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken)
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, mailbox, user, fullAccess: true, sendAs: false, TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess"], result.UnchangedRights);
+        Assert.Equal("", MailboxPermissionService.PeopleToTellOf(result, "FullAccess", grant));
+        Assert.Equal(grant
+            ? $"No change: {user} already had FullAccess on {Typed} (Exchange reported nothing to grant)."
+            : $"No change: {user} did not have FullAccess on {Typed} (Exchange reported nothing to remove).",
+            MailboxPermissionService.SaidAsChanged(result, user, Typed, grant).Message);
+    }
+
     [Fact]
     public async Task ASendAsGrantToAWellKnownPrincipal_OnASyncedMailbox_IsRefused_WithNothingWritten()
     {
