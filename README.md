@@ -439,7 +439,8 @@ is refused with nothing written.
   typed by their SID (`S-1-5-11`) or their full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
   and `CREATOR OWNER` (`S-1-3-0`), which have no such half, by their SID alone. A bare word such as `network`, `Users`
   or `Everyone` is bound as any grantee is, since an account or a group may carry that name; when it binds no one, the
-  refusal says how to type the principal. When the object a name binds - in the forest or in Exchange Online, by the
+  refusal says what holds for the change: on-premises, how to type the principal and, for a grant, that Prevent
+  Self-Grant refuses one when it is on; in Exchange Online, that it holds no recipient for one. When the object a name binds - in the forest or in Exchange Online, by the
   SID the directory, Microsoft Graph or Exchange reports for it - is one of these principals itself (the directory's
   own built-in `Users` group for `Users`), the change is refused before anything is sent, saying what the name resolved
   to (its full name and SID) and how to type it; an account or group that only carries the name, under a domain SID,

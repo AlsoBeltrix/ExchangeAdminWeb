@@ -833,7 +833,7 @@ public abstract class ExchangeServiceBase
             : found.Count > 1 ? $"'{identity}' matches {found.Count} recipients in Exchange Online, so none was taken"
             : $"Exchange Online gave no object GUID for '{identity}' to write for";
         throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}"
-            + (found.Count == 0 ? WellKnownSpellingHint(identity) : ""));
+            + (found.Count == 0 ? WellKnownSpellingHint(identity, onPremises: false) : ""));
     }
 
     /// <summary>
@@ -913,18 +913,28 @@ public abstract class ExchangeServiceBase
     /// <summary>
     /// What a refusal of a grantee that was bound to no one adds when the text typed is a well-known principal's name
     /// without its authority half (or its whole name, for one that has none): how to type the principal instead.
-    /// Empty for any other text.
+    /// Empty for any other text. What it says is what holds for the operation: on-premises, how to type the principal and,
+    /// for a grant, that Prevent Self-Grant refuses one when it is on; in Exchange Online, that no recipient stands for
+    /// such a principal there; where the side is not known, both.
     /// </summary>
-    internal static string WellKnownSpellingHint(string? grantee)
+    /// <param name="onPremises">The side the change is written on: true on-premises, false Exchange Online, null not known.</param>
+    /// <param name="grant">Whether the change is a grant, which Prevent Self-Grant reads; a removal is not.</param>
+    internal static string WellKnownSpellingHint(string? grantee, bool? onPremises = true, bool grant = true)
     {
         var typed = grantee?.Trim();
         if (string.IsNullOrEmpty(typed))
             return "";
         var principal = WellKnownPrincipals.FirstOrDefault(p =>
             string.Equals(p.Name[(p.Name.IndexOf('\\') + 1)..], typed, StringComparison.OrdinalIgnoreCase));
-        return principal is null ? ""
-            : $" To name the Windows principal {principal.Name} rather than an account, type its SID ({principal.Sid})"
-              + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})." : ".");
+        if (principal is null)
+            return "";
+
+        if (onPremises == false)
+            return $" Exchange Online holds no recipient for the Windows principal {principal.Name}: one can be named only on a mailbox that lives on-premises.";
+        var typeIt = $" To name the Windows principal {principal.Name} rather than an account, type its SID ({principal.Sid})"
+            + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})" : "");
+        var where = onPremises is null ? ", on a mailbox that lives on-premises (Exchange Online holds no recipient for one)" : "";
+        return typeIt + where + (grant ? "; with Prevent Self-Grant on, a grant to it is refused." : ".");
     }
 
     /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
@@ -952,7 +962,7 @@ public abstract class ExchangeServiceBase
 
         var problem = bound is null ? GranteeNotBoundForThisChange
             : bound.Problem ?? $"'{user}' has none (Exchange Online reports it as not directory-synced)";
-        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + (bound?.SelectedAWindowsPrincipal == true ? "" : WellKnownSpellingHint(user)));
+        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + (bound?.SelectedAWindowsPrincipal == true ? "" : WellKnownSpellingHint(user, onPremises: true, grant: !removal)));
     }
 
     /// <summary>The refusal of an on-premises change whose grantee was bound to no one on-premises account. Nothing is written.</summary>

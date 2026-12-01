@@ -1309,7 +1309,8 @@ public class PermissionValidator
         if (grantee is null && named.Count == 0)
         {
             _logger.LogWarning("The self-grant check found {Affected} neither in Exchange Online nor in the on-premises directory - failing closed", affectedUser);
-            return SelfGrantCheckIncompleteBecause($"neither Exchange Online nor the on-premises directory holds '{affectedUser}', so whether it is you could not be checked");
+            return SelfGrantCheckIncompleteBecause($"neither Exchange Online nor the on-premises directory holds '{affectedUser}', so whether it is you could not be checked")
+                + ExchangeServiceBase.WellKnownSpellingHint(affectedUser, onPremises: null);
         }
 
         foreach (var candidate in named)

@@ -373,9 +373,28 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("FAILED", entry.Status);
-        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK).",
+        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK)"
+            + (grant ? "; with Prevent Self-Grant on, a grant to it is refused." : "."), entry.Message, StringComparison.Ordinal);
+        Assert.Empty(OnPremWrites());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABareWindowsPrincipalNameThatBindsNoOne_UnderPreventSelfGrant_OrInExchangeOnline_SaysWhatHoldsThere(bool mailbox)
+    {
+        _rowUser = "network"; // Prevent Self-Grant on, as by default: the check finds the name nowhere
+
+        var bulk = await Run(mailbox, grant: true, Held, OnPremBox);
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("FAILED", entry.Status);
+        Assert.Contains(@" To name the Windows principal NT AUTHORITY\NETWORK rather than an account, type its SID (S-1-5-2) or its full name (NT AUTHORITY\NETWORK), "
+            + "on a mailbox that lives on-premises (Exchange Online holds no recipient for one); with Prevent Self-Grant on, a grant to it is refused.",
             entry.Message, StringComparison.Ordinal);
         Assert.Empty(OnPremWrites());
+        Assert.Equal(@" Exchange Online holds no recipient for the Windows principal NT AUTHORITY\NETWORK: one can be named only on a mailbox that lives on-premises.",
+            ExchangeServiceBase.WellKnownSpellingHint("network", onPremises: false));
     }
 
     [Theory]
