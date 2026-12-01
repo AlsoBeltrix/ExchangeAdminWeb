@@ -520,7 +520,7 @@ public class PageRequestRevalidationTests
         if (order == "the answer takes the lock first")
         {
             // The wait has expired and its settlement is held; the check's time is up when the answer comes.
-            Assert.True(timeoutWaiting.Wait(TimeSpan.FromSeconds(15)), "The check's timeout did not come.");
+            Assert.True(timeoutWaiting.Wait(TimeSpan.FromSeconds(15), Ct), "The check's timeout did not come.");
             h.Clock.Advance(h.Options.LookupTimeout);
             late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
 
@@ -538,7 +538,7 @@ public class PageRequestRevalidationTests
         {
             // The answer arrives and its publication is held; the check's time runs out, and its timeout settles it.
             late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
-            Assert.True(publicationWaiting.Wait(TimeSpan.FromSeconds(15)), "The answer's publication did not come.");
+            Assert.True(publicationWaiting.Wait(TimeSpan.FromSeconds(15), Ct), "The answer's publication did not come.");
             h.Clock.Advance(h.Options.LookupTimeout);
         }
 
