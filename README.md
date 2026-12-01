@@ -15,7 +15,7 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
-- On-premises mailbox support for authorized power users (see below)
+- On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -26,7 +26,7 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
-- On-premises mailbox support for authorized power users (see below)
+- On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
 
 ### Exchange Migration (`/migration`)
 
