@@ -104,4 +104,20 @@ public class ConferenceRoomSyncedRoomTests
         Assert.Contains("alice@contoso.com", step.Error);
         Assert.Contains("timeout", step.Error);
     }
+
+    [Fact]
+    public void PermissionRemovalStep_AnEntryThatWasGoneAlready_IsNoError_AndIsSaidApart()
+    {
+        // Exchange Online answered that the user held no entry and the folder no longer listed it: nothing failed, and
+        // the step says what was already so. Beside a real error the step still fails, and says both.
+        const string Gone = "no calendar permission of alice@contoso.com (There is no existing permission entry found for user: alice@contoso.com)";
+
+        var done = ConferenceRoomService.BuildPermissionRemovalStep([], [Gone]);
+        var failed = ConferenceRoomService.BuildPermissionRemovalStep(["bob@contoso.com: Access is denied."], [Gone]);
+
+        Assert.True(done.Success);
+        Assert.Equal($"Exchange answered that it is already in place: {Gone}.", done.Error);
+        Assert.False(failed.Success);
+        Assert.Equal($"bob@contoso.com: Access is denied. Exchange answered that it is already in place: {Gone}.", failed.Error);
+    }
 }

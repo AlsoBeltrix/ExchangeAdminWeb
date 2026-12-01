@@ -356,6 +356,67 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         AssertEveryMembershipReadAskedForTheWholeList(reads: 1);
     }
 
+    [Theory]
+    [InlineData("refused as already there")]
+    [InlineData("the shape recorded from production")]
+    [InlineData("the answer lost")]
+    public async Task ACloudAddThatFails_OnAListThatReadAgainHoldsTheRoom_IsNotAFailedRow_AndIsNotToldAsAddedByIt(string failure)
+    {
+        // The room is not on the list when the add's own check reads it. The add is made - as by the Exchange Online
+        // module's own first try of the request - and then fails. Read again, the list holds the room: the read decides.
+        _h.AtCall = command =>
+        {
+            if (command == "Add-DistributionGroupMember")
+                _h.ListMembers.Add(Typed);
+        };
+        _h.Failures["Add-DistributionGroupMember"] = failure switch
+        {
+            "refused as already there" => ExchangeWriteHarness.Refused(AlreadyAMember, ErrorCategory.ResourceExists),
+            "the shape recorded from production" => ExchangeWriteHarness.RecordedRefusal(AlreadyAMember),
+            _ => new HttpRequestException("The request was not answered."),
+        };
+        var words = failure switch
+        {
+            "the shape recorded from production" => "||" + AlreadyAMember,
+            "the answer lost" => "The request was not answered.",
+            _ => AlreadyAMember,
+        };
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Partial);
+        Assert.Single(_h.CallsTo("Add-DistributionGroupMember"));
+        var step = Assert.Single(result.Steps, s => s.Stage == $"Already in '{List}'");
+        Assert.True(step.Success);
+        // An add whose answer did not come back is not told as Exchange Online's answer: the read alone shows the room.
+        Assert.Equal(
+            (failure == "the answer lost"
+                ? "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (The request was not answered). Read back, the room is on the list. "
+                : $"Exchange answered that it is already in place: Add-DistributionGroupMember failed ({words.TrimEnd('.')}), and read back the room is on the list. ")
+            + "It is not recorded as added by this row.",
+            step.Error);
+        Assert.DoesNotContain(result.Steps, s => s.Stage == $"Add to '{List}'");
+        // The add's own check, and the read after the add failed: each of the whole list.
+        AssertEveryMembershipReadAskedForTheWholeList(reads: 2);
+    }
+
+    [Fact]
+    public async Task ACloudAddThatFails_OnAListThatReadAgainDoesNotHoldTheRoom_IsTheFailureItWas()
+    {
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(AlreadyAMember, ErrorCategory.ResourceExists);
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.StartsWith("Partial: room metadata was set, but adding the room to its room list failed: ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(AlreadyAMember, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(result.Steps, s => s.Stage == $"Already in '{List}'");
+        Assert.Contains(result.Steps, s => !s.Success && s.Stage == "Add to room list");
+        AssertEveryMembershipReadAskedForTheWholeList(reads: 2);
+    }
+
     [Fact]
     public void TheHarness_RefusesAMembershipReadThatDoesNotAskForTheWholeList()
     {

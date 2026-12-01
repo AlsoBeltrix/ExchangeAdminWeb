@@ -928,6 +928,33 @@ small round follows; the fourth and fifth are to be reviewed blind together once
 review's result is added here, the fourth round's commits (a747f144..5b050219, first-parent, no merges) are
 recorded as unreviewed.
 
+Fifth round merged 40266ab1 (2026-12-01). One blind review (Claude Opus, read-only, with the misreported-outcome
+lens) of both rounds' own commits (a747f144..5b050219 and 8d0d20c7..446c37a1), the same day.
+
+Result (2026-12-01, one Opus pass with the misreported-outcome lens over both rounds): no CRITICAL, no HIGH,
+no MEDIUM. No path was found that reports a step done when the state asked for is absent: the removal's
+re-listing compares one form on both sides and every doubt counts as a failed removal; a refused Add reads
+back in place only at exactly the right asked for; Room Finder's membership is read by the list's GUID and a
+failed or stale read rethrows the failure; a read after a failed write never re-sends it. Verified as claimed:
+the not-checked and not-managed outcomes and their statuses, the audit rows carrying no unread mail tip
+values, the stop wording, the page note (347 characters), the arrange-only changes in other modules' tests
+(ten spot-checked). LOW, triaged by the supervisor from the quoted code:
+
+- an Add answered "already exists" in the recorded shape is counted as written by the apply while the same
+  answer in a recognised shape is "not counted as written" - opposite attributions for one state (status and
+  counts right either way); README says "never as written";
+- Room Finder says "Exchange answered that it is already in place" for any failed add that is not a lost
+  answer, though this row's add most likely made it; the run-wide tracker may also carry an earlier read's
+  lost answer into that wording (unconfirmed);
+- the arbiter's display name is removed from the whole failure text, so a name such as "ON" or "Session"
+  blanks the dead-session words and an Add can go out on a dead session (it then fails and the apply stops
+  Undetermined; no false success);
+- with no on-premises Exchange server set, a no-tip type is a green success even when Exchange Online's copy
+  shows a room-type tip; the clear-by-hand sentence is not in the apply's own audit row or the job's notice;
+- the server setting is read once per circuit or job, not per apply (README's wording).
+
+Both rounds are REVIEWED. The LOW items are queued as one small follow-up with the shared-names repair of the
+permissions round (same recogniser). Not part of the like-for-like tally.
 ## Session re-check, second domain controller - review repairs, merge 3d1b5c02 - same-family only (no agy run)
 
 One blind review (Claude Opus, read-only, fail-closed lens) of the branch's own commits in 85343efb..c1abf398
@@ -959,4 +986,33 @@ the authorization path again, so it is reviewed once more after merge. Not part 
 
 Two Claude Opus passes (blind, read-only) dispatched 2026-11-17 over the branch's own commits in
 481e1bf0..76e6db7b: a general pass (which also reads the Migration round's f6d3abce and 834d3656) and the
-narrow misreport pass (with 834d3656). Until their results are added here the range is recorded as unreviewed.
+narrow misreport pass (with 834d3656).
+
+Results (2026-11-17), both passes: no CRITICAL, no HIGH. The general pass found NO path on any of the nine
+write paths where the gates examine one object and the write names another (the forest binding reads with
+the same filter, domain rule and credential as the self-grant check; the Exchange Online binding asks what
+the check asked; the SID path is reached only from removals; the built-in calendar names cannot reach their
+path with the check on; no typed text reaches a filter unescaped). The narrow pass completed all seven of its
+steps: on the main ends the code says what it knows. Findings, triaged by the supervisor from the quoted code:
+
+- MEDIUM (general): the on-premises Send As read-back ignores a Deny that carries Send As without naming it
+  (full control, all extended rights), so it confirms a grant Windows denies, and disagrees with the listing
+  the Migration round said it shares; an orphaned calendar entry on-premises can no longer be removed and the
+  SID way out the refusal names may not match what the folder shows.
+- MEDIUM (narrow): the half-owed follow-up says "NOT completed", "recorded as failed" and "run the change
+  again" when the other side's outcome is unknown or accepted-but-unconfirmed (older code); an Exchange Online
+  Send As that was ACCEPTED but could not be confirmed is filed Failed, a refusal, and one text says the user
+  "cannot send"; a removal mails the grantee and owner "removed" when an inherited entry still grants it
+  (older code).
+- LOW: well-known principals (SELF, Authenticated Users, Everyone) cannot be removed on-premises any more;
+  "already in place" is decided by a looser question than the confirmation; binding refusals are recorded like
+  a failed write (no refused-before-write mark); the identity written is recorded in two cases where no
+  command named it; the CSV later-step row shares an action name with the pre-write error row and replaces the
+  write's own message; the Migration name check stops creates on words in an error; the "not sent" list is
+  inexact in two places; a SID removal on a synced mailbox writes one side silently; help and README mismatches
+  (page notes grow past the limit with a long address); test gaps.
+
+Fourth round sent to the agent (scratchpad `brief-r4.md`), with the queued repair for commands that send
+GUIDs (the names a bound identity stands for are handed to the shared readings). The Migration round's N6 and
+N8 are covered by these passes: N8's weighing is right for the rows it reads (finding above is about the rows
+it does not read); N6 has one LOW (the word-based stop). Not part of the like-for-like tally.
