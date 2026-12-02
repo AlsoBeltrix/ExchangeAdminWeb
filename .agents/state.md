@@ -2249,6 +2249,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   twelve items. DECLINED (fifth time): the hop between the ask's answer and the queued worker. QUEUED, older
   than the range: the begun row's audit write is not checked; a locator failure still permits writes not pinned
   to a controller. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
+  (dc) SESSION CHECK SLICE 2's REVIEW, THE PAGES (review 6 and 7) MERGED ccd4d6ae (app 2.37.64 at a6f3486c;
+  Migration 1.27.24, Mailbox Permissions 1.9.8, Calendar Permissions 1.5.8, Out of Office 1.2.6, Recipient
+  Lookup 1.8.4, Message Analysis 1.9.3). The agent's gate stands (it merged master c8b16f06 and master's code
+  did not move after): build 17 warnings; 12690 xUnit = 12676 + 14; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. One pattern on every repaired page: a flag raised only when the page's own check
+  SUCCEEDED, the markup returning while it is false, each read or write handler returning at once while it is
+  false. Bulk Jobs: a separate `authorized` flag; a refusal shows the page's existing sentence and nothing reads
+  a job. SWEEP OF ALL 36 PAGES: 19 guarded already; 7 repaired; Delegation Report and Message Trace Reports
+  need nothing (each control asks the page's own policy before its read); Home, Access Denied, Error have no
+  policy check; Conference Rooms, Emergency Disable, Licensing Updates, Account Lockout and Module Config not
+  edited (other agents) - swept, nothing reachable before their verdict. About 25 existing test files changed
+  in set-up only (they start from a page whose check passed); no assertion changed. LEFT FOR SLICE 3: Bulk
+  Jobs says "...has been removed. Reload the page." to someone refused at page open or when the directory could
+  not be read (review 8 - the notice); the comment "GroupAuthorizationHandler is synchronous end to end" on
+  the guarded pages is stale since slice 2. No review pass (repair): UNREVIEWED, not clean.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2315,7 +2330,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.63). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.64). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
