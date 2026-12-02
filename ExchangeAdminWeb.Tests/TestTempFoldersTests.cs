@@ -102,7 +102,7 @@ public sealed class TestTempFoldersTests : IDisposable
         Folder(Path.Combine(SuiteRoot, Hex32()), old: false);
         Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32()), old: false);
 
-        TestTempFolders.Sweep(HostTemp, Cutoff, delete: Record);
+        TestTempFolders.Sweep(HostTemp, Cutoff, delete: Record, cancel: TestContext.Current.CancellationToken);
 
         AssertDeleted(run, legacy, loose);
     }
@@ -125,7 +125,7 @@ public sealed class TestTempFoldersTests : IDisposable
         Folder(Path.Combine(HostTemp, "elsewhere", TestTempFolders.LooseFolderPrefix + Hex32()));
         Folder(Path.Combine(SuiteRoot, Hex32() + "-parent", Hex32()));
 
-        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record, cancel: TestContext.Current.CancellationToken);
 
         AssertDeleted();
     }
@@ -175,7 +175,7 @@ public sealed class TestTempFoldersTests : IDisposable
         var temp = Folder(Path.Combine(HostTemp, "host"), old: false);
         Junction(Path.Combine(temp, TestTempFolders.SuiteFolderName), target);
 
-        TestTempFolders.Sweep(temp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        TestTempFolders.Sweep(temp, DateTime.UtcNow.AddMinutes(1), delete: Record, cancel: TestContext.Current.CancellationToken);
         var removed = TestTempFolders.RemoveRunFolder(
             temp, Path.Combine(temp, TestTempFolders.SuiteFolderName, Path.GetFileName(run)), Record);
 
@@ -199,7 +199,7 @@ public sealed class TestTempFoldersTests : IDisposable
         Junction(run, target);
         Junction(loose, target);
 
-        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record, cancel: TestContext.Current.CancellationToken);
         var removed = TestTempFolders.RemoveRunFolder(HostTemp, run, Record);
 
         AssertDeleted();
@@ -215,7 +215,7 @@ public sealed class TestTempFoldersTests : IDisposable
         var temp = Path.Combine(HostTemp, "host-link");
         Junction(temp, target);
 
-        TestTempFolders.Sweep(temp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        TestTempFolders.Sweep(temp, DateTime.UtcNow.AddMinutes(1), delete: Record, cancel: TestContext.Current.CancellationToken);
 
         AssertDeleted();
         Assert.True(File.Exists(Path.Combine(sentinel, "exchangeadmin.db")));
@@ -245,11 +245,11 @@ public sealed class TestTempFoldersTests : IDisposable
 
         using (lease)
         {
-            TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+            TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record, cancel: TestContext.Current.CancellationToken);
             AssertDeleted();
         }
 
-        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record, cancel: TestContext.Current.CancellationToken);
         AssertDeleted(run);
     }
 
@@ -282,7 +282,7 @@ public sealed class TestTempFoldersTests : IDisposable
             if (string.Equals(path, failing, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("The process cannot access the file because it is being used by another process.");
             Record(path);
-        });
+        }, cancel: TestContext.Current.CancellationToken);
 
         AssertDeleted(second, loose);
         Assert.True(Directory.Exists(failing));
@@ -293,7 +293,7 @@ public sealed class TestTempFoldersTests : IDisposable
     {
         var own = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()));
 
-        TestTempFolders.Sweep(HostTemp, Cutoff, keep: own, delete: Record);
+        TestTempFolders.Sweep(HostTemp, Cutoff, keep: own, delete: Record, cancel: TestContext.Current.CancellationToken);
 
         AssertDeleted();
         Assert.True(Directory.Exists(own));
