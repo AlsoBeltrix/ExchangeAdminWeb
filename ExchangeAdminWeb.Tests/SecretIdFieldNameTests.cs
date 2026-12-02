@@ -141,8 +141,8 @@ public sealed class SecretIdFieldNameTests : IDisposable
         var service = new DhcpAuthorizationService(NullLogger<DhcpAuthorizationService>.Instance,
             new ModuleCredentialService(moduleConfig, Vault(platform), NullLogger<ModuleCredentialService>.Instance), moduleConfig);
 
-        Assert.Equal(expected, (await service.AuthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10")).Message);
-        Assert.Equal(expected, (await service.DeauthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10")).Message);
+        Assert.Equal(expected, (await service.AuthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10", authority: null)).Message);
+        Assert.Equal(expected, (await service.DeauthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10", authority: null)).Message);
     }
 
     [Theory]

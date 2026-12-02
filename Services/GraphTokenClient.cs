@@ -228,9 +228,19 @@ public sealed class GraphTokenClient
     /// A POST built in full - its URI, the token's header and its body serialized - and not yet sent: what is left is to
     /// hand it to the transport (<see cref="PreparedWrite.SendAsync"/>), so a caller can do its last check between the two.
     /// </summary>
-    public PreparedWrite PreparePostNoContent(string endpoint, object? body, TokenInHand token)
+    public PreparedWrite PreparePostNoContent(string endpoint, object? body, TokenInHand token) =>
+        PrepareWithBody(HttpMethod.Post, endpoint, body, token);
+
+    /// <summary>
+    /// A PATCH built in full - its URI, the token's header and its body serialized - and not yet sent, as
+    /// <see cref="PreparePostNoContent"/> builds a POST.
+    /// </summary>
+    public PreparedWrite PreparePatch(string endpoint, object body, TokenInHand token) =>
+        PrepareWithBody(HttpMethod.Patch, endpoint, body, token);
+
+    private PreparedWrite PrepareWithBody(HttpMethod method, string endpoint, object? body, TokenInHand token)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, $"{GraphBaseUrl}{endpoint}");
+        var request = new HttpRequestMessage(method, $"{GraphBaseUrl}{endpoint}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Bearer(token));
 
         if (body != null)
@@ -266,6 +276,20 @@ public sealed class GraphTokenClient
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             return (false, response.StatusCode, ExtractGraphError(content));
+        }
+
+        /// <summary>
+        /// Hands the request to the transport as <see cref="SendAsync"/> does, and reads what a success answered, as
+        /// <see cref="PostAsync"/> reads it: null for a failure and for a success that answered nothing.
+        /// </summary>
+        public async Task<JsonDocument?> SendForDocumentAsync(CancellationToken cancellationToken = default)
+        {
+            using var request = _request;
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode) return null;
+
+            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            return string.IsNullOrWhiteSpace(content) ? null : JsonDocument.Parse(content);
         }
     }
 
