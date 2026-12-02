@@ -1,0 +1,594 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using ExchangeAdminWeb.Authorization;
+using ExchangeAdminWeb.Components.Pages;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Modules;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Progress;
+using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Endpoints;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Every policy decision asks the rule: where the sign-in, the module's enablement and the stores would grant, the policy
+/// is granted only if the directory's answer for the account agrees - and a check that could not be made fails as "could
+/// not be read", never as a grant and never as a denial. Then what that means for the shared ask, for Calendar
+/// Permissions' single removal and for a permission CSV run.
+/// </summary>
+/// <remarks>
+/// The real handler, the real access check and the real stores over a temp config database; the directory is a stand-in
+/// that answers what a test tells it to and counts its lookups. Nothing reaches a directory, Exchange or a mail relay.
+/// </remarks>
+public sealed class PolicyDirectoryRuleTests : IDisposable
+{
+    private const string Module = "CalendarPermissions";
+    private const string AccountSid = "S-1-5-21-1000-2000-3000-1001";
+    private const string GroupSid = "S-1-5-21-1000-2000-3000-1111";
+    private const string OtherGroupSid = "S-1-5-21-1000-2000-3000-4444";
+    private const string AdminGroupSid = "S-1-5-21-1000-2000-3000-9999";
+    private const string BuiltInAdministrators = "S-1-5-32-544";
+
+    private readonly Rig _rig = new();
+
+    public void Dispose() => _rig.Dispose();
+
+    private static ClaimsPrincipal SignIn(params string[] groups)
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.Name, "CONTOSO\\operator"),
+            new(ClaimTypes.PrimarySid, AccountSid),
+        };
+        claims.AddRange(groups.Select(group => new Claim(ClaimTypes.GroupSid, group)));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "Negotiate"));
+    }
+
+    private static OperatorDirectoryMembership Member(params string[] groups) =>
+        new(new HashSet<string>(groups, StringComparer.OrdinalIgnoreCase), AccountEnabled: true);
+
+    private static bool SaysCouldNotBeRead(AuthorizationHandlerContext context) =>
+        context.FailureReasons.Any(reason => reason is AuthorizationStoreUnreadable);
+
+    private static GroupAuthorizationRequirement ModulePolicy => new(Module, dynamic: true);
+
+    private static GroupAuthorizationRequirement AdminPolicy(string group = AdminGroupSid) => new([group], "AdminSettings");
+
+    private async Task<AuthorizationHandlerContext> DecideAsync(
+        GroupAuthorizationRequirement requirement, ClaimsPrincipal user, object? resource = null, GroupAuthorizationHandler? handler = null)
+    {
+        var context = new AuthorizationHandlerContext([requirement], user, resource);
+        await (handler ?? _rig.Handler).HandleAsync(context);
+        return context;
+    }
+
+    // ---- a module's policy --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task TheSignInMatches_AndAUsableAnswerAgrees_Granted_CompletedSynchronously_WithNoLookup()
+    {
+        _rig.Directory.Answer = Member(GroupSid);
+        Assert.True((await DecideAsync(ModulePolicy, SignIn(GroupSid))).HasSucceeded);
+        Assert.Equal(1, _rig.Directory.Lookups);
+
+        var context = new AuthorizationHandlerContext([ModulePolicy], SignIn(GroupSid), null);
+        var deciding = _rig.Handler.HandleAsync(context);
+
+        Assert.True(deciding.IsCompletedSuccessfully);
+        Assert.True(context.HasSucceeded);
+        Assert.Equal(1, _rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task NoUsableAnswer_OneLookup_ThenDecided()
+    {
+        _rig.Directory.Answer = Member(GroupSid);
+
+        var context = await DecideAsync(ModulePolicy, SignIn(GroupSid));
+
+        Assert.True(context.HasSucceeded);
+        Assert.Equal(1, _rig.Directory.Lookups);
+
+        // Aged out: one more lookup, and decided on it.
+        _rig.Clock.Advance(Rig.Interval);
+        _rig.Directory.Answer = Member(OtherGroupSid);
+        var aged = await DecideAsync(ModulePolicy, SignIn(GroupSid));
+
+        Assert.False(aged.HasSucceeded);
+        Assert.Equal(2, _rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task TheDirectorySaysTheAccountIsInNoneOfThePolicysGroups_Denied_WhateverTheSignInCarries()
+    {
+        _rig.Directory.Answer = Member(OtherGroupSid);
+
+        var context = await DecideAsync(ModulePolicy, SignIn(GroupSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.False(SaysCouldNotBeRead(context));
+    }
+
+    [Fact]
+    public async Task TheDirectorySaysTheAccountIsDisabled_Denied()
+    {
+        _rig.Directory.Answer = new OperatorDirectoryMembership(new HashSet<string> { GroupSid }, AccountEnabled: false);
+
+        var context = await DecideAsync(ModulePolicy, SignIn(GroupSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.False(SaysCouldNotBeRead(context));
+    }
+
+    [Fact]
+    public async Task TheLookupFails_ThePolicyFailsAsCouldNotBeRead_NotAsADenial()
+    {
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+
+        var context = await DecideAsync(ModulePolicy, SignIn(GroupSid));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.True(SaysCouldNotBeRead(context));
+        Assert.Equal(1, _rig.Directory.Lookups);
+    }
+
+    // What decided before the directory matters decides as it always did, and costs no lookup.
+    [Theory]
+    [InlineData("not a member")]
+    [InlineData("module disabled")]
+    [InlineData("store unreadable")]
+    public async Task TheSignInDoesNotMatch_OrTheModuleIsDisabled_OrAStoreCannotBeRead_AsToday_WithNoLookup(string why)
+    {
+        _rig.Directory.Answer = Member(GroupSid);
+        var user = SignIn(why == "not a member" ? OtherGroupSid : GroupSid);
+        if (why == "module disabled")
+            _rig.Enable(false);
+        if (why == "store unreadable")
+            _rig.SectionReads.ReadsFail = true;
+
+        var withTheRule = await DecideAsync(ModulePolicy, user);
+        var withoutIt = await DecideAsync(ModulePolicy, user, handler: _rig.HandlerWithoutTheRule);
+
+        Assert.False(withTheRule.HasSucceeded);
+        Assert.Equal(withoutIt.FailureReasons.Select(reason => (reason.GetType(), reason.Message)),
+            withTheRule.FailureReasons.Select(reason => (reason.GetType(), reason.Message)));
+        Assert.Equal(why == "store unreadable", SaysCouldNotBeRead(withTheRule));
+        Assert.Equal(0, _rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task TheOffSwitch_TodaysDecision_WithNoLookup()
+    {
+        _rig.Directory.Failure = new DirectoryUnavailableException("the directory must not be asked (stand-in)");
+        var handler = _rig.HandlerWithTheSwitchOff();
+
+        var granted = await DecideAsync(ModulePolicy, SignIn(GroupSid), handler: handler);
+        var refused = await DecideAsync(ModulePolicy, SignIn(OtherGroupSid), handler: handler);
+        var admin = await DecideAsync(AdminPolicy(), SignIn(AdminGroupSid), handler: handler);
+
+        Assert.True(granted.HasSucceeded);
+        Assert.False(refused.HasSucceeded);
+        Assert.True(admin.HasSucceeded);
+        Assert.Equal(0, _rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task APageRequestsOwnEndpointEvaluation_DoesNotApplyTheRule_AndMakesNoLookup()
+    {
+        _rig.Directory.Failure = new DirectoryUnavailableException("the directory must not be asked (stand-in)");
+        var page = new DefaultHttpContext();
+        page.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(new ComponentTypeMetadata(typeof(CalendarPermissions))), "page"));
+
+        var context = await DecideAsync(ModulePolicy, SignIn(GroupSid), resource: page);
+
+        Assert.True(context.HasSucceeded);
+        Assert.Equal(0, _rig.Directory.Lookups);
+
+        // Only a page's own: a request whose endpoint renders no page is decided on the rule.
+        var notAPage = new DefaultHttpContext();
+        notAPage.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(), "download"));
+        var other = await DecideAsync(ModulePolicy, SignIn(GroupSid), resource: notAPage);
+
+        Assert.False(other.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(other));
+        Assert.Equal(1, _rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task APrincipalKeptFromEarlier_IsDecidedOnTheDirectorysAnswer()
+    {
+        var kept = SignIn(GroupSid);
+        _rig.Directory.Answer = Member(GroupSid);
+        Assert.True((await DecideAsync(ModulePolicy, kept)).HasSucceeded);
+
+        // The same principal, its token unchanged, once the directory no longer shows the group.
+        _rig.Clock.Advance(Rig.Interval);
+        _rig.Directory.Answer = Member();
+        var later = await DecideAsync(ModulePolicy, kept);
+
+        Assert.False(later.HasSucceeded);
+        Assert.False(SaysCouldNotBeRead(later));
+    }
+
+    [Fact]
+    public async Task AGroupGrantedToAModuleAfterTheAnswerWasRecorded_IsComparedAgainstTheRecordedMembership()
+    {
+        var user = SignIn(GroupSid, OtherGroupSid);
+        _rig.Directory.Answer = Member(GroupSid);
+        Assert.True((await DecideAsync(ModulePolicy, user)).HasSucceeded);
+
+        // The module is now granted through a group the sign-in carries and the recorded answer does not show.
+        _rig.Allow(OtherGroupSid);
+        var context = await DecideAsync(ModulePolicy, user);
+
+        Assert.False(context.HasSucceeded);
+        Assert.False(SaysCouldNotBeRead(context));
+        Assert.Equal(1, _rig.Directory.Lookups);
+    }
+
+    // ---- an admin policy: the session comparison ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task AnAdminPolicy_RunsTheSessionComparison()
+    {
+        _rig.Directory.Answer = Member(AdminGroupSid);
+        Assert.True((await DecideAsync(AdminPolicy(), SignIn(AdminGroupSid))).HasSucceeded);
+        Assert.Equal(1, _rig.Directory.Lookups);
+
+        // The directory no longer shows the admin group: denied, as the directory said no.
+        _rig.Clock.Advance(Rig.Interval);
+        _rig.Directory.Answer = Member();
+        var removed = await DecideAsync(AdminPolicy(), SignIn(AdminGroupSid));
+
+        Assert.False(removed.HasSucceeded);
+        Assert.False(SaysCouldNotBeRead(removed));
+        Assert.Equal(2, _rig.Directory.Lookups);
+
+        // And the directory cannot be asked: could not be read.
+        _rig.Clock.Advance(Rig.Interval);
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+        var unreadable = await DecideAsync(AdminPolicy(), SignIn(AdminGroupSid));
+
+        Assert.False(unreadable.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(unreadable));
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyThroughAStaticGroupTheDirectoryCannotAttest_FailsAsCouldNotBeRead()
+    {
+        using var rig = new Rig(adminGroups: [BuiltInAdministrators]);
+        rig.Directory.Answer = Member(BuiltInAdministrators);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(BuiltInAdministrators)], SignIn(BuiltInAdministrators), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(context));
+        Assert.Equal(0, rig.Directory.Lookups);
+    }
+
+    // ---- the shared ask --------------------------------------------------------------------------------------------------
+
+    private WritePermission Permission(ClaimsPrincipal user, CircuitRevocation? revocation = null)
+    {
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(user)));
+        return new WritePermission(authState, _rig.Authorization, revocation ?? new CircuitRevocation(), NullLogger.Instance, "a test write")
+            .Requiring(Module, SelfGrantRefusalRecord.ReauthorizationDenied);
+    }
+
+    [Fact]
+    public async Task AnAskThatCouldNotBeVerified_SaysNothingWasWritten_UntilAWriteOfTheActionWasIssued_ThenTheSecondWording()
+    {
+        var user = SignIn(GroupSid);
+
+        // Never verified: nothing of the action was issued.
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+        var before = await Permission(user).ForTarget(TargetProtection.NotProtected).AskAsync();
+
+        Assert.NotNull(before);
+        Assert.True(before.CouldNotBeMade);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, before.Message);
+        Assert.Equal(WriteRefusal.AuthorizationStep, before.RefusedAt);
+
+        // Verified, and a write issued; then the answer ages out and the directory cannot be asked.
+        _rig.Directory.Failure = null;
+        _rig.Directory.Answer = Member(GroupSid);
+        var permission = Permission(user);
+        var authority = permission.ForTarget(TargetProtection.NotProtected);
+        var sent = await AuthorizationRecheck.SendAsync(authority, NullLogger.Instance, "a test write", () => Task.FromResult(true));
+        Assert.Null(sent.Refusal);
+
+        _rig.Clock.Advance(Rig.Interval);
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+        var after = await authority.AskAsync();
+        var pageAsk = await permission.AskOperatorAsync();
+
+        Assert.NotNull(after);
+        Assert.True(after.CouldNotBeMade);
+        Assert.Equal("Access could not be verified for the next change. Check the results before retrying.", after.Message);
+        Assert.DoesNotContain("Nothing was written", after.Message, StringComparison.Ordinal);
+        Assert.Equal(after.Message, after.Recorded);
+        Assert.Equal(WriteRefusal.AuthorizationStep, after.RefusedAt);
+        Assert.True(after.AtRecheck);
+        Assert.Equal(after.Message, pageAsk.Refusal!.Message);
+        Assert.True(pageAsk.Refusal.CouldNotBeMade);
+
+        // A denial after a write keeps its own words.
+        _rig.Clock.Advance(Rig.Interval);
+        _rig.Directory.Failure = null;
+        _rig.Directory.Answer = Member();
+        var denied = await authority.AskAsync();
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, denied!.Message);
+        Assert.False(denied.CouldNotBeMade);
+    }
+
+    [Fact]
+    public async Task ALookupStillRunningAtTheAsksBound_RefusesTheWrite_NothingIsSent_AndTheLateAnswerServesTheNextAsk()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _rig.Directory.Answer = Member(GroupSid);
+        _rig.Directory.Hold = release.Task;
+        var authority = Permission(SignIn(GroupSid)).WithBound(TimeSpan.FromMilliseconds(300)).ForTarget(TargetProtection.NotProtected);
+        var sends = 0;
+
+        var refused = await AuthorizationRecheck.SendAsync(authority, NullLogger.Instance, "a test write", () => Task.FromResult(++sends));
+
+        Assert.NotNull(refused.Refusal);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, refused.Refusal.Message);
+        Assert.Equal(0, sends);
+
+        // The lookup runs on to its own bound; its answer is recorded and serves the next ask, with no lookup of its own.
+        release.SetResult();
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (_rig.Check.UsableAnswerFor(AccountSid) is null && DateTime.UtcNow < deadline)
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+
+        var next = await AuthorizationRecheck.SendAsync(authority, NullLogger.Instance, "a test write", () => Task.FromResult(++sends));
+
+        Assert.Null(next.Refusal);
+        Assert.Equal(1, sends);
+        Assert.Equal(1, _rig.Directory.Lookups);
+    }
+
+    // ---- Calendar Permissions, single removal (finding 1) ----------------------------------------------------------------
+
+    private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private const string CalendarTarget = "shared@contoso.test";
+    private const string Grantee = "other@contoso.test";
+    private static readonly Guid CalendarGuid = Guid.Parse("0f0f0f0f-3333-4444-8555-777777777778");
+
+    [Theory]
+    [InlineData("unreadable")]
+    [InlineData("not a member")]
+    public async Task CalendarPermissions_SingleRemoval_ThePagesAskRefuses_AndRemoveMailboxFolderPermissionIsNeverInvoked(string directory)
+    {
+        using var h = new ExchangeWriteHarness();
+        h.AddMailbox(CalendarTarget, CalendarGuid);
+        if (directory == "unreadable")
+            _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+        else
+            _rig.Directory.Answer = Member(OtherGroupSid);
+
+        var page = new CalendarPermissions();
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(SignIn(GroupSid)));
+        Set(page, "AuthStateProvider", auth);
+        Set(page, "AuthorizationService", _rig.Authorization);
+        Set(page, "Revocation", new CircuitRevocation());
+        Set(page, "Tickets", new TicketGate(new ServiceNowService(h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
+        Set(page, "Validator", h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows(CalendarTarget, CalendarTarget, CalendarGuid)));
+        Set(page, "Audit", h.Audit);
+        Set(page, "Email", Substitute.For<EmailService>(h.Config, Substitute.For<ILogger<EmailService>>()));
+        Set(page, "ClientInfo", new ClientInfoService());
+        Set(page, "Logger", NullLogger<CalendarPermissions>.Instance);
+        Set(page, "Progress", new ActivityProgressService());
+        Set(page, "CalendarService", new CalendarPermissionService(h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, h.Config, null!, h.Trace));
+        SetField(page, "currentUser", ExchangeWriteHarness.OperatorLogonName);
+        SetField(page, "tabIndex", 1);
+        SetField(page, "targetMailbox", CalendarTarget);
+        SetField(page, "affectedUser", Grantee);
+        SetField(page, "ticketNumber", "INC100");
+
+        await (Task)page.GetType().GetMethod("SubmitSingle", Members)!.Invoke(page, null)!;
+
+        var result = Assert.IsType<PermissionResult>(page.GetType().GetField("result", Members)!.GetValue(page));
+        Assert.False(result.Success);
+        Assert.Equal(
+            directory == "unreadable" ? AuthorizationRecheck.UnreadableNothingWritten : SelfGrantRefusalRecord.ReauthorizationDenied,
+            result.Message);
+        Assert.Empty(h.CallsTo("Remove-MailboxFolderPermission"));
+        Assert.Empty(h.Writes);
+        var row = Assert.Single(h.AuditRows());
+        Assert.Equal("RemoveCalendar", row.GetProperty("action").GetString());
+        Assert.Equal(result.Message, row.GetProperty("error").GetString());
+    }
+
+    private static void Set(object page, string property, object? value) =>
+        page.GetType().GetProperty(property, Members)!.SetValue(page, value);
+
+    private static void SetField(object page, string field, object? value) =>
+        page.GetType().GetField(field, Members)!.SetValue(page, value);
+
+    // ---- a permission CSV run ----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task APermissionCsvRunWhoseRowAskIsUnverified_RefusesThatRowAndEveryLaterOne_WritesNone_AndTheRowsValidationAndRecordsGoOn()
+    {
+        using var h = new ExchangeWriteHarness();
+        const string otherTarget = "othershared@contoso.test";
+        var otherGuid = Guid.Parse("0f0f0f0f-3333-4444-8555-777777777779");
+        h.AddMailbox(CalendarTarget, CalendarGuid);
+        h.AddMailbox(otherTarget, otherGuid);
+        var resolver = ExchangeWriteHarness.ExchangeKnows(CalendarTarget, CalendarTarget, CalendarGuid);
+        resolver.ResolveRecipientAsync(otherTarget).Returns(
+            new ResolvedRecipient(otherTarget, "ext-" + otherTarget, "UserMailbox", ExistsOnPrem: false, ExchangeGuid: otherGuid));
+        var grantee = h.Forest.AddUser("other", upn: Grantee, mail: Grantee, proxies: [$"SMTP:{Grantee}"]);
+        h.HoldsACalendarEntry(Grantee, grantee.Guid.ToString("D"));
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+
+        // The third row names no user: its own validation still answers for it.
+        var csv = $"Target,User,AccessRight\n{CalendarTarget},{Grantee},Reviewer\n{otherTarget},{Grantee},Reviewer\n{CalendarTarget},,Reviewer\n";
+        var bulk = await new CalendarPermissionService(h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, h.Config, null!, h.Trace)
+            .ProcessCalendarPermissionsCsvAsync(new MemoryStream(Encoding.UTF8.GetBytes(csv)), true, h.NothingProtectedValidator(resolver),
+                ExchangeWriteHarness.OperatorLogonName, h.Audit, Substitute.For<EmailService>(h.Config, Substitute.For<ILogger<EmailService>>()),
+                "10.0.0.5", "INC100", actingUser: h.Operator, permission: Permission(SignIn(GroupSid)));
+
+        Assert.Equal(["FAILED", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, bulk.Entries[0].Message);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, bulk.Entries[1].Message);
+        Assert.StartsWith("No user specified", bulk.Entries[2].Message, StringComparison.Ordinal);
+        Assert.Empty(h.CallsTo("Set-MailboxFolderPermission"));
+        Assert.Empty(h.CallsTo("Add-MailboxFolderPermission"));
+        Assert.Empty(h.Writes);
+
+        // The row ask was made once, for the first row: the second was refused at its entry in the run's words.
+        Assert.Equal(1, _rig.Directory.Lookups);
+        var rows = h.AuditRows().Where(row => row.GetProperty("action").GetString() == "BulkSetCalendar").ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal("Failed", row.GetProperty("result").GetString());
+            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, row.GetProperty("error").GetString());
+            Assert.Equal(WriteRefusal.AuthorizationStep, row.GetProperty("refusedAt").GetString());
+            Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        });
+        Assert.Single(h.AuditRows(), row => row.GetProperty("action").GetString() == "BulkSetCalendar_NoUser");
+    }
+
+    // ---- the rig ----------------------------------------------------------------------------------------------------------
+
+    /// <summary>A clock that moves only when told to.</summary>
+    private sealed class ManualClock : TimeProvider
+    {
+        private long _ticks = 1;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+    }
+
+    /// <summary>The directory stand-in: answers <see cref="Answer"/>, or throws <see cref="Failure"/>; counts its lookups.</summary>
+    private sealed class StandInDirectory : IOperatorMembershipDirectory
+    {
+        private int _lookups;
+
+        public volatile OperatorDirectoryMembership? Answer;
+        public volatile Exception? Failure;
+        public volatile Task? Hold;
+
+        public int Lookups => Volatile.Read(ref _lookups);
+
+        public async Task<OperatorDirectoryMembership> GetMembershipAsync(string userSid, string? netBiosDomain, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _lookups);
+            if (Hold is { } hold)
+                await hold.WaitAsync(cancellationToken);
+            if (Failure is { } failure)
+                throw failure;
+            return Answer ?? throw new DirectoryUnavailableException("the stand-in was given no answer");
+        }
+
+        public string? TranslateGroupName(string groupName) => null;
+    }
+
+    private sealed class Rig : IDisposable
+    {
+        public static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
+
+        private readonly TempDir _temp = new();
+        private readonly SectionAccessRepository _sections;
+        private readonly ModuleEnablementRepository _enablement;
+        private readonly SectionAccessService _sectionAccess;
+        private readonly ModuleEnablementService _enablementService;
+        private readonly ModuleCatalog _catalog = new();
+        private readonly ServiceProvider _provider;
+
+        public Rig(string[]? adminGroups = null)
+        {
+            adminGroups ??= [AdminGroupSid];
+            var settings = new Dictionary<string, string?>();
+            for (var i = 0; i < adminGroups.Length; i++)
+                settings[$"Security:AdminGroups:{i}"] = adminGroups[i];
+            var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var env = Substitute.For<IWebHostEnvironment>();
+            env.ContentRootPath.Returns(_temp.Path);
+
+            var store = TestConfigStore.Create(_temp.Path);
+            SectionReads = new AttributeEditorHarness.SwitchableStore(store);
+            _sections = new SectionAccessRepository(store);
+            _enablement = new ModuleEnablementRepository(store);
+            _sectionAccess = new SectionAccessService(config, NullLogger<SectionAccessService>.Instance, env, _catalog, new SectionAccessRepository(SectionReads));
+            var moduleConfig = new ModuleConfigService(_catalog, env, TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
+            _enablementService = new ModuleEnablementService(_catalog, env, moduleConfig, _enablement, config, NullLogger<ModuleEnablementService>.Instance);
+            var moduleAdmins = new ModuleAdminService(env, new ModuleAdminRepository(store), NullLogger<ModuleAdminService>.Instance);
+
+            Allow(GroupSid);
+            Enable(true);
+
+            Check = new OperatorAccessCheck(
+                Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory),
+                new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60)))
+            { Clock = Clock };
+            Handler = new GroupAuthorizationHandler(
+                NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check,
+                new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60)));
+            HandlerWithoutTheRule = new GroupAuthorizationHandler(
+                NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService);
+
+            var services = new ServiceCollection().AddLogging();
+            services.AddAuthorization(options => _catalog.ConfigureAuthorizationPolicies(options, adminGroups));
+            services.AddSingleton<IAuthorizationHandler>(Handler);
+            _provider = services.BuildServiceProvider();
+            Authorization = _provider.GetRequiredService<IAuthorizationService>();
+        }
+
+        public StandInDirectory Directory { get; } = new();
+
+        public ManualClock Clock { get; } = new();
+
+        public AttributeEditorHarness.SwitchableStore SectionReads { get; }
+
+        public OperatorAccessCheck Check { get; }
+
+        public GroupAuthorizationHandler Handler { get; }
+
+        public GroupAuthorizationHandler HandlerWithoutTheRule { get; }
+
+        public IAuthorizationService Authorization { get; }
+
+        /// <summary>The handler as the container builds it with <c>Authentication:RevalidationEnabled</c> false.</summary>
+        public GroupAuthorizationHandler HandlerWithTheSwitchOff() => new(
+            NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check,
+            new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60), Enabled: false));
+
+        public void Allow(string groupSid) => _sections.SaveAll(new Dictionary<string, string[]> { [Module] = [groupSid] });
+
+        public void Enable(bool module) => _enablement.SaveAll(new Dictionary<string, bool> { ["ExchangeOnline"] = true, [Module] = module });
+
+        public void Dispose()
+        {
+            _provider.Dispose();
+            _temp.Dispose();
+        }
+    }
+}
