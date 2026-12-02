@@ -25,9 +25,10 @@ namespace ExchangeAdminWeb.Tests;
 /// operator may legitimately need to do during a lockout incident. The guard filters per user, so a
 /// sweep can log off ordinary users while refusing a protected one in the same run.
 ///
-/// This module audits its own decisions inside the guard rather than handing a note back to a page,
-/// so the serviced override is recorded here, one row per user, as a SUCCESS carrying the note in
-/// extra. It cannot ride errorDetail: that field is written as null on success.
+/// This module audits its own decisions rather than handing a note back to a page. The guard records its blocks; a
+/// serviced override is recorded after the logoff command was sent, one row per user, its outcome carrying the note of
+/// the grant that held at the send in extra (AccountLockoutRemediationRecheckBeforeWriteTests). It cannot ride
+/// errorDetail: that field is written as null on success.
 /// </remarks>
 public sealed class AccountLockoutRemediationServicerTests : IDisposable
 {
