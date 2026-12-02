@@ -369,6 +369,42 @@ public class CloudPasswordResetRecheckBeforeWriteTests
     }
 
     [Fact]
+    public void A_logger_that_throws_on_the_refusal_before_the_save_leaves_it_a_refusal_and_nothing_is_sent()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest()) { ResetChecksAllowed = 1 };
+        run.Backend.Log.ThrowsOn = line => line.Contains("refused by the authorization re-check", StringComparison.Ordinal);
+
+        run.Preflight();
+        run.Confirm();
+
+        // Refused at the save: nothing sent, and the reset did not go on to the password write.
+        Assert.Equal(2, run.ResetChecks);
+        Assert.Empty(run.Writes);
+        Assert.Equal(ResetDenied, run.ResultMessage);
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("PermissionDenied", Text(row, "refusalReason"));
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    [Fact]
+    public void A_logger_that_throws_on_the_refusal_before_the_password_write_leaves_it_a_refusal()
+    {
+        using var run = PasswordOnly();
+        run.ResetChecksAllowed = 1;
+        run.Backend.Log.ThrowsOn = line => line.Contains("refused by the authorization re-check", StringComparison.Ordinal);
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        Assert.Equal(ResetDenied, run.ResultMessage);
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("NotAttempted", Text(row, "passwordDelivery"));
+        Assert.Equal("PermissionDenied", Text(row, "refusalReason"));
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    [Fact]
     public void Permission_held_throughout_both_writes_is_asked_before_each()
     {
         using var run = new CloudPasswordResetPageRun(Forest());

@@ -201,11 +201,17 @@ internal sealed class CloudPasswordResetHarness : IDisposable
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <summary>When set, a line it matches is recorded and then throws, as a logging provider that fails does.</summary>
+        public Func<string, bool>? ThrowsOn { get; set; }
+
         public void Log<TState>(
             LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            var message = formatter(state, exception);
             lock (_entries)
-                _entries.Add((logLevel, formatter(state, exception)));
+                _entries.Add((logLevel, message));
+            if (ThrowsOn?.Invoke(message) == true)
+                throw new InvalidOperationException("The logging provider failed.");
         }
     }
 
