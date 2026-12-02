@@ -1893,6 +1893,16 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the export job's owner and snapshot. The lessons are item 12 of `brief-d2-common.md` (sent to the Migration
   and the Permissions agents). FAMILY F (Calendar, Mailbox Permissions, the validator) and FAMILY C (Migration)
   still in flight.
+  (ce) INTERRUPTION 2026-12-02 ~09:00: a network failure ("connection refused") ended three agents mid-work and
+  the supervising session restarted; the owner said "continue". Master was untouched (b5b9932b, app 2.37.55,
+  12306 xUnit, clean). MIGRATION (`d2c`, at cb392305 "the mailbox actions", with the report export submission
+  uncommitted) and the GROUP REPAIRS (`ra`, no commit yet, item 1 uncommitted) were RESUMED with their context,
+  each told to read its diff first for a guard-proof mutation left in place. FAMILY F's agent could NOT be
+  resumed and handed nothing back; its branch `fix/recheck-before-write-2f` is clean at 394c9321 with four
+  UNVERIFIED commits (bab3e2db the validator's tri-state answer, 5b84ecb2 and 87f7d39b Out of Office off the
+  note parse, a6b5c077 Calendar Permissions 1.5.6). A fresh Opus agent took the branch over (scratchpad
+  `brief-d2f2.md`): gate the tip as found, verify and guard-prove each predecessor commit, rebuild the lost
+  table for both modules, then Mailbox Permissions.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
