@@ -1091,6 +1091,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var row = Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == (mailbox ? "BulkAdd_Error" : "BulkSetCalendar_Error"));
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal(failure.Message, row.GetProperty("error").GetString());
+        Assert.False(row.TryGetProperty(PermissionChangeFailure.AfterTheWriteAuditKey, out _)); // nothing had been written
     }
 
     // A row whose write returned and whose next step then fails, driven through the loop itself: the row stays the success
@@ -1144,6 +1145,10 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Equal("Success", Assert.Single(rows, r => r.GetProperty("action").GetString() == own).GetProperty("result").GetString());
         var later = Assert.Single(rows, r => r.GetProperty("action").GetString() == own + PermissionChangeFailure.LaterStepRecordSuffix);
         Assert.Equal(entry.Message, later.GetProperty("error").GetString());
+        // A cloud calendar row's later-step record shares its name with the record of a row that threw before its write:
+        // its field tells the two apart.
+        if (!mailbox)
+            Assert.True(later.GetProperty(PermissionChangeFailure.AfterTheWriteAuditKey).GetBoolean());
     }
 
     [Fact]

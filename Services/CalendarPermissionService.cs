@@ -901,7 +901,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                     people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && written.Success && written.UnchangedRights is not { Count: > 0 }),
                     followUp: false,
                     (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, writtenAction + PermissionChangeFailure.LaterStepRecordSuffix,
-                        row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs),
+                        row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs,
+                        extra: new Dictionary<string, object?> { [PermissionChangeFailure.AfterTheWriteAuditKey] = true }), // not the record of a row that threw before its write
                     _logger, row.Target, grantee: NoGranteeNotified(row.User, removal: !isSet) is null); // no person to tell is owed nothing
                 entries.Add(new BulkOperationEntry
                 {

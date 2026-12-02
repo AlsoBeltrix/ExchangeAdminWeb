@@ -74,6 +74,12 @@ internal static class PermissionChangeFailure
     /// <summary>The record a later step's failure is written as, beside the change's own: the change's action with this.</summary>
     internal const string LaterStepRecordSuffix = "_Error";
 
+    /// <summary>
+    /// The field, true, on a calendar CSV row's later-step record, whose name a cloud row shares with the record of a row that
+    /// threw before its write: it tells the audit the row's write had returned before the step failed.
+    /// </summary>
+    internal const string AfterTheWriteAuditKey = "failedAfterTheWrite";
+
     /// <summary>What that record is called in the log line written when it cannot be written.</summary>
     internal const string LaterStepRecord = "the record of a step that failed after the write";
 
