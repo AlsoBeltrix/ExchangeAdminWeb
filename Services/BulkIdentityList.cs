@@ -237,6 +237,15 @@ public sealed record BulkRowOutcome(string Label, bool Done, string Message)
     /// outcome. A refusal of the operator's own permission stops a batch: the members after it are not attempted.
     /// </summary>
     public WriteRefusal? Refusal { get; init; }
+
+    /// <summary>
+    /// The member's write was sent and whether it took is not known (its read-back could not be made): not done, and not
+    /// failed either - shown "Not confirmed".
+    /// </summary>
+    public bool Unconfirmed { get; init; }
+
+    /// <summary>The outcome table's word for this row.</summary>
+    public string OutcomeLabel => Done ? "Done" : Unconfirmed ? "Not confirmed" : "Not done";
 }
 
 /// <summary>
@@ -270,6 +279,26 @@ public static class BulkOutcomeSummary
         /// member(s)" for <paramref name="already"/> "already member(s)", or nothing when every done row changed.
         /// </summary>
         public string AlreadyNote(string already) => AlreadyCount > 0 ? $", {AlreadyCount} {already}" : "";
+
+        /// <summary>Rows whose write was sent and whose outcome is not known (<see cref="BulkRowOutcome.Unconfirmed"/>).</summary>
+        public int UnconfirmedCount { get; init; }
+
+        /// <summary>
+        /// The batch is not a success and every row not done is one whose outcome is not known: it is recorded
+        /// Undetermined and mailed as an outcome not known, never as failed.
+        /// </summary>
+        public bool OutcomeUnknown => !Success && UnconfirmedCount > 0 && UnconfirmedCount == NotDone;
+
+        /// <summary>Rows not done that are known not to be done: <see cref="NotDone"/> less the ones not confirmed.</summary>
+        public int NotDoneKnown => NotDone - UnconfirmedCount;
+
+        /// <summary>
+        /// What a batch that did not finish says of the rows not done, with <paramref name="verb"/> ("added"): those not
+        /// done, and those whose outcome is not known said apart - never "not added" of a write that may have landed.
+        /// </summary>
+        public string NotDoneNote(string verb) => UnconfirmedCount == 0
+            ? $"{NotDone} of {Requested} member(s) were not {verb} - see the outcome table."
+            : $"{NotDoneKnown} of {Requested} member(s) were not {verb} and {UnconfirmedCount} could not be confirmed - see the outcome table.";
     }
 
     /// <summary>The detail of a member a batch did not attempt, once the operator's permission refused at an earlier member.</summary>
@@ -309,21 +338,23 @@ public static class BulkOutcomeSummary
     /// <summary>
     /// What a batch the operator's permission stopped part-way says, after an earlier member's write: why it stopped -
     /// "Authorization could not be re-checked" for a check that could not be made - what was written and what was not
-    /// attempted. Never "Nothing was written": members before it may have been.
+    /// attempted. Never "Nothing was written": members before it may have been. The member it stopped at - refused, so
+    /// not written - is counted apart from those after it, which were not attempted.
     /// </summary>
     public static string StoppedPartWay(WriteRefusal refusal, Summary summary, string verb, string already, int notAttempted) =>
         $"Stopped part-way: your permission to change this group's membership could no longer be confirmed " +
         $"({(refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable : refusal.Message)}). " +
-        $"{summary.ChangedCount} of {summary.Requested} member(s) {verb}{summary.AlreadyNote(already)}; {notAttempted} not attempted - see the outcome table.";
+        $"{summary.ChangedCount} of {summary.Requested} member(s) {verb}{summary.AlreadyNote(already)}; 1 refused, {notAttempted} not attempted - see the outcome table.";
 
     public static Summary Of(IReadOnlyList<BulkRowOutcome> rows)
     {
         var done = rows.Count(r => r.Done);
         var notDone = rows.Count - done;
         var lines = rows
-            .Select(r => $"{r.Label}: {(r.Done ? "Done" : "Not done")}{(string.IsNullOrWhiteSpace(r.Message) ? "" : " - " + r.Message)}")
+            .Select(r => $"{r.Label}: {r.OutcomeLabel}{(string.IsNullOrWhiteSpace(r.Message) ? "" : " - " + r.Message)}")
             .ToList();
         var changed = rows.Where(r => r.Done && r.Changed).ToList();
+        var unconfirmed = rows.Count(r => !r.Done && r.Unconfirmed);
 
         return new Summary(
             Success: notDone == 0,
@@ -331,10 +362,13 @@ public static class BulkOutcomeSummary
             Done: done,
             NotDone: notDone,
             MemberLines: lines,
-            ErrorDetail: notDone == 0 ? null : $"{notDone} of {rows.Count} not done")
+            ErrorDetail: notDone == 0 ? null
+                : unconfirmed == 0 ? $"{notDone} of {rows.Count} not done"
+                : $"{notDone - unconfirmed} of {rows.Count} not done, {unconfirmed} not confirmed")
         {
             ChangedCount = changed.Count,
-            ChangedLines = changed.Select(r => r.Label).ToList()
+            ChangedLines = changed.Select(r => r.Label).ToList(),
+            UnconfirmedCount = unconfirmed,
         };
     }
 }

@@ -2044,6 +2044,47 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   AGENTS RUNNING NOW: sca1r (session-check slice 1 repairs), ra (the group repairs' correction), rc, rd, re.
   NOT STARTED: RB (Licensing, Account Lockout); re-check families D Conference Rooms, E Emergency Disable, H
   the admin pages; session-check slices 2 and 3.
+  (cp) SESSION CHECK, SLICE 1 REPAIRS MERGED 22d4b924 (app 2.37.58 at 91cd63a3). All seven items of the
+  slice-1 review, none disputed. SUPERVISOR-GATED at f3c100f6 (the agent's own gate was green too; the
+  supervisor ran its own because the agent reported committing guard-proof mutations twice - d12a9f84 and
+  b60b33ef - and repairing them in a9cf3b64 and bf1efcd1; a36e31c6 alone does not build): build 19 warnings;
+  12445 xUnit = 12437 + 8; format; diff-check; ASCII; no residue; merged tree identical outside `.agents`. THE
+  TWO BROKEN INTERMEDIATE COMMITS STAY IN HISTORY (rewriting needs the owner's authority): a bisect must skip
+  a36e31c6 and b60b33ef. What it does: `OperatorAccessCheck` is the one record of the newest answer per SID -
+  the old revalidator records into it, loads from it when created and subscribes to its `AnswerRecorded` - so a
+  refusal read by either path is what both decide on, and the plan's interim "one extra lookup" is gone; an
+  account's lookup stays reserved until its read returns; one deadline per lookup from creation; no lookup for
+  an abandoned caller; overlapping reloads share a re-read. Repair range NOT re-reviewed (spend rule). A
+  BEHAVIOUR THE PLAN IMPLIES, said to the owner: after two failed tab reads end a tab (the old count, deleted
+  in slice 4), a reload inside the interval of the last good answer is confirmed from that answer. SLICE 2 IN
+  FLIGHT (branch `feat/session-check-on-action-2`, worktree `sca2`, scratchpad `brief-sca2.md`): every policy
+  decision asks the rule (`GroupAuthorizationHandler`), the second wording in `AuthorizationRecheck`.
+  (cq) THE GROUP MODULES' REVIEW REPAIRS (RA) MERGED 5dbc7727 (app 2.37.59 at db8fd004; AD Group Management
+  2.16.16, Self-Service Groups 1.14.12). Three Opus agents: items 1 to 10 of `brief-d2bg-ra.md`, then the
+  supervisor's correction of (cn). SUPERVISOR-GATED at fa0b6735 (the branch merged with master a2159fe7 by the
+  supervisor): build 18 warnings (one fewer than master - a nullable warning the branch removed), 0 errors;
+  12544 xUnit = 12445 + 99; format; diff-check; ASCII; merged tree identical outside `.agents`. As merged:
+  one writable controller of the group's domain is located once per operation (`DomainControllerLocator.
+  LocateWritable`, shared) and names every call; the membership write is `Set-ADGroup -Identity <group
+  objectGUID> -Add/-Remove @{member='<GUID=member>'}` - the ONLY use of the alternative DN form, the one
+  Microsoft's specification states; the access-list read, the pre-check, the cycle probe and the read-back
+  read the group, the member and the candidate by objectGUID (`-Identity`) and then use their current names,
+  each re-read once after the search so a rename inside that instant is "could not be confirmed" or a refusal,
+  never a wrong answer; a group or member whose distinguished name is no longer the one its checks were made on
+  is refused (`refusedAt: ChangedSinceChecked`); a read-back that cannot be made is `NotConfirmed` (table "Not
+  confirmed", audit `Undetermined`, outcome-unknown mail); a batch binds its group's GUID once, reloads nothing
+  after an operator-level refusal and says "1 refused, K not attempted". The test stand-in
+  (`MembershipDirectoryStandIn`) refuses the alternative form in a filter or a search base. Repair range NOT
+  re-reviewed (spend rule). STILL TWO PRIVATE COPIES of the controller locate (Licensing Updates - being
+  switched by RB; Emergency Disable). KNOWN LIMIT: a move after the preparation re-read and before the send
+  (the final ask, up to 30 s) is still reached by GUID. OWNER'S DEV CHECKS (they rest on a real directory):
+  through both group pages, add and remove a member of the group's own domain and one of another domain of the
+  forest - the app says added / removed, not "could not be confirmed" or "failed" (that is the test of
+  `Set-ADGroup -Add @{member='<GUID=...>'}` through the AD module); a nesting cycle is still refused; a bulk
+  batch on a healthy group runs end to end.
+  (cr) RB IN FLIGHT (Licensing Updates, Account Lockout Remediation; branch `fix/recheck-2bg-repairs-licensing`
+  from fa0b6735, worktree `rb`, scratchpad `brief-d2bg-rb.md`, ten items). Also in flight: RC, RD, RE, and
+  session-check slice 2.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2110,7 +2151,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.57). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.59). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

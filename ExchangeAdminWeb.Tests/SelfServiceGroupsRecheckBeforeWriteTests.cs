@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Management.Automation.Runspaces;
 using System.Reflection;
 using ExchangeAdminWeb.Services;
@@ -35,7 +34,12 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     private const string RenamedGroupDn = "CN=Finance Team Renamed,OU=Groups,DC=contoso,DC=test";
     private const string ProtectedMemberRefusal = "That user is a protected account and cannot be changed here. Contact the IT Support Desk.";
 
+    private const string RenamedMemberDn = "CN=Jo Doe Renamed,OU=Users,DC=contoso,DC=test";
+
     private static readonly Guid GroupGuid = Guid.Parse("7a6b5c4d-3e2f-4a0b-9c8d-7e6f5a4b3c2d");
+
+    // A principal that takes another's name once that one is renamed.
+    private static readonly Guid NameTaker = Guid.Parse("0a1b2c3d-0000-4000-8000-0000000000bb");
 
     private static readonly ManageableGroup Finance = new()
     {
@@ -55,15 +59,20 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     ];
 
     private readonly RecheckBeforeWriteHarness _h = new();
-    private readonly StandInDirectory _dir = new();
+    private readonly MembershipDirectoryStandIn _dir = new(CallerSid);
     private readonly StandInSelfService _service;
     private readonly ExchangeAdminWeb.Services.Progress.ActivityProgressService _progress = new();
 
     public SelfServiceGroupsRecheckBeforeWriteTests()
     {
         _service = new StandInSelfService(_h.Protection, _h.Servicers, _dir);
+        _dir.Add(GroupGuid, GroupDn, isGroup: true);
+        foreach (var person in People)
+            _dir.Add(Guid.Parse(person.Guid), person.Dn);
         _dir.Seen += _h.Sequence.Add;
     }
+
+    private static Guid Id(int person) => Guid.Parse(People[person].Guid);
 
     public void Dispose()
     {
@@ -95,8 +104,8 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await Run(page, write);
 
-        Assert.DoesNotContain(StandInDirectory.WriteCall, _dir.Calls);
-        Assert.Contains(StandInDirectory.DaclCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Contains(MembershipDirectoryStandIn.DaclCall, _dir.Calls);
         Assert.Equal(2, _h.Asked.Count(asked => asked == Policy));
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal(ActionOf(write), Text(row, "action"));
@@ -118,7 +127,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await Run(page, write);
 
-        Assert.DoesNotContain(StandInDirectory.WriteCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
         Assert.True(_h.Permitted);
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("Authorization denied", Text(row, "error"));
@@ -141,7 +150,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await Run(page, write);
 
-        Assert.DoesNotContain(StandInDirectory.WriteCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
         if (!atTheServicesAsk)
         {
             Assert.Empty(_dir.Calls);
@@ -167,12 +176,12 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         await Run(page, write);
 
         var lastAsk = _h.Sequence.FindLastIndex(step => step == $"ask {Policy}");
-        var firstRead = _h.Sequence.IndexOf(StandInDirectory.MembershipCall);
-        var theWrite = _h.Sequence.IndexOf(StandInDirectory.WriteCall);
+        var firstRead = _h.Sequence.IndexOf(MembershipDirectoryStandIn.MembershipCall);
+        var theWrite = _h.Sequence.IndexOf(MembershipDirectoryStandIn.WriteCall);
         Assert.True(firstRead >= 0 && lastAsk > firstRead && theWrite == lastAsk + 1,
             $"the ask is not the last step before the write: {string.Join(" | ", _h.Sequence)}");
         Assert.Equal(GroupGuid.ToString(), _dir.WrittenIdentities.Single());
-        Assert.Equal(write == "Add", _dir.Members.Contains(People[0].Dn));
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
 
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("Success", Text(row, "result"));
@@ -194,7 +203,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await Run(page, write);
 
-        Assert.DoesNotContain(StandInDirectory.WriteCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal(ProtectedMemberRefusal, Text(row, "error"));
         AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck: true);
@@ -212,7 +221,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await Run(page, "Add");
 
-        Assert.Contains(People[0].Dn, _dir.Members);
+        Assert.True(_dir.HasMember(GroupGuid, Id(0)));
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("Success", Text(row, "result"));
         Assert.Contains(ServicerGroup, row.GetRawText(), StringComparison.Ordinal);
@@ -235,7 +244,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await Run(page, "Add");
 
-        Assert.DoesNotContain(StandInDirectory.WriteCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
         AssertRefusalRow(row, "Authorization", foundAtRecheck: atTheSend);
@@ -260,26 +269,58 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await RunBatch(page, write);
 
-        Assert.Equal(1, _dir.Calls.Count(call => call == StandInDirectory.WriteCall));
-        Assert.Equal(write == "Add", _dir.Members.Contains(People[0].Dn));
-        Assert.Equal(write == "Remove", _dir.Members.Contains(People[1].Dn));
+        Assert.Equal(1, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal(write == "Remove", _dir.HasMember(GroupGuid, Id(1)));
 
         var rows = _h.AuditRows();
         var batch = rows.Single(r => Text(r, "action") == BatchActionOf(write));
         var detail = Text(batch, "error")!;
         Assert.StartsWith("Stopped part-way", detail, StringComparison.Ordinal);
         Assert.Contains($"1 of 3 member(s) {(write == "Add" ? "added" : "removed")}", detail, StringComparison.Ordinal);
-        Assert.Contains("1 not attempted", detail, StringComparison.Ordinal);
+        // The member it stopped at is counted as refused, apart from the one after it, which was not attempted.
+        Assert.Contains("1 refused, 1 not attempted", detail, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", detail, StringComparison.Ordinal);
         var refused = rows.Single(r => Text(r, "action") == ActionOf(write) && Text(r, "result") == "Failed");
         AssertRefusalRow(refused, "Authorization", foundAtRecheck: true);
 
         var shown = RenderedText(page);
         Assert.Contains("Stopped part-way", shown, StringComparison.Ordinal);
+        Assert.Contains("1 refused, 1 not attempted", shown, StringComparison.Ordinal);
         Assert.Contains("Not attempted - the batch stopped", shown, StringComparison.Ordinal);
         var mail = Assert.Single(_h.AdminNotices());
         Assert.False(mail.Success);
         Assert.StartsWith("Stopped part-way", mail.Error, StringComparison.Ordinal);
+        Assert.Contains("1 refused, 1 not attempted", mail.Error, StringComparison.Ordinal);
+    }
+
+    // After the operator's own permission stops a batch, nothing more is read or shown on that operator's authority: the
+    // member list is not read again, and the result says so.
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task ABatchStoppedByThePermission_DoesNotReadTheMemberListAgain(string write)
+    {
+        var page = BatchPageFor(write);
+        AtTheMembershipRead(3, () => _h.Permitted = false);
+
+        await RunBatch(page, write);
+
+        Assert.Equal(1, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(0, _service.MemberListReads);
+        Assert.Contains("The member list was not refreshed.", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // A batch that ran to its end reads the member list once, as before.
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task ABatchThatRanToItsEnd_ReadsTheMemberListOnce(string write)
+    {
+        var page = BatchPageFor(write);
+
+        await RunBatch(page, write);
+
+        Assert.Equal(3, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(1, _service.MemberListReads);
     }
 
     // Refused at the first member's write: nothing was attempted, and the batch is recorded as the refusal it is.
@@ -292,7 +333,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
 
         await RunBatch(page, write);
 
-        Assert.DoesNotContain(StandInDirectory.WriteCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
         var batch = _h.AuditRows().Single(r => Text(r, "action") == BatchActionOf(write));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(batch, "error"));
         AssertRefusalRow(batch, "Authorization", foundAtRecheck: true);
@@ -309,11 +350,11 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     public async Task AGroupRenamedBeforeTheWrite_IsWrittenByItsObjectGuid_AndTheResultIsWhatTheDirectoryShows(string write)
     {
         var page = PageFor(write);
-        AtTheMembershipRead(1, () => _dir.GroupDn = RenamedGroupDn);
+        AtTheMembershipRead(1, () => _dir.Move(GroupGuid, RenamedGroupDn));
 
         await Run(page, write);
 
-        Assert.Equal(write == "Add", _dir.Members.Contains(People[0].Dn));
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
         Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
         Assert.Contains(write == "Add" ? "The user was added to the group." : "The user was removed from the group.",
             RenderedText(page), StringComparison.Ordinal);
@@ -329,13 +370,13 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         var page = PageFor(write);
         AtTheMembershipRead(1, () =>
         {
-            _dir.GroupDn = RenamedGroupDn;
+            _dir.Move(GroupGuid, RenamedGroupDn);
             _dir.WritesFail = true;
         });
 
         await Run(page, write);
 
-        Assert.Contains(People[0].Dn, _dir.Members);
+        Assert.True(_dir.HasMember(GroupGuid, Id(0)));
         Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
         var shown = RenderedText(page);
         Assert.DoesNotContain("removed from the group", shown, StringComparison.Ordinal);
@@ -350,16 +391,319 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         var page = PageFor(write);
         _dir.Seen += call =>
         {
-            if (call == StandInDirectory.WriteCall)
-                _dir.GroupReadable = false;
+            if (call == MembershipDirectoryStandIn.WriteCall)
+                _dir.SetReadable(GroupGuid, false);
         };
 
         await Run(page, write);
 
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        // Not known is its own outcome: recorded Undetermined and mailed as not confirmed, never as failed.
+        Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains("NOT CONFIRMED", Assert.Single(_h.AdminMails()).Subject, StringComparison.Ordinal);
         var shown = RenderedText(page);
         Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
         Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", shown, StringComparison.Ordinal);
+    }
+
+    // A batch whose last member's write could not be read back: that member is "Not confirmed" in the outcome table and
+    // its row is Undetermined, and the batch - every other member done - is recorded Undetermined and mailed as not
+    // confirmed, never as failed.
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task ABatchWhoseLastWriteCannotBeReadBack_IsNotConfirmed_NeverFailed(string write)
+    {
+        var page = BatchPageFor(write);
+        var writes = 0;
+        var vanish = false;
+        _dir.Seen += call =>
+        {
+            if (call == MembershipDirectoryStandIn.WriteCall && ++writes == 3)
+                vanish = true;
+            else if (vanish && call == MembershipDirectoryStandIn.MembershipCall)
+                _dir.SetReadable(GroupGuid, false);
+        };
+
+        await RunBatch(page, write);
+
+        var rows = _h.AuditRows();
+        var members = rows.Where(r => Text(r, "action") == ActionOf(write)).ToList();
+        Assert.Equal(["Success", "Success", "Undetermined"], members.Select(r => Text(r, "result")));
+        Assert.Equal("Undetermined", Text(rows.Single(r => Text(r, "action") == BatchActionOf(write)), "result"));
+        Assert.Contains("NOT CONFIRMED", Assert.Single(_h.AdminMails()).Subject, StringComparison.Ordinal);
+        var shown = RenderedText(page);
+        Assert.Contains("Not confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not done", shown, StringComparison.Ordinal);
+    }
+
+    // The caller's member-write right is read from the group that is written. The selected group grants the caller
+    // nothing; it is moved once read, and another group that does grant the caller takes its name before the access list
+    // is read: the replacement's grant is not the selected group's, and nothing is written.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task TheAccessListIsReadFromTheGroupWritten_NotFromAnotherThatTookItsName(string write)
+    {
+        var replacement = Guid.Parse("7a6b5c4d-3e2f-4a0b-9c8d-000000000bad");
+        _dir.SetGrantsCaller(GroupGuid, false);
+        var page = PageFor(write);
+        var moved = false;
+        _dir.Seen += call =>
+        {
+            if (call != MembershipDirectoryStandIn.DaclCall || moved)
+                return;
+            moved = true;
+            _dir.Move(GroupGuid, RenamedGroupDn);
+            _dir.Add(replacement, GroupDn, isGroup: true, grantsCaller: true);
+        };
+
+        await Run(page, write);
+
+        Assert.True(moved);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains("You are no longer permitted to manage this group's membership.", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // The group is gone by the time it is read back - a removal that did not take, or an add: the read-back is one
+    // observation of the group itself, so a group that is not there is "could not be confirmed", never done.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AGroupGoneAtTheReadBack_LeavesTheChangeNotConfirmed_NeverDone(string write)
+    {
+        var page = PageFor(write);
+        _dir.WritesFail = write != "Add";
+        var written = false;
+        _dir.Seen += call =>
+        {
+            if (call == MembershipDirectoryStandIn.WriteCall)
+                written = true;
+            else if (written && call == MembershipDirectoryStandIn.MembershipCall)
+                _dir.SetReadable(GroupGuid, false);
+        };
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.NotEqual("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", shown, StringComparison.Ordinal);
+    }
+
+    // ---- the member bound by its objectGUID --------------------------------------------------------------------------
+
+    // The member is renamed while the write waits for the operator's permission: the link written and the one read back
+    // name the member checked by its objectGUID, and the result is what the directory shows - never a removal reported
+    // done while the member is still there.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AMemberRenamedBeforeTheWrite_IsWrittenAndReadBackByItsObjectGuid(string write)
+    {
+        var page = PageFor(write);
+        AtTheMembershipRead(1, () => _dir.Move(Id(0), RenamedMemberDn));
+
+        await Run(page, write);
+
+        Assert.Equal($"<GUID={Id(0)}>", _dir.WrittenMembers.Single());
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains(write == "Add" ? "The user was added to the group." : "The user was removed from the group.",
+            RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // Another principal takes the member's name while the write waits: the member checked is the one changed, and the
+    // principal that took its name is neither written nor read back in its place.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AMembersNameTakenByAnotherBeforeTheWrite_TheMemberCheckedIsTheOneChanged(string write)
+    {
+        var page = PageFor(write);
+        AtTheMembershipRead(1, () =>
+        {
+            _dir.Move(Id(0), RenamedMemberDn);
+            _dir.Add(NameTaker, People[0].Dn);
+        });
+
+        await Run(page, write);
+
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.False(_dir.HasMember(GroupGuid, NameTaker));
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains(write == "Add" ? "The user was added to the group." : "The user was removed from the group.",
+            RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // ---- a change inside a read: after its names were read, before it answered ---------------------------------------
+
+    public static TheoryData<string, string> WritesAndChanges()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var write in new[] { "Add", "Remove", "Listed" })
+            foreach (var change in new[] { "member renamed", "member's name taken", "group renamed" })
+                data.Add(write, change);
+        return data;
+    }
+
+    private void Change(string change)
+    {
+        if (change == "group renamed")
+        {
+            _dir.Move(GroupGuid, RenamedGroupDn);
+            return;
+        }
+        _dir.Move(Id(0), RenamedMemberDn);
+        if (change == "member's name taken")
+            _dir.Add(NameTaker, People[0].Dn);
+    }
+
+    // The member or the group changes inside the membership read before the write - after the read named them by the
+    // names they had, before it answered: the answer says nothing of them, so nothing is written and the refusal says so,
+    // recorded as nothing attempted - never "already a member" or "not a member".
+    [Theory]
+    [MemberData(nameof(WritesAndChanges))]
+    public async Task AChangeInsideTheMembershipReadBeforeTheWrite_IsRefused_AndNothingIsWritten(string write, string change)
+    {
+        var page = PageFor(write);
+        InsideTheMembershipRead(1, () => Change(change));
+
+        await Run(page, write);
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.MembershipUnreadStep, foundAtRecheck: false);
+        var shown = RenderedText(page);
+        Assert.Contains("The group's membership could not be read, so nothing was written; load the group again.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("already a member", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("not a member", shown, StringComparison.Ordinal);
+    }
+
+    // The member or the group changes inside the read-back: the change is "could not be confirmed", never done.
+    [Theory]
+    [MemberData(nameof(WritesAndChanges))]
+    public async Task AChangeInsideTheReadBack_LeavesTheChangeNotConfirmed(string write, string change)
+    {
+        var page = PageFor(write);
+        InsideTheMembershipRead(2, () => Change(change));
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", shown, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string, bool> WritesAndRefusals()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var write in new[] { "Add", "Remove", "Listed" })
+            foreach (var refused in new[] { true, false })
+                data.Add(write, refused);
+        return data;
+    }
+
+    // A controller that does not honour the member named by its objectGUID in the write - it refuses the value, or takes
+    // the write and changes nothing: the read-back finds the membership as it was, so the change is failed, never done.
+    [Theory]
+    [MemberData(nameof(WritesAndRefusals))]
+    public async Task AWriteWhoseMemberValueIsNotHonoured_IsNeverDone(string write, bool refused)
+    {
+        var page = PageFor(write);
+        _dir.AlternativeMemberValueRefused = refused;
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // ---- one located controller -----------------------------------------------------------------------------------
+
+    // One writable controller of the group's domain is located from the group's first read, and every call after it -
+    // the group read again, its DACL, the membership read, the write and its read-back - names that controller.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task EveryReadAndTheWrite_NameTheOneLocatedController(string write)
+    {
+        var page = PageFor(write);
+
+        await Run(page, write);
+
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Equal("contoso.test", _dir.Served.Single(s => s.Call == MembershipDirectoryStandIn.LocateCall).Server);
+        var after = _dir.ServersAfterLocation();
+        Assert.Contains(MembershipDirectoryStandIn.DaclCall, _dir.Calls);
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.True(after.Count >= 5, $"too few calls after the location: {after.Count}");
+        Assert.All(after, server => Assert.Equal(MembershipDirectoryStandIn.Controller, server));
+    }
+
+    // No writable controller can be located: refused before the group's permissions or its membership are read, and
+    // nothing is written.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task NoWritableControllerLocated_IsRefusedBeforeAnythingIsReadOrWritten(string write)
+    {
+        _dir.LocatorFailure = "No suitable domain controller was found (stand-in).";
+        var page = PageFor(write);
+
+        await Run(page, write);
+
+        Assert.Empty(_dir.ServersAfterLocation());
+        Assert.DoesNotContain(MembershipDirectoryStandIn.DaclCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.ControllerLocationStep, foundAtRecheck: false);
+        var shown = RenderedText(page);
+        Assert.Contains("No writable domain controller of the group's domain could be located", shown, StringComparison.Ordinal);
+        Assert.Contains("the membership was not read and nothing was written.", shown, StringComparison.Ordinal);
+    }
+
+    // ---- a member not where it was checked --------------------------------------------------------------------------
+
+    public static TheoryData<string, bool> Moves()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var write in new[] { "Add", "Remove", "Listed" })
+            foreach (var intoAnotherContainer in new[] { true, false })
+                data.Add(write, intoAnotherContainer);
+        return data;
+    }
+
+    // The member is moved - into a protected container, or renamed where it is - once its protection check is made and
+    // before the write's preparation reads it again by objectGUID: the write would reach it on its earlier clearance, so
+    // nothing is written and the refusal says why, recorded as nothing attempted.
+    [Theory]
+    [MemberData(nameof(Moves))]
+    public async Task AMemberMovedSinceItsCheck_IsRefused_AndNothingIsWritten(string write, bool intoAnotherContainer)
+    {
+        var page = PageFor(write);
+        var moved = false;
+        _dir.Seen += call =>
+        {
+            if (call != MembershipDirectoryStandIn.LocateCall || moved)
+                return;
+            moved = true;
+            _dir.Move(Id(0), intoAnotherContainer ? "CN=Jo Doe,OU=Protected,DC=contoso,DC=test" : RenamedMemberDn);
+        };
+
+        await Run(page, write);
+
+        Assert.True(moved);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.ChangedSinceCheckedStep, foundAtRecheck: false);
+        Assert.Contains("The member changed in the directory since it was checked; nothing was written; load the group again.",
+            RenderedText(page), StringComparison.Ordinal);
     }
 
     // ---- the page --------------------------------------------------------------------------------------------------
@@ -378,13 +722,31 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         IsRemovable = true,
     };
 
-    // Runs once, at the n-th read of the membership.
+    // Runs once, as soon as the n-th read of the membership has been answered - its search, and the read of the member
+    // again that ends it.
     private void AtTheMembershipRead(int n, Action action)
+    {
+        var reads = 0;
+        var searched = false;
+        _dir.Answered += call =>
+        {
+            if (searched && call == MembershipDirectoryStandIn.ObjectReadCall)
+            {
+                searched = false;
+                action();
+            }
+            else if (call == MembershipDirectoryStandIn.MembershipCall && ++reads == n)
+                searched = true;
+        };
+    }
+
+    // Runs once, inside the n-th read of the membership: after the names it uses were read, before it is answered.
+    private void InsideTheMembershipRead(int n, Action action)
     {
         var reads = 0;
         _dir.Seen += call =>
         {
-            if (call == StandInDirectory.MembershipCall && ++reads == n)
+            if (call == MembershipDirectoryStandIn.MembershipCall && ++reads == n)
                 action();
         };
     }
@@ -392,7 +754,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     private Page PageFor(string write)
     {
         if (write != "Add")
-            _dir.Members.Add(People[0].Dn);
+            _dir.AddMember(GroupGuid, Id(0));
         return NewPage(write == "Add" ? [] : [Listed(People[0])]);
     }
 
@@ -401,7 +763,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         if (write == "Remove")
         {
             foreach (var person in People)
-                _dir.Members.Add(person.Dn);
+                _dir.AddMember(GroupGuid, Guid.Parse(person.Guid));
         }
 
         var page = NewPage(write == "Remove" ? People.Select(Listed).ToList() : []);
@@ -474,120 +836,10 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     // ---- the stand-ins ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The directory a local session reads and writes: the caller, one group known by its objectGUID and its current
-    /// distinguished name, whose DACL grants the caller member-write, and its members by distinguished name. Each call
-    /// is announced as it is taken.
-    /// </summary>
-    private sealed class StandInDirectory
-    {
-        public const string DaclCall = "directory: read the group DACL";
-        public const string MembershipCall = "directory: read the membership";
-        public const string WriteCall = "directory: write the membership";
-
-        private readonly object _lock = new();
-
-        public string GroupDn { get; set; } = SelfServiceGroupsRecheckBeforeWriteTests.GroupDn;
-
-        public bool GroupReadable { get; set; } = true;
-
-        public bool WritesFail { get; set; }
-
-        public HashSet<string> Members { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-        public List<string> Calls { get; } = [];
-
-        public List<string> WrittenIdentities { get; } = [];
-
-        public event Action<string>? Seen;
-
-        public void Record(string call)
-        {
-            lock (_lock)
-                Calls.Add(call);
-            Seen?.Invoke(call);
-        }
-
-        // The group answers to its objectGUID, and to the name it has now - never to a name it no longer has.
-        public bool ReadsGroup(string identity) =>
-            GroupReadable && (identity == GroupGuid.ToString() || string.Equals(identity, GroupDn, StringComparison.OrdinalIgnoreCase));
-
-        // A membership filter matches only a group that can be read, named by its objectGUID or its current name.
-        public bool MatchesMembership(string filter) =>
-            GroupReadable && Members.Any(member =>
-                filter == GroupManagementService.BuildDirectMembershipFilter(GroupGuid, member)
-                || filter == GroupManagementService.BuildDirectMembershipFilter(GroupDn, member));
-
-        public string? Write(string identity, Hashtable? add, Hashtable? remove)
-        {
-            lock (_lock)
-                WrittenIdentities.Add(identity);
-            if (WritesFail)
-                return "The server is unwilling to process the request (stand-in).";
-            if (!ReadsGroup(identity))
-                return $"Directory object not found: '{identity}' (stand-in).";
-            if (add?["member"] is string added)
-                Members.Add(added);
-            if (remove?["member"] is string removed)
-                Members.Remove(removed);
-            return null;
-        }
-
-        public Runspace Session()
-        {
-            var state = InitialSessionState.CreateDefault();
-            state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "no autoloading"));
-            state.Variables.Add(new SessionStateVariableEntry("Dir", this, "the stand-in directory"));
-            state.Commands.Add(new SessionStateFunctionEntry("Import-Module", "[CmdletBinding()] param($Name)"));
-            state.Commands.Add(new SessionStateFunctionEntry("Get-ADUser", $$"""
-                [CmdletBinding()] param($Identity, $Credential)
-                if ("$Identity" -eq '{{CallerSid}}') { [pscustomobject]@{ DistinguishedName = 'CN=Owner,OU=Users,DC=contoso,DC=test' } }
-                """));
-            state.Commands.Add(new SessionStateFunctionEntry("Get-ADGroup", $$"""
-                [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
-                if ($Properties -contains 'nTSecurityDescriptor') {
-                    $global:Dir.Record('{{DaclCall}}')
-                    $sd = [pscustomobject]@{}
-                    $sd | Add-Member -MemberType ScriptMethod -Name GetAccessRules -Value {
-                        param($includeExplicit, $includeInherited, $targetType)
-                        [pscustomobject]@{
-                            AccessControlType = 'Allow'; ActiveDirectoryRights = 32; ObjectType = [guid]'bf9679c0-0de6-11d0-a285-00aa003049e2'
-                            IdentityReference = [pscustomobject]@{ Value = '{{CallerSid}}' }; IsInherited = $false; PropagationFlags = 0
-                        }
-                    }
-                    if ($global:Dir.ReadsGroup("$Identity")) { [pscustomobject]@{ DistinguishedName = $global:Dir.GroupDn; nTSecurityDescriptor = $sd } }
-                    else { Write-Error "Cannot find an object with identity: '$Identity' (stand-in)." }
-                    return
-                }
-                if ($global:Dir.ReadsGroup("$Identity")) {
-                    [pscustomobject]@{ DistinguishedName = $global:Dir.GroupDn; ObjectGUID = '{{GroupGuid}}'; GroupCategory = 'Security'; Name = 'Finance Team' }
-                }
-                else { Write-Error "Cannot find an object with identity: '$Identity' (stand-in)." }
-                """));
-            state.Commands.Add(new SessionStateFunctionEntry("Get-ADObject", $$"""
-                [CmdletBinding()] param($Identity, $LDAPFilter, $Credential, $Server, $Properties)
-                if ($PSBoundParameters.ContainsKey('Identity')) {
-                    if ($global:Dir.ReadsGroup("$Identity")) { [pscustomobject]@{ DistinguishedName = $global:Dir.GroupDn } }
-                    else { Write-Error "Cannot find an object with identity: '$Identity' (stand-in)." }
-                    return
-                }
-                $global:Dir.Record('{{MembershipCall}}')
-                if ($global:Dir.MatchesMembership("$LDAPFilter")) { [pscustomobject]@{ DistinguishedName = $global:Dir.GroupDn } }
-                """));
-            state.Commands.Add(new SessionStateFunctionEntry("Set-ADGroup", $$"""
-                [CmdletBinding()] param($Identity, $Add, $Remove, $Credential, $Server, $Confirm)
-                $global:Dir.Record('{{WriteCall}}')
-                $failure = $global:Dir.Write("$Identity", $Add, $Remove)
-                if ($failure) { Write-Error $failure }
-                """));
-            return RunspaceFactory.CreateRunspace(state);
-        }
-    }
-
-    /// <summary>
     /// The real write paths, with the member resolved as the stand-in holds the people, the module's credential handed
     /// over and the session opened on the stand-in directory. The member list reload answers from the directory.
     /// </summary>
-    private sealed class StandInSelfService(ProtectedPrincipalService protection, ProtectedPrincipalServicerService servicers, StandInDirectory dir)
+    private sealed class StandInSelfService(ProtectedPrincipalService protection, ProtectedPrincipalServicerService servicers, MembershipDirectoryStandIn dir)
         : SelfServiceGroupService(null!, protection, servicers, NullLogger<SelfServiceGroupService>.Instance)
     {
         private int _memberLookups;
@@ -606,14 +858,22 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
             (string username, string password, string domain) creds, string memberObjectGuid, string? memberDn) =>
             Principal(People.Single(p => p.Guid == memberObjectGuid));
 
+        private int _memberListReads;
+
+        public int MemberListReads => _memberListReads;
+
         public override Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(
-            string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid) =>
-            Task.FromResult<IReadOnlyList<GroupMember>>(People.Where(p => dir.Members.Contains(p.Dn)).Select(Listed).ToList());
+            string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid)
+        {
+            Interlocked.Increment(ref _memberListReads);
+            return Task.FromResult<IReadOnlyList<GroupMember>>(People.Where(p => dir.HasMember(GroupGuid, Guid.Parse(p.Guid))).Select(Listed).ToList());
+        }
 
         private ResolvedDirectoryPrincipal Principal((string Upn, string Name, string Dn, string Guid) person)
         {
             Interlocked.Increment(ref _memberLookups);
-            return new ResolvedDirectoryPrincipal("Test-AD", person.Name, person.Upn, null, person.Upn, person.Dn, person.Guid, null);
+            // The member as the directory holds it when it is resolved: by the name it has then.
+            return new ResolvedDirectoryPrincipal("Test-AD", person.Name, person.Upn, null, person.Upn, dir.DnOf(Guid.Parse(person.Guid)), person.Guid, null);
         }
     }
 }
