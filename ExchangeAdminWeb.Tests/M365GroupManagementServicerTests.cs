@@ -49,7 +49,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: null);
 
-        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn(ServicerSid));
+        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn(ServicerSid), HeldBy(UserIn(ServicerSid)));
 
         Assert.False(result.Success);
         Assert.Contains("protected principal", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -61,7 +61,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn("S-1-5-21-1-2-3-9999"));
+        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn("S-1-5-21-1-2-3-9999"), HeldBy(UserIn("S-1-5-21-1-2-3-9999")));
 
         Assert.False(result.Success);
         Assert.Contains("protected principal", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -73,7 +73,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn(ServicerSid));
+        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn(ServicerSid), HeldBy(UserIn(ServicerSid)));
 
         AssertServiced(result);
     }
@@ -83,7 +83,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        AssertServiced(await service.AddOwnerAsync(GroupId, ProtectedMember, UserIn(ServicerSid)));
+        AssertServiced(await service.AddOwnerAsync(GroupId, ProtectedMember, UserIn(ServicerSid), HeldBy(UserIn(ServicerSid))));
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        AssertServiced(await service.RemoveMemberAsync(GroupId, ObjectId, ProtectedMember, UserIn(ServicerSid)));
+        AssertServiced(await service.RemoveMemberAsync(GroupId, ObjectId, ProtectedMember, UserIn(ServicerSid), HeldBy(UserIn(ServicerSid))));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        AssertServiced(await service.RemoveOwnerAsync(GroupId, ObjectId, ProtectedMember, UserIn(ServicerSid)));
+        AssertServiced(await service.RemoveOwnerAsync(GroupId, ObjectId, ProtectedMember, UserIn(ServicerSid), HeldBy(UserIn(ServicerSid))));
     }
 
     // Past the gate: the write was sent, and the note naming the override travels back for the page's audit.
@@ -118,7 +118,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
         // covers "groups", and it must not.
         var service = CreateService(servicerGroups: null, otherModuleServicerGroups: [ServicerSid]);
 
-        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn(ServicerSid));
+        var result = await service.AddMemberAsync(GroupId, ProtectedMember, UserIn(ServicerSid), HeldBy(UserIn(ServicerSid)));
 
         Assert.False(result.Success);
         Assert.Contains("protected principal", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -129,7 +129,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var result = await service.AddMemberAsync(GroupId, ProtectedMember, actingUser: null);
+        var result = await service.AddMemberAsync(GroupId, ProtectedMember, actingUser: null, HeldBy(null));
 
         Assert.False(result.Success);
         Assert.Contains("protected principal", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -142,6 +142,11 @@ public sealed class M365GroupManagementServicerTests : IDisposable
         new(new ClaimsIdentity(
             [new Claim(ClaimTypes.Name, "ANALOG\\tester"), new Claim(ClaimTypes.Role, groupSid)],
             "TestAuth"));
+
+    // The operator's permission holds throughout, and the circuit holds the same operator the gate was handed: the
+    // re-check before the write decides the servicer grant again, of that operator.
+    private static WritePermission HeldBy(ClaimsPrincipal? user) =>
+        WriteAuthorityStandIn.Permission(_ => true, operatorNow: user is null ? null : () => user);
 
     private M365GroupManagementService CreateService(
         string[]? servicerGroups,

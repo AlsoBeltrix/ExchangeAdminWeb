@@ -1360,10 +1360,12 @@
         }
     }
 
-    // The principal this page was authorized for, kept for the snapshot a detail-export job carries:
-    // the runner has no principal, so it re-checks that snapshot before every message.
+    // The principal this page was authorized for. A page that holds none submits no detail-export job; the job's own
+    // snapshot is taken of the operator as read at the submission's last ask, never of this one.
     private System.Security.Claims.ClaimsPrincipal? operatorPrincipal;
     [Inject] private SectionAccessService SectionAccess { get; set; } = default!;
+    [Inject] private ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; set; } = default!;
+    [Inject] private ILogger<MessageTrace> Logger { get; set; } = default!;
 
     private async Task EmailSelectedDetails()
     {
@@ -1416,11 +1418,13 @@
         var ticket = ticketNumber;
         try
         {
-            if (!await MaySearchAsync("MessageTrace_DetailEmailJob", target, ticket))
-            {
-                detailActionError = SearchDenied;
-                return;
-            }
+            // What the submission is allowed on: the module's permission and Trace Search beside it, the two the job's
+            // snapshot carries. Asked once, afresh, as the last step before the job is queued - the job built in full
+            // first - with the circuit's revocation mark read once more immediately before the enqueue. A refusal queues
+            // nothing; one that could not be made says so. The snapshot is taken in the ask, of the operator as read there.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a detail export job submission")
+                .Requiring("MessageTrace", "Authorization denied.", "Authorization denied")
+                .Requiring("MessageTraceSearch", SearchDenied);
 
             // Off-circuit bulk job (decision 5). The processor mails a LINK to the reports page to
             // whatever the operator left in the box - an empty set means notify nobody, and the
@@ -1431,9 +1435,12 @@
                 UserEmail = userEmail?.Trim(),
                 Recipients = recipients.ToList(),
             };
-            var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+            var jobId = Guid.NewGuid().ToString("N");
+            var submittedAt = DateTime.UtcNow;
+            var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload);
+            ExchangeAdminWeb.Services.Jobs.BulkJob JobWith(string authSnapshotJson) => new()
             {
-                Id = Guid.NewGuid().ToString("N"),
+                Id = jobId,
                 ModuleId = ExchangeAdminWeb.Services.Jobs.MessageTraceDetailJobProcessor.ModuleName,
                 JobType = ExchangeAdminWeb.Services.Jobs.MessageTraceDetailJobPayload.JobType,
                 Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
@@ -1441,20 +1448,40 @@
                 SubmittedByDisplay = currentUser,
                 SubmittedIp = clientIpAddress,
                 Ticket = ticket,
-                // The operator's access to the module and, beside it, to trace search: the export is trace
-                // search's work, so the job carries both decisions.
-                AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                    operatorPrincipal, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace"))
-                    .WithGranular(operatorPrincipal, "MessageTraceSearch", SectionAccess.GetGroupsForSection("MessageTraceSearch")).ToJson(),
-                PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
-                SubmittedAtUtc = DateTime.UtcNow,
+                AuthSnapshotJson = authSnapshotJson,
+                PayloadJson = payloadJson,
+                SubmittedAtUtc = submittedAt,
             };
-            BulkJobs.Enqueue(job);
+
+            // The operator's access to the module and, beside it, to trace search: the export is trace search's work, so
+            // the job carries both decisions, taken of the operator this ask reads and from the groups as they stand then,
+            // and the job is completed with them in the ask - before the claim, so only the enqueue follows it. A section
+            // store that cannot be read makes the ask one that could not be made.
+            ExchangeAdminWeb.Services.Jobs.BulkJob? job = null;
+            var authority = permission
+                .Also(ask =>
+                {
+                    job = JobWith(ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
+                            ask.Operator, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace"))
+                        .WithGranular(ask.Operator, "MessageTraceSearch", SectionAccess.GetGroupsForSection("MessageTraceSearch")).ToJson());
+                    return Task.FromResult<WriteRefusal?>(null);
+                })
+                .ForTarget(TargetProtection.NotAPrincipal("a detail export job reads messages and writes no principal"));
+            var sent = await AuthorizationRecheck.SendAsync(authority, Logger, "a detail export job submission",
+                () => Task.FromResult(BulkJobs.Enqueue(job!)));
+            if (sent.Refusal is { } refusal)
+            {
+                detailActionError = refusal.Message;
+                Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, refusal.Recorded, ticket,
+                    refusal.Extra());
+                return;
+            }
+
             emailJobSubmitted = true;
-            exportActivity.Complete(true, $"Queued as job {job.Id}.");
+            exportActivity.Complete(true, $"Queued as job {jobId}.");
             submittedRecipientsDisplay = string.Join(", ", recipients);
             var notified = recipients.Count == 0 ? "no notification" : string.Join(", ", recipients);
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {job.Id}; notify: {notified}", ticket);
+            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {jobId}; notify: {notified}", ticket);
         }
         catch (Exception ex)
         {

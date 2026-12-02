@@ -319,7 +319,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph { [$"/users/{FarUpn}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{FarObjectId}}"}""") };
         var service = M365(graph);
 
-        var result = await service.AddMemberAsync("group-1", FarUpn, _h.Operator);
+        var result = await service.AddMemberAsync("group-1", FarUpn, _h.Operator, HeldThroughout());
 
         Assert.False(result.Success);
         Assert.Equal("This member is a protected principal. Operation not permitted.", result.Message);
@@ -332,7 +332,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph { [$"/users/{FarObjectId}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{FarObjectId}}"}""") };
         var service = M365(graph);
 
-        var result = await service.RemoveMemberAsync("group-1", FarObjectId, FarUpn, _h.Operator);
+        var result = await service.RemoveMemberAsync("group-1", FarObjectId, FarUpn, _h.Operator, HeldThroughout());
 
         Assert.False(result.Success);
         Assert.Equal("This member is a protected principal. Operation not permitted.", result.Message);
@@ -350,7 +350,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph { [$"/users/{FarObjectId}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{FarObjectId}}"}""") };
         var service = M365(graph);
 
-        var result = await service.AddMemberAsync("group-1", FarObjectId, _h.Operator);
+        var result = await service.AddMemberAsync("group-1", FarObjectId, _h.Operator, HeldThroughout());
 
         Assert.False(result.Success);
         Assert.Equal("This member is a protected principal. Operation not permitted.", result.Message);
@@ -363,7 +363,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph { [$"/users/{FarObjectId}?$select=id"] = (HttpStatusCode.OK, $$"""{"id":"{{FarObjectId}}"}""") };
         var service = M365(graph);
 
-        var result = await service.RemoveMemberAsync("group-1", FarObjectId, "", _h.Operator);
+        var result = await service.RemoveMemberAsync("group-1", FarObjectId, "", _h.Operator, HeldThroughout());
 
         Assert.False(result.Success);
         Assert.Equal("This member is a protected principal. Operation not permitted.", result.Message);
@@ -384,7 +384,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         };
         var service = M365(graph);
 
-        var result = await service.RemoveMemberAsync("group-1", plainId, "", _h.Operator);
+        var result = await service.RemoveMemberAsync("group-1", plainId, "", _h.Operator, HeldThroughout());
 
         Assert.True(result.Success, result.Message);
         Assert.Contains($"DELETE /groups/group-1/members/{plainId}/$ref", graph.Requests);
@@ -418,8 +418,8 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph();
         var service = M365(graph);
 
-        var added = await service.AddMemberAsync("group-1", "  ", _h.Operator);
-        var removed = await service.RemoveMemberAsync("group-1", "", "", _h.Operator);
+        var added = await service.AddMemberAsync("group-1", "  ", _h.Operator, HeldThroughout());
+        var removed = await service.RemoveMemberAsync("group-1", "", "", _h.Operator, HeldThroughout());
 
         Assert.False(added.Success);
         Assert.False(removed.Success);
@@ -434,7 +434,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph();
         var service = M365(graph);
 
-        var result = await service.AddMemberAsync("group-1", "nobody", _h.Operator);
+        var result = await service.AddMemberAsync("group-1", "nobody", _h.Operator, HeldThroughout());
 
         Assert.False(result.Success);
         Assert.Contains("was not found in the directory", result.Message, StringComparison.Ordinal);
@@ -448,7 +448,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph { [$"/groups/group-1/members/{device}/$ref"] = (HttpStatusCode.NoContent, "") };
         var service = M365(graph);
 
-        var result = await service.RemoveMemberAsync("group-1", device, "", _h.Operator);
+        var result = await service.RemoveMemberAsync("group-1", device, "", _h.Operator, HeldThroughout());
 
         Assert.True(result.Success, result.Message);
         Assert.Contains($"DELETE /groups/group-1/members/{device}/$ref", graph.Requests);
@@ -462,7 +462,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         var graph = new StandInGraph { [$"/users/{member}?$select=id"] = (HttpStatusCode.Forbidden, "") };
         var service = M365(graph);
 
-        var result = await service.RemoveMemberAsync("group-1", member, "someone@contoso.test", _h.Operator);
+        var result = await service.RemoveMemberAsync("group-1", member, "someone@contoso.test", _h.Operator, HeldThroughout());
 
         Assert.False(result.Success);
         Assert.Contains("Protection check unavailable", result.Message, StringComparison.Ordinal);
@@ -470,6 +470,9 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
     }
 
     // ----- fixtures -----
+
+    // The operator's permission holds throughout, asked of the same operator the gate was handed.
+    private WritePermission HeldThroughout() => WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => _h.Operator);
 
     private M365GroupManagementService M365(StandInGraph graph) =>
         new(new GraphClientFactory(_moduleConfig, _delinea, _http), _protection, _servicers, NullLogger<M365GroupManagementService>.Instance)
