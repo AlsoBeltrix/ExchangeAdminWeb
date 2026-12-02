@@ -1,0 +1,59 @@
+using System.Security.Claims;
+using ExchangeAdminWeb.Services;
+
+namespace ExchangeAdminWeb.Authorization;
+
+/// <summary>
+/// A module admin's grant where it authorises a write - Module Configuration's save and its Verify actions for a module
+/// admin who is not a global admin: the sign-in holds one of the module's admin groups, and the directory's answer for the
+/// account (<see cref="OperatorAccessCheck"/>) shows it enabled and in one of them.
+/// </summary>
+/// <remarks>
+/// With <see cref="CircuitRevalidationOptions.Enabled"/> off, decided on the sign-in alone, as every decision then is. What a
+/// page renders for a module admin is still decided on the sign-in alone (<see cref="ModuleAdminService.IsModuleAdmin"/>).
+/// </remarks>
+public sealed class ModuleAdminAccess
+{
+    private readonly ModuleAdminService _moduleAdmins;
+
+    // Null when the rule is off: revalidation switched off, or one built for a test of the sign-in alone.
+    private readonly OperatorAccessCheck? _accessCheck;
+
+    public ModuleAdminAccess(ModuleAdminService moduleAdmins, OperatorAccessCheck accessCheck, CircuitRevalidationOptions revalidation)
+        : this(moduleAdmins)
+    {
+        ArgumentNullException.ThrowIfNull(accessCheck);
+        ArgumentNullException.ThrowIfNull(revalidation);
+        _accessCheck = revalidation.Enabled ? accessCheck : null;
+    }
+
+    /// <summary>Decides on the sign-in alone, as with revalidation switched off. Internal, so the container never builds it.</summary>
+    internal ModuleAdminAccess(ModuleAdminService moduleAdmins)
+    {
+        _moduleAdmins = moduleAdmins;
+    }
+
+    /// <summary>
+    /// Confirmed when <paramref name="user"/> is a module admin of <paramref name="moduleId"/> and the directory agrees;
+    /// Refused when the sign-in or the directory says no; Unverified when the directory's answer could not be had.
+    /// </summary>
+    public async Task<AccessCheckOutcome> DecideAsync(string moduleId, ClaimsPrincipal user)
+    {
+        if (!_moduleAdmins.IsModuleAdmin(moduleId, user))
+            return AccessCheckOutcome.Refused;
+
+        if (_accessCheck is null)
+            return AccessCheckOutcome.Confirmed;
+
+        var grants = GroupMembershipChecker.UsableSidsOnly(_moduleAdmins.GetModuleAdmins(moduleId));
+        try
+        {
+            return await _accessCheck.ConfirmsOneOfAsync(user, grants, $"ModuleAdmin {moduleId}", CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return AccessCheckOutcome.Unverified;
+        }
+    }
+}

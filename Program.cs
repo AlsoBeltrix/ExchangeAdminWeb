@@ -174,6 +174,8 @@ try
     // The one rule for when the directory is asked about an operator; page requests are decided by it, the circuit
     // still by the revalidator above, each with its own recorded answers.
     builder.Services.AddSingleton<OperatorAccessCheck>();
+    // A module admin's grant where it authorises a write: the sign-in's groups, then the same rule's answer.
+    builder.Services.AddSingleton<ModuleAdminAccess>();
     builder.Services.AddScoped<CircuitRevocation>();
     builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider,
         MembershipRevalidatingAuthenticationStateProvider>();

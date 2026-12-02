@@ -85,6 +85,7 @@ internal sealed class SettingsPageHarness : IDisposable
             Config, NullLogger<SectionAccessService>.Instance, Env, Catalog, new SectionAccessRepository(SectionStore));
         AdminsStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         ModuleAdmins = new ModuleAdminService(Env, new ModuleAdminRepository(AdminsStore), NullLogger<ModuleAdminService>.Instance);
+        ModuleAdminAccess = new ExchangeAdminWeb.Authorization.ModuleAdminAccess(ModuleAdmins);
 
         var log = new JsonlLogService(Config, NullLogger<JsonlLogService>.Instance);
         Trace = new OperationTraceService(Config, log);
@@ -133,6 +134,12 @@ internal sealed class SettingsPageHarness : IDisposable
     public SectionAccessService SectionAccess { get; }
     public AttributeEditorHarness.SwitchableStore AdminsStore { get; }
     public ModuleAdminService ModuleAdmins { get; }
+
+    /// <summary>
+    /// What Module Configuration decides a module admin's write grant on: the sign-in alone, as with revalidation off, unless
+    /// a test sets one that asks a stand-in directory.
+    /// </summary>
+    public ExchangeAdminWeb.Authorization.ModuleAdminAccess ModuleAdminAccess { get; set; }
     public OperationTraceService Trace { get; }
     public AuditService Audit { get; }
     public AttributeEditorHarness.SwitchableStore LogLevelStore { get; }
@@ -203,6 +210,7 @@ internal sealed class SettingsPageHarness : IDisposable
         {
             ["ModuleConfigSvc"] = ModuleConfig,
             ["ModuleAdmin"] = ModuleAdmins,
+            ["ModuleAdminAccess"] = ModuleAdminAccess,
             ["Enablement"] = Enablement,
             ["SectionAccess"] = SectionAccess,
             ["Catalog"] = Catalog,
