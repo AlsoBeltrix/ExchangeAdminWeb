@@ -1001,7 +1001,8 @@ Management (a member's add and removal, one at a time or in a batch; a protected
 requirement added with `.Also`, the protected group's is the target) and Self-Service Groups (the same writes; it
 consults no Protected Group Targets, so a protected member is the write's target) and Licensing Updates (each
 account's write in a run, the run stopped at a refusal of the operator's permission; a protected account is the
-write's target). Every other
+write's target) and Account Lockout Remediation (the one remote logoff command of an execute request; each
+protected user a servicer logs off is a requirement added with `.Also`). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

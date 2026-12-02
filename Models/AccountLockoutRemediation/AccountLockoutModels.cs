@@ -58,7 +58,13 @@ public sealed record AccountLogoffResult(
     int FailureCount,
     IReadOnlyList<ComputerSessionActionRow> Rows);
 
+/// <param name="Permission">
+/// What a logoff needs of its operator, from the page that holds the operator: asked again, with each protected user's
+/// servicer grant, as the last thing awaited before the remote logoff is sent. Null for a dry run; an execute request
+/// without one is refused at the send.
+/// </param>
 public sealed record AccountLockoutOperatorContext(
     ClaimsPrincipal Principal,
     string DisplayName,
-    string IpAddress);
+    string IpAddress,
+    ExchangeAdminWeb.Services.WritePermission? Permission = null);

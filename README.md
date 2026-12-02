@@ -1955,6 +1955,13 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
   permission included - except one refused for a missing ticket; a dry run mails nobody
 - Targets are re-resolved through Protected Principals with an immutable-GUID re-check
   immediately before logoff; all paths audited and traced
+- The remote logoff - one command over every machine - asks the operator's permission again as the last step before
+  it is sent, after the protection checks and the SID reads. What is read afresh is the app's own permission stores
+  (the module enabled, its `Access` and `Logoff` section access), the circuit's revocation mark and, for each
+  protected user being serviced, the servicer entry; a removal from a directory group is detected by the next
+  successful session re-check (Session Revalidation). A refusal sends nothing and is recorded; one that could not be
+  made is told and recorded as "Authorization could not be re-checked", never as a denial, and a servicer entry that
+  cannot be read blocks that user in those words
 - Granular `Logoff` permission gates execution separately from `Access`
 - **Requires:** module-scoped AD credential (`DelineaSecretId`) with rights to read lockout
   events, query sessions, and log off sessions; WinRM to target machines

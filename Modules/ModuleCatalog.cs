@@ -531,7 +531,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.10",
+            Version = "1.3.11",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
