@@ -135,6 +135,12 @@ public sealed record AccessCheckResult
 /// nothing is awaited inside it. Answers the rule no longer allows are swept when an answer is recorded.
 /// </para>
 /// <para>
+/// While the circuit keeps its own check and recorded answers, the two share every answer either reads
+/// (<see cref="Record"/>, <see cref="AnswerRecorded"/>): for one account the answer read last, by either, is the one
+/// both decide on, so a newer refusal is never outvoted by an older confirmation. A failed read on either changes
+/// neither.
+/// </para>
+/// <para>
 /// A caller waits at most <see cref="CircuitRevalidationOptions.LookupTimeout"/> from its own arrival. A caller whose wait
 /// runs out gets Unverified, saying which domain controllers the lookup had asked; one whose token is cancelled gets its
 /// own cancellation. Neither changes anything. Everything else - an unexpected exception included - is a result.
@@ -441,13 +447,17 @@ public sealed class OperatorAccessCheck
             outcome = LookupOutcome.Failed($"The directory lookup failed: {ex.Message}");
         }
 
+        var recorded = false;
         lock (_sync)
         {
             if (!_accounts.TryGetValue(userSid, out var account))
                 _accounts[userSid] = account = new AccountState();
 
             if (outcome.Answer is { } answer && (account.Answer is null || account.Answer.Started <= answer.Started))
+            {
                 account.Answer = answer;
+                recorded = true;
+            }
 
             if (ReferenceEquals(account.Lookup, lookup))
                 account.Lookup = null;
@@ -459,6 +469,9 @@ public sealed class OperatorAccessCheck
                 SweepLocked(userSid);
         }
 
+        if (recorded)
+            AnswerRecorded?.Invoke(userSid, outcome.Answer!);
+
         if (outcome.Answer is null)
         {
             _logger.LogWarning(
@@ -466,6 +479,34 @@ public sealed class OperatorAccessCheck
         }
 
         return outcome;
+    }
+
+    /// <summary>
+    /// Raised, outside the lock, with every answer a lookup of this check records, so the circuit's own recorded answers
+    /// decide on it too while they exist. A failed lookup raises nothing.
+    /// </summary>
+    internal event Action<string, AccountAnswer>? AnswerRecorded;
+
+    /// <summary>
+    /// Records an answer the circuit's own check read, stamped with its read's start on <see cref="Clock"/>, unless the
+    /// account's recorded answer is newer: whichever path read the directory last, its answer is the one both decide on.
+    /// Raises nothing.
+    /// </summary>
+    internal void Record(string userSid, OperatorDirectoryMembership membership, long started)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userSid);
+        ArgumentNullException.ThrowIfNull(membership);
+
+        lock (_sync)
+        {
+            if (!_accounts.TryGetValue(userSid, out var account))
+                _accounts[userSid] = account = new AccountState();
+
+            if (account.Answer is null || account.Answer.Started <= started)
+                account.Answer = new AccountAnswer(membership, started);
+
+            SweepLocked(userSid);
+        }
     }
 
     // Every other account whose answer the rule no longer allows and whose lookup is not under way (aud-a29j's rule).

@@ -396,7 +396,7 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
-    public async Task AReadByACircuitCheck_DoesNotConfirmTheNextPageRequest_WhichLooksUpOnceForTheInterval()
+    public async Task AReadByACircuitCheck_ConfirmsTheNextPageRequests_WithoutALookup()
     {
         using var h = new Harness();
         h.Grant("MailboxPermissions", SectionGroupSid);
@@ -406,12 +406,86 @@ public class PageRequestRevalidationTests
         using var provider = h.Provider(new CircuitRevocation());
         Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
 
-        // The circuit keeps its own answers until it moves onto the page request's check: the page request makes its own
-        // lookup, once, and the next page request inside the interval makes none.
+        // The two checks share every answer: the tab's read confirms the page requests inside its interval.
         h.Clock.Advance(TimeSpan.FromSeconds(30));
         Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
         Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
-        _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+        _ = h.Directory.Received(1).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+    }
+
+    [Fact]
+    public async Task APageRequestsConfirmation_IsWhatATabWhoseReadFails_FallsBackOn()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)),
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
+    }
+
+    [Fact]
+    public async Task ATabsCheckThatSeesTheAccountDisabled_RefusesTheNextPageRequestInsideTheInterval_BeforeThePageInitialises()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)),
+            Task.FromResult(Membership(enabled: false, SectionGroupSid, DomainUsersSid)));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        await using var host = await h.StartHostAsync(user);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync(ProbeRoute)).Status);
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, revocation.Reason);
+
+        // Well inside the interval of the page request's own confirmation: the tab's newer answer is the one decided on.
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+        var (status, body, _) = await host.GetAsync(ProbeRoute);
+
+        Assert.True(status == HttpStatusCode.Forbidden, h.Log.Explain($"Expected 403, got {(int)status}."));
+        Assert.Contains(WebUtility.HtmlEncode(PageRequestRefusalMessages.For(CircuitRevocationReason.AccountDisabled)), body, StringComparison.Ordinal);
+        Assert.Equal(1, h.Effects.Initialized);
+        var page = Assert.Single(h.AuditEvents(), audit => audit.RootElement.GetProperty("trigger").GetString() == "PageRequest");
+        Assert.Equal("AccountDisabled", page.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task APageRequestThatSeesTheAccountDisabled_EndsATabWhoseNextReadFails_NotKeptOnItsOlderAnswer()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)),
+            _ => Task.FromResult(Membership(enabled: false, SectionGroupSid, DomainUsersSid)),
+            _ => throw new DirectoryUnavailableException("no domain controller answered"));
+        var user = Operator(SectionGroupSid, DomainUsersSid);
+        var revocation = new CircuitRevocation();
+        using var provider = h.Provider(revocation);
+
+        Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
+
+        // The tab's answer has aged out for a page request, and is still inside the window the tab may fall back on.
+        h.Clock.Advance(h.Options.Interval);
+        var page = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, page.RefusalReason);
+        h.Clock.Advance(TimeSpan.FromSeconds(5));
+
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, revocation.Reason);
+        _ = h.Directory.Received(3).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
     [Fact]
@@ -1269,8 +1343,9 @@ public class PageRequestRevalidationTests
     [Fact]
     public async Task APageRequestsFailedLookup_IsNotChargedToTheCircuit_WhoseNextFailureIsItsFirstInARow()
     {
-        // The page request no longer shares the circuit's answers or its count: the tab's check answers, the reload's own
-        // lookup fails and the page is refused, and the tab's next failed check is still only its first in a row.
+        // The page request shares the circuit's answers but not its count: the tab's check answers, the reload's own lookup
+        // (the tab's answer having aged out for it) fails and the page is refused, and the tab's next failed check is
+        // still only its first in a row.
         using var h = ThirtySecondIntervalSixtySecondTimeout();
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Fails());
@@ -1280,7 +1355,7 @@ public class PageRequestRevalidationTests
         await using var host = await h.StartHostAsync(Operator(SectionGroupSid, DomainUsersSid));
 
         Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
-        h.Clock.Advance(TimeSpan.FromSeconds(5));
+        h.Clock.Advance(h.Options.Interval);
 
         var (status, _, _) = await host.GetAsync(ProbeRoute);
 
@@ -1288,7 +1363,7 @@ public class PageRequestRevalidationTests
         Assert.Equal(0, h.Effects.Initialized);
         Assert.Equal("Unverified", Assert.Single(h.AuditEvents()).RootElement.GetProperty("reason").GetString());
 
-        h.Clock.Advance(h.Options.Interval);
+        h.Clock.Advance(TimeSpan.FromSeconds(5));
         Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
         Assert.False(revocation.IsRevoked);
         Assert.Equal(1, h.Revalidator.FallbackCount);
@@ -1832,7 +1907,7 @@ public class PageRequestRevalidationTests
         /// <summary>One per test, as the singleton is one per app: the recorded answers live in it.</summary>
         public CircuitMembershipRevalidator Revalidator =>
             _revalidator ??= new CircuitMembershipRevalidator(
-                Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options)
+                Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options, accessCheck: AccessCheck)
             { Clock = Clock, BeforeSettling = BeforeSettling, AfterSettling = AfterSettling };
 
         /// <summary>The page request's check, one per test as the singleton is one per app; its answers are its own.</summary>
