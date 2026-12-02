@@ -6,6 +6,7 @@ using ExchangeAdminWeb.Models;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -181,15 +182,8 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     {
         var service = Build(cloudTrustees: []);
         service.AdReadFailure = "The domain controller did not answer for the stand-in";
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Audit:LogRoot"] = _temp.Path }).Build();
-        var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
-        var page = new Page();
-        Set(page, "DelegationService", service);
-        Set(page, "Progress", new RecordingProgress());
-        Set(page, "Audit", new AuditService(log, new OperationTraceService(config, log)));
-        SetField(page, "currentUser", @"CONTOSO\operator");
-        SetField(page, "clientIpAddress", "10.0.0.5");
-        SetField(page, "emailAddress", Mailbox);
+        var page = PageFor(service);
+        DelegationReportPageAuthorization.Answer(page);
 
         await Call(page, "RunReport");
 
@@ -199,6 +193,73 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Contains("On-premises Send As entries could not be read: The domain controller did not answer for the stand-in.",
             row.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ThePage_AsksItsPermissionOnceAtEachCheck_AndRunsTheReportWhenItHolds()
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        var asks = DelegationReportPageAuthorization.Answer(page);
+
+        await Call(page, "RunReport");
+
+        Assert.Equal(1, asks.Count);
+        Assert.Null(Field<DelegationReportResult>(page, "result")!.Error);
+        Assert.Equal(1, service.SessionsOpened);
+        Assert.Equal("Success", Text(Assert.Single(AuditRows(_temp.Path)), "result"));
+    }
+
+    public static TheoryData<string> RefusedAsks => ["denied", "unreadable", "throws"];
+
+    [Theory]
+    [MemberData(nameof(RefusedAsks))]
+    public async Task ThePage_RefusedAtItsOwnAskWhenChecked_ReadsNothing_AndRecordsTheRefusedLookup(string ask)
+    {
+        // The page stays open after the module is disabled or the operator's section access is removed: its next Check
+        // asks afresh, and a refusal - or an answer that could not be had - reads nothing on either side.
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        DelegationReportPageAuthorization.Answer(page, () => ask switch
+        {
+            "denied" => Task.FromResult(AuthorizationResult.Failed()),
+            "unreadable" => Task.FromResult(AuthorizationResult.Failed(AuthorizationFailure.Failed(
+                [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(Substitute.For<IAuthorizationHandler>(),
+                    "The groups allowed for DelegationReport could not be read.")]))),
+            _ => Task.FromException<AuthorizationResult>(new InvalidOperationException("the authorization stand-in failed")),
+        });
+
+        await Call(page, "RunReport");
+
+        var shown = ask == "denied" ? Page.ReportDenied : Page.PermissionUnreadable;
+        Assert.Equal(shown, Field<DelegationReportResult>(page, "result")!.Error);
+        Assert.Empty(CloudReads);
+        Assert.Equal(0, service.SessionsOpened);
+        Assert.Empty(_vault.SecretsRequested);
+
+        var row = Assert.Single(AuditRows(_temp.Path));
+        Assert.Equal("DelegationReport", Text(row, "action"));
+        Assert.Equal(Mailbox, Text(row, "target"));
+        Assert.NotEqual("Success", Text(row, "result"));
+        Assert.Contains(shown, row.ToString(), StringComparison.Ordinal);
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+    }
+
+    private Page PageFor(DelegationReportService service)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Audit:LogRoot"] = _temp.Path }).Build();
+        var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
+        var page = new Page();
+        Set(page, "DelegationService", service);
+        Set(page, "Progress", new RecordingProgress());
+        Set(page, "Audit", new AuditService(log, new OperationTraceService(config, log)));
+        SetField(page, "currentUser", @"CONTOSO\operator");
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "emailAddress", Mailbox);
+        return page;
+    }
+
+    /// <summary>The mailboxes the stand-in Exchange Online was asked about, by any of the report's reads, in order.</summary>
+    private ConcurrentQueue<string> CloudReads { get; } = new();
 
     private static PSObject Row(string user, bool deny = false, bool inherited = false, string? inheritanceType = null, string extendedRight = "Send-As")
     {
@@ -248,14 +309,17 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         {
             var state = InitialSessionState.CreateDefault2();
             state.Variables.Add(new SessionStateVariableEntry("CloudTrustees", cloudTrustees, null));
+            state.Variables.Add(new SessionStateVariableEntry("CloudReads", CloudReads, null));
             state.Commands.Add(new SessionStateFunctionEntry("Disconnect-ExchangeOnline",
                 "[CmdletBinding()] param([string] $ConnectionId, [switch] $Confirm)"));
             state.Commands.Add(new SessionStateFunctionEntry("Get-MailboxPermission", """
                 [CmdletBinding()] param([string] $Identity)
+                $CloudReads.Enqueue("$Identity")
                 @()
                 """));
             state.Commands.Add(new SessionStateFunctionEntry("Get-RecipientPermission", """
                 [CmdletBinding()] param([string] $Identity)
+                $CloudReads.Enqueue("$Identity")
                 foreach ($trustee in $CloudTrustees) { [pscustomobject]@{ Trustee = $trustee; AccessRights = 'SendAs' } }
                 [pscustomobject]@{ Trustee = 'NT AUTHORITY\SELF'; AccessRights = 'SendAs' }
                 """));

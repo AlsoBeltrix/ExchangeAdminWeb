@@ -256,6 +256,10 @@ retention holds are left out.
 Read who holds Full Access, Send As and calendar rights on a mailbox in Exchange Online. Read-only; every report is
 written to the audit log.
 
+- **Permission at every Check.** Each Check asks the report's permission afresh before anything is read, so a page left
+  open after the module is disabled or the operator's section access is removed reads nothing. A refusal is shown and
+  recorded as a refused lookup; a permission that could not be checked refuses too, and says so.
+
 - **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
   directory-synced, and a synced mailbox is bound to its on-premises account by the on-premises SID Microsoft Graph
   reports for it, as Mailbox Permissions binds a grantee. The Send As section then lists "Exchange Online" and
