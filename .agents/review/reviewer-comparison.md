@@ -1702,3 +1702,9 @@ OUTCOME, hybrid slice 8 (2026-12-02): the ten admitted items repaired on the bra
 included: one recipient for both columns), supervisor-gated at 08eb5264 (12109 xUnit) and MERGED f6a0834b, app
 2.37.51. No further Codex pass (spend rule): the repair range 337f1009..08eb5264 is recorded UNREVIEWED, not
 clean. Findings 9 and 10 remain routed to re-check family G.
+
+OUTCOME, re-check batch 2 review of 008f7a53..ebc5faa0 (2026-12-02): the ten admitted items repaired by one
+Opus agent, supervisor-gated at b9eeacc4 (12194 xUnit), MERGED 6f837e35, app 2.37.52. No further Codex pass
+(spend rule): the repair range is recorded UNREVIEWED, not clean. Its report-only sweep found six more pages
+with a `return;` inside an open element; their repair is its own small slice (`brief-unavail.md`). G1 (the
+write permission bound to the account of its first ask) is still queued as its own shared-piece slice.
