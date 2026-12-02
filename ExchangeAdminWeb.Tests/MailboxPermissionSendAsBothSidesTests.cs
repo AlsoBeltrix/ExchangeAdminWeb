@@ -2521,6 +2521,30 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(MailboxAccount, onPrem.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
     }
 
+    // Full Access and Send As on a synced mailbox, the permission withdrawn once Full Access is sent: the Send As the app
+    // withheld is not attempted on either side - never a side Exchange refused - in the side, its record and the CSV
+    // administrator notice.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASendAsWithheldAfterFullAccess_IsNotAttempted_InItsSideItsRecordAndTheCsvNotice(bool grant)
+    {
+        if (!grant)
+            _h.SendAsEntries[ExoEntry] = true;
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(), fullAccess: true, authority: Asking(n => n == 1));
+
+        Assert.Equal(["FullAccess"], result.AppliedRights);
+        Assert.Empty(_h.CallsTo(grant ? "Add-RecipientPermission" : "Remove-RecipientPermission"));
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        var cloud = Assert.Single(Record(result, Synced()), r => r.GetProperty("action").GetString() == "AddSendAs");
+        Assert.Equal("NotAttempted", cloud.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
+        var notice = string.Join("; ", result.SendAsSides!.Select(side => (side with { Reason = null, Note = null }).Describe(grant))); // as the CSV notice says the sides
+        Assert.Contains($"{SendAsSide.ExchangeOnline}: NOT attempted", notice, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", notice, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ACloudOnlyMailbox_HasNoOnPremisesRow_AndItsOwnRowNamesNoSide()
     {

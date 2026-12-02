@@ -176,6 +176,28 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
         AssertACancelNeverSent(outcome, cancel.Token);
     }
 
+    // Cancelled while the ask immediately before the mark is answered - the ask allowing - the look after it ends the change:
+    // nothing sent, and the session it opened is still removed.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task AChangeCancelledWhileItsLastAskIsAnswered_SendsNothing_AndRemovesTheSession(string page, bool grant)
+    {
+        var seams = new Seams(_h);
+        using var cancel = new CancellationTokenSource();
+        var authority = WriteAuthorityStandIn.Permission(_ =>
+        {
+            cancel.Cancel();
+            return true;
+        }).ForTarget(TargetProtection.NotProtected);
+
+        var outcome = await Record.ExceptionAsync(() => Change(page, grant, seams, cancel.Token, authority).WaitAsync(Bound, TestContext.Current.CancellationToken));
+
+        Assert.DoesNotContain(_h.CallsTo("Invoke-Command"), call => call["Script"] is string script
+            && !script.Contains("Get-MailboxFolderStatistics", StringComparison.Ordinal)); // first: a change sent after the cancel fails here
+        Assert.Single(seams.SessionsRemoved);
+        AssertACancelNeverSent(outcome, cancel.Token);
+    }
+
     // kd-59's rule, kept: nothing after the mark looks at the token. Cancelled as the first write command is sent, the change
     // runs to its end - every command sent - and its result stands.
     [Theory]
@@ -275,21 +297,22 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
     private static int CommandsSent(string page, bool grant) => page == CalendarPage && grant ? 3 : 2;
 
     /// <summary><paramref name="page"/>'s on-premises change of <see cref="Other"/>'s access to <see cref="Target"/>, under <paramref name="cancellationToken"/>.</summary>
-    private Task<PermissionResult> Change(string page, bool grant, Seams seams, CancellationToken cancellationToken)
+    private Task<PermissionResult> Change(string page, bool grant, Seams seams, CancellationToken cancellationToken, WriteAuthority? authority = null)
     {
         var validated = ExchangeWriteHarness.Validated(TargetMailbox);
         var service = Service(page, seams);
         var bound = OnPremGrantee.Bound("6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb"); // the account the grantee was bound to: what each command names
+        authority ??= WriteAuthorityStandIn.Allowing();
         return (page, grant) switch
         {
             (MailboxPage, true) => ((MailboxPermissionService)service).AddMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound, authority: WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound, authority: authority),
             (MailboxPage, false) => ((MailboxPermissionService)service).RemoveMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound, authority: WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound, authority: authority),
             (CalendarPage, true) => ((CalendarPermissionService)service).SetCalendarPermissionOnPremAsync(
-                Target, validated, Other, "Reviewer", cancellationToken, bound, WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, "Reviewer", cancellationToken, bound, authority),
             (CalendarPage, false) => ((CalendarPermissionService)service).RemoveCalendarPermissionOnPremAsync(
-                Target, validated, Other, cancellationToken, bound, WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, cancellationToken, bound, authority),
             _ => throw new ArgumentOutOfRangeException(nameof(page), page, "not a page these tests drive"),
         };
     }

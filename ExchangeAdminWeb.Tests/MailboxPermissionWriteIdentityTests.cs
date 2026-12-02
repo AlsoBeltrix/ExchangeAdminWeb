@@ -543,6 +543,34 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         Assert.DoesNotContain("Nothing was written", result.Message, StringComparison.Ordinal);
     }
 
+    // Full Access answered by Exchange as already so, then the Send As refused: the part-way result never says Full Access
+    // was granted or removed - it says it was already in place, or already absent, and that nothing was granted or removed.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFullAccessExchangeAnsweredAsUnchanged_ThenSendAsWithheld_IsNeverSaidAsGrantedOrRemoved(bool grant)
+    {
+        var authority = Switchable();
+        var fullAccess = grant ? "Add-MailboxPermission" : "Remove-MailboxPermission";
+        _h.Warnings[fullAccess] = grant
+            ? "The appropriate access control entry is already present on the object \"CN=shared\" for account \"jdoe\"."
+            : "Can't remove the access control entry on the object \"CN=shared\" for account \"jdoe\" because the ACE isn't present.";
+        _h.AtCall = command => { if (command == fullAccess) Withdraw("permission"); };
+
+        var result = grant
+            ? await Service().AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, fullAccess: true, sendAs: true,
+                autoMapping: false, TestContext.Current.CancellationToken, authority: authority)
+            : await Service().RemoveMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, fullAccess: true, sendAs: true,
+                TestContext.Current.CancellationToken, authority: authority);
+
+        Assert.False(result.Success);
+        Assert.Equal(["FullAccess"], result.UnchangedRights);
+        Assert.Empty(result.ChangedRights);
+        Assert.DoesNotContain(grant ? "granted FullAccess" : "removed FullAccess", result.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"Partial: nothing was {(grant ? "granted" : "removed")} on {Typed}. FullAccess was {(grant ? "already in place" : "already absent")} "
+            + "(Exchange reported nothing to change). Failed: ", result.Message, StringComparison.Ordinal);
+    }
+
     // A protected mailbox is written only while the operator may service it, decided at the command from the servicer entry
     // as it stands then: the entry removed while the change makes its last read refuses as the protected mailbox's refusal.
     [Fact]

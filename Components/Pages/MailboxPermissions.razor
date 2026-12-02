@@ -389,8 +389,10 @@
             // of the mailbox, by the service immediately before each write command it sends.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a mailbox permission write")
                 .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
-            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (firstAsk.Refusal is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -398,7 +400,7 @@
                 return;
             }
 
-            // ServicerModuleId is passed explicitly. This validator also serves Calendar and Out of
+            //ServicerModuleId is passed explicitly. This validator also serves Calendar and Out of
             // Office, so a shared or borrowed id would let a grant in one module authorise the others.
             // Read here: this check runs before the authorization re-check that creates `authState`,
             // and the servicer decision must be made against the current token wherever it is asked.
@@ -748,8 +750,10 @@
             // before the row's location is read and immediately before each write command it sends.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a mailbox permission write")
                 .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
-            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (firstAsk.Refusal is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -866,7 +870,8 @@
             // immediately before each write command it sends.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an on-premises mailbox permission write")
                 .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
-            if ((await permission.AskOperatorAsync()).Refusal is { } refusal)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (firstAsk.Refusal is { } refusal)
             {
                 var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
@@ -875,6 +880,7 @@
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // as SubmitSingle's: the account this ask read
 
             // Re-validate IMMEDIATELY BEFORE the write, not once before the confirmation prompt.
             // This handler re-enters after the operator confirms a dialog, which is an unbounded

@@ -126,6 +126,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested();
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // nothing was sent
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the first write command is invoked below
 
                 if (fullAccess)
@@ -257,6 +258,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested(); // kd-81: a cancel made during the reads above (kd-58 A6: one during the wait ended it there)
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // as the grant's: nothing was sent
+                cancellationToken.ThrowIfCancellationRequested(); // as the grant's: a cancel made during the ask
                 submission.Submitting(); // aud-a76: the first write command is invoked below
 
                 if (fullAccess)
@@ -898,7 +900,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>A right of the change not sent, because the authorization asked again immediately before its write refused it.</summary>
     private static RightOutcome RefusedBeforeItsWrite(string right, WriteRefusal refusal) =>
-        RightOutcome.Failed(right, $"not sent: {RefusedBefore(refusal, "its write")}");
+        RightOutcome.Failed(right, $"not sent: {RefusedBefore(refusal, "its write")}") with { NotAttempted = true };
 
     /// <summary>
     /// <paramref name="recheck"/> asked immediately before a write that follows another write of the change: null when
@@ -1287,7 +1289,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             FoundAfterError = cloud.Note is not null,
         }
         : new SendAsSide(SendAsSide.ExchangeOnline,
-            cloud.Unconfirmed ? SendAsSideState.Unknown : cloud.AcceptedNotConfirmed ? SendAsSideState.NotConfirmed : SendAsSideState.Failed, cloud.Error);
+            cloud.Unconfirmed ? SendAsSideState.Unknown : cloud.AcceptedNotConfirmed ? SendAsSideState.NotConfirmed
+                : cloud.NotAttempted ? SendAsSideState.NotAttempted : SendAsSideState.Failed, cloud.Error);
 
     /// <summary>The on-premises side of a grantee with no on-premises account: no entry there could name them.</summary>
     private static SendAsSide OnPremNotNeeded(string user) => new(SendAsSide.OnPremises, SendAsSideState.NotNeeded,
@@ -2119,9 +2122,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // stands at each ask. The row's own last check says what refused it, if anything did.
                 var authority = permission?.ForTarget(validator.ProtectionForRecheck(targetValidation, row.Target, ServicerModuleId));
                 var recheck = new CommandRecheck(authority, _logger, "a CSV row");
-                WriteRefusal? rowRefusal = null;
-                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, new CsvRunPermission(async () =>
-                    (rowRefusal = await AuthorizationRecheck.RefusalAsync(authority, _logger, "a CSV row"))?.Message, _logger));
+                // One bounded ask, its typed answer kept: a check that timed out refuses the operator, and so the run.
+                var rowPermission = new CsvRunPermission(authority, _logger);
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, rowPermission);
+                var rowRefusal = rowPermission.Typed;
                 if (rowRefusal is { OfTheTarget: false })
                     runRefusal = rowRefusal;
                 if (route.Refusal is { } notRouted)
@@ -2555,6 +2559,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 firstWrite.ThrowIfCancellationRequested(); // a cancel made during the reads above, when nothing has been sent yet
                 if (RefusedAtTheWrite(recheck, write) is { } refused)
                     return NotAttempted(refused);
+                firstWrite.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission?.Submitting();
                 (sent, sentTo, sentFor) = (true, identity, trustee);
                 var written = ConfirmSendAsInExchangeOnline(ps, tracker, identity, trustee, pause, notes, "", granted: grant, TryRight(ps, tracker, "SendAs", own =>
@@ -2821,6 +2826,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the first Invoke-Command is sent below
 
                 var outcomes = new List<RightOutcome>();
@@ -2963,6 +2969,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the first Invoke-Command is sent below
 
                 var outcomes = new List<RightOutcome>();
