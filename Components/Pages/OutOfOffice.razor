@@ -11,6 +11,8 @@
 @inject PermissionValidator Validator
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
+@inject ProtectedPrincipalServicerService Servicers
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject IJSRuntime JS
@@ -473,6 +475,30 @@
                 return;
             }
 
+            // What the auto-reply write is allowed on, stated once. Every ask of it reads the operator afresh and
+            // refuses when it throws, cannot read its store or does not answer. It is asked here, before the location
+            // and the state before are read; again before the service is called; and by the service itself as the
+            // last thing awaited before the command is sent.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an auto-reply write")
+                .Requiring("OutOfOffice", SelfGrantRefusalRecord.ReauthorizationDenied);
+
+            // A refusal with nothing sent: shown and recorded by what refused, the same way wherever it is asked, and
+            // mailed to no one. Its row says where it was refused, that nothing was attempted and, for one found after
+            // the first check had passed, that it was found at a re-check.
+            void RefusePermission(WriteRefusal refusal)
+            {
+                setResult = PermissionResult.Fail(refusal.Message);
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, refusal.Recorded, refusal.Extra());
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to write audit log for the OOF authorization refusal on {Target}", target);
+                }
+            }
+
             activity.Step("checking the target");
 
             // Own module id. This validator is shared with Mailbox Permissions and Calendar, so
@@ -480,8 +506,8 @@
             // protected principals - the per-module boundary is the containment for this whole design.
             //
             // The principal is read here rather than reused from below: this check runs BEFORE the
-            // authorization re-check that creates `authState`, and the servicer decision must be made
-            // against the current token wherever it is asked.
+            // first ask of the permission, and the servicer decision must be made against the current
+            // token wherever it is asked.
             var oofAuthState = await AuthStateProvider.GetAuthenticationStateAsync();
             var protectedValidation = await Validator.ValidateTargetMailboxAsync(
                 target, oofAuthState.User, ServicerModuleId);
@@ -503,9 +529,14 @@
             }
 
             activity.Step("checking your permission");
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "OutOfOffice");
-            if (!authCheck.Succeeded)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted && firstAsk.Refusal.CouldNotBeMade)
+            {
+                // A check that could not be made is not a denial: refused in its own words, nothing read or written.
+                RefusePermission(firstAsk.Refusal);
+                return;
+            }
+            if (!firstAsk.Granted)
             {
                 setResult = PermissionResult.Fail("Authorization denied.");
                 try
@@ -519,6 +550,16 @@
                 }
                 return;
             }
+
+            // What the protected-principal check found of the mailbox joins what the write is allowed on: a protected
+            // mailbox is written only while the operator may service it, decided again at every later ask from the
+            // servicer entry as it stands then.
+            if (ProtectionForRecheck(target, protectedValidation) is not { } targetProtection)
+            {
+                RefusePermission(ProtectedPrincipalServicing.ServicerUnreadableRefusal);
+                return;
+            }
+            var authority = permission.ForTarget(targetProtection);
 
             // Where the mailbox lives, read before its settings are read or written, by the read the permission
             // pages route by. A location that could not be read refuses here, with nothing read or written: it is
@@ -560,24 +601,14 @@
             }
             catch (Exception ex) { Logger.LogWarning(ex, "Could not retrieve current OOF state for {Target} before mutation", target); }
 
-            // Checked again here, immediately before the write. The location read and the read of the state before
-            // each take a connection - for a mailbox that lives on-premises a session of its own, which can wait
-            // minutes - so the check above can be that old by now. A denial, and a check that could not be made,
-            // refuse with nothing written.
+            // Everything again before the service is called: the location read and the read of the state before each
+            // take a connection - for a mailbox that lives on-premises a session of its own, which can wait minutes.
+            // It is not the last ask: the service waits for its connection, and on-premises reads its credential and
+            // opens a session, before it sends, so it is handed the same authority and asks it last.
             activity.Step("checking your permission again");
-            if (await ReauthorizeAsync() is { } denied)
+            if (await authority.AskAsync() is { } refusedBeforeTheWrite)
             {
-                setResult = PermissionResult.Fail(denied);
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress,
-                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, denied,
-                        SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning(ex, "Failed to write audit log for the OOF authorization refusal at the write on {Target}", target);
-                }
+                RefusePermission(refusedBeforeTheWrite);
                 return;
             }
 
@@ -587,7 +618,7 @@
             OutOfOfficeWrite write;
             try
             {
-                write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location);
+                write = await OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location, authority);
             }
             catch (Exception writeEx)
             {
@@ -597,6 +628,14 @@
                 // so the write's throw must not reach it.
                 Logger.LogError(writeEx, "The auto-reply write for {Target} threw", target);
                 write = OutOfOfficeService.Threw(target, writeEx);
+            }
+
+            // The service's own ask refused, immediately before the command: nothing was sent, and it is the refusal it
+            // is - not a failed change, and mailed to no one.
+            if (write.RecheckRefusal is { } refusedAtTheWrite)
+            {
+                RefusePermission(refusedAtTheWrite);
+                return;
             }
             setResult = write.Result;
 
@@ -615,7 +654,9 @@
 
             // MERGED into the existing extra, not replacing it: this page already records state
             // transitions there, and overwriting the dictionary would trade one audit field for
-            // another. Only present when a servicer overrode a protected-principal refusal.
+            // another. Only present when a servicer overrode a protected-principal refusal: the note of
+            // the last ask that let the write go, so of the grant that held when it was sent.
+            servicedNote = authority.ServicedNote;
             if (servicedNote is not null)
                 extra[ProtectedPrincipalServicing.AuditKey] = servicedNote;
 
@@ -717,24 +758,29 @@
         }
     }
 
-    // Null when the operator may still use the module, else the refusal, in the words the permission pages' own
-    // re-check refuses with. A check that throws refuses too: an answer that could not be read is not a yes.
-    private async Task<string?> ReauthorizeAsync()
+    // What the protected-principal check found of the mailbox, for every later ask of the write's authority. The
+    // validator allows a protected mailbox only for an operator it may be serviced by, and says so by the servicer note
+    // alone: no note, not protected; a note, protected, with the rules it matched named in it, which are read back from
+    // it here. A note that does not name them states nothing the re-check can decide by: null, and the write refuses.
+    private TargetProtection? ProtectionForRecheck(string target, PermissionValidator.TargetValidation validation)
     {
-        try
-        {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "OutOfOffice");
-            return authCheck.Succeeded ? null : SelfGrantRefusalRecord.ReauthorizationDenied;
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning(ex, "The authorization re-check before the auto-reply write could not be made");
-            return AuthorizationNotRead;
-        }
-    }
+        if (validation.ServicedNote is not { } note)
+            return TargetProtection.NotProtected;
 
-    private const string AuthorizationNotRead = "Your permission could not be checked again before the write. Nothing was written.";
+        const string rulesFrom = "matched rules: ";
+        const string rulesTo = "; authorised by ";
+        var from = note.IndexOf(rulesFrom, StringComparison.Ordinal);
+        var to = note.LastIndexOf(rulesTo, StringComparison.Ordinal);
+        if (from < 0 || to < from + rulesFrom.Length || note[(from + rulesFrom.Length)..to] is not { Length: > 0 } rules)
+        {
+            Logger.LogWarning("The servicer note for {Target} names no matched rules - the auto-reply write is refused", target);
+            return null;
+        }
+
+        var refused = $"Access denied: {target} is protected and cannot be modified through this interface.";
+        return TargetProtection.Protected(Servicers, ServicerModuleId, [rules], qualifier: null,
+            new WriteRefusal(refused, WriteRefusal.ProtectedPrincipalStep));
+    }
 
     private static string GetStateBadge(string state) => state switch
     {

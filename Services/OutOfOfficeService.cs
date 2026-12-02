@@ -56,6 +56,12 @@ public sealed record OutOfOfficeWrite(PermissionResult Result, bool? Sent)
     /// result that is not a success then tells the owner nothing.
     /// </summary>
     public OutOfOfficeRequest? OwnerNotice { get; init; }
+
+    /// <summary>
+    /// The refusal of the authorization re-check the write asked immediately before its command, when it refused and
+    /// nothing was sent; null otherwise. The page records it as the refusal it is, not as a failed change.
+    /// </summary>
+    public WriteRefusal? RecheckRefusal { get; init; }
 }
 
 /// <summary>
@@ -408,7 +414,14 @@ public class OutOfOfficeService : ExchangeServiceBase
     /// Where the mailbox lives, from <see cref="ReadLocationAsync"/>. Null, or a refusal, refuses before a connection is
     /// borrowed: a mailbox whose location was not read is not written as a cloud mailbox.
     /// </param>
-    public virtual async Task<OutOfOfficeWrite> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox, OutOfOfficeLocation? location)
+    /// <param name="authority">
+    /// Everything the write was allowed on, from the page that holds the operator, asked as the last thing awaited before
+    /// the command is sent: in Exchange Online with the pooled connection held, again if the pool runs the write once
+    /// more on a fresh connection; on-premises once the session is open. REQUIRED: none handed over, or one that throws
+    /// or does not answer, refuses, and a refusal sends nothing (<see cref="OutOfOfficeWrite.RecheckRefusal"/>).
+    /// </param>
+    public virtual async Task<OutOfOfficeWrite> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox, OutOfOfficeLocation? location,
+        WriteAuthority? authority)
     {
         var (emailAddress, state, internalMessage, externalMessage, startTime, endTime, zone, _) = request;
 
@@ -447,9 +460,16 @@ public class OutOfOfficeService : ExchangeServiceBase
 
         var change = new AutoReplyChange(state, internalMessage, externalMessage, startUtc, endUtc);
         return side == OutOfOfficeSide.OnPremises
-            ? await SetOnPremAsync(request, mailbox, change)
-            : await SetCloudAsync(emailAddress, mailbox, change);
+            ? await SetOnPremAsync(request, mailbox, change, authority)
+            : await SetCloudAsync(emailAddress, mailbox, change, authority);
     }
+
+    /// <summary>What the write is, as the re-check's log lines name it.</summary>
+    private const string AutoReplyWrite = "an auto-reply write";
+
+    // The re-check refused before the command was sent: nothing was sent, and the page records the refusal.
+    private static OutOfOfficeWrite Refused(WriteRefusal refusal) =>
+        new(PermissionResult.Fail(refusal.Message), Sent: false) { RecheckRefusal = refusal };
 
     /// <summary>
     /// What the page makes of a write that threw instead of answering. Each side turns the throws it can place into a
@@ -469,10 +489,14 @@ public class OutOfOfficeService : ExchangeServiceBase
     // What is known of a write that did not succeed is said: a throw before the command was sent - the pool refusing
     // or failing the borrow - wrote nothing; Exchange's own refusal is a failed change; and a command whose answer was
     // lost once it was sent, by the shared rule for a lost answer, leaves the outcome unknown.
-    private async Task<OutOfOfficeWrite> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change)
+    // The authorization re-check is asked with the pooled connection held, before each attempt's command is built - the
+    // pool's retry asks again - and a refusal ends the attempt with nothing sent on it.
+    private async Task<OutOfOfficeWrite> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission();
         var answerLost = false;
+        var anAnswerWasLost = false; // on any attempt: a retry refused after it does not make the change one that was not made
+        var recheck = new CommandRecheck(authority, _logger, AutoReplyWrite);
         PermissionResult result;
         try
         {
@@ -492,15 +516,29 @@ public class OutOfOfficeService : ExchangeServiceBase
                 }
                 catch (Exception ex) when (OutcomeUnknown(ex, tracker))
                 {
-                    answerLost = true;
+                    answerLost = anAnswerWasLost = true;
                     throw;
                 }
-            }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true));
+            }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true, beforeFirstCommand: recheck));
         }
         catch (PermissionWriteNotSubmittedException ex)
         {
             _logger.LogError(ex, "The auto-reply write for {Target} was not sent", shown);
             return NotSent($"The auto-reply of {shown} was not changed: {Cause(ex.InnerException ?? ex)}. {NothingWritten}");
+        }
+
+        // The last attempt's re-check refused, before its command was built: that attempt sent nothing. The pool runs a
+        // write again only after an error that shows its command never ran, so the refusal is the outcome - unless an
+        // earlier attempt's answer was lost, when what that attempt did is still not known.
+        if (recheck.Refusal is { } refusal)
+        {
+            if (!anAnswerWasLost)
+                return Refused(refusal);
+
+            return new OutOfOfficeWrite(NotConfirmed(
+                $"Whether the auto-reply of {shown} was changed could not be confirmed: an attempt was sent and its answer was lost, "
+                + $"and the attempt made again was refused ({refusal.Message.Replace(" " + NothingWritten, "", StringComparison.Ordinal).Trim().TrimEnd('.')}). {CheckBeforeRetry}"),
+                Sent: true);
         }
 
         if (result.Success || !answerLost)
@@ -524,8 +562,10 @@ public class OutOfOfficeService : ExchangeServiceBase
     // The on-premises write: bound to the validated mailbox's GUID, in a session of this module's own credential, and
     // read back in the same session. Success only when the read-back shows what was sent. Never throws: a failure
     // before the command is sent wrote nothing; from the send on, a failure that is not Exchange's own answer leaves
-    // the outcome unknown.
-    private async Task<OutOfOfficeWrite> SetOnPremAsync(OutOfOfficeRequest request, ValidatedMailbox mailbox, AutoReplyChange change)
+    // the outcome unknown. The authorization re-check is asked once the session is open and the command built, and the
+    // command is issued by the thread that claims the write (AuthorizationRecheck.SendOnPoolAsync); a refusal sends nothing.
+    private async Task<OutOfOfficeWrite> SetOnPremAsync(OutOfOfficeRequest request, ValidatedMailbox mailbox, AutoReplyChange change,
+        WriteAuthority? authority)
     {
         var shown = request.Mailbox;
         var submission = new PermissionWriteSubmission();
@@ -533,7 +573,7 @@ public class OutOfOfficeService : ExchangeServiceBase
         {
             var creds = await OnPremCredentialsAsync("on-prem auto-reply change");
 
-            return await ThrottledAsync(() => Task.Run(() =>
+            return await ThrottledAsync(() => Task.Run(async () =>
             {
                 using var runspace = OpenOnPremRunspace(CancellationToken.None);
                 using var ps = PowerShell.Create();
@@ -550,19 +590,28 @@ public class OutOfOfficeService : ExchangeServiceBase
                         [mailbox.Identity, .. parameters.Select(parameter => parameter.Value)]);
 
                     var command = new ConnectionErrorTracker();
-                    submission.Submitting();
-                    try
+                    // The command's outcome when it failed; null when Exchange took it, and the read-back below decides.
+                    var sent = await AuthorizationRecheck.SendOnPoolAsync<OutOfOfficeWrite?>(authority, _logger, AutoReplyWrite, () =>
                     {
-                        Invoke(ps, command);
-                    }
-                    catch (Exception ex)
-                    {
-                        // Exchange's refusal is a failed change; a session that broke once the command was sent leaves it unknown.
-                        _logger.LogWarning(ex, "The on-premises auto-reply write for {Target} failed", shown);
-                        return new OutOfOfficeWrite(OutcomeUnknown(ex, command)
-                            ? NotConfirmed($"Whether the auto-reply of {shown} (on-premises) was changed could not be confirmed: {Cause(ex)}. {CheckBeforeRetry}")
-                            : PermissionResult.Fail($"Failed to change the auto-reply of {shown} (on-premises): {Cause(ex)}."), Sent: true);
-                    }
+                        submission.Submitting();
+                        try
+                        {
+                            Invoke(ps, command);
+                            return null;
+                        }
+                        catch (Exception ex)
+                        {
+                            // Exchange's refusal is a failed change; a session that broke once the command was sent leaves it unknown.
+                            _logger.LogWarning(ex, "The on-premises auto-reply write for {Target} failed", shown);
+                            return new OutOfOfficeWrite(OutcomeUnknown(ex, command)
+                                ? NotConfirmed($"Whether the auto-reply of {shown} (on-premises) was changed could not be confirmed: {Cause(ex)}. {CheckBeforeRetry}")
+                                : PermissionResult.Fail($"Failed to change the auto-reply of {shown} (on-premises): {Cause(ex)}."), Sent: true);
+                        }
+                    });
+                    if (sent.Refusal is { } refusal)
+                        return Refused(refusal);
+                    if (sent.Result is { } failed)
+                        return failed;
 
                     var readBack = new OutOfOfficeResult { EmailAddress = shown, State = "Unknown", OnPrem = true };
                     try

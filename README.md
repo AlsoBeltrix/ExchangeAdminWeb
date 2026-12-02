@@ -291,9 +291,14 @@ lives first, and reads or writes on that side.
   module's configuration unreadable, or the vault returning no credential for the ID - each in its own words. Nothing
   is written, and no other module's credential is used.
 - **Permission:** the one `OutOfOffice` permission covers both sides; there is no separate on-premises permission.
-  The ticket check, the protected-principal check and the authorization re-check run where they did, before the
-  location is read; and authorization is checked a second time immediately before the write, after the location and
-  the state before have been read. A denial there, or a check that could not be made, refuses with nothing written.
+  It is checked after the ticket and protected-principal checks, before the location is read; again before the write
+  is called; and by the write itself as the last step before the command is sent - in Exchange Online with its
+  connection held, and again if the connection pool runs the write once more on a fresh connection; on-premises once
+  the write's session is open. Each check reads the app's own access settings afresh (the module enabled, its section
+  access and groups, and for a protected mailbox the servicer entry) and whether the session has been revoked; a
+  removal from a directory group is seen at the next session re-check (Session Revalidation). A denial refuses with
+  nothing written; a check that could not be made is told and recorded as "Authorization could not be re-checked",
+  never as a denial.
 - **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
   `OnPrem_OutOfOffice_Disable` (a cloud one as `OutOfOffice_Set` or `OutOfOffice_Disable`), with `previousState`,
   `newState` and `writtenIdentity`, the GUID written. An unknown outcome is filed `Undetermined`. A change that was
@@ -301,7 +306,9 @@ lives first, and reads or writes on that side.
   filed `Failed` with `outcome` `Partial`, an error beginning `Partial:`, `stateInPlace`, `stepsDone` (the settings in
   place as asked) and `stepsDiffering`. Refusals are `OutOfOffice_Denied` rows with `mutationAttempted` `false` and
   `refusedAt`: `MailboxLocation` for a location that could not be read, `MailboxIdentity` when the check validated no
-  mailbox to write to (no mail is sent for it), `Authorization` for the check before the write.
+  mailbox to write to (no mail is sent for it), `Authorization` for a check of the permission that refused or could
+  not be made, `ProtectedPrincipalCheck` for a protected mailbox the operator may no longer service; a refusal found
+  after the first check also carries `foundAtRecheck` `true`. No mail is sent for a refusal.
 - **Mail:** the administrators are mailed for every change that reaches the write; the action starts `OnPrem_` for an
   on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome or `_PARTIAL` for a change in place with a
   difference. The mailbox owner is mailed for a change that succeeded and, for a change in place with a difference,
