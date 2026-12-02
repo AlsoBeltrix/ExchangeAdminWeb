@@ -231,6 +231,25 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
             result.OnPremSendAsNote);
     }
 
+    [Theory]
+    [InlineData(0, "on-premises Exchange answered with no account for the mailbox's objectGUID")]
+    [InlineData(2, "on-premises Exchange answered with 2 accounts for the mailbox's objectGUID")]
+    public async Task AnAccountReadThatAnswersWithAnythingButOneAccount_IsCouldNotBeRead_NeverNoEntries(int accounts, string why)
+    {
+        // Get-User answered without an error, but not with the one account: the ACL read it pipes into has nothing to say
+        // of the mailbox, and its empty answer is not "no Send As entries on-premises".
+        var service = Build(cloudTrustees: []);
+        service.AdRows.Add(Row(@"CONTOSO\both.sides"));
+        service.AccountsAnswered = accounts;
+
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
+
+        Assert.Equal(OnPremSendAsState.Unreadable, result.OnPremSendAs);
+        Assert.Empty(result.OnPremSendAsEntries);
+        Assert.Equal($"On-premises Send As entries could not be read: {why}.", result.OnPremSendAsNote);
+        Assert.Empty(service.AccountsRead);
+    }
+
     [Fact]
     public async Task AnAccountThatCannotBeBound_SaysTheEntriesCouldNotBeRead_AndWhy_AndOpensNoSession()
     {
@@ -493,6 +512,9 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         /// <summary>The rows the stand-in <c>Get-ADPermission</c> answers with for the bound account.</summary>
         public List<PSObject> AdRows { get; } = [];
 
+        /// <summary>How many accounts the stand-in <c>Get-User</c> answers with for the bound account, without an error: one unless told otherwise.</summary>
+        public int AccountsAnswered { get; set; } = 1;
+
         /// <summary>When set, <c>Get-ADPermission</c> fails with it.</summary>
         public string? AdReadFailure { get; set; }
 
@@ -523,6 +545,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
             ps.Runspace.SessionStateProxy.SetVariable("ReadFailure", AdReadFailure);
             ps.Runspace.SessionStateProxy.SetVariable("AccountsRead", AccountsRead);
             ps.Runspace.SessionStateProxy.SetVariable("KnownAccount", knownAccount);
+            ps.Runspace.SessionStateProxy.SetVariable("AccountsAnswered", AccountsAnswered);
             ps.AddScript("""
                 function global:Invoke-Command {
                     [CmdletBinding()] param($Session, [scriptblock] $ScriptBlock, [object[]] $ArgumentList)
@@ -531,7 +554,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
                 function global:Get-User {
                     [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
                     if ("$Identity" -ne $KnownAccount) { Write-Error "The operation couldn't be performed because object '$Identity' couldn't be found on 'stand-in'."; return }
-                    [pscustomobject]@{ Identity = "$Identity" }
+                    for ($i = 0; $i -lt $AccountsAnswered; $i++) { [pscustomobject]@{ Identity = "$Identity" } }
                 }
                 function global:Get-ADPermission {
                     [CmdletBinding()] param([Parameter(ValueFromPipelineByPropertyName)] $Identity, $User)

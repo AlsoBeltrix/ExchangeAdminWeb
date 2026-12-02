@@ -1357,6 +1357,11 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string OnPremSendAsHoldersReadScript =
         "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
 
+    // The account that read pipes in, read alone, so the caller can count it: a Get-User that answers with nothing and no
+    // error pipes nothing on, and its empty answer is not an account read with no entries. $Trustee is sent empty and not used.
+    internal const string OnPremSendAsAccountReadScript =
+        "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop";
+
     // The same removal and read on a mailbox that lives on-premises, bound by its mailbox GUID through Get-Mailbox, as every
     // on-premises mailbox write here is.
     internal const string OnPremMailboxSendAsRevokeScript =
@@ -1571,13 +1576,24 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// holds it: the account bound by its objectGUID and nothing typed, read as the change's own read is and its rows
     /// judged by the same test (<see cref="OnPremRoute"/>), so an entry that applies only to the objects below the
     /// account is not one. The account's own SELF entry is left out, as the Exchange Online report leaves it out. A read
-    /// that fails throws: the caller says it could not be read, never that there is no entry.
+    /// that fails throws: the caller says it could not be read, never that there is no entry. So does a read in which
+    /// on-premises Exchange does not answer with exactly one account for the objectGUID: the entries are believed only of
+    /// an account that was found.
     /// </summary>
     internal static IReadOnlyList<OnPremSendAsHolder> ReadOnPremSendAsHolders(PowerShell ps, object? session, string mailboxObjectGuid)
     {
-        AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, mailboxObjectGuid, granteeObjectGuid: "", read: true);
         try
         {
+            AddOnPremSendAsCommand(ps, session, OnPremSendAsAccountReadScript, mailboxObjectGuid, granteeObjectGuid: "", read: true);
+            var accounts = Invoke(ps, new ConnectionErrorTracker()).Count;
+            if (accounts != 1)
+            {
+                throw new InvalidOperationException(accounts == 0
+                    ? "on-premises Exchange answered with no account for the mailbox's objectGUID"
+                    : $"on-premises Exchange answered with {accounts} accounts for the mailbox's objectGUID");
+            }
+
+            AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, mailboxObjectGuid, granteeObjectGuid: "", read: true);
             return OnPremSendAsHolders(Invoke(ps, new ConnectionErrorTracker()));
         }
         catch

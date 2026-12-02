@@ -271,7 +271,9 @@ written to the audit log.
   read Mailbox Permissions uses after an on-premises Send As change (`Get-User | Get-ADPermission`): each is marked Allow
   or Deny, and "(inherited)" when on-premises Exchange reports it inherited. The account's own `NT AUTHORITY\SELF` entry
   is left out, as in Exchange Online, and so is an entry that applies only to objects below the account. An entry giving
-  full control or every extended right, which also lets its holder send as the mailbox, is not listed.
+  full control or every extended right, which also lets its holder send as the mailbox, is not listed. The account is
+  read on its own first: unless on-premises Exchange answers with exactly that one account, the entries "could not be
+  read" - an empty answer is never taken for an account with no entries.
 - **When it is not shown.** With no on-premises connection for this module (`OnPremExchange:ServerUri` unset, or no
   `DelineaSecretId` in its Module Config) the page says "On-premises Send As entries are not shown because this
   module's on-premises Exchange connection is not configured." and contacts nothing further on-premises - no Graph SID
