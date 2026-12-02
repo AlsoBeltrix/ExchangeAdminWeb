@@ -473,7 +473,7 @@ public class EmailService
             ? $"Access to Your {(isCalendar ? "Calendar" : "Mailbox")} Has Been Granted"
             : $"Access to Your {(isCalendar ? "Calendar" : "Mailbox")} Has Been Removed";
         var intro = levelSet
-            ? $"The access of {WebUtility.HtmlEncode(grantedUser ?? "")} to your calendar has been set to the level below:"
+            ? $"The access of {WebUtility.HtmlEncode(grantedUser)} to your calendar has been set to the level below:"
             : $"The following user has been {(isGrant ? "granted access to" : "removed access from")} your {resourceType}:";
         var byWord = levelSet ? "Set" : isGrant ? "Granted" : "Removed";
         var headerText = levelSet
