@@ -593,6 +593,13 @@ public sealed class OperatorAccessCheck
         }
     }
 
+    /// <summary>Every recorded answer right now, usable or not, for the circuit's check to start from.</summary>
+    internal IReadOnlyList<(string UserSid, AccountAnswer Answer)> RecordedAnswers()
+    {
+        lock (_sync)
+            return _accounts.Where(entry => entry.Value.Answer is not null).Select(entry => (entry.Key, entry.Value.Answer!)).ToList();
+    }
+
     // The lookup and its read have both ended: the account is free for another. Once per lookup.
     private void ReleaseLocked(string userSid, Lookup lookup)
     {

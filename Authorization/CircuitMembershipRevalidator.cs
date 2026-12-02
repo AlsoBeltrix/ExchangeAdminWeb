@@ -155,7 +155,13 @@ public sealed class CircuitMembershipRevalidator
         // The page request's check and this one share every answer either reads, both ways.
         _accessCheck = accessCheck;
         if (accessCheck is not null)
+        {
+            // Subscribed first, then the answers it already holds - page requests run before the first tab creates this
+            // class - so none is missed; recording keeps the newer of two either way.
             accessCheck.AnswerRecorded += OnAccessCheckRecorded;
+            foreach (var (userSid, answer) in accessCheck.RecordedAnswers())
+                OnAccessCheckRecorded(userSid, answer);
+        }
     }
 
     // An answer the page request's check read: recorded here as one of this class's own reads would be, unless a newer
