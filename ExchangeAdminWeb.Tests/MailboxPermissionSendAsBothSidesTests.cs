@@ -2886,6 +2886,45 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(Enumerable.Repeat("MailboxPermissions", 5), run.PoliciesAsked);
     }
 
+    // The cloud branch of a CSV row's Send As: the module's permission, refused immediately before the on-premises side
+    // of a synced cloud mailbox, is the run's refusal - a later row is refused in its words, with nothing sent and the
+    // permission not asked again, though the store would now answer that it is held.
+    [Fact]
+    public async Task ACsvRunsPermissionRefusedAtACloudRowsOnPremisesSide_IsTheRunsRefusal_AndALaterRowIsRefusedInItsWords()
+    {
+        var validator = HybridValidator();
+        _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
+        _h.Calls.Clear();
+        var asked = 0;
+        var askedAtTheRefusal = 0;
+        var refusedOnce = false;
+
+        // Held until the row's Exchange Online side is written, refused once immediately after it, held again from then on.
+        Task<string?> Reauthorize()
+        {
+            Interlocked.Increment(ref asked);
+            if (refusedOnce || _h.CallsTo("Add-RecipientPermission").Count == 0)
+                return Task.FromResult<string?>(null);
+            refusedOnce = true;
+            askedAtTheRefusal = asked;
+            return Task.FromResult<string?>(Denied);
+        }
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n{SyncedBox},{SyncedGrantee},True,False,False\n")),
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: Reauthorize);
+
+        Assert.True(refusedOnce);
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization was refused before the on-premises write",
+            bulk.Entries[0].Message, StringComparison.Ordinal); // the first side's own outcome is kept
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(Denied, bulk.Entries[1].Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxPermission")); // the later row sent nothing
+        Assert.Equal(askedAtTheRefusal, asked); // nothing more was asked after the refusal
+    }
+
     // ---- the page hands the service what the on-premises half needs ------------------------------------------------
 
     [Fact]
