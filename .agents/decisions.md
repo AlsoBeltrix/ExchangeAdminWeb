@@ -5,6 +5,22 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-02 - Owner: the session-check-on-action plan is approved
+
+The exec summary of `docs/SessionCheckOnAction-Plan.md` (revision 2) was put to the owner whole, in one message,
+with the question "Do you approve the plan to replace the five-minute session timer with a check made when the
+user actually does something?" He answered "yes". Scope of the approval, as the summary states it: the plan's
+four slices of shared code and their tests, and the README - no module, setting or deploy change. What he was
+told and approved with it: the app asks Active Directory only when a page is opened or the browser sends
+something on an open tab or a change asks before a write, and only when its answer is older than the interval;
+a removed operator can still start something for at most the interval plus replication; an unreachable
+directory refuses new actions and ends no open session; the biggest risk is that the check moves into the one
+place every permission decision is made, with the existing off switch still turning it all off; the timer is
+removed last, only after dev shows an idle tab causes no check (the plan's gate before slice 4 - that gate
+needs the owner's dev deployment, so slice 4 does not start before it). Each slice is a NEW change: built by an
+Opus agent, reviewed once by Codex after it merges. The plan was written against master at app 2.37.42; a
+difference found in the code since that changes the design goes back to the owner.
+
 ### 2026-12-01 - Owner: plan a session check made when the operator does something, in place of the five-minute timer
 
 The owner asked how the app knows someone is signed in while a page sits open, and then: "why do needless 5

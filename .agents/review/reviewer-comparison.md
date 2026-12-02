@@ -1710,3 +1710,60 @@ with a `return;` inside an open element; their repair is its own small slice (`b
 write permission bound to the account of its first ask) is still queued as its own shared-piece slice.
 
 OUTCOME, finding G1 of the review of 008f7a53..ebc5faa0 (2026-12-02): repaired in the shared piece by one Opus agent (the write's permission is bound to the account of its first ask), agent-gated at 7f25460b (12277 xUnit), MERGED 8466efaf, app 2.37.55. No Codex pass (spend rule): recorded UNREVIEWED, not clean.
+
+## Re-check batch 2, families B and G (0d81722f..5906d1be) - cross-family (Codex), general pass and narrow write pass
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; 2026-12-02; capability proof
+passed in both. Verbatim: `.agents/review/recheck-2bg-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 8 HIGH, 10 MEDIUM, 2 LOW. Narrow: 8 HIGH, 3 MEDIUM, 1 LOW (seven of them the
+general pass's again). Found sound: the shared send returns before the write on a refusal; the account binding
+carries through `Requiring`, `Also`, `ForTarget`, refuses a different SID and fails closed on none; the batch
+loop stops at an operator-level refusal and keeps earlier outcomes; Licensing's acknowledged path writes and
+reads back by GUID on one controller; the six not-configured pages close their containers. Triage by the
+supervisor (2026-12-02), the quoted lines read:
+
+THE COMMON CAUSE of the directory findings: the group modules and Licensing were moved to a GUID-addressed
+WRITE while the checks around it still go by distinguished name, and the reads go to the domain name, not to
+one controller. ADMITTED as one repair: everything about one operation - the group, the member, the access
+list read, the cycle probe, the write and the read-back - is bound by objectGUID on ONE located writable
+controller, and a bound object whose distinguished name is no longer the one its protection was checked on is
+refused.
+- G1 (HIGH): Self-Service Groups reads the group's access list by DN and writes by GUID. ADMITTED.
+- G2 (HIGH): a GUID write follows an object moved into a protected OU on its earlier "not protected" answer
+  (group modules, Licensing). ADMITTED - refuse when the bound object's DN changed since the check.
+- G3 / W1 (HIGH): the member is still named by DN in the write and the read-back. ADMITTED.
+- G4 (HIGH): the nesting-cycle probe filters by the target's DN. ADMITTED.
+- W2 (HIGH): a batch resolves the group from its DN on every row. ADMITTED - the GUID once per batch.
+- G9 / W3 (MEDIUM/HIGH): the read-back is two reads and any controller. ADMITTED.
+- G8 (HIGH): a stopped batch reloads the member list on the refused operator's authority. ADMITTED - no
+  reload after an operator-level refusal.
+- G10 / W4 (MEDIUM/HIGH): Licensing returns "Error" on a write error without the read-back. ADMITTED.
+- G11 (MEDIUM): a Licensing run whose writes were all refused at the send reports success. ADMITTED.
+- W12 (LOW): a stopped batch's "not attempted" leaves out the refused item. ADMITTED.
+
+Account Lockout Remediation (parked): G5 (HIGH; the first check is not the shared permission's, so the binding
+starts at the send), G12 (MEDIUM), G13 / W10 (MEDIUM/HIGH; a mixed run drops the blocked user's row and mails
+"0 failures"), W11 (MEDIUM). ALL ADMITTED.
+
+Graph modules and Cloud Password Reset:
+- G16 / W5 / W6 (MEDIUM/HIGH): M365 reads a 202 two ways and a lost reply as failed. ADMITTED.
+- W7 (HIGH): an outcome the code knows to be unknown is still audited "Failed", mailed as a failure and
+  listed "Not done" (Cloud Password Reset, Named Locations, M365, both group pages). ADMITTED - the audit's
+  `Undetermined` and the outcome-unknown mail already exist.
+- G17 (MEDIUM): the headers-first create waits without limit for its optional body. ADMITTED (the last repair
+  introduced it).
+- G7 (reviewer HIGH; supervisor MEDIUM): the revealed password is published without a check that the account
+  is still the one that asked. ADMITTED - one ask through the bound permission before it is shown.
+- G18 / W8 (MEDIUM/HIGH), G19 / W9 (LOW/MEDIUM), G20 (LOW): ADMITTED.
+- G14, G15 (MEDIUM): Message Analysis queues under the asking operator's authority but the page-load
+  account's name; an unreadable snapshot read queues a job with no grants. ADMITTED.
+
+DECLINED: G6 (reviewer HIGH) - an account change after the final ask's answer and before the queued worker
+issues the write. The same one-hop gap as the 2026-12-02 family A finding G1 and the 2026-12-01 recheck-b G1:
+the synchronous last read at the issue is the circuit mark, by decision.
+
+Repairs: three Opus agents, the group modules first (`brief-d2bg-ra.md`; it lifts the writable-controller
+locate into one shared place), then Licensing with Account Lockout (`-rb`), and the Graph modules, Cloud
+Password Reset and Message Analysis (`-rc`). Verified by gates and guard proofs; no further Codex pass (spend
+rule). Lessons added to `brief-d2-common.md` as item 12 for the families still to come.
