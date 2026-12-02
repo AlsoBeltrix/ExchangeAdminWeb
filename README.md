@@ -83,24 +83,45 @@ Check migration eligibility and create move batches between Exchange Online and 
   `MigrationManage` permission when you confirm and again for each mailbox or batch with its Exchange Online connection
   held, just before the command. Each ask reads the app's own access settings and
   whether the session has been revoked; a removal from a directory group is detected by the next successful session
-  re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`;
-  one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
-  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve asks before each of
-  its up to seven writes; one stopped after some of them says "stopped part-way" and names the steps applied and the
-  steps not attempted, recorded and mailed as that
+  re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`
+  (`Authorization` for a policy denial, at the first ask or at the command); one that could not be made says
+  "Authorization could not be re-checked", never a denial. A selection stopped by a refusal says "Stopped part-way",
+  keeps what was queued and marks the rest not attempted; the row refused at its own command names its own mailbox or
+  batch ("Not authorized to StopMigrationUser on bob@...; it was not sent."), and the selection-wide "nothing was done"
+  is only the banner of a refusal before the first write. Approve asks before each of its up to seven writes; one
+  stopped after some of them says "stopped part-way" and names the steps applied and the steps not attempted, recorded
+  and mailed as that
+- **A selection's summary counts each outcome apart** - queued, stopped part-way, not confirmed, refused, not attempted
+  - in the banner, the activity and the administrators' mail (a row per count beside `Succeeded`). A command whose
+  answer never came back is "Not confirmed: Exchange's answer to the command was not received (...)", filed
+  `Undetermined`, never counted refused. A schedule whose time has passed by the moment its command would be sent -
+  after the ask, the connection wait or a retry - is not sent ("That time passed before the schedule could be sent,
+  so nothing was sent."), counted not attempted and recorded with `mutationAttempted` false and `refusedAt`
+  `ScheduleTime`: Exchange takes a past `CompleteAfter` as "complete now". A batch's stored reports are discarded
+  after any write that landed or may have, stopped run or not, with nothing read
 - **A create asks your permission again immediately before each of its writes.** The `MigrationCreate` permission is
   asked when you click Create, before the mailboxes' protection checks, and again - with the connection held, after
   those checks and the batch-name check - before `New-MigrationBatch`, `Start-MigrationBatch` and the auto-complete
-  `Set-MigrationBatch`, each read the same way as above (group removal: see Session Revalidation). A bulk file's
-  mailboxes go in one `New-MigrationBatch`. A refusal before it sends nothing and is the `_Denied` row; one after it
-  leaves the batch made, and the create is **Partial** (below), naming what was not sent. A protected mailbox you
-  service has its servicer grant read again at each ask; one no longer granted refuses the create, and a servicer entry
-  that cannot be read excludes that mailbox, or refuses the create at the send, as "Authorization could not be
-  re-checked", never as a protected principal
+  `Set-MigrationBatch`, each read the same way as above (group removal: see Session Revalidation). Each command is
+  built in full before its ask, so the ask is the last step before the send. A bulk file's mailboxes go in one
+  `New-MigrationBatch`. A refusal before it sends nothing and is the `_Denied` row, with a `_ProtectedExclusion` row
+  for each mailbox the protection check had already excluded; one after it leaves the batch made, and the create is
+  **Partial** (below), naming what was not sent. A protected mailbox you service has its servicer grant read again at
+  each ask; one no longer granted refuses the create. A servicer entry that cannot be read refuses the create at the
+  send as "Authorization could not be re-checked"; at the first check it excludes that mailbox as its own kind - a
+  protected principal whose servicer entry could not be read, counted apart, to be checked again once the entry can be
+  read - never as one that "could not be verified as unprotected"
+- **A create's start and auto-complete go to the batch the create made.** `Start-MigrationBatch` and
+  `Set-MigrationBatch -CompleteAfter` are sent by the `BatchGuid` that `New-MigrationBatch` answered, never by the typed
+  name, which another batch can take while the create waits for its next ask. Microsoft documents the GUID among the
+  values `Set-MigrationBatch -Identity` takes; that `Start-MigrationBatch -Identity` (the same parameter type) takes it
+  too is an assumption to check on dev. An answer that gives no GUID leaves the options unsent: the create is
+  **Partial**, the batch made and its options not applied
 - **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with
-  `refusedAt`; a store that cannot be read says "Authorization could not be re-checked" and queues nothing
+  `refusedAt`; a store that cannot be read - at the policy check or at the snapshot's own read - and an account that
+  gives no usable name say "Authorization could not be re-checked" and queue nothing
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it

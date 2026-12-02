@@ -1459,7 +1459,7 @@
                 @* R13, queue item 12. *@
                 <button class="dropdown-item" type="button"
                         disabled="@(IsBusy || pendingActionLabel != null)"
-                        title="Sets a future time for the selected batches to finalise, even while they are still syncing."
+                        title="Sets a future time for the selected batches to finalise, even while they are still syncing; a time that has passed by the moment it would be sent is not sent."
                         @onclick="StageScheduleSelected">
                     Schedule completion...
                 </button>
@@ -2138,15 +2138,7 @@
                     MigrationService.CreateAuditExtra(singleCreateResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
-                foreach (var excluded in singleExcluded)
-                {
-                    Audit.LogMigrationAction(currentUser, ipAddress,
-                        $"CreateMigrationBatch_{direction}_ProtectedExclusion", excluded,
-                        false, ticket,
-                        singleCreateResult.UnverifiedTargets?.Contains(excluded) == true
-                            ? "Excluded - could not be verified as unprotected, not migrated"
-                            : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
-                }
+                RecordProtectedExclusions(direction, ipAddress, singleExcluded, singleCreateResult.UnverifiedTargets, ticket);
             }
             catch (Exception ex)
             {
@@ -2404,10 +2396,27 @@
                 direction, finalBatchName, "Mailboxes", $"{eligibleEmails.Count} users", eligibleEmails.Count, autoStart, autoComplete, ticket); // a throw is recorded and mailed too
 
             // As in CreateSingleMigrationBatch: refused immediately before New-MigrationBatch, nothing was sent.
+            // The exclusions the partition had already decided are kept on what is shown and recorded beside the refusal.
             if (createResult.RecheckRefusal is { } refusedAtTheWrite)
             {
-                createResult = PermissionResult.Fail(createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
-                    clientIpAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails));
+                var excludedBefore = createResult.ExcludedTargets ?? Array.Empty<string>();
+                var unverifiedBefore = createResult.UnverifiedTargets;
+                createResult = new PermissionResult
+                {
+                    Success = false,
+                    Message = createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
+                        clientIpAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails),
+                    ExcludedTargets = excludedBefore.Count > 0 ? excludedBefore : null,
+                    UnverifiedTargets = unverifiedBefore,
+                };
+                try
+                {
+                    RecordProtectedExclusions(direction, clientIpAddress, excludedBefore, unverifiedBefore, ticket);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Audit failed for the exclusions of the refused create of {Batch}", finalBatchName);
+                }
                 return;
             }
 
@@ -2426,15 +2435,7 @@
                     MigrationService.CreateAuditExtra(createResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
-                foreach (var excluded in bulkExcluded)
-                {
-                    Audit.LogMigrationAction(currentUser, ipAddress,
-                        $"CreateMigrationBatch_{direction}_ProtectedExclusion", excluded,
-                        false, ticket,
-                        createResult.UnverifiedTargets?.Contains(excluded) == true
-                            ? "Excluded - could not be verified as unprotected, not migrated"
-                            : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
-                }
+                RecordProtectedExclusions(direction, ipAddress, bulkExcluded, createResult.UnverifiedTargets, ticket);
             }
             catch (Exception ex)
             {
@@ -3156,7 +3157,14 @@
         var authority = permission
             .Also(ask =>
             {
-                submitter = ask.Operator.Identity?.Name is { Length: > 0 } name ? name : currentUser;
+                // The job's owner is the account this ask read, and its snapshot a read that says whether it was made: an
+                // account that gives no usable name, or a section store that cannot be read here, is a check that could not
+                // be made - nothing is queued. Never the name the page read when it opened, never an empty grant list.
+                if (ask.Operator.Identity?.Name is not { } name || string.IsNullOrWhiteSpace(name)
+                    || !SectionAccess.TryGetGroupsForSection("MigrationCheck", out var grantedGroups))
+                    return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
+
+                submitter = name;
                 job = new ExchangeAdminWeb.Services.Jobs.BulkJob
                 {
                     Id = jobId,
@@ -3169,7 +3177,7 @@
                     // No ticket: R31d. A read does not take one.
                     Ticket = null,
                     AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                        ask.Operator, "MigrationCheck", SectionAccess.GetGroupsForSection("MigrationCheck")).ToJson(),
+                        ask.Operator, "MigrationCheck", grantedGroups).ToJson(),
                     PayloadJson = payloadJson,
                     SubmittedAtUtc = submittedAt,
                 };
@@ -3749,6 +3757,10 @@
                 Logger.LogWarning(ex, "Failed to send admin notification for Migration_{Action} on {Target}", auditAction, target);
             }
 
+            // The batch's stored reports go after any write that landed or may have - an approval stopped part-way, one not
+            // confirmed - with no read; the rows are reloaded only after a write that succeeded.
+            if (actionBatch != null && !result.Success && MigrationService.MayHaveWritten(result))
+                InvalidateStoredReports(actionBatch);
             if (result.Success && actionBatch != null)
             {
                 InvalidateStoredReports(actionBatch);
@@ -3763,6 +3775,21 @@
         {
             actionInProgress = null;
             activity.Complete(actionFailure is null, actionFailure);
+        }
+    }
+
+    // Every protected-principal exclusion of a create as its own denial row, never silent - for a create made, and for one
+    // refused before it was sent alike. An entry whose protection check did not answer is filed as such, not as a protected
+    // principal; a protected one whose servicer entry could not be read, as that. Throws what the audit write throws; the
+    // caller decides what that means for its result.
+    private void RecordProtectedExclusions(MigrationDirection direction, string ipAddress, IReadOnlyList<string> excluded,
+        IReadOnlyList<string>? unverified, string ticket)
+    {
+        foreach (var entry in excluded)
+        {
+            Audit.LogMigrationAction(currentUser, ipAddress,
+                $"CreateMigrationBatch_{direction}_ProtectedExclusion", entry,
+                false, ticket, MigrationService.ExclusionAuditReason(entry, unverified)); // each kind of exclusion by its own reason
         }
     }
 
@@ -3976,6 +4003,8 @@
             // Names Exchange accepted the request for, so they can be deselected after the run.
             var accepted = new List<string>();
             var errors = new List<string>();
+            var rowOutcomes = new List<MigrationService.RunRowOutcome>(); // each attempted row's outcome, counted apart in the summary
+            var written = new List<string>(); // the batches a write landed on, or may have
             // Audit-write failures are warnings, never operation failures: an audit
             // failure must not make an already-completed removal look failed.
             var auditWarnings = new List<string>();
@@ -3989,15 +4018,20 @@
                 var result = await AuditedIfItThrows(() => action(batchName, authority), auditAction, batchName, ticket); // the same, for the batch in flight
                 if (result.RecheckRefusal is { } refused)
                 {
-                    actionOutcomes[batchName] = MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, batchName, ticket, refused);
+                    MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, batchName, ticket, refused);
+                    actionOutcomes[batchName] = MigrationService.RowRefusal(refused, auditAction, batchName); // of this batch, not the selection
                     actionFailures.Add(batchName);
                     return new BulkRowOutcome(batchName, false, refused.Message) { Refusal = refused };
                 }
 
+                rowOutcomes.Add(MigrationService.OutcomeOfRow(result));
+                if (MigrationService.MayHaveWritten(result))
+                    written.Add(batchName);
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, batchName,
-                        result.Success, ticket, errorDetail: result.Success ? null : result.Message);
+                        result.Success, ticket, errorDetail: result.Success ? null : result.Message,
+                        extra: MigrationService.RunRowExtra(result), filedAs: MigrationService.RunRowFiledAs(result));
                 }
                 catch (Exception ex)
                 {
@@ -4047,7 +4081,8 @@
             // expandedBatch to null and the invalidation swept nothing, leaving another circuit
             // able to reopen the PREVIOUS migration's report. The old blanket DeleteAll happened
             // to cover that case.
-            foreach (var name in accepted)
+            // And a batch whose write may have landed - not confirmed - as well as each accepted one.
+            foreach (var name in written)
                 ReportStore.DeleteForBatch(name);
 
             // ONE GLANCEABLE LINE. Counts only - which batch refused and why is written on
@@ -4057,9 +4092,7 @@
             foreach (var warning in auditWarnings)
                 Logger.LogWarning("Audit warning during {Action}: {Detail}", auditAction, warning);
 
-            var parts = new List<string> { $"{verb} {succeeded}" };
-            if (errors.Count > 0) parts.Add($"{errors.Count} refused");
-            if (notAttempted > 0) parts.Add($"{notAttempted} not attempted");
+            var parts = MigrationService.RunCounts(verb, rowOutcomes, notAttempted); // each outcome counted apart: done, not confirmed, refused, not attempted
             if (skipped.Count > 0) parts.Add($"{skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
@@ -4078,8 +4111,9 @@
                 {
                     await Email.SendAdminNotificationAsync(
                         currentUser, clientIpAddress, notificationAction, allDone, ticket,
-                        new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} batch(es)" },
-                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)));
+                        MigrationService.RunMailRows("batch(es)", rowOutcomes, notAttempted),
+                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)),
+                        outcomeUnknown: rowOutcomes.Contains(MigrationService.RunRowOutcome.NotConfirmed));
                 }
                 catch (Exception ex)
                 {
@@ -4178,7 +4212,10 @@
             var succeeded = 0;
             var accepted = new List<string>();
             var errors = new List<string>();
+            var rowOutcomes = new List<MigrationService.RunRowOutcome>(); // the same, for the mailbox run
             var auditWarnings = new List<string>();
+            var batchOfRun = expandedBatch; // the batch whose mailboxes the run writes, captured before any write
+            var wroteAny = false;
 
             // Each mailbox's write asks the permission again, immediately before its command. A refusal of it stops the
             // run: the mailbox it refused and every one after it are not attempted, and the ones before stand.
@@ -4190,15 +4227,19 @@
                 var result = await AuditedIfItThrows(() => action(email, authority), auditAction, email, ticket); // the same, for the mailbox in flight
                 if (result.RecheckRefusal is { } refused)
                 {
-                    actionOutcomes[email] = MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, email, ticket, refused);
+                    MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, email, ticket, refused);
+                    actionOutcomes[email] = MigrationService.RowRefusal(refused, auditAction, email); // of this mailbox, not the selection
                     actionFailures.Add(email);
                     return new BulkRowOutcome(email, false, refused.Message) { Refusal = refused };
                 }
 
+                rowOutcomes.Add(MigrationService.OutcomeOfRow(result));
+                wroteAny |= MigrationService.MayHaveWritten(result);
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, email,
-                        result.Success, ticket, errorDetail: result.Success ? null : result.Message);
+                        result.Success, ticket, errorDetail: result.Success ? null : result.Message,
+                        extra: MigrationService.RunRowExtra(result), filedAs: MigrationService.RunRowFiledAs(result));
                 }
                 catch (Exception ex)
                 {
@@ -4244,13 +4285,16 @@
             foreach (var email in accepted)
                 selectedMailboxes.Remove(email);
 
+            // Writes that landed, or may have, leave the batch's stored reports stale: they go, whether or not the run was
+            // stopped - with no read, so nothing is read on the authority of an operator a refusal stopped.
+            if (wroteAny && batchOfRun != null)
+                InvalidateStoredReports(batchOfRun);
+
             // Same as the batch executor: counts in the banner, detail on the rows.
             foreach (var warning in auditWarnings)
                 Logger.LogWarning("Audit warning during {Action}: {Detail}", auditAction, warning);
 
-            var parts = new List<string> { $"{verb} {succeeded}" };
-            if (errors.Count > 0) parts.Add($"{errors.Count} refused");
-            if (notAttempted > 0) parts.Add($"{notAttempted} not attempted");
+            var parts = MigrationService.RunCounts(verb, rowOutcomes, notAttempted); // done, stopped part-way, not confirmed, refused, not attempted - each apart
             if (plan.Skipped.Count > 0) parts.Add($"{plan.Skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
@@ -4270,8 +4314,9 @@
                 {
                     await Email.SendAdminNotificationAsync(
                         currentUser, clientIpAddress, notificationAction, allDone, ticket,
-                        new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} mailbox(es)" },
-                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)));
+                        MigrationService.RunMailRows("mailbox(es)", rowOutcomes, notAttempted),
+                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)),
+                        outcomeUnknown: rowOutcomes.Contains(MigrationService.RunRowOutcome.NotConfirmed));
                 }
                 catch (Exception ex)
                 {

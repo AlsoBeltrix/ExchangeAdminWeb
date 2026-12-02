@@ -43,6 +43,7 @@ public sealed class MigrationDenialTests : IDisposable
         Assert.Equal($"{action}_Denied", row.GetProperty("action").GetString());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(WriteRefusal.AuthorizationStep, row.GetProperty("refusedAt").GetString()); // as the shared refusal's row carries it
         return row;
     }
 

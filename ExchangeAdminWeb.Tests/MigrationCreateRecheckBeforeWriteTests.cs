@@ -46,6 +46,15 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
     public void Dispose() => _exchange.Dispose();
 
+    // Runs at each ask, with its number: where a test changes Exchange while the create waits for an answer.
+    private Action<int>? _whileAsking;
+
+    private int Asked(int ask)
+    {
+        _whileAsking?.Invoke(ask);
+        return ask;
+    }
+
     // The page with the mailboxes checked eligible, on the tab the handler belongs to, its options set. Its authorization
     // grants the first _granted asks; every later one is refused, or cannot be read.
     private RenderableMigration Page(MigrationService service, string handler, bool autoStart, bool autoComplete, params string[] mailboxes)
@@ -53,7 +62,7 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
         var page = _exchange.Page(service);
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(_ => Task.FromResult(Interlocked.Increment(ref _asks) <= _granted
+            .Returns(_ => Task.FromResult(Asked(Interlocked.Increment(ref _asks)) <= _granted
                 ? AuthorizationResult.Success()
                 : _unreadable
                     ? AuthorizationResult.Failed(AuthorizationFailure.Failed([new AuthorizationStoreUnreadable(Substitute.For<IAuthorizationHandler>(), Unreadable)]))
@@ -145,6 +154,30 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
         AssertRendered(page, expected);
     }
 
+    // A create of an excluded and an allowed mailbox refused at its ask: nothing is sent, and the exclusion the partition
+    // had already decided is kept - on the result shown and as its own row beside the refusal's.
+    [Fact]
+    public async Task ACreateRefusedBeforeItIsSent_KeepsTheExclusionsAlreadyFound()
+    {
+        _exchange.Protection = new Hashtable { [Alice] = "protected", ["*"] = "clear" };
+        _granted = 1; // the page's ask; the one before New-MigrationBatch is refused
+        var page = Page(_exchange.Service(), BulkCreate, autoStart: false, autoComplete: false, Alice, Bob);
+
+        await Call(page, BulkCreate);
+
+        Assert.Empty(CreateWrites());
+        var shown = Created(page, BulkCreate);
+        var entry = $"{Alice} - {MigrationService.ProtectedMailboxRefusal}";
+        Assert.Equal((false, CreateDenied), (shown.Success, shown.Message));
+        Assert.Equal([entry], shown.ExcludedTargets);
+        var rows = _exchange.AuditEvents();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("CreateMigrationBatch_ToCloud_Denied", Action(rows[0]));
+        Assert.Equal(("CreateMigrationBatch_ToCloud_ProtectedExclusion", entry), (Action(rows[1]), rows[1].GetProperty("target").GetString()));
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, CreateDenied);
+    }
+
     // The circuit's revocation mark, set while the create's connection is taken and the principal and policy still pass: a
     // page wired to another CircuitRevocation than the one its asks read would send the write.
     [Theory]
@@ -161,6 +194,29 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
         Assert.Equal((false, CreateDenied), (Created(page, handler).Success, Created(page, handler).Message));
         AssertRefusalRow("MigrationCreate authorization denied", WriteRefusal.AuthorizationStep);
         Assert.Empty(_email.Mails);
+        AssertRendered(page, CreateDenied);
+    }
+
+    // The circuit marked revoked while the create's payload is prepared - its time of attempt read: everything the create
+    // needs is prepared before its ask, so the ask sees the mark and nothing is sent.
+    [Theory]
+    [InlineData(SingleCreate)]
+    [InlineData(BulkCreate)]
+    public async Task ACreate_WhoseCircuitIsMarkedRevokedWhileItsPayloadIsPrepared_SendsNothing(string handler)
+    {
+        var service = _exchange.Service();
+        service.UtcNow = () =>
+        {
+            _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+            return DateTime.UtcNow;
+        };
+        var page = Page(service, handler, autoStart: true, autoComplete: false, Mailboxes(handler));
+
+        await Call(page, handler);
+
+        Assert.Empty(CreateWrites());
+        Assert.Equal((false, CreateDenied), (Created(page, handler).Success, Created(page, handler).Message));
+        AssertRefusalRow("MigrationCreate authorization denied", WriteRefusal.AuthorizationStep);
         AssertRendered(page, CreateDenied);
     }
 
@@ -207,7 +263,7 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
         await Call(page, SingleCreate);
 
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {Wave}"], CreateWrites());
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(Wave)}"], CreateWrites());
         var expected = $"Partial: migration batch '{Wave}' was created with 1 mailbox(es) and told to start, but auto-complete was NOT set: "
             + "your permission to create migration batches could no longer be confirmed (MigrationCreate authorization denied), so it was not sent. "
             + "The batch exists and will not complete by itself. Complete it from Migration Status once it has synced. Do not create it again.";
@@ -225,12 +281,66 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
         await Call(page, handler);
 
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {Wave}", $"Set-MigrationBatch -CompleteAfter {Wave}"], CreateWrites());
+        var made = _exchange.BatchGuidOf(Wave);
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {made}", $"Set-MigrationBatch -CompleteAfter {made}"], CreateWrites());
         Assert.Equal(4, _asks);
         Assert.True(Created(page, handler).Success, Created(page, handler).Message);
         var row = Assert.Single(_exchange.AuditEvents());
         Assert.Equal(("CreateMigrationBatch_ToCloud", "Success"), (Action(row), row.GetProperty("result").GetString()));
         Assert.True(Assert.Single(_email.Mails).Success);
+    }
+
+    // The batch the create made deleted and another made under its name while the start waits for its ask: the start goes
+    // to the batch the create made, by the GUID its answer gave, and the replacement is neither started nor set to complete.
+    [Theory]
+    [InlineData(SingleCreate)]
+    [InlineData(BulkCreate)]
+    public async Task ACreate_WhoseBatchIsReplacedUnderItsNameBeforeTheStart_DoesNotStartTheReplacement(string handler)
+    {
+        string? made = null;
+        var replacement = Guid.NewGuid().ToString();
+        _whileAsking = ask =>
+        {
+            if (ask != 3) // the start's ask: the page's, then New-MigrationBatch's
+                return;
+            made = _exchange.BatchGuidOf(Wave);
+            _exchange.Batches[Wave] = Row(("Identity", Wave), ("BatchGuid", Guid.Parse(replacement)), ("TotalCount", 1), ("CompleteAfter", null), ("Status", "Created"));
+        };
+        var page = Page(_exchange.Service(), handler, autoStart: true, autoComplete: true, Mailboxes(handler));
+
+        await Call(page, handler);
+
+        Assert.NotNull(made);
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {made}"], CreateWrites());
+        Assert.DoesNotContain(_exchange.CallList(), call => call.Contains(replacement, StringComparison.OrdinalIgnoreCase) || call == $"Start-MigrationBatch {Wave}");
+        Assert.Null(((System.Management.Automation.PSObject)_exchange.Batches[Wave]!).Properties["CompleteAfter"].Value);
+        var shown = Created(page, handler);
+        Assert.False(shown.Success, shown.Message);
+        Assert.StartsWith($"Partial: migration batch '{Wave}' was created with {Mailboxes(handler).Length} mailbox(es) but NOT started: ", shown.Message, StringComparison.Ordinal);
+        AssertRendered(page, shown.Message);
+    }
+
+    // An answer to the create that gives no batch GUID: the batch is made, and its options are not sent by its name - the
+    // create is partial, made and its options not applied.
+    [Fact]
+    public async Task ACreate_WhoseAnswerGivesNoBatchGuid_IsMade_AndItsOptionsAreNotSent()
+    {
+        _exchange.Behaviour["CreateAnswersNothing"] = true;
+        var page = Page(_exchange.Service(), SingleCreate, autoStart: true, autoComplete: true, Alice);
+
+        await Call(page, SingleCreate);
+
+        Assert.Equal(["New-MigrationBatch"], CreateWrites());
+        Assert.Equal(2, _asks); // the page's and New-MigrationBatch's: nothing more was to be sent
+        var expected = $"Partial: migration batch '{Wave}' was created with 1 mailbox(es) but NOT started: {MigrationService.NoCreatedBatchIdentity}. "
+            + "The batch exists and has not started. Auto-complete was not set, so it will not complete by itself. "
+            + "Start it from Migration Status with Resume, or delete it there. Do not create it again.";
+        Assert.Equal((false, expected), (Created(page, SingleCreate).Success, Created(page, SingleCreate).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(("Partial", "created", "requested, NOT applied", "requested, NOT applied"),
+            (row.GetProperty("outcome").GetString(), row.GetProperty("batchCreated").GetString(),
+                row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+        AssertRendered(page, expected);
     }
 
     // A protected mailbox the operator services: its grant is asked again before the create, from the servicer entry as it
@@ -273,15 +383,16 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
             row.GetProperty(ProtectedPrincipalServicing.AuditKey).GetString(), StringComparison.Ordinal);
     }
 
-    // A servicer entry that cannot be read says nothing of the operator's grant. At the first check, the protected mailbox
-    // is excluded as a check that could not be made, never as a protected principal; at the send, the create is refused in
-    // those words and nothing is sent.
+    // A servicer entry that cannot be read says nothing of the operator's grant. At the first check, the mailbox - known to
+    // be protected - is excluded as its own kind, a protected mailbox whose servicer entry could not be read: never "could
+    // not be verified as unprotected", never one the operator may not service. At the send, the create is refused in those
+    // words and nothing is sent.
     [Theory]
     [InlineData(SingleCreate, false)]
     [InlineData(SingleCreate, true)]
     [InlineData(BulkCreate, false)]
     [InlineData(BulkCreate, true)]
-    public async Task ACreate_WhoseServicedMailboxsEntryCannotBeRead_IsNotCalledProtected(string handler, bool atTheSend)
+    public async Task ACreate_WhoseServicedMailboxsEntryCannotBeRead_IsExcludedAsItsOwnKind(string handler, bool atTheSend)
     {
         _exchange.Protection = new Hashtable { [Alice] = "protected", ["*"] = "clear" };
         _exchange.SetServicers(RecheckBeforeWriteHarness.ServicerGroup);
@@ -307,9 +418,11 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
         var entry = $"{Alice} - {MigrationService.ServicerEntryUnreadable}";
         Assert.Equal([entry], shown.ExcludedTargets);
-        Assert.Equal([entry], shown.UnverifiedTargets);
+        Assert.Empty(shown.UnverifiedTargets ?? []); // known protected: not "could not be verified as unprotected"
         Assert.Contains(_exchange.AuditEvents(), row => Action(row) == "CreateMigrationBatch_ToCloud_ProtectedExclusion"
-            && Error(row) == "Excluded - could not be verified as unprotected, not migrated");
+            && Error(row) == "Excluded - protected principal whose servicer entry could not be read, not migrated");
+        Assert.DoesNotContain("can be verified as unprotected", page.RenderText(checkTheTree: true), StringComparison.Ordinal);
+        Assert.Contains("check it again once the servicer entry can be read", page.RenderText(checkTheTree: true), StringComparison.Ordinal);
         if (handler == SingleCreate)
         {
             Assert.Empty(CreateWrites()); // its one mailbox excluded: nothing to create
