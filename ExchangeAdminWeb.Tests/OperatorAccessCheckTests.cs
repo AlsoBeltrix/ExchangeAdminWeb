@@ -260,6 +260,29 @@ public class OperatorAccessCheckTests
         Assert.Empty(h.Check.RecordedAccountSids);
     }
 
+    [Fact]
+    public async Task ALookupHeldPastItsBoundBeforeItsReadStarts_AsksNothing_AndRecordsNothing()
+    {
+        // The lookup's one bound runs from its creation: a worker that starts late has nothing left, and an answer it
+        // could still get would be published after the bound.
+        var worker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var h = new Harness(lookupTimeout: TimeSpan.FromSeconds(1), beforeRead: () => worker.Task);
+        h.Directory.AnswersAlways(Member());
+
+        var waited = await h.Check.CheckAsync(Operator(), NothingCaptured, "Test", Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+        worker.SetResult();
+        await WaitUntilAsync(() => h.Log.Warnings.Any(line => line.Contains("lookup for " + OperatorName + " failed", StringComparison.Ordinal)));
+
+        Assert.Equal(AccessCheckOutcome.Unverified, waited.Outcome);
+        Assert.Equal(0, h.Directory.Calls);
+        Assert.Null(h.Check.RecordedAnswerFor(OperatorSid));
+
+        // The next decision looks up, under a bound of its own.
+        Assert.True((await h.Check.CheckAsync(Operator(), NothingCaptured, "Test", Ct)).IsConfirmed);
+        Assert.Equal(1, h.Directory.Calls);
+    }
+
     // ------------------------------------------------------------------ the session comparison
 
     [Fact]
@@ -595,7 +618,8 @@ public class OperatorAccessCheckTests
         private readonly SqliteConfigStore _store;
         private readonly SectionAccessService _sectionAccess;
 
-        public Harness(TimeSpan? interval = null, TimeSpan? lookupTimeout = null, string[]? adminGroups = null)
+        public Harness(
+            TimeSpan? interval = null, TimeSpan? lookupTimeout = null, string[]? adminGroups = null, Func<Task>? beforeRead = null)
         {
             var settings = new Dictionary<string, string?>();
             for (var i = 0; i < (adminGroups?.Length ?? 0); i++)
@@ -614,6 +638,7 @@ public class OperatorAccessCheckTests
             Check = new OperatorAccessCheck(Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory), Options, Log)
             {
                 Clock = Clock,
+                BeforeRead = beforeRead,
             };
         }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Security.Principal;
 
@@ -129,8 +130,9 @@ public sealed record AccessCheckResult
 /// Per account SID this holds, in memory, two things: the account's recorded answer and the lookup under way for it, if
 /// any. At most one lookup runs per account; everyone who needs the answer meanwhile waits for it and takes its outcome,
 /// failure included, and none of them starts another. A lookup runs under its own token, cancelled
-/// <see cref="CircuitRevalidationOptions.LookupTimeout"/> after it starts and linked to no caller's token, and ends at that
-/// bound whether or not the directory stops. Only a lookup that returned an answer writes, stamped with its start. An
+/// <see cref="CircuitRevalidationOptions.LookupTimeout"/> after it is created - time queued for a worker included - and
+/// linked to no caller's token, and ends at that bound whether or not the directory stops; an answer that comes after it
+/// is not used. Only a lookup that returned an answer writes, stamped with its start. An
 /// answer already older than the interval when it arrives is recorded and is not usable. One lock guards the store, and
 /// nothing is awaited inside it. Answers the rule no longer allows are swept when an answer is recorded.
 /// </para>
@@ -183,6 +185,9 @@ public sealed class OperatorAccessCheck
     /// and on a caller's wait are real time.
     /// </summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Awaited as a lookup's worker starts, before its read: a test holds the worker with it; nothing else sets it.</summary>
+    internal Func<Task>? BeforeRead { get; init; }
 
     /// <summary>
     /// The account's answer: the recorded one if the rule allows it - returned at once, with no lookup and no thread hop -
@@ -446,13 +451,22 @@ public sealed class OperatorAccessCheck
     // One lookup, under its own token and bound. Ends at its bound whether or not the directory stops; only an answer writes.
     private async Task<LookupOutcome> RunLookupAsync(string userSid, string? accountName, Lookup lookup)
     {
+        if (BeforeRead is { } beforeRead)
+            await beforeRead().ConfigureAwait(false);
+
+        // The lookup's one bound, from its creation: the reader is given what is left of it, and nothing when nothing is.
+        var remaining = _options.LookupTimeout - (Stopwatch.GetElapsedTime(lookup.Created) * 0);
         var token = new CancellationTokenSource();
-        token.CancelAfter(_options.LookupTimeout);
+        if (remaining > TimeSpan.Zero)
+            token.CancelAfter(remaining);
 
         LookupOutcome outcome;
         Task<OperatorDirectoryMembership>? read = null;
         try
         {
+            if (remaining <= TimeSpan.Zero)
+                throw new TimeoutException();
+
             var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
             read = Task.Run(
                 () => _directory is IReportingOperatorMembershipDirectory reporting
@@ -473,10 +487,13 @@ public sealed class OperatorAccessCheck
                 }
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-            var membership = await read.WaitAsync(_options.LookupTimeout).ConfigureAwait(false);
+            var membership = await read.WaitAsync(remaining).ConfigureAwait(false);
+            // The clock is read again before the answer is published: one that came after the bound is not used.
             outcome = membership?.GroupSids is null
                 ? LookupOutcome.Failed("The directory lookup returned no answer.")
-                : LookupOutcome.Answered(new AccountAnswer(membership, lookup.Started));
+                : Stopwatch.GetElapsedTime(lookup.Created) >= _options.LookupTimeout
+                    ? LookupOutcome.Failed(TimedOut(lookup.Report))
+                    : LookupOutcome.Answered(new AccountAnswer(membership, lookup.Started));
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
@@ -486,6 +503,9 @@ public sealed class OperatorAccessCheck
         {
             outcome = LookupOutcome.Failed($"The directory lookup failed: {ex.Message}");
         }
+
+        if (read is null)
+            token.Dispose();
 
         var recorded = false;
         lock (_sync)
@@ -752,6 +772,9 @@ public sealed class OperatorAccessCheck
     private sealed class Lookup(long started)
     {
         public long Started { get; } = started;
+
+        // When it was created, in real time: its one bound of LookupTimeout runs from here, queueing included.
+        public long Created { get; } = Stopwatch.GetTimestamp();
 
         // Set under the lock before anyone else can see this lookup.
         public Task<LookupOutcome>? Outcome;
