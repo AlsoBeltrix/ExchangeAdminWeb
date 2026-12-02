@@ -1999,6 +1999,51 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   place, no residue). The supervisor merged master into it (69882db8) and its gate is running; then MIGRATION
   IS COMPLETE and its review (general + narrow) runs with family F's. Seen outside: `EmergencyDisable.razor`
   still calls `NoteFor` (family E).
+  (cm) RE-CHECK BATCH 2: MIGRATION'S CREATES MERGED 455a465c (Migration 1.27.22; module code only, app stays
+  2.37.57) - MIGRATION IS COMPLETE (the four single batch handlers remain unreachable from the page).
+  SUPERVISOR-GATED at 69882db8 (the branch merged with master f0873329-era 36c91746 by the supervisor; one
+  conflict in the guide's list, both sides kept): build 19 warnings; 12437 xUnit = 12417 + 20; format;
+  diff-check; ASCII; merged tree identical outside `.agents`; no conflict marker on master. REVIEW RUNNING:
+  Codex general pass on 4980e5f8..455a465c (Migration's three merges and family F; the session-check slice in
+  that range is excluded by the prompt, already reviewed), the narrow write pass to follow. BATCH 2 STILL TO DO:
+  D Conference Rooms, E Emergency Disable, H the admin pages; the families B and G review repairs RA (in
+  flight), RB, RC. OWNER'S DEV CHECKS for the creates: with `MigrationCreate` removed during a create it is
+  refused before the batch exists; a batch created and then refused before Start shows as created, not started.
+  (cn) THE GROUP MODULES' REVIEW REPAIRS (RA) HANDED BACK at ba5a6b13, items 1 to 10 all done (agent-gated on
+  master at 2.37.57: build 18 warnings by its count, 12474 xUnit = 12417 + 57; format; diff-check; ASCII) - NOT
+  MERGED, HELD BY THE SUPERVISOR FOR ONE CORRECTION. Items 3, 4 and 6 bind the member and the group with Active
+  Directory's alternative DN form `<GUID=...>`, which the agent said it could not verify. The supervisor read
+  Microsoft's specification ([MS-ADTS] 3.1.1.3.1.2.4, "Alternative Forms of DNs", fetched 2026-12-02): the
+  form is accepted "in requests sent to the DC, for example, as the baseObject in a SearchRequest or as an
+  AttributeValue in a ModifyRequest". So the member VALUE of `Set-ADGroup -Add/-Remove` is stated; a search
+  base is stated at the protocol level but the AD PowerShell module's pass-through is not established; and use
+  inside a FILTER (`(member=<GUID=...>)`, the cycle probe's chain value) is NOT stated - and a filter that does
+  not resolve the form matches nothing instead of failing: a cycle unseen, a failed removal read back as
+  removed. CORRECTION IN FLIGHT (a fresh Opus agent on the branch, scratchpad `brief-d2bg-ra3.md`): the form
+  stays only as the write's member value; every filter and search base names the object by its CURRENT
+  distinguished name read by objectGUID (`-Identity <guid>`) on the located controller immediately before; the
+  test stand-in rejects the form in a filter or a search base so it cannot come back. STILL A DEV CHECK after
+  it: `Set-ADGroup -Add @{member='<GUID=...>'}` through the AD module, same-domain and cross-domain.
+  ALSO IN FLIGHT: RC, the Graph modules' review repairs (branch `fix/recheck-2bg-repairs-graph`, worktree `rc`,
+  scratchpad `brief-d2bg-rc.md`); the session-check slice 1 repairs (`sca1r`). NOT STARTED: RB (Licensing,
+  Account Lockout - after RA merges, for the shared locator).
+  (co) CODEX REVIEW OF MIGRATION AND FAMILY F (4980e5f8..455a465c): no CRITICAL; general 3 HIGH / 8 MEDIUM / 2
+  LOW, narrow 3 HIGH / 5 MEDIUM (`.agents/review/recheck-2cf-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). All ADMITTED except the one-hop gap at the issue (declined a fourth time). The
+  ones that matter: Migration's create sends `Start-` and auto-complete by the typed batch NAME after a wait
+  (a batch deleted and its name reused is acted on); a completion time checked before the ask can be past when
+  sent, which Exchange takes as "complete at once"; a Send As whose cloud command is the change's first write
+  checks cancellation before the new ask, not after; both permission CSV loops nest one 30-second bound in
+  another, so a time-out of the operator's check does not stop the run. REPAIRS IN FLIGHT, two Opus agents,
+  verified by gates and guard proofs, no further Codex pass: RD Migration (branch
+  `fix/recheck-2cf-repairs-migration`, worktree `rd`, scratchpad `brief-d2cf-rd.md`, nine items); RE Calendar
+  and Mailbox Permissions (branch `fix/recheck-2cf-repairs-permissions`, worktree `re`, `brief-d2cf-re.md`,
+  seven items, the seventh the operator named on rows and mails from the first ask, Out of Office included).
+  The lessons are item 13 of `brief-d2-common.md`. QUEUED, not built: refusing a mailbox that changed between
+  its protection check and the write. RC was told to leave Migration alone (RD takes the export's holes).
+  AGENTS RUNNING NOW: sca1r (session-check slice 1 repairs), ra (the group repairs' correction), rc, rd, re.
+  NOT STARTED: RB (Licensing, Account Lockout); re-check families D Conference Rooms, E Emergency Disable, H
+  the admin pages; session-check slices 2 and 3.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

@@ -1811,3 +1811,56 @@ Triage by the supervisor (2026-12-02), the quoted lines read:
 Repairs: a fresh Opus agent, branch `fix/session-check-slice1-repairs` (scratchpad `brief-sca1r.md`), before
 slice 2 starts (slice 2 builds on the piece these change). Verified by gates and guard proofs; no further Codex
 pass (spend rule). Slice 2 gets its own one review.
+
+## Re-check batch 2: Migration and family F (4980e5f8..455a465c) - cross-family (Codex), general pass and narrow write pass
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; 2026-12-02; capability proof
+passed in both. Verbatim: `.agents/review/recheck-2cf-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 3 HIGH, 8 MEDIUM, 2 LOW. Narrow: 3 HIGH, 5 MEDIUM (five of them the general
+pass's again). Found sound: `MigrationCreate` and `MigrationManage` require the main permission too; a refusal
+before `New-MigrationBatch` sends nothing and one after it keeps the batch and names the option left unapplied;
+a lost reply on the create is told from a refusal; the approval checks before each planned command and keeps the
+applied and unattempted steps; a two-sided Send As whose second side is refused keeps and names the first; the
+Calendar fallback asks again before the Add; Out of Office carries the validator's matched rules.
+Triage by the supervisor (2026-12-02), the quoted lines read:
+
+MIGRATION
+- General HIGH 1, first half (the queued worker issues on the circuit mark only after the ask's answer):
+  DECLINED - the one-hop gap, as in the three earlier reviews. Second half (the create copies the servicer
+  notes and builds the CSV bytes AFTER its ask, before `New-MigrationBatch`): ADMITTED - the payload is built
+  first, the ask is the last step.
+- W1 (HIGH): the create's `Start-` and `Set- -CompleteAfter` address the batch by NAME after a wait; a batch
+  deleted and its name reused meanwhile is started or set to auto-complete. ADMITTED - the follow-ups use the
+  identity the create returned; without one the create is reported and the options are left unapplied.
+- G / W2 (MEDIUM/HIGH): a completion time checked before the ask can be past when sent, which Exchange takes
+  as "complete at once", while the page says scheduled. ADMITTED - checked again on each issuing attempt.
+- W3 (HIGH): a stopped bulk run counts a part-way approval and a lost reply as "refused". ADMITTED - separate
+  counts.
+- G (MEDIUM): a stopped run skips the reload that also invalidated cached reports, so a report from before an
+  accepted write stays downloadable. ADMITTED.
+- G (MEDIUM): a refusal before the create drops the protected-mailbox exclusions already found. ADMITTED.
+- G (MEDIUM), two: the report export queues a job when its snapshot read fails; its owner falls back to the
+  page-load account when the asked operator has no name. ADMITTED.
+- G (LOW): a known protected mailbox whose servicer entry cannot be read is filed "could not be verified as
+  unprotected", with the wrong advice. ADMITTED.
+- G / W5 (LOW/MEDIUM): a row refused mid-run says "nothing was done" to the whole selection; README promises
+  `refusedAt` on the first denial too. ADMITTED.
+
+CALENDAR AND MAILBOX PERMISSIONS
+- General HIGH 2: a Send As whose cloud command is the change's first write checks the cancellation token
+  before the new ask, not after: cancelled during the ask, it still writes. ADMITTED.
+- General HIGH 3 / W4: both CSV loops wrap one 30-second bound in another; the outer can time out with the
+  row's refusal still unset, the run is not stopped and later rows write. ADMITTED - one typed refusal, kept.
+- G / W7 (MEDIUM): a Send As that was withheld is recorded `Failed` ("sent and refused"). ADMITTED -
+  `NotAttempted`.
+- W6 (MEDIUM): in a partial result a Full Access that Exchange answered unchanged is said as granted or
+  removed. ADMITTED.
+- G / W8 (MEDIUM): a refusal before the Add that follows a Set "no entry" records `mutationAttempted` false
+  though the Set was sent. ADMITTED.
+- G (reviewer MEDIUM; supervisor LOW): one final servicer note is recorded for both rights though the grant may
+  have changed between them. ADMITTED - the note that held at each right's ask.
+
+Repairs: two Opus agents - Migration (`brief-d2cf-rd.md`) and the permissions modules (`brief-d2cf-re.md`,
+which also takes the takeover agent's two stated gaps where they are small). Verified by gates and guard
+proofs; no further Codex pass (spend rule). New lessons added to `brief-d2-common.md` as item 13.

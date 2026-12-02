@@ -40,7 +40,7 @@ public class MigrationServiceProtectedPrincipalTests : IDisposable
     {
         var service = CreateService();
 
-        var (allowed, excluded, _, _) = await service.PartitionByProtectionAsync(
+        var (allowed, excluded, _, _, _) = await service.PartitionByProtectionAsync(
             new[] { "clean1@contoso.com", "ceo@contoso.com", "clean2@contoso.com" },
             checker: id => Task.FromResult(new MigrationService.ProtectionGate(
                 id == "ceo@contoso.com"
@@ -59,7 +59,7 @@ public class MigrationServiceProtectedPrincipalTests : IDisposable
     {
         var service = CreateService();
 
-        var (allowed, excluded, _, _) = await service.PartitionByProtectionAsync(
+        var (allowed, excluded, _, _, _) = await service.PartitionByProtectionAsync(
             new[] { "a@contoso.com", "b@contoso.com" },
             checker: _ => Task.FromResult(new MigrationService.ProtectionGate(null, null)));
 
@@ -84,7 +84,8 @@ public class MigrationServiceProtectedPrincipalTests : IDisposable
             "batch-1",
             autoStart: false,
             autoComplete: false,
-            actingUser: null);
+            actingUser: null,
+            permission: null);
 
         Assert.False(result.Success);
         Assert.Contains("could not be verified as unprotected", result.Message);
@@ -108,7 +109,8 @@ public class MigrationServiceProtectedPrincipalTests : IDisposable
             "batch-2",
             autoStart: false,
             autoComplete: false,
-            actingUser: null);
+            actingUser: null,
+            permission: null);
 
         Assert.False(result.Success);
         Assert.Equal("None of the 2 migration targets could be verified as unprotected; nothing was written.", result.Message);

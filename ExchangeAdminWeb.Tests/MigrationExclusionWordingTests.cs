@@ -50,7 +50,7 @@ public sealed class MigrationExclusionWordingTests : IDisposable
     [Fact]
     public async Task ABatchCreatedWithBothKindsExcluded_NamesThemApart()
     {
-        var result = await _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [Protected, Unverified, Clear], "Wave_12", false, false, Operator());
+        var result = await _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [Protected, Unverified, Clear], "Wave_12", false, false, Operator(), GrantedCreate());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Mailbox \"{Clear}\" migration batch created. Please monitor it in the portal. NOTE: {Mixed}", result.Message);
@@ -63,7 +63,7 @@ public sealed class MigrationExclusionWordingTests : IDisposable
     [Fact]
     public async Task ABatchCreatedWithOnlyUnverifiedExclusions_CallsNoneOfThemProtected()
     {
-        var result = await _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [Unverified, Clear], "Wave_12", false, false, Operator());
+        var result = await _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [Unverified, Clear], "Wave_12", false, false, Operator(), GrantedCreate());
 
         const string summary = "1 target(s) could not be verified as unprotected and were excluded, NOT migrated.";
         Assert.True(result.Success, result.Message);
@@ -76,7 +76,7 @@ public sealed class MigrationExclusionWordingTests : IDisposable
     [Fact]
     public async Task ABatchCreatedWithOnlyProtectedExclusions_ReadsAsBefore()
     {
-        var result = await _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [Protected, Clear], "Wave_12", false, false, Operator());
+        var result = await _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [Protected, Clear], "Wave_12", false, false, Operator(), GrantedCreate());
 
         Assert.True(result.Success, result.Message);
         Assert.EndsWith("NOTE: 1 protected principal(s) were excluded and NOT migrated.", result.Message, StringComparison.Ordinal);
