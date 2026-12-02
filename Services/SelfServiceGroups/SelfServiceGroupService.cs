@@ -622,7 +622,7 @@ public class SelfServiceGroupService
             // kd-88: timed and logged, as every protection check in a write path is.
             bool mayWriteMembers;
             using (DirectoryReadOperation.BeginCheck(_logger, "Self-service access check", groupDn))
-                mayWriteMembers = CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids, controller);
+                mayWriteMembers = CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids, controller, groupGuid);
             if (!mayWriteMembers)
                 return (MembershipChangeResult.From(PermissionResult.Fail("You are no longer permitted to manage this group's membership.")), null);
 
@@ -1443,10 +1443,14 @@ public class SelfServiceGroupService
         PowerShell ps, PSCredential credential, string groupDn, string callerSid,
         IReadOnlyCollection<string> callerGroupSids,
         IReadOnlyCollection<string> denyOnlySids,
-        string? server = null)
+        string? server = null,
+        Guid? groupGuid = null)
     {
         if (string.IsNullOrWhiteSpace(groupDn))
             return false;
+        // A write's check reads the descriptor of the group it writes - by the objectGUID the write names - not of
+        // whichever object holds the group's name now.
+        var readIdentity = groupGuid is { } id ? id.ToString() : groupDn;
 
         Collection<PSObject> aces;
         try
@@ -1458,8 +1462,8 @@ public class SelfServiceGroupService
             // round-trip is needed. This replaces the Get-Acl AD:\ drive read that returned an empty
             // .Access here (see summary). A write's check names the controller its write goes to.
             ps.AddScript(
-                "param($groupDn, $cred, $server) " +
-                "$read = @{ Identity = $groupDn; Properties = 'nTSecurityDescriptor'; Credential = $cred; ErrorAction = 'Stop' }; " +
+                "param($identity, $cred, $server) " +
+                "$read = @{ Identity = $identity;Properties = 'nTSecurityDescriptor'; Credential = $cred; ErrorAction = 'Stop' }; " +
                 "if ($server) { $read.Server = $server }; " +
                 "$g = Get-ADGroup @read; " +
                 "$rules = $g.nTSecurityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]); " +
@@ -1475,7 +1479,7 @@ public class SelfServiceGroupService
                 "    InheritOnly = ([int]$ace.PropagationFlags -band 2) -eq 2 " +
                 "  } " +
                 "}")
-              .AddArgument(groupDn)
+              .AddArgument(readIdentity)
               .AddArgument(credential)
               .AddArgument(server);
             DirectoryReadOperation.CountRead(); // kd-88: the timing line's count

@@ -366,6 +366,35 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", shown, StringComparison.Ordinal);
     }
 
+    // The caller's member-write right is read from the group that is written. The selected group grants the caller
+    // nothing; it is moved once read, and another group that does grant the caller takes its name before the access list
+    // is read: the replacement's grant is not the selected group's, and nothing is written.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task TheAccessListIsReadFromTheGroupWritten_NotFromAnotherThatTookItsName(string write)
+    {
+        var replacement = Guid.Parse("7a6b5c4d-3e2f-4a0b-9c8d-000000000bad");
+        _dir.SetGrantsCaller(GroupGuid, false);
+        var page = PageFor(write);
+        var moved = false;
+        _dir.Seen += call =>
+        {
+            if (call != MembershipDirectoryStandIn.DaclCall || moved)
+                return;
+            moved = true;
+            _dir.Move(GroupGuid, RenamedGroupDn);
+            _dir.Add(replacement, GroupDn, isGroup: true, grantsCaller: true);
+        };
+
+        await Run(page, write);
+
+        Assert.True(moved);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains("You are no longer permitted to manage this group's membership.", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // ---- one located controller -----------------------------------------------------------------------------------
 
     // One writable controller of the group's domain is located from the group's first read, and every call after it -
