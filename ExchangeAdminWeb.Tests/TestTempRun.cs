@@ -49,8 +49,9 @@ public sealed class TestTempRun : IDisposable
                 return;
             HostTemp = hostTemp;
 
-            var run = Path.Combine(suiteRoot, "r" + Guid.NewGuid().ToString("N")[..12]);
-            Directory.CreateDirectory(run);
+            var run = TestTempFolders.MakeRunFolder(suiteRoot);
+            if (run is null)
+                return;
 
             _tmp = Environment.GetEnvironmentVariable("TMP");
             _temp = Environment.GetEnvironmentVariable("TEMP");

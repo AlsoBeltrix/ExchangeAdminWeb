@@ -1,13 +1,14 @@
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// What the suite leaves in the host's temp directory, and the only removal of it: entries directly under
-/// <c>&lt;temp&gt;\ExchangeAdminWebTests</c> and folders named <c>ExchangeAdminWebTests_*</c> directly under
+/// What the suite leaves in the host's temp directory, and the only removal of it. Three shapes, directories only:
+/// a run folder (<c>r</c> and 12 hex digits) or a legacy folder (32 hex digits) directly under
+/// <c>&lt;temp&gt;\ExchangeAdminWebTests</c>, and <c>ExchangeAdminWebTests_</c> with 32 hex digits directly under
 /// <c>&lt;temp&gt;</c>. Nothing else in the temp directory is ever enumerated or deleted.
 /// </summary>
 /// <remarks>
-/// Every delete proves first that its full path has one of those two shapes, so a wrong argument removes nothing. A
-/// failed delete is swallowed and left for a later sweep: clean-up never fails a test or the run.
+/// Every delete proves first that its full path has one of those shapes, so a wrong argument removes nothing. A failed
+/// delete is swallowed and left for a later sweep: clean-up never fails a test or the run.
 /// </remarks>
 internal static class TestTempFolders
 {
@@ -17,100 +18,126 @@ internal static class TestTempFolders
     /// <summary>The prefix of the suite's loose folders directly under the host's temp directory.</summary>
     internal const string LooseFolderPrefix = SuiteFolderName + "_";
 
+    private const string RunFolderPrefix = "r";
+    private const int RunFolderHexDigits = 12;
+    private const int GuidHexDigits = 32;
+
     /// <summary>
     /// How old a leftover must be before a sweep removes it. A full run lasts under half an hour; another run in progress
     /// on the machine is never this old.
     /// </summary>
     internal static readonly TimeSpan LeftoverAge = TimeSpan.FromHours(6);
 
+    /// <summary>Which of the suite's shapes a path has.</summary>
+    internal enum Shape
+    {
+        None,
+        Run,
+        Legacy,
+        Loose,
+    }
+
+    /// <summary>A new run folder's name.</summary>
+    internal static string NewRunFolderName() => RunFolderPrefix + Guid.NewGuid().ToString("N")[..RunFolderHexDigits];
+
     /// <summary>
-    /// Whether <paramref name="path"/> is an entry directly under <c>&lt;hostTemp&gt;\ExchangeAdminWebTests</c>, or a folder
-    /// named <c>ExchangeAdminWebTests_*</c> directly under <paramref name="hostTemp"/> - the only things the suite removes.
+    /// Makes a run folder of a name nothing has yet under <paramref name="suiteRoot"/> and answers it; null when the name
+    /// is taken, and the run goes without one.
     /// </summary>
-    internal static bool IsSuiteEntry(string hostTemp, string path)
+    internal static string? MakeRunFolder(string suiteRoot, Func<string>? newName = null)
+    {
+        var run = Path.Combine(suiteRoot, (newName ?? NewRunFolderName)());
+        if (Directory.Exists(run) || File.Exists(run))
+            return null;
+
+        Directory.CreateDirectory(run);
+        return run;
+    }
+
+    /// <summary>
+    /// The shape of <paramref name="path"/> under <paramref name="hostTemp"/>: an existing directory, not a link, with one
+    /// of the suite's exact names in its one place; anything else is <see cref="Shape.None"/>.
+    /// </summary>
+    internal static Shape ShapeOf(string hostTemp, string path)
     {
         try
         {
-            var temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(hostTemp));
-            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            var temp = Full(hostTemp);
+            var full = Full(path);
             var parent = Path.GetDirectoryName(full);
             var name = Path.GetFileName(full);
-            if (parent is null || string.IsNullOrEmpty(name))
-                return false;
+            if (parent is null || name.Length == 0)
+                return Shape.None;
+
+            var info = new DirectoryInfo(full);
+            if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return Shape.None;
 
             if (SamePath(parent, Path.Combine(temp, SuiteFolderName)))
-                return true;
+            {
+                if (name.Length == RunFolderPrefix.Length + RunFolderHexDigits
+                    && name.StartsWith(RunFolderPrefix, StringComparison.Ordinal) && IsHex(name[RunFolderPrefix.Length..]))
+                    return Shape.Run;
+
+                return name.Length == GuidHexDigits && IsHex(name) ? Shape.Legacy : Shape.None;
+            }
 
             return SamePath(parent, temp)
-                && name.Length > LooseFolderPrefix.Length
+                && name.Length == LooseFolderPrefix.Length + GuidHexDigits
                 && name.StartsWith(LooseFolderPrefix, StringComparison.OrdinalIgnoreCase)
-                && Directory.Exists(full);
+                && IsHex(name[LooseFolderPrefix.Length..])
+                ? Shape.Loose
+                : Shape.None;
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or System.Security.SecurityException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException
+            or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            return false;
+            return Shape.None;
         }
     }
 
     /// <summary>
-    /// Removes the suite's entries under <paramref name="hostTemp"/> last touched before <paramref name="olderThanUtc"/>,
-    /// <paramref name="keep"/> and links aside, and answers how many it removed. A failed delete is skipped.
+    /// Removes the suite's folders under <paramref name="hostTemp"/> last touched before <paramref name="olderThanUtc"/>,
+    /// <paramref name="keep"/> aside. A failed delete is skipped.
     /// </summary>
-    internal static int Sweep(string hostTemp, DateTime olderThanUtc, string? keep = null, Action<string>? delete = null)
+    internal static void Sweep(string hostTemp, DateTime olderThanUtc, string? keep = null, Action<string>? delete = null)
     {
-        delete ??= DeleteEntry;
-        var removed = 0;
+        delete ??= DeleteFolder;
         foreach (var entry in Candidates(hostTemp))
         {
             try
             {
-                if (!IsSuiteEntry(hostTemp, entry) || (keep is not null && SamePath(entry, keep)))
+                if (ShapeOf(hostTemp, entry) == Shape.None || (keep is not null && SamePath(entry, keep)))
                     continue;
 
-                var info = new FileInfo(entry);
-                if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    continue;
-
+                var info = new DirectoryInfo(entry);
                 var newest = info.CreationTimeUtc > info.LastWriteTimeUtc ? info.CreationTimeUtc : info.LastWriteTimeUtc;
                 if (newest >= olderThanUtc)
                     continue;
 
                 delete(entry);
-                removed++;
             }
             catch
             {
                 // Left for a later sweep.
             }
         }
-
-        return removed;
     }
 
     /// <summary>
-    /// Removes the run's own folder at its end, when it has one of the suite's shapes under <paramref name="hostTemp"/>,
-    /// trying a few times while a handle lets go. Answers whether it is gone; a failure is left for a later sweep.
+    /// Removes the run's own folder at its end, when it is a run folder under <paramref name="hostTemp"/>, trying a few
+    /// times while a handle lets go. Answers whether it is gone; a failure is left for a later sweep.
     /// </summary>
     internal static bool RemoveRunFolder(string hostTemp, string runFolder, Action<string>? delete = null, int attempts = 3)
     {
-        delete ??= DeleteEntry;
-        try
-        {
-            if (!IsSuiteEntry(hostTemp, runFolder))
-                return false;
-        }
-        catch
-        {
+        delete ??= DeleteFolder;
+        if (ShapeOf(hostTemp, runFolder) != Shape.Run)
             return false;
-        }
 
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
             try
             {
-                if (!Directory.Exists(runFolder))
-                    return true;
-
                 delete(runFolder);
                 return !Directory.Exists(runFolder);
             }
@@ -124,19 +151,13 @@ internal static class TestTempFolders
         return false;
     }
 
-    private static void DeleteEntry(string path)
-    {
-        if (Directory.Exists(path))
-            Directory.Delete(path, recursive: true);
-        else
-            File.Delete(path);
-    }
+    private static void DeleteFolder(string path) => Directory.Delete(path, recursive: true);
 
-    /// <summary>The entries of the two shapes, read one at a time; an enumeration that fails ends that shape's list.</summary>
+    /// <summary>The directories of the places the shapes live, read one at a time; a failed enumeration ends its list.</summary>
     private static IEnumerable<string> Candidates(string hostTemp)
     {
         var suiteRoot = Path.Combine(hostTemp, SuiteFolderName);
-        foreach (var entry in Read(() => Directory.EnumerateFileSystemEntries(suiteRoot)))
+        foreach (var entry in Read(() => Directory.EnumerateDirectories(suiteRoot)))
             yield return entry;
 
         foreach (var entry in Read(() => Directory.EnumerateDirectories(hostTemp, LooseFolderPrefix + "*")))
@@ -176,9 +197,9 @@ internal static class TestTempFolders
         }
     }
 
-    private static bool SamePath(string a, string b) =>
-        string.Equals(
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
-            StringComparison.OrdinalIgnoreCase);
+    private static bool IsHex(string text) => text.Length > 0 && text.All(Uri.IsHexDigit);
+
+    private static string Full(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    private static bool SamePath(string a, string b) => string.Equals(Full(a), Full(b), StringComparison.OrdinalIgnoreCase);
 }

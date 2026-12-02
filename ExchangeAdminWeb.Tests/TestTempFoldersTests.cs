@@ -2,14 +2,15 @@ namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
 /// The suite's clean-up of its own temp folders, run against a stand-in temp directory this class makes - never the
-/// host's: old leftovers of the two shapes go, recent ones stay, nothing else is touched, and a delete that fails is
-/// passed over.
+/// host's. Every sweep is handed a delete that records each path it is given, and the test asserts that exact set once
+/// the sweep has returned.
 /// </summary>
 public sealed class TestTempFoldersTests : IDisposable
 {
     private static readonly DateTime Old = DateTime.UtcNow - TimeSpan.FromHours(30);
 
     private readonly TempDir _dir = new();
+    private readonly List<string> _deleted = [];
 
     public void Dispose() => _dir.Dispose();
 
@@ -17,40 +18,47 @@ public sealed class TestTempFoldersTests : IDisposable
 
     private string SuiteRoot => Path.Combine(HostTemp, TestTempFolders.SuiteFolderName);
 
-    private static string Folder(string path, bool old)
+    private static string Hex32() => Guid.NewGuid().ToString("N");
+
+    private static string Folder(string path, bool old = true)
     {
         Directory.CreateDirectory(path);
         File.WriteAllText(Path.Combine(path, "exchangeadmin.db"), "x");
         if (old)
-            Age(path);
-        return path;
-    }
-
-    private static string AFile(string path, bool old)
-    {
-        File.WriteAllText(path, "x");
-        if (old)
-            Age(path);
-        return path;
-    }
-
-    private static void Age(string path)
-    {
-        if (Directory.Exists(path))
         {
             Directory.SetCreationTimeUtc(path, Old);
             Directory.SetLastWriteTimeUtc(path, Old);
         }
-        else
-        {
-            File.SetCreationTimeUtc(path, Old);
-            File.SetLastWriteTimeUtc(path, Old);
-        }
+
+        return path;
     }
 
-    private static bool Exists(string path) => Directory.Exists(path) || File.Exists(path);
+    private static string AFile(string path)
+    {
+        File.WriteAllText(path, "x");
+        File.SetCreationTimeUtc(path, Old);
+        File.SetLastWriteTimeUtc(path, Old);
+        return path;
+    }
 
     private static DateTime Cutoff => DateTime.UtcNow - TestTempFolders.LeftoverAge;
+
+    /// <summary>Records the path, then deletes it.</summary>
+    private void Record(string path)
+    {
+        _deleted.Add(path);
+        Directory.Delete(path, recursive: true);
+    }
+
+    private void AssertDeleted(params string[] expected)
+    {
+        string Names(IEnumerable<string> paths) => string.Join(" | ", paths
+            .Select(p => Path.GetRelativePath(HostTemp, p)).Order(StringComparer.OrdinalIgnoreCase));
+
+        var want = Names(expected);
+        var got = Names(_deleted);
+        Assert.True(string.Equals(want, got, StringComparison.OrdinalIgnoreCase), $"deleted [{got}], expected [{want}]");
+    }
 
     [Fact]
     public void TheProcessTemp_IsThisRunsOwnFolder_DirectlyUnderTheSuiteFolder()
@@ -61,127 +69,96 @@ public sealed class TestTempFoldersTests : IDisposable
         Assert.NotNull(run);
 
         Assert.Equal(run, Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "probe")), ignoreCase: true);
-        Assert.True(TestTempFolders.IsSuiteEntry(hostTemp, run));
+        Assert.Equal(TestTempFolders.Shape.Run, TestTempFolders.ShapeOf(hostTemp, run));
         Assert.StartsWith(run + Path.DirectorySeparatorChar, _dir.Path, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void ASweep_RemovesOldEntriesOfBothShapes_AndKeepsRecentOnes()
+    public void ASweep_RemovesOldFoldersOfTheThreeShapes_AndKeepsRecentOnes()
     {
-        var oldUnderRoot = Folder(Path.Combine(SuiteRoot, Guid.NewGuid().ToString("N")), old: true);
-        var oldFileUnderRoot = AFile(Path.Combine(SuiteRoot, "leftover.tmp"), old: true);
-        var oldLoose = Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Guid.NewGuid().ToString("N")), old: true);
-        var recentUnderRoot = Folder(Path.Combine(SuiteRoot, Guid.NewGuid().ToString("N")), old: false);
-        var recentLoose = Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Guid.NewGuid().ToString("N")), old: false);
+        var run = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()));
+        var legacy = Folder(Path.Combine(SuiteRoot, Hex32()));
+        var loose = Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32()));
+        Folder(Path.Combine(SuiteRoot, Hex32()), old: false);
+        Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32()), old: false);
 
-        var removed = TestTempFolders.Sweep(HostTemp, Cutoff);
+        TestTempFolders.Sweep(HostTemp, Cutoff, delete: Record);
 
-        Assert.Equal(3, removed);
-        Assert.False(Exists(oldUnderRoot));
-        Assert.False(Exists(oldFileUnderRoot));
-        Assert.False(Exists(oldLoose));
-        Assert.True(Directory.Exists(recentUnderRoot));
-        Assert.True(Directory.Exists(recentLoose));
-        Assert.True(Directory.Exists(SuiteRoot));
+        AssertDeleted(run, legacy, loose);
     }
 
     [Fact]
-    public void ASweep_NeverTouchesAnOldEntryOutsideTheTwoShapes()
+    public void ASweep_TouchesNoOtherName_AndNoFile()
     {
-        Directory.CreateDirectory(SuiteRoot);
-        var otherFolder = Folder(Path.Combine(HostTemp, "SomeoneElses_" + Guid.NewGuid().ToString("N")), old: true);
-        var otherFile = AFile(Path.Combine(HostTemp, "ExchangeAdminWebTests_file.tmp"), old: true);
-        var bareNamePrefix = Folder(Path.Combine(HostTemp, "ExchangeAdminWebTestsX"), old: true);
-        var nested = Folder(Path.Combine(SuiteRoot, "old-parent", "child"), old: true);
-        Age(Path.Combine(SuiteRoot, "old-parent"));
-        var nestedLoose = Folder(
-            Path.Combine(HostTemp, "elsewhere", TestTempFolders.LooseFolderPrefix + Guid.NewGuid().ToString("N")), old: true);
-        Age(SuiteRoot);
+        Folder(Path.Combine(SuiteRoot, "abc"));
+        Folder(Path.Combine(SuiteRoot, Hex32()[..31]));
+        Folder(Path.Combine(SuiteRoot, Hex32() + "0"));
+        Folder(Path.Combine(SuiteRoot, "z" + Hex32()[..31]));
+        Folder(Path.Combine(SuiteRoot, "q" + Hex32()[..12]));
+        AFile(Path.Combine(SuiteRoot, Hex32()));
+        AFile(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()));
+        Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + "Backup"));
+        Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix));
+        Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32()[..31] + "g"));
+        Folder(Path.Combine(HostTemp, "ExchangeAdminWebTestsX" + Hex32()));
+        AFile(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32()));
+        Folder(Path.Combine(HostTemp, "elsewhere", TestTempFolders.LooseFolderPrefix + Hex32()));
+        Folder(Path.Combine(SuiteRoot, Hex32() + "-parent", Hex32()));
 
-        var removed = TestTempFolders.Sweep(HostTemp, Cutoff, delete: path =>
-        {
-            Assert.True(TestTempFolders.IsSuiteEntry(HostTemp, path), path + " is outside the suite's shapes");
-            Directory.Delete(path, recursive: true);
-        });
+        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
 
-        Assert.Equal(1, removed);
-        Assert.True(Directory.Exists(otherFolder));
-        Assert.True(File.Exists(otherFile));
-        Assert.True(Directory.Exists(bareNamePrefix));
-        Assert.True(Directory.Exists(nestedLoose));
-        Assert.True(Directory.Exists(SuiteRoot));
-        Assert.False(Directory.Exists(nested));
-    }
-
-    [Theory]
-    [InlineData(@"ExchangeAdminWebTests\abc", true)]
-    [InlineData(@"ExchangeAdminWebTests\abc\def", false)]
-    [InlineData(@"ExchangeAdminWebTests", false)]
-    [InlineData(@"ExchangeAdminWebTests\..\other", false)]
-    [InlineData(@"ExchangeAdminWebTests_", false)]
-    [InlineData(@"other\ExchangeAdminWebTests\abc", false)]
-    [InlineData(@"ExchangeAdminWebTestsabc", false)]
-    public void TheShapeCheck_AcceptsOnlyTheSuitesEntries(string relative, bool expected)
-    {
-        Assert.Equal(expected, TestTempFolders.IsSuiteEntry(HostTemp, Path.Combine(HostTemp, relative)));
+        AssertDeleted();
     }
 
     [Fact]
-    public void TheShapeCheck_AcceptsALooseFolder_AndNotALooseFile_NorOneDeeperDown()
+    public void ARunFolder_IsMadeOnlyUnderANameNothingHasYet()
     {
-        var folder = Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + "a"), old: false);
-        var file = AFile(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + "b"), old: false);
-        var deeper = Folder(Path.Combine(HostTemp, "elsewhere", TestTempFolders.LooseFolderPrefix + "c"), old: false);
+        var taken = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()), old: false);
+        var name = Path.GetFileName(taken);
 
-        Assert.True(TestTempFolders.IsSuiteEntry(HostTemp, folder));
-        Assert.False(TestTempFolders.IsSuiteEntry(HostTemp, file));
-        Assert.False(TestTempFolders.IsSuiteEntry(HostTemp, deeper));
+        Assert.Null(TestTempFolders.MakeRunFolder(SuiteRoot, () => name));
+        Assert.True(File.Exists(Path.Combine(taken, "exchangeadmin.db")));
+
+        var made = TestTempFolders.MakeRunFolder(SuiteRoot);
+        Assert.NotNull(made);
+        Assert.Equal(TestTempFolders.Shape.Run, TestTempFolders.ShapeOf(HostTemp, made));
     }
 
     [Fact]
     public void ASweepWhoseDeleteFails_SwallowsIt_AndStillRemovesTheRest()
     {
-        var failing = Folder(Path.Combine(SuiteRoot, "a-" + Guid.NewGuid().ToString("N")), old: true);
-        var second = Folder(Path.Combine(SuiteRoot, "b-" + Guid.NewGuid().ToString("N")), old: true);
-        var loose = Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Guid.NewGuid().ToString("N")), old: true);
+        var failing = Folder(Path.Combine(SuiteRoot, Hex32()));
+        var second = Folder(Path.Combine(SuiteRoot, Hex32()));
+        var loose = Folder(Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32()));
 
-        var removed = TestTempFolders.Sweep(HostTemp, Cutoff, delete: path =>
+        TestTempFolders.Sweep(HostTemp, Cutoff, delete: path =>
         {
             if (string.Equals(path, failing, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("The process cannot access the file because it is being used by another process.");
-            Directory.Delete(path, recursive: true);
+            Record(path);
         });
 
-        Assert.Equal(2, removed);
+        AssertDeleted(second, loose);
         Assert.True(Directory.Exists(failing));
-        Assert.False(Directory.Exists(second));
-        Assert.False(Directory.Exists(loose));
     }
 
     [Fact]
     public void ASweep_KeepsTheRunsOwnFolder_HoweverOld()
     {
-        var own = Folder(Path.Combine(SuiteRoot, "r" + Guid.NewGuid().ToString("N")[..12]), old: true);
+        var own = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()));
 
-        Assert.Equal(0, TestTempFolders.Sweep(HostTemp, Cutoff, keep: own));
+        TestTempFolders.Sweep(HostTemp, Cutoff, keep: own, delete: Record);
+
+        AssertDeleted();
         Assert.True(Directory.Exists(own));
-    }
-
-    [Fact]
-    public void ASweepOfATempDirectoryWithNoSuiteFolders_RemovesNothing()
-    {
-        var other = Folder(Path.Combine(HostTemp, "unrelated"), old: true);
-
-        Assert.Equal(0, TestTempFolders.Sweep(HostTemp, Cutoff));
-        Assert.True(Directory.Exists(other));
     }
 
     [Fact]
     public void TheEndOfRunRemoval_RemovesTheRunsFolder_HoweverRecent()
     {
-        var run = Folder(Path.Combine(SuiteRoot, "r" + Guid.NewGuid().ToString("N")[..12]), old: false);
-        Folder(Path.Combine(run, TestTempFolders.SuiteFolderName, Guid.NewGuid().ToString("N")), old: false);
-        var neighbour = Folder(Path.Combine(SuiteRoot, Guid.NewGuid().ToString("N")), old: false);
+        var run = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()), old: false);
+        Folder(Path.Combine(run, TestTempFolders.SuiteFolderName, Hex32()), old: false);
+        var neighbour = Folder(Path.Combine(SuiteRoot, Hex32()), old: false);
 
         Assert.True(TestTempFolders.RemoveRunFolder(HostTemp, run));
         Assert.False(Directory.Exists(run));
@@ -189,25 +166,26 @@ public sealed class TestTempFoldersTests : IDisposable
     }
 
     [Fact]
-    public void TheEndOfRunRemoval_RefusesAFolderOutsideTheTwoShapes()
+    public void TheEndOfRunRemoval_RefusesAnythingButARunFolder()
     {
         var outside = Folder(Path.Combine(HostTemp, "not-the-suites"), old: false);
-        var deeper = Folder(Path.Combine(SuiteRoot, "run", "inner"), old: false);
-        var calls = 0;
+        var legacy = Folder(Path.Combine(SuiteRoot, Hex32()), old: false);
+        var deeper = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName(), TestTempFolders.NewRunFolderName()), old: false);
+        var file = AFile(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()));
 
-        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, outside, _ => calls++));
-        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, deeper, _ => calls++));
-        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, SuiteRoot, _ => calls++));
+        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, file, Record));
+        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, outside, Record));
+        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, legacy, Record));
+        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, deeper, Record));
+        Assert.False(TestTempFolders.RemoveRunFolder(HostTemp, SuiteRoot, Record));
 
-        Assert.Equal(0, calls);
-        Assert.True(Directory.Exists(outside));
-        Assert.True(Directory.Exists(deeper));
+        AssertDeleted();
     }
 
     [Fact]
     public void TheEndOfRunRemoval_SwallowsAFailingDelete_AfterItsAttempts()
     {
-        var run = Folder(Path.Combine(SuiteRoot, "r" + Guid.NewGuid().ToString("N")[..12]), old: false);
+        var run = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()), old: false);
         var calls = 0;
 
         var gone = TestTempFolders.RemoveRunFolder(HostTemp, run, _ =>
