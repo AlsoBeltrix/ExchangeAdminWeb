@@ -2026,3 +2026,10 @@ recorded UNREVIEWED, not clean. The shared-code repairs of the same review (agen
 Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base a3c8c8a7 .. head ed7aa620;
 2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
 UNREVIEWED, not clean.
+
+OUTCOME, session check slice 2 review, the shared code (findings 1, 2, 3, 4, 5, 9, 11 in part, 12) (2026-12-02):
+all eight items repaired, one commit each; the supervisor read the account rule, the unreadable/denial
+classification and how a denial is recorded. One combined supervisor gate at d83e084c (12772 xUnit), MERGED
+193f0501, app 2.37.65. No further Codex pass (spend rule): recorded UNREVIEWED, not clean. Open from this
+review: finding 10 (QUEUED, Mailbox Permissions) and the servicer grant on the directory's answer (QUEUED);
+finding 8 is slice 3's notice. Slice 3 is built on this and gets its own one review.
