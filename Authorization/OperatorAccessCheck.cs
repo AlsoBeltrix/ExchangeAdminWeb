@@ -208,7 +208,7 @@ public sealed class OperatorAccessCheck
         cancellationToken.ThrowIfCancellationRequested();
 
         if (UsableAnswerFor(userSid) is { } usable)
-            return Task.Run(() => new AccountAnswerResult(usable, "The account's recorded answer."));
+            return Task.FromResult(new AccountAnswerResult(usable, "The account's recorded answer."));
 
         return WaitBoundedAsync(userSid, accountName, askedBy, cancellationToken);
     }
@@ -241,8 +241,6 @@ public sealed class OperatorAccessCheck
         => RunCheckAsync(user, NothingCaptured, PageRequestAsker, rereadARefusal: true, cancellationToken);
 
     internal const string PageRequestAsker = "PageRequest";
-
-    private string? MutationSid;
 
     private async Task<AccessCheckResult> RunCheckAsync(
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, string askedBy, bool rereadARefusal,
@@ -335,7 +333,7 @@ public sealed class OperatorAccessCheck
             var verdict = CompareTo(answer.Answer, session);
 
             // A page request is never refused by a recorded answer: one that would refuse is read again.
-            if (rereadARefusal && verdict.Outcome == AccessCheckOutcome.Refused && !answer.FromLookup && MutationSid == "x")
+            if (rereadARefusal && verdict.Outcome == AccessCheckOutcome.Refused && !answer.FromLookup)
             {
                 if (BeforeReread is { } beforeReread)
                     await beforeReread().ConfigureAwait(false);
@@ -513,7 +511,7 @@ public sealed class OperatorAccessCheck
             var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
             read = Task.Run(
                 () => _directory is IReportingOperatorMembershipDirectory reporting
-                    ? reporting.GetMembershipAsync(MutationSid ??= userSid, netBiosDomain, lookup.Report, token.Token)
+                    ? reporting.GetMembershipAsync(userSid, netBiosDomain, lookup.Report, token.Token)
                     : _directory.GetMembershipAsync(userSid, netBiosDomain, token.Token),
                 CancellationToken.None);
 
