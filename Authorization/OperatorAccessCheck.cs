@@ -277,6 +277,16 @@ public sealed class OperatorAccessCheck
             return AccessCheckResult.Unverified(progress.Waiting is { } waiting ? TimedOut(waiting.Report) : PreparationTimedOut());
         }
         catch (Exception ex)
+            // The caller is answered now, so its check admits no lookup from here, whichever timer fired first.
+            try
+            {
+                wait.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The check has ended meanwhile.
+            }
+
         {
             return AccessCheckResult.Unverified($"The access check could not be completed: {ex.Message}");
         }
