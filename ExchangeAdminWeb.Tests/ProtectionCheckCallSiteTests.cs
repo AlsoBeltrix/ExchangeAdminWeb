@@ -59,7 +59,7 @@ public sealed class ProtectionCheckCallSiteTests
         { "Services/AccountLockoutRemediationService.cs", "internal async Task<AccountLogoffResult> RunLogoffAsync(",
             "DirectoryReadOperation.Begin()", "await GuardTargetUsersAsync(" },
         // S15 Licensing Updates: a batch's rows, one operation.
-        { "Services/LicensingUpdatesService.cs", "servicedNotesByUpn)> EvaluateProtectionAsync(",
+        { "Services/LicensingUpdatesService.cs", "servicerUnreadable)> EvaluateProtectionAsync(",
             "DirectoryReadOperation.Begin()", "_protectedPrincipalService.CheckAsync(row.Principal!)" },
         // S16 Self-Service Groups: the write's DACL re-check (its resource-domain Deny reads are the evaluator's, item 1).
         { "Services/SelfServiceGroups/SelfServiceGroupService.cs", "private (MembershipChangeResult? Ended, PreparedMembershipChange? Prepared) PrepareMembershipChange(",

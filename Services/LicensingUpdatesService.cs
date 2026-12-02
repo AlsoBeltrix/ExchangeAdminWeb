@@ -1,6 +1,7 @@
 using ExchangeAdminWeb.Modules;
 using System.Globalization;
 using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 using System.Security.Claims;
 using CsvHelper;
 using CsvHelper.Configuration;
@@ -26,7 +27,18 @@ public sealed record LicenseApplyRow(
     string Status,
     string? PreviousValue,
     string? NewValue,
-    string? Error);
+    string? Error)
+{
+    /// <summary>
+    /// The servicer note of a protected account written by an authorised servicer: the note of the grant that held at the
+    /// ask before the write, or for a row that ended before it, the first check's. Null for a row an authorization refusal
+    /// stopped, and for an account that is not protected.
+    /// </summary>
+    public string? ServicedNote { get; init; }
+
+    /// <summary>The authorization refusal that stopped this row before its write was sent; null for every other row.</summary>
+    public WriteRefusal? Refusal { get; init; }
+}
 
 public sealed record LicenseBulkResult(
     bool Success,
@@ -36,7 +48,17 @@ public sealed record LicenseBulkResult(
     int Unchanged,
     int Protected,
     int Failed,
-    List<LicenseApplyRow> Rows);
+    List<LicenseApplyRow> Rows)
+{
+    /// <summary>
+    /// The refusal of the operator's own permission that stopped the run, the rows after it not attempted; null when none
+    /// did. A protected account's refusal stops only its own row.
+    /// </summary>
+    public WriteRefusal? StoppedBy { get; init; }
+
+    /// <summary>The run was stopped by <see cref="StoppedBy"/> before any account's write was sent: nothing was written.</summary>
+    public bool StoppedBeforeAnyWrite { get; init; }
+}
 
 public class LicensingUpdatesService
 {
@@ -53,6 +75,21 @@ public class LicensingUpdatesService
     private static readonly SemaphoreSlim _adThrottle = new(2, 2);
 
     private const string TargetAttribute = "extensionAttribute11";
+
+    /// <summary>What the re-check before each account's write is named in the log.</summary>
+    private const string WriteName = "a licence attribute write";
+
+    /// <summary>The refusal of a protected account the operator may not service, in the first check's own words.</summary>
+    private const string ProtectedRefusal = "Protected principal.";
+
+    internal const string RefusedStatus = "Refused";
+    internal const string NotConfirmedStatus = "NotConfirmed";
+    internal const string NotAttemptedStatus = "NotAttempted";
+
+    internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped at a refusal of your permission.";
+
+    internal const string NoObjectGuid =
+        "The account's objectGUID was not read, so the account to write cannot be established. Nothing was written.";
 
     private static readonly HashSet<string> HeaderIndicators = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -133,9 +170,14 @@ public class LicensingUpdatesService
     /// would silently make every caller that forgot it unable to service - or invite an ambient
     /// lookup, which attributes a bypass to whoever is on the thread. Null refuses.
     /// </param>
-    public virtual async Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser)
+    /// <param name="permission">
+    /// What each account's write needs of its operator, from the page that holds the operator: asked again, with a
+    /// protected account's servicer grant, as the last thing awaited before that account's write. None refuses.
+    /// </param>
+    public virtual async Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser,
+        WritePermission? permission = null)
     {
-        var creds = await _moduleCredentials.GetCredentialsAsync("LicensingUpdates", "licensing apply");
+        var creds = await GetApplyCredentialsAsync();
         if (creds == null)
             return new(false, "AD credentials unavailable.", 0, 0, 0, 0, 0, []);
 
@@ -151,27 +193,30 @@ public class LicensingUpdatesService
             target: $"{applyRows.Count} users",
             ticket: ticket);
 
-        var (protectionResults, servicedNotes, servicedNotesByUpn) =
+        var (protectionResults, servicedNotes, _, servicerUnreadable) =
             await EvaluateProtectionAsync(applyRows, actingUser);
 
         if (!await _adThrottle.WaitAsync(TimeSpan.FromMinutes(2)))
             return new(false, "AD service is busy.", 0, 0, 0, 0, 0, []);
 
-        List<LicenseApplyRow> results;
+        ApplyRun run;
         try
         {
-            results = await Task.Run(() => ApplyChanges(applyRows, preview.LicenseType, creds.Value, protectionResults, servicedNotes));
+            run = await ApplyChangesAsync(applyRows, preview.LicenseType, creds.Value, protectionResults, servicedNotes, servicerUnreadable, permission);
         }
         finally
         {
             _adThrottle.Release();
         }
 
+        var results = run.Rows;
         var succeeded = results.Count(r => r.Status == "Success");
         var unchanged = results.Count(r => r.Status == "Unchanged");
         var protectedCount = results.Count(r => r.Status == "Protected");
         var checkFailedCount = results.Count(r => r.Status == "CheckFailed");
-        var failed = results.Count(r => r.Status == "Error");
+        // Every row that is not done fails the run: an error, a write the read-back did not show, a refusal of the
+        // operator's permission and the rows it left not attempted.
+        var failed = results.Count(r => r.Status is "Error" or NotConfirmedStatus or RefusedStatus or NotAttemptedStatus);
 
         foreach (var row in results)
         {
@@ -179,17 +224,20 @@ public class LicensingUpdatesService
             {
                 // A serviced override succeeds, so it cannot ride errorDetail - that field is
                 // written as null on success and the record of who permitted it would vanish.
-                var servicedNote = row.UserPrincipalName != null
-                    ? servicedNotesByUpn.GetValueOrDefault(row.UserPrincipalName)
-                    : null;
+                // An authorization refusal is recorded by what refused, that nothing was attempted and whether it was
+                // found at the re-check; a row not attempted says nothing was attempted.
+                var extra = row.Refusal?.Extra()
+                    ?? (row.Status == NotAttemptedStatus
+                        ? new Dictionary<string, object?> { ["mutationAttempted"] = false }
+                        : ProtectedPrincipalServicing.Extra(row.ServicedNote));
 
                 _audit.LogModuleAction(performedBy, ip, "LicensingUpdates_Update",
                     "LicensingUpdates",
                     $"{row.UserPrincipalName ?? row.InputIdentity} [{row.Status}] {row.PreviousValue ?? "(empty)"} -> {row.NewValue ?? "(empty)"}",
                     row.Status == "Success" || row.Status == "Unchanged",
                     ticketNumber: ticket,
-                    errorDetail: row.Error,
-                    extra: ProtectedPrincipalServicing.Extra(servicedNote));
+                    errorDetail: row.Refusal?.Recorded ?? row.Error,
+                    extra: extra);
             }
             catch (Exception auditEx)
             {
@@ -200,10 +248,40 @@ public class LicensingUpdatesService
         var overallSuccess = checkFailedCount == 0 && failed == 0;
         scope.Complete(overallSuccess, !overallSuccess ? $"{checkFailedCount} check failures, {failed} errors" : null);
 
-        return new(overallSuccess,
-            checkFailedCount > 0 ? "Protection system unavailable for some targets." : (failed > 0 ? $"{failed} row(s) failed." : null),
-            preview.Rows.Count, succeeded, unchanged, protectedCount + checkFailedCount, failed, results);
+        string? error;
+        if (run.StoppedBy is { } stoppedBy)
+        {
+            // Refused before any account's write was sent: the refusal itself. After one was sent, never "nothing was
+            // written": what was updated and what was not attempted.
+            error = run.StoppedBeforeAnyWrite
+                ? stoppedBy.Message
+                : $"Stopped part-way: your permission to update licences could no longer be confirmed " +
+                  $"({(stoppedBy.CouldNotBeMade ? AuthorizationRecheck.Unreadable : stoppedBy.Message)}). " +
+                  $"{succeeded} of {preview.Rows.Count} account(s) updated; " +
+                  $"{results.Count(r => r.Status == NotAttemptedStatus)} not attempted - see the results table.";
+        }
+        else
+        {
+            error = checkFailedCount > 0 ? "Protection system unavailable for some targets." : (failed > 0 ? $"{failed} row(s) failed." : null);
+        }
+
+        return new(overallSuccess, error,
+            preview.Rows.Count, succeeded, unchanged, protectedCount + checkFailedCount, failed, results)
+        {
+            StoppedBy = run.StoppedBy,
+            StoppedBeforeAnyWrite = run.StoppedBeforeAnyWrite,
+        };
     }
+
+    /// <summary>The module's directory credential for the apply. Internal virtual as a TEST SEAM.</summary>
+    internal virtual Task<(string username, string password, string domain)?> GetApplyCredentialsAsync() =>
+        _moduleCredentials.GetCredentialsAsync("LicensingUpdates", "licensing apply");
+
+    /// <summary>The apply's directory session. Internal virtual as a TEST SEAM, so a test hands it a stand-in directory.</summary>
+    internal virtual Runspace CreateDirectoryRunspace() => DirectorySessionPool.DefaultRunspace();
+
+    /// <summary>What an apply came to: each row's result, and the refusal of the operator's permission that stopped it, if one did.</summary>
+    internal sealed record ApplyRun(List<LicenseApplyRow> Rows, WriteRefusal? StoppedBy, bool StoppedBeforeAnyWrite);
 
     private List<LicensePreviewRow> ResolveUsers(List<string> identities, string licenseType, (string username, string password, string domain) creds)
     {
@@ -285,112 +363,115 @@ public class LicensingUpdatesService
         return rows;
     }
 
-    private List<LicenseApplyRow> ApplyChanges(
+    private async Task<ApplyRun> ApplyChangesAsync(
         List<LicensePreviewRow> rows, string licenseType,
         (string username, string password, string domain) creds,
         Dictionary<string, ProtectedPrincipalResult> protectionResults,
-        Dictionary<string, string> servicedNotes)
+        Dictionary<string, string> servicedNotes, IReadOnlySet<string> servicerUnreadable, WritePermission? permission)
     {
-        using var runspace = DirectorySessionPool.DefaultRunspace();
-        runspace.Open();
+        using var runspace = CreateDirectoryRunspace();
+        await Task.Run(runspace.Open);
         using var ps = PowerShell.Create();
         ps.Runspace = runspace;
 
-        return ApplyChanges(ps, rows, licenseType, creds, protectionResults, servicedNotes);
+        return await ApplyChangesAsync(ps, rows, licenseType, creds, protectionResults, servicedNotes, servicerUnreadable, permission);
     }
 
     /// <remarks>
     /// Internal as a TEST SEAM (psl-2): the apply sequence on a caller-supplied PowerShell, so it
     /// runs against local stand-in functions without a directory. The overload above owns the
     /// runspace; the protection results and servicer notes are decided before either is called.
+    /// Each account is written in two halves on the pool, the throttle held across both by the caller: the first
+    /// locates a writable domain controller of the account's own domain, re-reads the account there and builds the
+    /// write, addressed by its objectGUID; between them the operator's authorization is asked once more, as the last
+    /// thing awaited before the write is sent (<see cref="AuthorizationRecheck.SendOnPoolAsync{T}"/>). A refusal of the
+    /// operator's own permission stops the run: the rows after it are not attempted.
     /// </remarks>
-    internal List<LicenseApplyRow> ApplyChanges(
+    internal async Task<ApplyRun> ApplyChangesAsync(
         PowerShell ps, List<LicensePreviewRow> rows, string licenseType,
         (string username, string password, string domain) creds,
         Dictionary<string, ProtectedPrincipalResult> protectionResults,
-        Dictionary<string, string> servicedNotes)
+        Dictionary<string, string> servicedNotes, IReadOnlySet<string> servicerUnreadable, WritePermission? permission)
     {
         var results = new List<LicenseApplyRow>();
 
-        ActiveDirectoryModuleImport.Import(ps);
+        var credential = await Task.Run(() =>
+        {
+            ActiveDirectoryModuleImport.Import(ps);
+            return VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
+        });
 
-        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-
+        WriteRefusal? stoppedBy = null;
+        var anyWriteSent = false;
         foreach (var row in rows)
         {
             var principal = row.Principal!;
+            if (stoppedBy is not null)
+            {
+                results.Add(new(row.InputIdentity, principal.UserPrincipalName, NotAttemptedStatus, row.CurrentValue, null, NotAttemptedAfterRefusal));
+                continue;
+            }
+
+            var key = PrincipalKey(principal);
+            // An authorised servicer proceeds; the note was decided on the request thread above.
+            var servicedNote = servicedNotes.GetValueOrDefault(key);
             try
             {
-                if (!protectionResults.TryGetValue(PrincipalKey(principal), out var protectionResult))
+                if (!protectionResults.TryGetValue(key, out var protectionResult))
                     protectionResult = ProtectedPrincipalResult.Failed("Protected-principal check result is unavailable.");
                 if (protectionResult.CheckFailed)
                 {
                     results.Add(new(row.InputIdentity, principal.UserPrincipalName, "CheckFailed", row.CurrentValue, null, protectionResult.Reason));
                     continue;
                 }
-                // An authorised servicer proceeds; the note was decided on the request thread above.
-                var servicedNote = servicedNotes.GetValueOrDefault(PrincipalKey(principal));
+                // A servicer entry that could not be read says nothing of the operator's grant: a check that could not
+                // be made, which stops the run as every refusal of the operator's own permission does.
+                if (protectionResult.IsProtected && servicerUnreadable.Contains(key))
+                {
+                    stoppedBy = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                    results.Add(RefusedRow(row, stoppedBy));
+                    continue;
+                }
                 if (protectionResult.IsProtected && servicedNote == null)
                 {
-                    results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Protected", row.CurrentValue, null, "Protected principal."));
+                    results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Protected", row.CurrentValue, null, ProtectedRefusal));
                     continue;
                 }
 
-                ps.AddCommand("Get-ADUser")
-                  .AddParameter("Identity", principal.DistinguishedName)
-                  .AddParameter("Properties", new[] { TargetAttribute, "ObjectGUID" })
-                  .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                var reRead = ps.Invoke();
-                ps.Commands.Clear();
-
-                if (reRead.Count == 0)
+                var (ended, prepared) = await Task.Run(() => PrepareRow(ps, credential, row, licenseType));
+                if (prepared is null)
                 {
-                    results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Error", null, null, "Object no longer exists."));
+                    results.Add((ended ?? throw new InvalidOperationException("The row's preparation ended with neither a result nor a write to make."))
+                        with { ServicedNote = servicedNote });
                     continue;
                 }
 
-                if (!string.IsNullOrEmpty(principal.ObjectGuid))
-                {
-                    var freshGuid = reRead[0].Properties["ObjectGUID"]?.Value?.ToString();
-                    if (!string.Equals(freshGuid, principal.ObjectGuid, StringComparison.OrdinalIgnoreCase))
-                    {
-                        results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Error", null, null, $"Bound-object mismatch: expected {principal.ObjectGuid}, found {freshGuid}."));
-                        continue;
-                    }
-                }
+                var authority = permission?.ForTarget(protectionResult.IsProtected
+                    ? TargetProtection.Protected(_servicers, ServicerModuleId, protectionResult.MatchedRules, principal.UserPrincipalName,
+                        new WriteRefusal(ProtectedRefusal, WriteRefusal.ProtectedPrincipalStep))
+                    : TargetProtection.NotProtected);
 
-                var freshValue = reRead[0].Properties[TargetAttribute]?.Value?.ToString();
-
-                if (string.Equals(freshValue, licenseType, StringComparison.OrdinalIgnoreCase))
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, WriteName,
+                    () => ConfirmRow(ps, credential, row, prepared, licenseType));
+                if (sent.Refusal is { } refusal)
                 {
-                    results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Unchanged", freshValue, licenseType, null));
+                    // The write built for this account is dropped unsent.
+                    ps.Commands.Clear();
+                    results.Add(refusal.OfTheTarget
+                        ? new LicenseApplyRow(row.InputIdentity, principal.UserPrincipalName, "Protected", row.CurrentValue, null, refusal.Message) { Refusal = refusal }
+                        : RefusedRow(row, refusal));
+                    if (!refusal.OfTheTarget)
+                        stoppedBy = refusal;
                     continue;
                 }
 
-                ps.AddCommand("Set-ADUser")
-                  .AddParameter("Identity", principal.DistinguishedName)
-                  .AddParameter("Replace", new Dictionary<string, object> { [TargetAttribute] = licenseType })
-                  .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                ps.Invoke();
-                ps.Commands.Clear();
-
-                if (ps.HadErrors)
-                {
-                    var err = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser failed.";
-                    ps.Streams.Error.Clear();
-                    results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Error", freshValue, null, err));
-                }
-                else
-                {
-                    results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Success", freshValue, licenseType, null));
-                }
+                anyWriteSent = true;
+                results.Add(sent.Result! with { ServicedNote = authority?.ServicedNote });
             }
             catch (Exception ex)
             {
                 ps.Commands.Clear();
-                results.Add(new(row.InputIdentity, principal.UserPrincipalName, "Error", row.CurrentValue, null, ex.Message));
+                results.Add(new LicenseApplyRow(row.InputIdentity, principal.UserPrincipalName, "Error", row.CurrentValue, null, ex.Message) { ServicedNote = servicedNote });
                 _logger.LogWarning(ex, "Failed to apply license for {Identity}", row.InputIdentity);
             }
             finally
@@ -402,7 +483,175 @@ public class LicensingUpdatesService
             }
         }
 
-        return results;
+        return new ApplyRun(results, stoppedBy, stoppedBy is not null && !anyWriteSent);
+    }
+
+    private static LicenseApplyRow RefusedRow(LicensePreviewRow row, WriteRefusal refusal) =>
+        new(row.InputIdentity, row.Principal!.UserPrincipalName, RefusedStatus, row.CurrentValue, null, refusal.Message) { Refusal = refusal };
+
+    /// <summary>An account's write built in full: the objectGUID it is addressed by, the controller it goes to and the value it replaces.</summary>
+    internal sealed record PreparedLicenceWrite(Guid ObjectGuid, string Controller, string? FreshValue);
+
+    /// <summary>
+    /// The first half of an account's write, on the pool: a writable domain controller of the account's own domain
+    /// located, the account re-read there and verified by its objectGUID, and the write built - addressed by that
+    /// objectGUID, sent to that controller - and left on <paramref name="ps"/>. A row that needs no write, or cannot be
+    /// written, ends here with nothing sent. A controller that cannot be located ends the row: it is never written blind.
+    /// </summary>
+    private (LicenseApplyRow? Ended, PreparedLicenceWrite? Prepared) PrepareRow(
+        PowerShell ps, PSCredential credential, LicensePreviewRow row, string licenseType)
+    {
+        var principal = row.Principal!;
+        LicenseApplyRow Ended(string status, string? previous, string? value, string? error) =>
+            new(row.InputIdentity, principal.UserPrincipalName, status, previous, value, error);
+
+        // The write and its read-back are addressed by the account's objectGUID, which a rename does not change and a
+        // reused name does not carry.
+        if (!Guid.TryParse(principal.ObjectGuid, out var objectGuid))
+            return (Ended("Error", null, null, NoObjectGuid), null);
+
+        var (controller, notLocated) = LocateWritableController(ps, principal.DistinguishedName);
+        if (controller is null)
+        {
+            return (Ended("Error", null, null,
+                $"No writable domain controller of the account's domain could be located ({notLocated}). Nothing was written."), null);
+        }
+
+        ps.AddCommand("Get-ADUser")
+          .AddParameter("Identity", principal.DistinguishedName)
+          .AddParameter("Properties", new[] { TargetAttribute, "ObjectGUID" })
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop")
+          .AddParameter("Server", controller);
+        var reRead = ps.Invoke();
+        ps.Commands.Clear();
+
+        if (reRead.Count == 0)
+            return (Ended("Error", null, null, "Object no longer exists."), null);
+
+        var freshGuid = reRead[0].Properties["ObjectGUID"]?.Value?.ToString();
+        if (!string.Equals(freshGuid, principal.ObjectGuid, StringComparison.OrdinalIgnoreCase))
+            return (Ended("Error", null, null, $"Bound-object mismatch: expected {principal.ObjectGuid}, found {freshGuid}."), null);
+
+        var freshValue = reRead[0].Properties[TargetAttribute]?.Value?.ToString();
+
+        if (string.Equals(freshValue, licenseType, StringComparison.OrdinalIgnoreCase))
+            return (Ended("Unchanged", freshValue, licenseType, null), null);
+
+        // Built in full before the ask: only the handover follows it.
+        ps.AddCommand("Set-ADUser")
+          .AddParameter("Identity", objectGuid.ToString())
+          .AddParameter("Replace", new Dictionary<string, object> { [TargetAttribute] = licenseType })
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop")
+          .AddParameter("Server", controller);
+        return (null, new PreparedLicenceWrite(objectGuid, controller, freshValue));
+    }
+
+    /// <summary>
+    /// One writable domain controller of the account's own domain - the domain read from its distinguished name - as the
+    /// locator names it now (<see cref="DomainControllerLocator.DiscoveryParameters"/>, on this session), or null with
+    /// the reason. Never named or configured. It never throws.
+    /// </summary>
+    private static (string? Controller, string? NotLocated) LocateWritableController(PowerShell ps, string? distinguishedName)
+    {
+        var domain = GroupManagementService.ServerFromDn(distinguishedName);
+        if (domain is null)
+            return (null, "the account's distinguished name names no domain");
+
+        try
+        {
+            ps.AddCommand(DomainControllerLocator.Command);
+            foreach (var (name, value) in DomainControllerLocator.DiscoveryParameters(domain, writable: true, rediscover: false))
+                ps.AddParameter(name, value);
+            var found = ps.Invoke();
+            if (ps.HadErrors || found.Count == 0)
+                return (null, ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the locator named no domain controller");
+
+            var host = DomainControllerLocator.HostNameOf(new ExchangeAdminWeb.Authorization.DirectoryObject(
+                new Dictionary<string, object?> { ["HostName"] = found[0]?.Properties["HostName"]?.Value }));
+            return host is null ? (null, "the locator named no domain controller") : (host, null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
+    }
+
+    /// <summary>
+    /// The second half, issued on the pool by the thread that claimed the write: the write built by
+    /// <see cref="PrepareRow"/>, and its read-back by the same objectGUID on the same controller. The write's own error
+    /// fails the row as it always has; a write that returned cleanly counts as updated only when the read-back shows the
+    /// value, and is otherwise not confirmed - a read-back that failed included. Only the write sits inside its try.
+    /// </summary>
+    private LicenseApplyRow ConfirmRow(
+        PowerShell ps, PSCredential credential, LicensePreviewRow row, PreparedLicenceWrite prepared, string licenseType)
+    {
+        var principal = row.Principal!;
+        Exception? writeError = null;
+        try
+        {
+            ps.Invoke();
+        }
+        catch (Exception ex)
+        {
+            writeError = ex;
+        }
+        finally
+        {
+            ps.Commands.Clear();
+        }
+
+        if (writeError is not null)
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(writeError, "Failed to apply license for {Identity}", row.InputIdentity));
+            return new(row.InputIdentity, principal.UserPrincipalName, "Error", row.CurrentValue, null, writeError.Message);
+        }
+
+        if (ps.HadErrors)
+        {
+            var err = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser failed.";
+            ps.Streams.Error.Clear();
+            return new(row.InputIdentity, principal.UserPrincipalName, "Error", prepared.FreshValue, null, err);
+        }
+
+        string? readBack;
+        try
+        {
+            ps.AddCommand("Get-ADUser")
+              .AddParameter("Identity", prepared.ObjectGuid.ToString())
+              .AddParameter("Properties", new[] { TargetAttribute })
+              .AddParameter("Credential", credential)
+              .AddParameter("ErrorAction", "Stop")
+              .AddParameter("Server", prepared.Controller);
+            var after = ps.Invoke();
+            if (ps.HadErrors || after.Count != 1)
+            {
+                return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
+                    $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write.");
+            }
+            readBack = after[0].Properties[TargetAttribute]?.Value?.ToString();
+        }
+        catch (Exception ex)
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(ex, "The licence read-back failed for {Identity}", row.InputIdentity));
+            return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
+                $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write.");
+        }
+        finally
+        {
+            ps.Commands.Clear();
+        }
+
+        return string.Equals(readBack, licenseType, StringComparison.OrdinalIgnoreCase)
+            ? new(row.InputIdentity, principal.UserPrincipalName, "Success", prepared.FreshValue, licenseType, null)
+            : new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
+                $"Not confirmed: the account read back by its objectGUID on {prepared.Controller} shows {readBack ?? "no value"}, not {licenseType}.");
     }
 
     /// <summary>
@@ -416,9 +665,12 @@ public class LicensingUpdatesService
     /// user and still refuse another.
     ///
     /// Two keyed views come back deliberately. The apply loop keys on <c>PrincipalKey</c>, which
-    /// prefers ObjectGuid; the audit loop only sees <c>LicenseApplyRow</c>, which carries the UPN.
-    /// Looking the notes up by UPN against the PrincipalKey view would silently find nothing and
-    /// drop the override from the audit record - the one place it must never be missing.
+    /// prefers ObjectGuid, and carries each row's note on its <c>LicenseApplyRow</c> for the audit
+    /// loop - the first check's, or for a written row the note of the grant that held at the ask
+    /// before its write; the UPN view names the same notes by the key the rows carry. Looking the
+    /// notes up by UPN against the PrincipalKey view would silently find nothing and drop the
+    /// override from the audit record - the one place it must never be missing. The rows whose
+    /// servicer entry could not be read are named apart: refused as a check that could not be made.
     ///
     /// Internal as a TEST SEAM (the project already exposes internals to ExchangeAdminWeb.Tests):
     /// ApplyCsvAsync returns at the credential gate before reaching this, so the servicer decision
@@ -427,13 +679,15 @@ public class LicensingUpdatesService
     internal async Task<(
         Dictionary<string, ProtectedPrincipalResult> protectionResults,
         Dictionary<string, string> servicedNotes,
-        Dictionary<string, string> servicedNotesByUpn)> EvaluateProtectionAsync(
+        Dictionary<string, string> servicedNotesByUpn,
+        HashSet<string> servicerUnreadable)> EvaluateProtectionAsync(
         List<LicensePreviewRow> applyRows,
         ClaimsPrincipal? actingUser)
     {
         var protectionResults = new Dictionary<string, ProtectedPrincipalResult>(StringComparer.OrdinalIgnoreCase);
         var servicedNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var servicedNotesByUpn = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var servicerUnreadable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // kd-88: one operation for the batch - every row's check shares one fetch of the directory-read credential, where
         // each fetched it for itself; each check still logs its own timing line.
@@ -448,10 +702,11 @@ public class LicensingUpdatesService
             // Protection is evaluated first and never weakened - this only decides whether THIS
             // operator may act on a user already known to be protected. A failed check is not
             // serviceable: it does not know whether the user is protected, so there is no refusal
-            // to override. A null actingUser refuses.
+            // to override. A null actingUser refuses. A servicer entry that could not be read says nothing of the
+            // operator's grant: the row is refused as a check that could not be made, never as a protected user.
             if (check.IsProtected && !check.CheckFailed)
             {
-                var note = ProtectedPrincipalServicing.NoteFor(
+                var (note, couldNotBeRead) = ProtectedPrincipalServicing.Servicing(
                     _servicers, actingUser, ServicerModuleId, check.MatchedRules,
                     qualifier: row.Principal!.UserPrincipalName);
 
@@ -460,10 +715,14 @@ public class LicensingUpdatesService
                     servicedNotes[key] = note;
                     servicedNotesByUpn[row.Principal!.UserPrincipalName] = note;
                 }
+                else if (couldNotBeRead)
+                {
+                    servicerUnreadable.Add(key);
+                }
             }
         }
 
-        return (protectionResults, servicedNotes, servicedNotesByUpn);
+        return (protectionResults, servicedNotes, servicedNotesByUpn, servicerUnreadable);
     }
 
     private static string PrincipalKey(ResolvedDirectoryPrincipal principal) =>

@@ -48,7 +48,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: null);
 
-        var (protectionResults, notes, notesByUpn) = await service.EvaluateProtectionAsync(
+        var (protectionResults, notes, notesByUpn, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com")], UserIn(ServicerSid));
 
         Assert.True(Assert.Single(protectionResults).Value.IsProtected);
@@ -61,7 +61,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var (_, notes, _) = await service.EvaluateProtectionAsync(
+        var (_, notes, _, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com")], UserIn("S-1-5-21-1-2-3-9999"));
 
         Assert.Empty(notes);
@@ -72,7 +72,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var (_, notes, notesByUpn) = await service.EvaluateProtectionAsync(
+        var (_, notes, notesByUpn, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com")], UserIn(ServicerSid));
 
         var note = Assert.Single(notes).Value;
@@ -93,7 +93,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
         // view would silently find nothing and drop the override from the audit record.
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var (_, notes, notesByUpn) = await service.EvaluateProtectionAsync(
+        var (_, notes, notesByUpn, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com", objectGuid: "guid-1234")], UserIn(ServicerSid));
 
         Assert.True(notes.ContainsKey("guid-1234"));
@@ -106,7 +106,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
         // Per-row decision: an ordinary user in the same CSV produces no override record.
         var service = CreateService(servicerGroups: [ServicerSid], protectedUsers: ["vip@contoso.com"]);
 
-        var (_, notes, notesByUpn) = await service.EvaluateProtectionAsync(
+        var (_, notes, notesByUpn, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com"), Row("ordinary@contoso.com")], UserIn(ServicerSid));
 
         Assert.Single(notes);
@@ -120,7 +120,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
         // The containment that stops per-module scoping collapsing into a global bypass.
         var service = CreateService(servicerGroups: null, otherModuleServicerGroups: [ServicerSid]);
 
-        var (_, notes, _) = await service.EvaluateProtectionAsync(
+        var (_, notes, _, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com")], UserIn(ServicerSid));
 
         Assert.Empty(notes);
@@ -131,7 +131,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
     {
         var service = CreateService(servicerGroups: [ServicerSid]);
 
-        var (_, notes, _) = await service.EvaluateProtectionAsync(
+        var (_, notes, _, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com")], actingUser: null);
 
         Assert.Empty(notes);
@@ -145,7 +145,7 @@ public sealed class LicensingUpdatesServicerTests : IDisposable
         // treating this as CheckFailed and skips the write.
         var service = CreateService(servicerGroups: [ServicerSid], checkFails: true);
 
-        var (protectionResults, notes, _) = await service.EvaluateProtectionAsync(
+        var (protectionResults, notes, _, _) = await service.EvaluateProtectionAsync(
             [Row("vip@contoso.com")], UserIn(ServicerSid));
 
         Assert.True(Assert.Single(protectionResults).Value.CheckFailed);

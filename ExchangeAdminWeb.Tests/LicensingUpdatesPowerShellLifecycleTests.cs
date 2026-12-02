@@ -21,42 +21,55 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
     private static readonly (string username, string password, string domain) Creds =
         ("svc-licensing", "not-a-secret", "EXAMPLE");
 
-    // Row 'one' leaves a record on the stream and then fails, as a partial remote failure can.
-    private const string OneFailsAfterARecord =
-        "if ($Identity -eq 'CN=one') { Write-Error 'row one context' -ErrorAction Continue; throw 'row one failed' }";
+    // Each account's objectGUID, by which its write and read-back are addressed.
+    private static string GuidOf(string name) => name switch
+    {
+        "one" => "0a1b2c3d-0000-4000-8000-000000000001",
+        "two" => "0a1b2c3d-0000-4000-8000-000000000002",
+        _ => "0a1b2c3d-0000-4000-8000-0000000000ff",
+    };
 
-    // Answers both the resolve (-LDAPFilter) and the apply re-read (-Identity) shapes.
+    private const string Controller = "dc1.example.test";
+
+    // Row 'one' leaves a record on the stream and then fails, as a partial remote failure can.
+    private static readonly string OneFailsAfterARecord =
+        $"if ($Identity -eq '{GuidOf("one")}') {{ Write-Error 'row one context' -ErrorAction Continue; throw 'row one failed' }}";
+
+    // Answers the resolve (-LDAPFilter), the apply re-read (-Identity by DN) and the read-back (-Identity by objectGUID)
+    // shapes; an account shows the value last written to it.
     private const string FoundUser = """
-        $name = if ($Identity) { $Identity -replace '^CN=', '' } else { $LDAPFilter -replace '^\(\|\(userPrincipalName=([^)]*)\).*$', '$1' }
-        [pscustomobject]@{ DisplayName = $name; UserPrincipalName = "$name@example.test"; SamAccountName = $name; mail = "$name@example.test"; DistinguishedName = "CN=$name"; ObjectGUID = "guid-$name"; extensionAttribute11 = 'E3' }
+        $name = if ($Identity -match '^CN=([^,]*)') { $Matches[1] } elseif ($Identity) { $global:names["$Identity"] } else { $LDAPFilter -replace '^\(\|\(userPrincipalName=([^)]*)\).*$', '$1' }
+        $value = if ($global:written.ContainsKey($name)) { $global:written[$name] } else { 'E3' }
+        [pscustomobject]@{ DisplayName = $name; UserPrincipalName = "$name@example.test"; SamAccountName = $name; mail = "$name@example.test"; DistinguishedName = "CN=$name,DC=example,DC=test"; ObjectGUID = $global:guids[$name]; extensionAttribute11 = $value }
         """;
 
     [Fact]
-    public void ApplyChanges_LaterRowFailure_ReportsItsOwnErrorOnly()
+    public async Task ApplyChanges_LaterRowFailure_ReportsItsOwnErrorOnly()
     {
         using var session = new Session(setAdUser: OneFailsAfterARecord + "\n" +
-            "if ($Identity -eq 'CN=two') { Write-Error 'row two failed' -ErrorAction Continue }");
+            $"if ($Identity -eq '{GuidOf("two")}') {{ Write-Error 'row two failed' -ErrorAction Continue }}");
 
-        var results = session.Apply("one", "two");
+        var results = await session.Apply("one", "two");
 
         Assert.Collection(results,
             one => AssertRow(one, "one", "Error", "row one failed"),
             two => AssertRow(two, "two", "Error", "row two failed"));
-        // Each row ran only its own commands: nothing replayed.
+        // Each row ran only its own commands: nothing replayed. Each is located, re-read and written on one controller,
+        // by its objectGUID.
         Assert.Equal([
             "Import-Module|ActiveDirectory",
-            "Get-ADUser|CN=one", "Set-ADUser|CN=one|E5",
-            "Get-ADUser|CN=two", "Set-ADUser|CN=two|E5"
+            "Get-ADDomainController|example.test", $"Get-ADUser|CN=one,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("one")}|E5|{Controller}",
+            "Get-ADDomainController|example.test", $"Get-ADUser|CN=two,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("two")}|E5|{Controller}"
         ], session.Calls);
         session.AssertClean();
     }
 
     [Fact]
-    public void ApplyChanges_CleanWriteAfterAFailedRow_IsReportedSuccess()
+    public async Task ApplyChanges_CleanWriteAfterAFailedRow_IsReportedSuccess()
     {
         using var session = new Session(setAdUser: OneFailsAfterARecord);
 
-        var results = session.Apply("one", "two");
+        var results = await session.Apply("one", "two");
 
         Assert.Collection(results,
             one => AssertRow(one, "one", "Error", "row one failed"),
@@ -70,11 +83,11 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
     }
 
     [Fact]
-    public void ApplyChanges_ImportNoise_DoesNotFailTheFirstWrite()
+    public async Task ApplyChanges_ImportNoise_DoesNotFailTheFirstWrite()
     {
         using var session = new Session(importModule: "Write-Error 'import noise' -ErrorAction Continue");
 
-        var results = session.Apply("one");
+        var results = await session.Apply("one");
 
         AssertRow(Assert.Single(results), "one", "Success", null);
         session.AssertClean();
@@ -82,12 +95,12 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
 
     // Control: the fix must not drop a row's OWN diagnostics before its consumer reads them.
     [Fact]
-    public void ApplyChanges_ARowsOwnNonTerminatingErrors_AreStillItsReportedError()
+    public async Task ApplyChanges_ARowsOwnNonTerminatingErrors_AreStillItsReportedError()
     {
         using var session = new Session(setAdUser:
-            "if ($Identity -eq 'CN=one') { Write-Error 'row one first' -ErrorAction Continue; Write-Error 'row one second' -ErrorAction Continue }");
+            $"if ($Identity -eq '{GuidOf("one")}') {{ Write-Error 'row one first' -ErrorAction Continue; Write-Error 'row one second' -ErrorAction Continue }}");
 
-        var results = session.Apply("one", "two");
+        var results = await session.Apply("one", "two");
 
         Assert.Collection(results,
             one => AssertRow(one, "one", "Error", "row one first"),
@@ -111,7 +124,7 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
             },
             two =>
             {
-                Assert.Equal("CN=two", two.Principal?.DistinguishedName);
+                Assert.Equal("CN=two,DC=example,DC=test", two.Principal?.DistinguishedName);
                 Assert.Equal("E3", two.CurrentValue);
                 Assert.Null(two.Error);
             });
@@ -125,7 +138,7 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
 
         var row = Assert.Single(session.Resolve("two"));
 
-        Assert.Equal("CN=two", row.Principal?.DistinguishedName);
+        Assert.Equal("CN=two,DC=example,DC=test", row.Principal?.DistinguishedName);
         session.AssertClean();
     }
 
@@ -149,7 +162,7 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
 
     private static LicensePreviewRow PreviewRow(string name) => new(name,
         new ResolvedDirectoryPrincipal("OnPremAD", name, $"{name}@example.test", name,
-            $"{name}@example.test", $"CN={name}", $"guid-{name}", null),
+            $"{name}@example.test", $"CN={name},DC=example,DC=test", GuidOf(name), null),
         "E3", License, null);
 
     private static void AssertRow(LicenseApplyRow row, string name, string status, string? error)
@@ -178,20 +191,30 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
             {
                 init.Runspace = _runspace;
                 init.AddScript($$"""
+                    $global:guids = @{ one = '{{GuidOf("one")}}'; two = '{{GuidOf("two")}}'; renamed = '{{GuidOf("renamed")}}' }
+                    $global:names = @{}
+                    foreach ($n in $global:guids.Keys) { $global:names[$global:guids[$n]] = $n }
+                    $global:written = @{}
                     function global:Import-Module {
                         param($Name, $ErrorAction)
                         $global:calls.Add("Import-Module|$Name")
                         {{importModule}}
                     }
+                    function global:Get-ADDomainController {
+                        param([switch]$Discover, $Service, [switch]$Writable, [switch]$ForceDiscover, $DomainName, $ErrorAction)
+                        $global:calls.Add("Get-ADDomainController|$DomainName")
+                        [pscustomobject]@{ HostName = '{{Controller}}'; Domain = $DomainName }
+                    }
                     function global:Get-ADUser {
-                        param($Identity, $LDAPFilter, $Properties, $Credential, $ErrorAction)
-                        $global:calls.Add("Get-ADUser|$Identity$LDAPFilter")
+                        param($Identity, $LDAPFilter, $Properties, $Credential, $ErrorAction, $Server)
+                        $global:calls.Add("Get-ADUser|$Identity$LDAPFilter$(if ($Server) { "|$Server" })")
                         {{getAdUser}}
                     }
                     function global:Set-ADUser {
-                        param($Identity, $Replace, $Credential, $ErrorAction)
-                        $global:calls.Add("Set-ADUser|$Identity|$($Replace['extensionAttribute11'])")
+                        param($Identity, $Replace, $Credential, $ErrorAction, $Server)
+                        $global:calls.Add("Set-ADUser|$Identity|$($Replace['extensionAttribute11'])|$Server")
                         {{setAdUser}}
+                        $global:written[$global:names["$Identity"]] = $Replace['extensionAttribute11']
                     }
                     """);
                 init.Invoke();
@@ -200,12 +223,14 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
             Ps.Runspace = _runspace;
         }
 
-        public List<LicenseApplyRow> Apply(params string[] names)
+        public async Task<List<LicenseApplyRow>> Apply(params string[] names)
         {
             var rows = names.Select(PreviewRow).ToList();
             var protection = rows.ToDictionary(r => r.Principal!.ObjectGuid!,
                 _ => ProtectedPrincipalResult.NotProtected(), StringComparer.OrdinalIgnoreCase);
-            return _service.ApplyChanges(Ps, rows, License, Creds, protection, new Dictionary<string, string>());
+            var run = await _service.ApplyChangesAsync(Ps, rows, License, Creds, protection, new Dictionary<string, string>(),
+                new HashSet<string>(), LicensingUpdatesRecheckBeforeWriteTests.Granting());
+            return run.Rows;
         }
 
         public List<LicensePreviewRow> Resolve(params string[] identities) =>

@@ -162,6 +162,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
         Set(page, "Email", _email);
         Set(page, "AuthStateProvider", Authentication());
         Set(page, "AuthorizationService", Authorization());
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", @"CONTOSO\operator");
