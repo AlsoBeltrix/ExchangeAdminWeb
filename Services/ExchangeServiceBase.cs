@@ -1408,10 +1408,13 @@ public abstract class ExchangeServiceBase
         if (result.RecheckRefusal is not { } refusal)
             return result.RefusedBeforeWrite is { } step ? CsvRowRefusalExtra(extra, step) : extra;
 
-        // A refusal of the write's authorization is recorded by what refused, as every module records one.
+        // A refusal of the write's authorization is recorded by what refused, as every module records one - and, when a
+        // command of the change was sent before it, as a change that attempted a mutation.
         extra ??= new Dictionary<string, object?>();
         foreach (var (key, value) in refusal.Extra())
             extra[key] = value;
+        if (result.SentBeforeTheRefusal)
+            extra["mutationAttempted"] = true;
         return extra;
     }
 

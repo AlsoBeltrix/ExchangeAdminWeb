@@ -50,6 +50,7 @@ public class CalendarPermissionService : ExchangeServiceBase
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
         var recheck = new CommandRecheck(authority, _logger, "a calendar permission write");
         string? refusedAtTheCommand = null; // the permission asked immediately before the Set refused: nothing was sent
+        string? setNote = null; // the servicer note of the grant that held at the Set's ask
         var builtIn = BuiltInEntry(user); // an entry of the folder, named as it is: nothing is looked up for it
 
         string? calendarPath = null;
@@ -113,6 +114,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                   .AddParameter("User", grantee)
                   .AddParameter("AccessRights", level)
                   .AddParameter("ErrorAction", "Stop");
+                setNote = authority?.ServicedNote;
                 submission.Submitting(); // aud-a76: the write command is invoked next
                 named = builtIn is null ? grantee : null; // a built-in entry is no recipient bound for the change
                 // The Set and its Add fallback each read their own failure, on a tracker of their own: carried to the attempt's
@@ -195,7 +197,9 @@ public class CalendarPermissionService : ExchangeServiceBase
             if (cancelledBeforeTheSet)
                 throw new OperationCanceledException(cancellationToken);
             if (refusedAtTheCommand is not null)
-                return RefusedAtTheRecheck(recheck.Refusal!);
+                return submission.Submitted
+                    ? SetSentAddRefused(recheck.Refusal!, user, $"the calendar of {resolvedMailbox} ({calendarPath})", setNote)
+                    : RefusedAtTheRecheck(recheck.Refusal!);
             return ReadBackDecides(setResult, shown, accessRight.ToString(), setChangedNothing, user, $"the calendar of {resolvedMailbox} ({calendarPath})", addFoundAnEntry);
         });
         return RefusedAtBindingIf(refusedAtBinding, Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed"))
@@ -333,6 +337,29 @@ public class CalendarPermissionService : ExchangeServiceBase
         return RefusedAtBindingIf(refusedAtBinding && !sentBeforeTheBinding, Unanswered(result, submission, unanswered, $"Whether the calendar permission of {user} on the calendar of {resolvedMailbox ?? targetMailbox} was removed could not be confirmed"))
             .WithWrittenGrantee(named);
     }
+
+    /// <summary>
+    /// A Set that was sent and answered "no entry", whose Add the re-check then refused: failed, carrying the refusal -
+    /// which stops a CSV run as any refusal of the operator does - and recorded as a change that attempted a mutation
+    /// (<see cref="PermissionResult.SentBeforeTheRefusal"/>), with the note of the grant that held at the Set's ask.
+    /// </summary>
+    internal static PermissionResult SetSentAddRefused(WriteRefusal refusal, string user, string where, string? setNote) => new()
+    {
+        Success = false,
+        Message = $"Set-MailboxFolderPermission was sent for {user} on {where}, and Exchange answered that they hold no entry there; "
+            + $"the Add-MailboxFolderPermission that follows was not sent: {MailboxPermissionService.RefusedBefore(refusal, "the Add")}. "
+            + "No permission on the calendar was changed.",
+        RecheckRefusal = refusal,
+        SentBeforeTheRefusal = true,
+        ServicedNote = setNote,
+    };
+
+    /// <summary>
+    /// The servicer note a change's record carries: the grant that held at the last ask that let a write go; for a Set
+    /// sent before its Add was refused, the grant that held at the Set's ask; none for a refusal that sent nothing.
+    /// </summary>
+    internal static string? NoteOfTheWritten(PermissionResult result, WriteAuthority? authority) =>
+        result.RecheckRefusal is null ? authority?.ServicedNote : result.SentBeforeTheRefusal ? result.ServicedNote : null;
 
     /// <summary>
     /// What a removal Exchange answered "no existing permission entry" says beside Exchange's words, on either side: the
@@ -855,7 +882,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // carries the note of the grant that held at its last ask.
                 if (result.RecheckRefusal is { OfTheTarget: false } refusedAtTheCommand)
                     runRefusal = refusedAtTheCommand;
-                servicedNote = result.RecheckRefusal is null ? authority?.ServicedNote : null;
+                servicedNote = NoteOfTheWritten(result, authority);
 
                 // Per row, because servicing is decided per row: a batch can mix serviced and
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -1080,6 +1107,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
                 }
                 cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
+                var setNote = authority?.ServicedNote; // the servicer note of the grant that held at the Set's ask
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
                 sent = true;
                 var set = new ConnectionErrorTracker();
@@ -1098,7 +1126,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     ps.Commands.Clear();
                     ps.Streams.Error.Clear();
                     if (RefusalAtTheCommand(recheck) is not null)
-                        return RefusedAtTheRecheck(recheck.Refusal!); // the Set changed nothing, and the Add was not sent
+                        return SetSentAddRefused(recheck.Refusal!, user, $"{targetMailbox} calendar (on-premises)", setNote); // the Set changed nothing, and the Add was not sent
                     AddOnPremWrite(ps, session, OnPremAddScript, folder, grantee, accessRight);
                     var added = new ConnectionErrorTracker();
                     try

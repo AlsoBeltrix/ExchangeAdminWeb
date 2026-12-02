@@ -993,7 +993,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
     }
 
     // A Set Exchange answers "no entry" is followed by an Add, which is a write of its own: the permission withdrawn while the
-    // Set was answered refuses the Add, which is not sent. The Set changed nothing, so nothing was written.
+    // Set was answered refuses the Add, which is not sent. The Set changed nothing - and it was sent: the result says so, the
+    // refusal it carries still stops a CSV run, and its record says a mutation was attempted, never that none was.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1008,10 +1009,19 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
             : await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken, authority);
 
         Assert.False(result.Success);
-        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
-        Assert.NotNull(result.RecheckRefusal);
+        Assert.StartsWith($"Set-MailboxFolderPermission was sent for {Trustee} on ", result.Message, StringComparison.Ordinal);
+        Assert.Contains("and Exchange answered that they hold no entry there; the Add-MailboxFolderPermission that follows was not sent: "
+            + "authorization was refused before the Add (", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("No permission on the calendar was changed.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was written", result.Message, StringComparison.Ordinal);
+        Assert.NotNull(result.RecheckRefusal); // a refusal of the operator: it stops a CSV run
+        Assert.True(result.SentBeforeTheRefusal);
+        Assert.Null(result.RefusedBeforeWrite);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
+        var extra = ExchangeServiceBase.WithRefusal(null, result)!;
+        Assert.Equal(true, extra["mutationAttempted"]);
+        Assert.Equal(WriteRefusal.AuthorizationStep, extra["refusedAt"]);
     }
 
     // A protected mailbox is written only while the operator may service it, decided at the command from the servicer entry
