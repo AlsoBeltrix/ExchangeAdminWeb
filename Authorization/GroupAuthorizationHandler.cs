@@ -50,7 +50,7 @@ public sealed class AuthorizationStoreUnreadable(IAuthorizationHandler handler, 
 /// Where they would grant, a module's policy is granted only while the account's answer shows it enabled and in at least
 /// one of the policy's groups - with a usable answer recorded, decided in memory, in this call, with no directory call
 /// and no thread hop - and an admin policy (the static group list) only on the session comparison with nothing captured,
-/// as a page request makes it. The directory saying no is a denial; a check that could not be made fails with
+/// as a page request makes it, where the directory also shows the account in a group of that list. The directory saying no is a denial; a check that could not be made fails with
 /// <see cref="AuthorizationStoreUnreadable"/>, never a grant and never a denial of the operator.
 /// </para>
 /// <para>
@@ -61,8 +61,6 @@ public sealed class AuthorizationStoreUnreadable(IAuthorizationHandler handler, 
 /// </remarks>
 public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorizationRequirement>
 {
-    private static readonly IReadOnlySet<AuthorizationGrant> NothingCaptured = new HashSet<AuthorizationGrant>();
-
     private readonly ILogger<GroupAuthorizationHandler> _logger;
     private readonly SectionAccessService _sectionAccessService;
     private readonly ModuleCatalog _catalog;
@@ -238,7 +236,7 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         var user = context.User;
         var userName = user.Identity?.Name ?? "Unknown";
         if (!requirement.ResolveDynamically)
-            return DecideOnTheSessionComparisonAsync(_accessCheck, context, requirement, userName, logGranted);
+            return DecideOnTheSessionComparisonAsync(_accessCheck, context, requirement, policyGroups, userName, logGranted);
 
         // The account SID is a claim beside the group claims already read; the name is the one already logged.
         var userSid = user.FindFirst(ClaimTypes.PrimarySid)?.Value;
@@ -316,15 +314,16 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
     }
 
     // An admin policy: the session comparison with nothing captured, as a page request makes it - the translation of the
-    // static list's names, and the rule for a static group the directory cannot attest to, with it.
+    // static list's names, and the rule for a static group the directory cannot attest to, with it - confirmed only where
+    // the directory shows the account in a group of this policy's own list.
     private async Task DecideOnTheSessionComparisonAsync(
         OperatorAccessCheck accessCheck, AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement,
-        string userName, Action logGranted)
+        IReadOnlyList<string> policyGroups, string userName, Action logGranted)
     {
         AccessCheckResult result;
         try
         {
-            result = await accessCheck.CheckAsync(context.User, NothingCaptured, AskedBy(requirement), CancellationToken.None)
+            result = await accessCheck.CheckPolicyAsync(context.User, policyGroups, AskedBy(requirement), CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception ex)

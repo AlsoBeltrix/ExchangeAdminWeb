@@ -284,6 +284,62 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.Equal(0, rig.Directory.Lookups);
     }
 
+    // An admin list configured by name, passed on the sign-in by a name-form group claim, beside a module group's SID claim.
+    private const string AdminGroupName = "CONTOSO\\ExchangeWebAdmins";
+
+    private static ClaimsPrincipal SignInWithTheAdminName(params string[] groups)
+    {
+        var user = SignIn(groups);
+        ((ClaimsIdentity)user.Identity!).AddClaim(new Claim(ClaimTypes.Role, AdminGroupName));
+        return user;
+    }
+
+    private static Rig WithTheAdminListByName(Rig rig, bool translates = true)
+    {
+        rig.Directory.Translate = name => translates && name == AdminGroupName ? AdminGroupSid : null;
+        return rig;
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyPassedByANameFormClaim_WhereTheDirectoryConfirmsOnlyAnUnrelatedGroup_IsRefused()
+    {
+        using var rig = WithTheAdminListByName(new Rig(adminGroups: [AdminGroupName]));
+        rig.Directory.Answer = Member(GroupSid);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.False(SaysCouldNotBeRead(context));
+        Assert.Equal(1, rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyPassedByANameFormClaim_WhereTheDirectoryConfirmsTheAdminGroup_IsGranted()
+    {
+        using var rig = WithTheAdminListByName(new Rig(adminGroups: [AdminGroupName]));
+        rig.Directory.Answer = Member(GroupSid, AdminGroupSid);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.True(context.HasSucceeded);
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyPassedByANameFormClaim_WhoseNameCannotBeTranslated_FailsAsCouldNotBeRead()
+    {
+        using var rig = WithTheAdminListByName(new Rig(adminGroups: [AdminGroupName]), translates: false);
+        rig.Directory.Answer = Member(GroupSid, AdminGroupSid);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(context));
+    }
+
     // ---- the shared ask --------------------------------------------------------------------------------------------------
 
     private WritePermission Permission(ClaimsPrincipal user, CircuitRevocation? revocation = null)
@@ -508,7 +564,10 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             return Answer ?? throw new DirectoryUnavailableException("the stand-in was given no answer");
         }
 
-        public string? TranslateGroupName(string groupName) => null;
+        /// <summary>How a group name translates; none when not set.</summary>
+        public volatile Func<string, string?>? Translate;
+
+        public string? TranslateGroupName(string groupName) => Translate?.Invoke(groupName);
     }
 
     private sealed class Rig : IDisposable

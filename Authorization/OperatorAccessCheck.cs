@@ -230,7 +230,21 @@ public sealed class OperatorAccessCheck
     /// <exception cref="OperationCanceledException">Only for <paramref name="cancellationToken"/>.</exception>
     public Task<AccessCheckResult> CheckAsync(
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, string askedBy, CancellationToken cancellationToken)
-        => RunCheckAsync(user, captured, askedBy, rereadARefusal: false, cancellationToken);
+        => RunCheckAsync(user, captured, askedBy, rereadARefusal: false, policyGroups: null, cancellationToken);
+
+    /// <summary>
+    /// The comparison a policy of a static group list is decided on: nothing captured, and a confirmation only where the
+    /// directory's answer also shows the account in one of <paramref name="policyGroups"/> - that policy's own list, its
+    /// names translated as the inventory translates them. Otherwise Refused; or Unverified where a group of the list is known
+    /// only by a name that cannot be translated, which confirms nothing.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">Only for <paramref name="cancellationToken"/>.</exception>
+    public Task<AccessCheckResult> CheckPolicyAsync(
+        ClaimsPrincipal user, IReadOnlyList<string> policyGroups, string askedBy, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(policyGroups);
+        return RunCheckAsync(user, NothingCaptured, askedBy, rereadARefusal: false, policyGroups, cancellationToken);
+    }
 
     /// <summary>
     /// The comparison a page request makes before its page is rendered: nothing captured, and a recorded answer that would
@@ -238,13 +252,13 @@ public sealed class OperatorAccessCheck
     /// </summary>
     /// <exception cref="OperationCanceledException">Only for <paramref name="cancellationToken"/>.</exception>
     public Task<AccessCheckResult> CheckPageRequestAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
-        => RunCheckAsync(user, NothingCaptured, PageRequestAsker, rereadARefusal: true, cancellationToken);
+        => RunCheckAsync(user, NothingCaptured, PageRequestAsker, rereadARefusal: true, policyGroups: null, cancellationToken);
 
     internal const string PageRequestAsker = "PageRequest";
 
     private async Task<AccessCheckResult> RunCheckAsync(
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, string askedBy, bool rereadARefusal,
-        CancellationToken cancellationToken)
+        IReadOnlyList<string>? policyGroups, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(captured);
@@ -258,7 +272,7 @@ public sealed class OperatorAccessCheck
         // Off the caller's thread: the inventory reads SQLite and may translate names through LSA, which can block. The
         // wait's token source is released when the check ends, which can be after this method returns.
         var check = Task.Run(
-            () => CheckCoreAsync(user, captured, askedBy, rereadARefusal, progress, wait.Token, cancellationToken),
+            () => CheckCoreAsync(user, captured, askedBy, rereadARefusal, policyGroups, progress, wait.Token, cancellationToken),
             CancellationToken.None);
         _ = check.ContinueWith(task =>
         {
@@ -297,9 +311,10 @@ public sealed class OperatorAccessCheck
 
     private async Task<AccessCheckResult> CheckCoreAsync(
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, string askedBy, bool rereadARefusal,
-        CheckProgress progress, CancellationToken wait, CancellationToken cancellationToken)
+        IReadOnlyList<string>? policyGroups, CheckProgress progress, CancellationToken wait, CancellationToken cancellationToken)
     {
         SessionToCompare session;
+        PolicyGroups? policy = null;
         try
         {
             var prepared = Prepare(user, captured, _inventory);
@@ -315,6 +330,9 @@ public sealed class OperatorAccessCheck
                     session = ((SessionPreparation.Compare)prepared).Session;
                     break;
             }
+
+            if (policyGroups is not null)
+                policy = ResolvePolicyGroups(policyGroups);
         }
         catch (Exception ex)
         {
@@ -349,7 +367,7 @@ public sealed class OperatorAccessCheck
                 verdict = CompareTo(answer.Answer, session);
             }
 
-            return verdict;
+            return policy is not null && verdict.IsConfirmed ? ConfirmedForThePolicy(verdict, policy) : verdict;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -367,6 +385,49 @@ public sealed class OperatorAccessCheck
         return reason is { } refused
             ? AccessCheckResult.Refused(refused, removed, detail, answer)
             : AccessCheckResult.Confirmed(detail, session.Confirmed, answer);
+    }
+
+    // A policy's own groups as SIDs, and whether any of them is known only by a name that could not be translated.
+    private sealed record PolicyGroups(IReadOnlyList<string> Sids, bool SomeUntranslated);
+
+    private PolicyGroups ResolvePolicyGroups(IReadOnlyList<string> groups)
+    {
+        var sids = new List<string>();
+        var untranslated = false;
+        foreach (var group in groups)
+        {
+            if (string.IsNullOrWhiteSpace(group))
+                continue;
+
+            if (_inventory.SidOfStaticGroup(group) is { } sid)
+                sids.Add(sid);
+            else
+                untranslated = true;
+        }
+
+        return new PolicyGroups(sids, untranslated);
+    }
+
+    // A confirmation of the session is a confirmation of the policy only where the directory's answer shows the account in one
+    // of the policy's own groups: any other group the sign-in holds says nothing of this policy.
+    private static AccessCheckResult ConfirmedForThePolicy(AccessCheckResult confirmed, PolicyGroups policy)
+    {
+        var current = new HashSet<string>(confirmed.Answer!.Membership.GroupSids, StringComparer.OrdinalIgnoreCase);
+        if (policy.Sids.Any(current.Contains))
+            return confirmed;
+
+        if (policy.SomeUntranslated)
+        {
+            return AccessCheckResult.Unverified(
+                "A group this access is configured through is known only by a name that could not be translated to a SID, "
+                + "so the directory cannot confirm it.");
+        }
+
+        return AccessCheckResult.Refused(
+            CircuitRevocationReason.MembershipChanged,
+            policy.Sids.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(sid => sid, StringComparer.OrdinalIgnoreCase).ToList(),
+            "The account is in none of the groups this access is configured through.",
+            confirmed.Answer);
     }
 
     // The account's answer, or its lookup's outcome. Waits for a lookup with the caller's wait token; never cancels it.
