@@ -139,6 +139,27 @@
     </section>
 
     @* An if/else, never a return, so the container always closes; what became of a refused replace is shown either way. *@
+    @{
+        RenderFragment ReplaceResult = @<text>
+            @if (result != null)
+            {
+                @* Five outcomes, five distinct presentations. "Partly applied" and "could not
+                   confirm" both have Success false and mean entirely different things to the
+                   operator, so the banner is keyed on the OUTCOME, never on the bool. *@
+                <div class="alert @AlertClassFor(result.Outcome) mt-3 alert-dismissible">
+                    <strong>@HeadlineFor(result.Outcome)</strong>
+                    <br />@result.Message
+                    @if (result.Outcome is Comms10kOutcome.Succeeded or Comms10kOutcome.SucceededWithExceptions)
+                    {
+                        <br />
+
+                        <small>The Entra/Outlook member count updates on the next directory sync (typically within ~30 minutes), not immediately.</small>
+                    }
+                    <button type="button" class="btn-close" @onclick="() => result = null"></button>
+                </div>
+            }
+        </text>;
+    }
     @if (!Comms10kService.IsConfigured)
     {
         <div class="alert alert-danger">Module not configured. Set the Comms-10k AD credential in Admin Settings.</div>
@@ -281,25 +302,6 @@
 </div>
 
 @code {
-    private RenderFragment ReplaceResult => @<text>
-        @if (result != null)
-        {
-            @* Five outcomes, five distinct presentations. "Partly applied" and "could not
-               confirm" both have Success false and mean entirely different things to the
-               operator, so the banner is keyed on the OUTCOME, never on the bool. *@
-            <div class="alert @AlertClassFor(result.Outcome) mt-3 alert-dismissible">
-                <strong>@HeadlineFor(result.Outcome)</strong>
-                <br />@result.Message
-                @if (result.Outcome is Comms10kOutcome.Succeeded or Comms10kOutcome.SucceededWithExceptions)
-                {
-                    <br />
-
-                    <small>The Entra/Outlook member count updates on the next directory sync (typically within ~30 minutes), not immediately.</small>
-                }
-                <button type="button" class="btn-close" @onclick="() => result = null"></button>
-            </div>
-        }
-    </text>;
 
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
