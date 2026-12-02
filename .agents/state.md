@@ -1566,6 +1566,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   same Opus agent is on a bounded repair list (scratchpad `brief-tmpfix-2.md`): a trusted location or nothing,
   exact shapes only, a lease so a live run is never swept. No further Codex pass; the supervisor reads the
   delete guard and its tests before merging.
+  (bh) TEST TEMP FIX MERGED 6aacb272 (test project only; no version bump; app stays 2.37.46; 11935 xUnit =
+  11916 + 19). The OWED fix of (bb) is done: a module initializer points the test process's `TMP`/`TEMP` at a
+  run folder `%TEMP%\ExchangeAdminWebTests\r<12 hex>` (so the eighty-odd direct `GetTempPath` users land in it
+  unedited), removed at the run's end; the start sweeps leftovers older than six hours. After Codex's BLOCK the
+  repair round made it: a trusted location or nothing (local fixed drive, no link at the temp folder or the suite
+  folder), the suite's three exact shapes only (directories; `r` + 12 hex, 32 hex, `ExchangeAdminWebTests_` + 32
+  hex), a lease file each run holds so a living run is never swept, the environment put back completely and
+  once. AGENT-GATED on the branch merged with master 3af6257e, at e3ac0eed (build 19 warnings; 11935; format;
+  diff-check; ASCII); merged tree identical. The supervisor read `TestTempFolders.cs`, `TempRedirect.cs` and
+  `TestTempRun.cs` before merging. Repair range NOT re-reviewed (spend rule). The slot script's own purge now
+  touches only the old code's 32-hex folders. NOT COVERED, said by the agent: the Pester suite's folders
+  directly under `%TEMP%` (`cdt*_`, `tfacl_`, `sqbk_`, `mcds_`, `jsw_`, `a40_`, `eaw-mv-*`, `eaw-builtapp-*`,
+  `Pester_*`) and `tools/make-favicon*.ps1`'s `eaw-favicon`; the SYSTEM-account fallback ran only against a
+  stand-in. Worktrees still on older master code keep leaving 32-hex folders until they merge master.
+  (bi) PERMISSIONS PART C IN FLIGHT: branch `fix/hybrid-review-repairs-10`, worktree `r10`, Opus agent
+  (scratchpad `brief-r10.md`): N1 (the cloud single banner for an unchanged right), N2, then A9, A10, A11 first
+  half, B4-B10, the Part C additions - each checked against current code first, since six merges have landed.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

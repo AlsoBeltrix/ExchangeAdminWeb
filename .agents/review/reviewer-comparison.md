@@ -1563,3 +1563,10 @@ quoted lines:
 Repairs: the same Opus agent, resumed (scratchpad `brief-tmpfix-2.md`). By the spend rule the repair is
 verified by gates and guard proofs, with no further Codex pass; the supervisor reads the delete guard and its
 tests before the merge. Not part of the like-for-like tally.
+
+OUTCOME (2026-12-01): the eight admitted items repaired by the same agent, one commit each with a guard proof
+(each of the five safety checks removed in a mutation that failed a test), plus a warning fix and one defect the
+first gate run exposed (the teardown loaded SQLite in a process that never used it and slowed its exit; fixed,
+reproduced 1 in 25 before and 0 in 40 after, no mutation test). Agent-gated at e3ac0eed (11935 xUnit), the
+supervisor read the delete guard, MERGED 6aacb272. No further Codex pass (spend rule): the repair range
+51cad915..e3ac0eed is recorded UNREVIEWED, not clean.
