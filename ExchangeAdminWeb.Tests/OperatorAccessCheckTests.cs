@@ -309,7 +309,7 @@ public class OperatorAccessCheckTests
         using var caller = new CancellationTokenSource();
 
         var check = h.Check.CheckAsync(Operator(), NothingCaptured, "Test", caller.Token);
-        Assert.True(translating.Wait(TimeSpan.FromSeconds(15)), "The translation was never reached.");
+        Assert.True(translating.Wait(TimeSpan.FromSeconds(15), Ct), "The translation was never reached.");
         if (how == "the caller goes")
         {
             caller.Cancel();
