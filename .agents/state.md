@@ -1684,6 +1684,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   pre-check makes a failed removal read as done; (10) Licensing checks the account by GUID, then writes by
   distinguished name with no read-back. OWNER SET-UP for the dev deploy: Module Config, Delegation Report, "On-Prem
   Exchange Delinea Secret ID" (the same id as Mailbox Permissions' is allowed).
+  (bq) RE-CHECK BATCH 2: CLOUD PASSWORD RESET AND THE FAMILY A REVIEW REPAIRS MERGED fdcdc18a (app 2.37.50 at
+  b225b31d; Cloud Password Reset 1.2.10, Named Locations 1.6.9, DHCP Authorization 1.9.11). AGENT-GATED at
+  e2134fb7 on the branch merged with master 008f7a53 (no master change since): build 19 warnings; 12023 xUnit =
+  11996 + 27; format; diff-check; ASCII; merged tree identical outside `.agents`. Cloud Password Reset: the
+  permission is asked before the employee-ID save and again before the password write, each as the last step
+  before its Graph request; the reveal permission is required as well when the click reveals; a refusal between
+  the two writes says the password was NOT reset and the employee ID was saved. The four repairs of the family A
+  review (G2, G3, G4, G5) are in. Shared: `GraphTokenClient.SendForDocumentAsync` now returns the status with an
+  optional document; `GraphClientFactory.ConfigurationReadable` added. REVIEW OWED: Cloud Password Reset's range
+  (008f7a53..fdcdc18a) is NOT yet reviewed - it goes to Codex (general + narrow write pass) together with Out
+  of Office once that merges. NOT DONE by that agent: Out of Office - IN FLIGHT with a fresh Opus agent (branch
+  `fix/recheck-before-write-2a3`, worktree `d2a3`, scratchpad `brief-d2a3.md`). Seen and left for family F:
+  `PermissionValidator.ValidateTargetMailboxAsync` still reads an unreadable servicer entry through `NoteFor`.
+  HYBRID SLICE 8 REPAIRS: IN FLIGHT (Opus agent on `feat/hybrid-8`; the supervisor's gate on the pre-repair
+  tip 337f1009 was green, 12037).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1750,7 +1765,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.49). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.50). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
