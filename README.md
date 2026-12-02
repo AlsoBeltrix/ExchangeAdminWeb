@@ -1620,6 +1620,18 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     done), names no on-premises disable it did not confirm, and leaves what is still owed to the follow-up's notice.
     The authorization re-check and the protected-principal check
     still refuse before anything is written
+- **Each write asks the operator's permission.** The page asks before anything is read; the run asks again at the
+  protection check, before it goes on record, and as the last step before each of its up to six writes (Sign out
+  again: before its revoke). An ask reads the app's own stores afresh - the module enabled, section access, the
+  servicer entry for a protected account - and the circuit's revocation mark; it does not re-read directory group
+  membership: a removal from a directory group is detected by the next SUCCESSFUL session re-check (see Session
+  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. A
+  refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
+  begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
+  the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,
+  each write not sent is `NOT MADE` with the cause, what is owed is said, and the row (`refusedAt`, `foundAtRecheck`)
+  and the notice are written. A write whose account the directory now answers under another name than the one its
+  protection was checked on is not sent either (`ChangedInTheDirectory`).
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
