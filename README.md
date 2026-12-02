@@ -911,6 +911,10 @@ tactical account; resetting a Global Administrator is the module's normal operat
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
   and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+- A password write or employee-ID save that Entra may have applied without saying so (no answer
+  came back, or an answer such as a gateway time-out) is said as not known, never as "no change
+  was made"; the password is discarded, the audit record is filed Undetermined and the alert is
+  sent NOT CONFIRMED.
 - **Permission**: the reset permission is checked when the reset starts, before the ticket is
   looked up, and again - with the reveal permission as well when the password is to be shown on
   screen - as the last step before each write is sent to Entra: the employee-ID save and the
@@ -1103,7 +1107,8 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
   204 No Content (or 200 OK) for an update, a delete or a member or owner change. A write whose outcome Graph's answer
   does not show is reported as not known, with "Check the group before trying again", never as done or as not done:
   an answer that leaves it unknown (a gateway time-out, say), a success that only accepts the request (202 Accepted),
-  or an answer that was lost after the request was sent (a time-out, a dropped connection). A request that provably
+  or an answer that was lost after the request was sent (a time-out, a dropped connection). Its audit record is filed
+  Undetermined and the administrators' mail is sent NOT CONFIRMED. A request that provably
   never left (the connection to Graph was never made) is a failure: "Graph could not be reached; nothing was sent."
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
@@ -1978,7 +1983,8 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
 - A create is reported as created only when Graph answers `201 Created`, an edit or a delete only on
   `204 No Content` (or `200 OK`). Any other success (`202 Accepted`), an answer that leaves the outcome
   unknown (a gateway time-out, say) and an answer lost after the request was sent are reported as not
-  known, with a prompt to refresh the list before trying again - never as done or as failed. A request
+  known, with a prompt to refresh the list before trying again - never as done or as failed: the audit
+  record is filed Undetermined and the administrators' mail is sent NOT CONFIRMED. A request
   that provably never left is a failure: "Graph could not be reached; nothing was sent."
 - The result of a create, edit or delete is shown above the "not configured" notice, so a
   refusal stays visible; a module configuration that could not be read is told apart from a

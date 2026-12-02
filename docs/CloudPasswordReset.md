@@ -163,8 +163,10 @@ The owner's email wording follows the checkbox and never promises a prompt that 
 Category `CloudPasswordReset`, actions `CloudPasswordReset_Execute`,
 `CloudPasswordReset_Revealed` and `CloudPasswordReset_DeliveryFailed`, and from `1.2.0`
 `CloudPasswordReset_EmployeeIdSet`, written immediately after a save of a filled-in employee ID:
-success when Entra accepted it, failure otherwise, with the reason (a status code at most) as its
-error.
+success when Entra accepted it, Undetermined when Entra's answer did not show whether it was saved
+(`WriteIndeterminate`), failure otherwise, with the reason (a status code at most) as its error. A
+password write whose outcome is not known (`passwordDelivery` `Indeterminate`) is filed Undetermined
+too, and both alerts of such a write are sent NOT CONFIRMED, never FAILED.
 
 **These events go to Splunk, so the field names are an interface, not a convenience.** Successes
 and refusals carry the same key set, with the string `"n/a"` where a field does not apply - the

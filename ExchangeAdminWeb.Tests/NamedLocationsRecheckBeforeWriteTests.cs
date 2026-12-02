@@ -175,6 +175,20 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.True(shown.OutcomeUnknown);
         Assert.StartsWith("Graph's answer was not received, so it is not known whether ", shown.Message, StringComparison.Ordinal);
         Assert.Contains("Refresh the list", shown.Message, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write, shown.Message);
+    }
+
+    // A write whose outcome is not known is filed Undetermined and mailed NOT CONFIRMED - never Failed, never FAILED.
+    private void AssertRecordedAndMailedAsNotKnown(string write, string said)
+    {
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"NamedLocations_{write}", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(said, Text(row, "error"));
+
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
     }
 
     // A request that provably never left is a failure, and says nothing was sent.
@@ -211,6 +225,7 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.False(shown.Success);
         Assert.True(shown.OutcomeUnknown);
         Assert.StartsWith(said, shown.Message, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write, shown.Message);
     }
 
     private static string RequestOf(string write) => write switch

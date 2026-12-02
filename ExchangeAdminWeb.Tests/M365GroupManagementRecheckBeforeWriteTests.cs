@@ -284,6 +284,7 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         var shown = RenderedText(page);
         Assert.Contains("does not show whether", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write);
     }
 
     // The request went and its answer was lost - the connection dropped, or the client timed out: Graph may have acted on
@@ -302,6 +303,21 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains("was not received, so whether it was applied is not known. Check the group before trying again.", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("canceled", shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write);
+    }
+
+    // A write whose outcome is not known is filed Undetermined and mailed NOT CONFIRMED - never Failed, never FAILED.
+    private void AssertRecordedAndMailedAsNotKnown(string write)
+    {
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"M365GroupManagement_{write}", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), mail.Body, StringComparison.Ordinal);
     }
 
     // A request that provably never left - the connection to Graph was never made - is a failure, and says nothing was sent.
@@ -333,19 +349,23 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains("(202 Accepted) but did not confirm it was applied. Check the group before trying again.", shown, StringComparison.Ordinal);
         foreach (var done in new[] { "Created M365 group", "Updated '", "Deleted '", "Added member", "Added owner", "Removed member", "Removed owner", "Failed to" })
             Assert.DoesNotContain(done, shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write);
     }
 
-    // A create is confirmed by Graph's 201 Created, not by any other success.
+    // A create is confirmed by Graph's 201 Created, not by any other success - and one so answered may exist, so it is not
+    // known, not failed.
     [Fact]
-    public async Task ACreateAnsweredWithoutCreated_IsNotReportedAsCreated()
+    public async Task ACreateAnsweredWithoutCreated_IsNotReportedAsCreated_NorAsFailed()
     {
         _h.Graph["POST /groups"] = (HttpStatusCode.OK, "{}");
         var page = PageFor();
 
         await Run(page, "Create");
 
-        Assert.DoesNotContain("Created M365 group", RenderedText(page), StringComparison.Ordinal);
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.DoesNotContain("Created M365 group", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown("Create");
     }
 
     /// <summary>A config store that cannot be read.</summary>

@@ -109,12 +109,15 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
 
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal("NamedLocations_Create", Text(row, "action"));
-        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Undetermined", Text(row, "result"));
         Assert.Equal(unconfirmed, Text(row, "error"));
 
         var notice = Assert.Single(_h.AdminNotices());
         Assert.False(notice.Success);
         Assert.Equal(unconfirmed, notice.Error);
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
     }
 
     [Theory]
