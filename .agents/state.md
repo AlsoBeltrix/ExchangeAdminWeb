@@ -1928,6 +1928,28 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   from the page) and stay as they are. REVIEW OWED: Migration's ranges, with the next families. OWNER'S DEV
   CHECKS: a Pause on one mailbox and a bulk Pause still go through; Export reports queues a job that shows the
   right owner; with `MigrationManage` withdrawn after the page opened, Confirm is refused.
+  (ch) SESSION CHECK ON ACTION, SLICE 1 MERGED 17591c90 (app 2.37.56 at 676988d0; no module version).
+  AGENT-GATED at c3548b5a on the branch merged with master c95379af (no master code change since): build 19
+  warnings; 12341 xUnit = 12318 + 23; format; diff-check; ASCII; merged tree identical outside `.agents`. Built
+  as the plan's section 10 states: `Authorization/OperatorAccessCheck.cs` (a singleton; one recorded answer per
+  account SID under one lock, at most one lookup per account, each on its own 60 s token, an answer stamped
+  with its lookup's start, three outcomes Confirmed / Refused / Unverified); the page-request middleware uses it
+  and only Confirmed renders; the audit writer takes the reason as text; the old revalidator now calls the one
+  copy of the comparison and is otherwise unchanged (timer, fallback, count). All nine of the plan's
+  must-fail mutations were shown failing. PLAN VERSUS CODE: every cited line "moved only"; nothing that changes
+  the design. BEHAVIOUR CHANGE NOW ON MASTER (the plan's, said by the agent): a page request while the directory
+  cannot be read is refused at once as `Unverified`, where before it could render once from the fallback; page
+  requests and tabs keep two sets of answers until slice 4 (at most one extra lookup per account per interval).
+  The harness flagged the agent once ("Security Weaken") during the plan's required mutations; the supervisor
+  checked before the merge: tree clean, no residue, only Confirmed renders, the three files of later slices
+  untouched. REVIEW RUNNING: Codex general pass on c95379af..17591c90 with the fail-open lens. SLICE 2 (every
+  policy decision asks the rule; `GroupAuthorizationHandler`, the second wording in `AuthorizationRecheck`)
+  starts when that review is triaged, the same agent taking the repairs first. Noted for slice 2/3 by the
+  agent: `CheckAsync` hops to the thread pool even when an answer is usable (the admin-policy comparison will
+  pay it); the gate's "fresh" test can use `ReferenceEquals` on `AccessCheckResult.Answer`. OWNER'S DEV CHECKS
+  for slice 1: page loads by one account inside five minutes log one "Directory lookup started ...
+  (PageRequest)" line per interval; a test account removed from its group gets the 403 with the membership
+  words; access given back works at the next reload; the off switch lets pages through with no lookup line.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1994,7 +2016,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.55). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.56). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

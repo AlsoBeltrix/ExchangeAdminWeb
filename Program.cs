@@ -171,6 +171,9 @@ try
     builder.Services.AddSingleton<IOperatorMembershipDirectory, OperatorMembershipDirectory>();
     builder.Services.AddSingleton<AuthorizationGroupInventory>();
     builder.Services.AddSingleton<CircuitMembershipRevalidator>();
+    // The one rule for when the directory is asked about an operator; page requests are decided by it, the circuit
+    // still by the revalidator above, each with its own recorded answers.
+    builder.Services.AddSingleton<OperatorAccessCheck>();
     builder.Services.AddScoped<CircuitRevocation>();
     builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider,
         MembershipRevalidatingAuthenticationStateProvider>();
