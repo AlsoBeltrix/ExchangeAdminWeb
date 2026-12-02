@@ -117,6 +117,18 @@ public class PermissionResult
     /// </summary>
     public string? RefusedBeforeWrite { get; init; }
 
+    /// <summary>
+    /// The authorization refusal that stopped this operation with nothing sent: the operator's permission asked again
+    /// immediately before the write, or a protected target's servicer grant decided again there, or a check that could
+    /// not be made. Recorded by what refused (<see cref="ExchangeAdminWeb.Services.WriteRefusal.Extra"/>), the same way
+    /// wherever it was found. Null for every other result.
+    /// </summary>
+    public ExchangeAdminWeb.Services.WriteRefusal? RecheckRefusal { get; init; }
+
+    /// <summary>The result of an operation an authorization refusal stopped before anything was sent: failed, in the refusal's words.</summary>
+    public static PermissionResult Refused(ExchangeAdminWeb.Services.WriteRefusal refusal) =>
+        new() { Success = false, Message = refusal.Message, RecheckRefusal = refusal };
+
     public static PermissionResult Ok(string message = "Operation completed successfully.", string? servicedNote = null) =>
         new() { Success = true, Message = message, ServicedNote = servicedNote };
 
@@ -166,6 +178,7 @@ public class PermissionResult
                 SendAsSides = SendAsSides,
                 WrittenGrantee = WrittenGrantee,
                 RefusedBeforeWrite = RefusedBeforeWrite,
+                RecheckRefusal = RecheckRefusal,
             };
 
     /// <summary>
@@ -187,6 +200,7 @@ public class PermissionResult
         SendAsSides = SendAsSides,
         WrittenGrantee = WrittenGrantee,
         RefusedBeforeWrite = RefusedBeforeWrite,
+        RecheckRefusal = RecheckRefusal,
     };
 
     /// <summary>
@@ -208,6 +222,7 @@ public class PermissionResult
         SendAsSides = sides,
         WrittenGrantee = WrittenGrantee,
         RefusedBeforeWrite = RefusedBeforeWrite,
+        RecheckRefusal = RecheckRefusal,
     };
 
     /// <summary>
@@ -231,6 +246,7 @@ public class PermissionResult
             SendAsSides = SendAsSides,
             WrittenGrantee = WrittenGrantee,
             RefusedBeforeWrite = RefusedBeforeWrite,
+            RecheckRefusal = RecheckRefusal,
         };
 
     /// <summary>
@@ -254,5 +270,6 @@ public class PermissionResult
             SendAsSides = SendAsSides,
             WrittenGrantee = identity,
             RefusedBeforeWrite = RefusedBeforeWrite,
+            RecheckRefusal = RecheckRefusal,
         };
 }

@@ -971,12 +971,23 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   summary audit event (success only when every row succeeded) and one summary admin email.
   The result and the table title count the members actually added or removed, and say apart
   those already as asked ("1 member(s) added to Finance, 9 already member(s).")
+- On-prem AD writes ask the operator's permission again as the last step before each member's write - after the member
+  and group lookups, the protection checks and the membership read. What is read afresh is the app's own permission
+  stores (the module enabled, `GroupManagement` and `GroupManagementOnPrem` section access), the circuit's revocation
+  mark and, for a protected group or member, the servicer entry; a removal from a directory group is detected by the
+  next successful session re-check (Session Revalidation). A check that refuses writes nothing; one that could not be
+  made is told and recorded as "Authorization could not be re-checked", never as a denial. In a batch the ask comes
+  before each member, and a refusal of the permission stops the batch: the result, the summary audit event and the
+  admin email say how many were written and how many were not attempted ("Stopped part-way: ..."). The write and its
+  read-back address the group by its objectGUID, so a group renamed or moved meanwhile is still the group written, and
+  a removal counts as done only when the group itself was read back without the member; a group that cannot be read
+  back leaves the change "could not be confirmed"
 - An on-prem AD add or remove that changed membership - single, or a batch in which every row succeeded - ends its
   result with "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud
   shows it after the next sync." The app does not know whether a group, or a member added to it, is in the sync's
   scope, so the sentence promises neither. A failed, partial, unconfirmed or no-change result does not carry it, and no
   mail quotes it
-- **Requires:** `GroupManagementOnPrem` section access for on-premises group modifications
+- **Requires:** `GroupManagement` and `GroupManagementOnPrem` section access for on-premises group modifications
 - Section access key: `GroupManagement`
 
 ### Self-Service Groups (`/self-service-groups`)

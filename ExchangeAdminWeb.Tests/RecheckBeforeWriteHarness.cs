@@ -80,6 +80,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// <summary>The section-access store the servicer entries are read from: its reads can be made to fail.</summary>
     public AttributeEditorHarness.SwitchableStore SectionStore { get; }
 
+    /// <summary>The scripted protected-principal check, for a service that makes the check itself.</summary>
+    public ProtectedPrincipalService Protection => _protection;
+
+    /// <summary>The servicer decisions over <see cref="SectionStore"/>, for a service that makes the check itself.</summary>
+    public ProtectedPrincipalServicerService Servicers => _servicers;
+
     public const string ServicerGroup = "S-1-5-21-1000-2000-3000-2222";
     public const string OtherServicerGroup = "S-1-5-21-1000-2000-3000-3333";
 

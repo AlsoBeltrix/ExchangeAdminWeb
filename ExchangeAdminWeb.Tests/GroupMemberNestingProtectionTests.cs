@@ -560,7 +560,7 @@ public class GroupMemberNestingProtectionTests
         {
             ("self-service", SelfServiceText(), "private static bool IsMemberOfGroup(",
                 "internal static string ComposeMemberNotFoundMessage("),
-            ("admin", AdminServiceText(), "private static bool IsDirectMemberOf(",
+            ("admin", AdminServiceText(), "internal static DirectMembership ReadDirectMembership(",
                 "internal virtual async Task<(string username, string password, string domain)?> GetCredentialsAsync("),
         };
 
@@ -572,7 +572,8 @@ public class GroupMemberNestingProtectionTests
             Assert.True(end > start, $"{label}: could not bound the membership probe - update the tripwire.");
             var body = text[start..end];
 
-            Assert.Contains("BuildDirectMembershipFilter(groupDn, memberDn)", body, StringComparison.Ordinal);
+            Assert.Contains(label == "admin" ? "BuildDirectMembershipFilter(groupGuid, memberDn)" : "BuildDirectMembershipFilter(groupDn, memberDn)",
+                body, StringComparison.Ordinal);
             var iServer = body.IndexOf("ServerFromDn(groupDn)", StringComparison.Ordinal);
             var iApply = body.IndexOf("AddParameter(\"Server\", server)", StringComparison.Ordinal);
             Assert.True(iServer >= 0, $"{label}: the probe no longer routes to the group's own domain.");
@@ -640,7 +641,8 @@ public class GroupMemberNestingProtectionTests
         var iCycle = body.IndexOf("BuildCycleProbeFilter(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
         var iFailClosed = body.IndexOf("The nesting check could not be completed.", StringComparison.Ordinal);
         var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateDn))", StringComparison.Ordinal);
-        var iReadback = body.LastIndexOf("IsDirectMemberOf(ps, credential, resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
+        // The read-back is the issued write's own (ConfirmAdd), by the group's objectGUID.
+        var iReadback = body.IndexOf("prepared.ReadBack(_logger, \"Post-add\", member)", StringComparison.Ordinal);
 
         Assert.True(iResolve >= 0, "Class-agnostic resolution missing from AddMemberAsync.");
         Assert.True(iGate > iResolve, "The resolved-principal gate must follow the resolution (gmn-1).");
@@ -677,7 +679,8 @@ public class GroupMemberNestingProtectionTests
         var iGate = body.IndexOf("CheckResolvedMemberAsync(resolvedMember.Principal!, actingUser)", StringComparison.Ordinal);
         var iDenial = body.IndexOf("return resolvedGate.Denial;", StringComparison.Ordinal);
         var iWrite = body.IndexOf("AddParameter(\"Remove\", BuildMemberAttributeWrite(memberDnResolved))", StringComparison.Ordinal);
-        var iReadback = body.LastIndexOf("IsDirectMemberOf(ps, credential, resolvedGroupDn, memberDnResolved)", StringComparison.Ordinal);
+        // The read-back is the issued write's own (ConfirmRemove), by the group's objectGUID.
+        var iReadback = body.IndexOf("prepared.ReadBack(_logger, \"Post-remove\", member)", StringComparison.Ordinal);
 
         Assert.True(iResolve >= 0, "GUID-capable resolution missing from RemoveMemberAsync.");
         Assert.True(iGate > iResolve, "The resolved-principal gate must follow the resolution (gmn-1).");
@@ -708,7 +711,7 @@ public class GroupMemberNestingProtectionTests
 
         // The Remove button used to pass member.Email - the empty string for every group
         // (S5a's mislabelled listing) and a driftable identity for users.
-        Assert.Contains("RemoveMemberAsync(group.Identity, member, authState.User, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName)", text, StringComparison.Ordinal);
+        Assert.Contains("RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission)", text, StringComparison.Ordinal);
         Assert.DoesNotContain("RemoveMember(member.Email)", text, StringComparison.Ordinal);
     }
 
@@ -728,8 +731,8 @@ public class GroupMemberNestingProtectionTests
         // groups from different domains and only the DN distinguishes them (gmn-3). Since
         // GroupBulkActions S3 the single Add hands its held DN to AddOneAsync as memberDn, and
         // AddOneAsync is the one place the service add is called with it.
-        Assert.Contains("AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true)", text, StringComparison.Ordinal);
-        Assert.Contains("AddMemberAsync(group.Identity, memberLabel, authState.User, group.SamAccountName, memberDn)", text, StringComparison.Ordinal);
+        Assert.Contains("AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true,", text, StringComparison.Ordinal);
+        Assert.Contains("AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission)", text, StringComparison.Ordinal);
 
         // Typed input has no DN: the ValueChanged handler must clear the held selection so a
         // stale DN from a previous pick cannot survive a retype.
@@ -805,7 +808,9 @@ public class GroupMemberNestingProtectionTests
         var addOneEnd = text.IndexOf("\n    private async Task RemoveMember(GroupMemberInfo listed)", addOneStart, StringComparison.Ordinal);
         Assert.True(addOneEnd > addOneStart, "Could not bound AddOneAsync - update the tripwire.");
         var addOne = text[addOneStart..addOneEnd];
-        Assert.Equal(3, Regex.Matches(addOne, Regex.Escape("[\"memberDn\"] = memberDn")).Count);
+        // The refusals and the outcome record share one dictionary built before the first ask; the exception path has its own.
+        Assert.Equal(2, Regex.Matches(addOne, Regex.Escape("[\"memberDn\"] = memberDn")).Count);
+        Assert.Equal(2, Regex.Matches(addOne, Regex.Escape(", addExtra, ")).Count);
 
         // Since GroupBulkActions S2 the remove path is split: the ticket denial stays in the
         // single handler, and the auth denial, the outcome record and the exception path live
@@ -823,8 +828,10 @@ public class GroupMemberNestingProtectionTests
         var oneEnd = text.IndexOf("\n    // ----- Bulk remove", oneStart, StringComparison.Ordinal);
         Assert.True(oneEnd > oneStart, "Could not bound RemoveOneAsync - update the tripwire.");
         var one = text[oneStart..oneEnd];
-        Assert.Equal(3, Regex.Matches(one, Regex.Escape("[\"memberObjectGuid\"] = listed.ObjectGuid")).Count);
-        Assert.Equal(3, Regex.Matches(one, Regex.Escape("[\"memberDn\"] = listed.DistinguishedName")).Count);
+        // The refusals and the outcome record share one dictionary built before the first ask; the exception path has its own.
+        Assert.Equal(2, Regex.Matches(one, Regex.Escape("[\"memberObjectGuid\"] = listed.ObjectGuid")).Count);
+        Assert.Equal(2, Regex.Matches(one, Regex.Escape("[\"memberDn\"] = listed.DistinguishedName")).Count);
+        Assert.Equal(2, Regex.Matches(one, Regex.Escape(", removeExtra, ")).Count);
     }
 
     [Fact]
