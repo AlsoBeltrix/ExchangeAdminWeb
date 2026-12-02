@@ -16,6 +16,12 @@ public class CalendarPermissionService : ExchangeServiceBase
     public CalendarPermissionService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<CalendarPermissionService> logger, IConfiguration config, ModuleCredentialService moduleCredentials, OperationTraceService operationTrace)
         : base(exoPool, delineaService, logger, config["OnPremExchange:ServerUri"] ?? "", moduleCredentials, "CalendarPermissions", operationTrace) { }
 
+    /// <summary>
+    /// Test seam: run in a CSV row once its write has returned, so a test can make a step after the write fail and drive
+    /// the loop's own handling of it. Null in production.
+    /// </summary>
+    internal Action? AfterACsvRowsWrite { get; set; }
+
     /// <param name="targetMailbox">The operator's input, for the message only.</param>
     /// <param name="mailbox">
     /// The mailbox the protected-principal check validated (aud-a2d). Its GUID is the mailbox part
@@ -573,6 +579,7 @@ public class CalendarPermissionService : ExchangeServiceBase
             // whether its own record was written, for the catch below.
             PermissionResult? written = null;
             var writtenLevel = "Calendar";
+            var writtenAction = $"Bulk{(isSet ? "Set" : "Remove")}Calendar"; // the row's own action, which its later step's record is named after
             var recorded = false;
             try
             {
@@ -761,7 +768,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                         ? await SetCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, access, reauthorize: permission.RefusalAsync)
                         : await RemoveCalendarPermissionAsync(row.Target, targetValidation.Mailbox, row.User, reauthorize: permission.RefusalAsync);
                 }
-                (written, writtenLevel, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
+                (written, writtenLevel, writtenAction, step) = (result, permType, action, PermissionChangeFailure.AfterTheWrite);
 
                 // Per row, because servicing is decided per row: a batch can mix serviced and
                 // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -777,6 +784,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     errorDetail: result.Success ? null : result.Message,
                     filedAs: PermissionChangeFailure.FiledAs(result)), // a write whose outcome is unknown files the row Undetermined
                     _logger, row.Target, MailboxPermissionService.BulkRowRecord);
+                AfterACsvRowsWrite?.Invoke(); // a test's way into the catch for a step that fails once the write has returned
                 var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
 
                 // Audit finding A24, and the trustee label matches the single-target path: a
@@ -837,7 +845,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
                     people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && written.Success && written.UnchangedRights is not { Count: > 0 }),
                     followUp: false,
-                    (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar{PermissionChangeFailure.LaterStepRecordSuffix}",
+                    (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, writtenAction + PermissionChangeFailure.LaterStepRecordSuffix,
                         row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs),
                     _logger, row.Target, grantee: NoGranteeNotified(row.User, removal: !isSet) is null); // no person to tell is owed nothing
                 entries.Add(new BulkOperationEntry

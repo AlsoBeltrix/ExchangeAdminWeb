@@ -484,6 +484,12 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal Action<TimeSpan> ReadBackPause { get; set; } = Thread.Sleep;
 
     /// <summary>
+    /// Test seam: run in a CSV row once its write has returned, so a test can make a step after the write fail and drive
+    /// the loop's own handling of it. Null in production.
+    /// </summary>
+    internal Action? AfterACsvRowsWrite { get; set; }
+
+    /// <summary>
     /// Reads a side back until it shows what the write should have left - <paramref name="wanted"/> - or
     /// <see cref="ReadBackAttempts"/> reads have not: a pause between reads, never another write. A read that throws ends it.
     /// </summary>
@@ -1820,6 +1826,7 @@ public class MailboxPermissionService : ExchangeServiceBase
             // written: a throw after that changes none of them, and the catch below says the row from them.
             PermissionResult? written = null;
             var writtenRights = "Mailbox";
+            var writtenAction = $"Bulk{(isAdd ? "Add" : "Remove")}"; // the row's own action, which its later step's record is named after
             var recorded = false;
             try
             {
@@ -2005,7 +2012,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     result = isAdd
                         ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap, onPremGrantee: onPremGrantee, reauthorize: permission.RefusalAsync)
                         : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, onPremGrantee: onPremGrantee, reauthorize: permission.RefusalAsync);
-                    (written, writtenRights, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
+                    (written, writtenRights, writtenAction, step) = (result, permType, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_{permType}", PermissionChangeFailure.AfterTheWrite);
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
                 }
@@ -2022,7 +2029,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     result = isAdd
                         ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem, reauthorize: permission.RefusalAsync)
                         : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem, reauthorize: permission.RefusalAsync);
-                    (written, writtenRights, step) = (result, permType, PermissionChangeFailure.AfterTheWrite);
+                    (written, writtenRights, writtenAction, step) = (result, permType, action, PermissionChangeFailure.AfterTheWrite);
 
                     // Per row, because servicing is decided per row: a batch can mix serviced and
                     // ordinary targets. The note rides extra - a serviced row SUCCEEDS, and errorDetail
@@ -2041,6 +2048,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                     recorded &= SelfGrantRefusalRecord.Recorded(() => LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_SendAs", row.Target, row.User,
                         ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
                 }
+                AfterACsvRowsWrite?.Invoke(); // a test's way into the catch for a step that fails once the write has returned
                 var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
                 var oneSide = result.RefusedBeforeWrite is null ? WrittenOnOneSideBySid(row.User, !isAdd, sendAs, targetValidation.Mailbox, route.OnPrem) : null; // a Send As removal by SID on a synced mailbox: one side
 
@@ -2100,8 +2108,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
                     people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && RightsToTellPeopleOf(written.ChangedRights, written, isAdd).Count > 0),
                     followUp: PermissionChangeFailure.Owed(() => HalfOwed(written) is not null),
-                    (said, filedAs) => audit.LogMailboxPermission(currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}{PermissionChangeFailure.LaterStepRecordSuffix}",
-                        row.Target, row.User, "Mailbox", false, ticketNumber, errorDetail: said, filedAs: filedAs),
+                    (said, filedAs) => audit.LogMailboxPermission(currentUser, ipAddress, writtenAction + PermissionChangeFailure.LaterStepRecordSuffix,
+                        row.Target, row.User, writtenRights, false, ticketNumber, errorDetail: said, filedAs: filedAs),
                     _logger, row.Target, grantee: WellKnown(row.User) is null); // a well-known principal is owed no notice of its own
                 entries.Add(new BulkOperationEntry
                 {

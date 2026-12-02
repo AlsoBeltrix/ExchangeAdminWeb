@@ -377,7 +377,8 @@ What a run does, row by row:
   left it so. The entry names the step and, when the failure left any out, ends "Not sent: ..." with them - the
   row's place in the run's mails to the grantee and to the mailbox owner, the follow-up for a Send As written on one
   side only. The run's administrator email counts the rows that were written and whose later step failed, and names
-  each in its own words. The later step has its own record (`Bulk..._Error`), filed Failed, or Undetermined when the write left
+  each in its own words. The later step has its own record, the row's own action with `_Error`
+  (`BulkAdd_FullAccess_Error`, `BulkSetCalendar_OnPrem_Error`), filed Failed, or Undetermined when the write left
   the outcome unknown. Two records can be missing, and each is named: "The audit row could not be written." is the
   row's own record, "The record of the step that failed could not be written." the later step's.
 - **A single change is shown and recorded the same way** when a step after its write fails: the banner is the
