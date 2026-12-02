@@ -98,8 +98,8 @@ Check migration eligibility and create move batches between Exchange Online and 
     nothing of the name, which is then not checked. A create that went on after a "no such batch" and whose own
     outcome is then unknown says no batch of that name existed when it was checked. A read whose
     failure shows that its session failed or that its answer never came back - a timeout, a request dropped in
-    transit, the module's own word that the session is not connected, an error the shared reading marks as the
-    session's - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
+    transit, the module's own word that the session is not connected; read from the failure's structure, never from
+    words such as "connection" or "session" in an error that came back - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
     to check the batch name, so nothing was sent: ... Try again.", recorded, mailed and shown as the taken name is
     (`refusedAt` `BatchNameCheck`). Only a read that came back with an error that is neither of these nor Exchange's
     "no such batch" lets the create go on: whatever that create comes to, a success included, says "Whether a batch
