@@ -241,6 +241,90 @@ public sealed class TestTempFoldersTests : IDisposable
         Assert.True(Directory.Exists(own));
     }
 
+    /// <summary>A process environment of two variables, whose writes can be made to fail.</summary>
+    private sealed class StandInEnvironment
+    {
+        public const string Tmp = @"C:\stand-in\tmp";
+        public const string Temp = @"C:\stand-in\temp";
+
+        public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["TMP"] = Tmp,
+            ["TEMP"] = Temp,
+        };
+
+        public Func<string, string?, bool> Fails { get; set; } = (_, _) => false;
+
+        public string? Get(string name) => Values.TryGetValue(name, out var value) ? value : null;
+
+        public void Set(string name, string? value)
+        {
+            if (Fails(name, value))
+                throw new InvalidOperationException("The stand-in refused to set " + name + ".");
+            Values[name] = value;
+        }
+
+        public string? Answered() => Get("TMP") ?? Get("TEMP");
+
+        public bool PutBack => Get("TMP") == Tmp && Get("TEMP") == Temp;
+    }
+
+    private TempRedirect StartRedirect(StandInEnvironment environment) =>
+        TempRedirect.Start(HostTemp, environment.Get, environment.Set, environment.Answered);
+
+    [Fact]
+    public void ARedirect_PointsBothVariablesAtItsLeasedFolder_AndItsEnd_RunsOnce_PutsBothBack_AndRemovesTheFolder()
+    {
+        var environment = new StandInEnvironment();
+        var redirect = StartRedirect(environment);
+        var run = redirect.RunFolder;
+
+        Assert.NotNull(run);
+        Assert.Equal(run, environment.Get("TMP"));
+        Assert.Equal(run, environment.Get("TEMP"));
+        Assert.Throws<IOException>(() => File.Open(Path.Combine(run, TestTempFolders.LeaseFileName), FileMode.Open));
+
+        var ends = 0;
+        redirect.End(() => ends++);
+        redirect.End(() => ends++);
+
+        Assert.Equal(1, ends);
+        Assert.True(environment.PutBack);
+        Assert.False(Directory.Exists(run));
+    }
+
+    [Fact]
+    public void ARedirectWhoseSecondAssignmentFails_PutsTheFirstBack_AndLeavesNoFolder()
+    {
+        var environment = new StandInEnvironment
+        {
+            Fails = (name, value) => name == "TEMP" && value != StandInEnvironment.Temp,
+        };
+
+        var redirect = StartRedirect(environment);
+
+        Assert.Null(redirect.RunFolder);
+        Assert.NotNull(redirect.Attempted);
+        Assert.True(environment.PutBack, $"TMP={environment.Get("TMP")} TEMP={environment.Get("TEMP")}");
+        Assert.False(Directory.Exists(redirect.Attempted));
+    }
+
+    [Fact]
+    public void AnEndWhoseFirstRestoreFails_StillPutsTheOtherBack_AndKeepsTheFolder()
+    {
+        var environment = new StandInEnvironment();
+        var redirect = StartRedirect(environment);
+        var run = redirect.RunFolder;
+        Assert.NotNull(run);
+
+        environment.Fails = (name, value) => name == "TMP" && value == StandInEnvironment.Tmp;
+        redirect.End(() => { });
+
+        Assert.Equal(StandInEnvironment.Temp, environment.Get("TEMP"));
+        Assert.Equal(run, environment.Get("TMP"));
+        Assert.True(Directory.Exists(run), "the folder TMP still points at was removed");
+    }
+
     [Fact]
     public void TheEndOfRunRemoval_RemovesTheRunsFolder_HoweverRecent()
     {
