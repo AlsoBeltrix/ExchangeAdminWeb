@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Security.Principal;
 
@@ -129,10 +130,17 @@ public sealed record AccessCheckResult
 /// Per account SID this holds, in memory, two things: the account's recorded answer and the lookup under way for it, if
 /// any. At most one lookup runs per account; everyone who needs the answer meanwhile waits for it and takes its outcome,
 /// failure included, and none of them starts another. A lookup runs under its own token, cancelled
-/// <see cref="CircuitRevalidationOptions.LookupTimeout"/> after it starts and linked to no caller's token, and ends at that
-/// bound whether or not the directory stops. Only a lookup that returned an answer writes, stamped with its start. An
+/// <see cref="CircuitRevalidationOptions.LookupTimeout"/> after it is created - time queued for a worker included - and
+/// linked to no caller's token, and ends at that bound whether or not the directory stops; an answer that comes after it
+/// is not used. Only a lookup that returned an answer writes, stamped with its start. An
 /// answer already older than the interval when it arrives is recorded and is not usable. One lock guards the store, and
 /// nothing is awaited inside it. Answers the rule no longer allows are swept when an answer is recorded.
+/// </para>
+/// <para>
+/// While the circuit keeps its own check and recorded answers, the two share every answer either reads
+/// (<see cref="Record"/>, <see cref="AnswerRecorded"/>): for one account the answer read last, by either, is the one
+/// both decide on, so a newer refusal is never outvoted by an older confirmation. A failed read on either changes
+/// neither.
 /// </para>
 /// <para>
 /// A caller waits at most <see cref="CircuitRevalidationOptions.LookupTimeout"/> from its own arrival. A caller whose wait
@@ -177,6 +185,15 @@ public sealed class OperatorAccessCheck
     /// and on a caller's wait are real time.
     /// </summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Awaited as a lookup's worker starts, before its read: a test holds the worker with it; nothing else sets it.</summary>
+    internal Func<Task>? BeforeRead { get; init; }
+
+    /// <summary>Awaited before a page request reads a recorded refusal again: a test holds one with it; nothing else sets it.</summary>
+    internal Func<Task>? BeforeReread { get; init; }
+
+    /// <summary>Run with who asked when a caller takes a lookup it did not start: a test's signal; nothing else sets it.</summary>
+    internal Action<string>? JoinedALookup { get; init; }
 
     /// <summary>
     /// The account's answer: the recorded one if the rule allows it - returned at once, with no lookup and no thread hop -
@@ -260,7 +277,17 @@ public sealed class OperatorAccessCheck
         }
         catch (TimeoutException)
         {
-            return AccessCheckResult.Unverified(TimedOut(progress.Waiting?.Report));
+            // The caller is answered now, so its check admits no lookup from here, whichever timer fired first.
+            try
+            {
+                wait.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The check has ended meanwhile.
+            }
+
+            return AccessCheckResult.Unverified(progress.Waiting is { } waiting ? TimedOut(waiting.Report) : PreparationTimedOut());
         }
         catch (Exception ex)
         {
@@ -308,8 +335,13 @@ public sealed class OperatorAccessCheck
             // A page request is never refused by a recorded answer: one that would refuse is read again.
             if (rereadARefusal && verdict.Outcome == AccessCheckOutcome.Refused && !answer.FromLookup)
             {
+                if (BeforeReread is { } beforeReread)
+                    await beforeReread().ConfigureAwait(false);
+
+                // The lookup that was under way when the recorded answer was taken is the re-read, even if it has ended.
                 answer = await AnswerCoreAsync(
-                        session.UserSid, session.AccountName, askedBy, lookUpEvenIfUsable: true, progress, wait, cancellationToken)
+                        session.UserSid, session.AccountName, askedBy, lookUpEvenIfUsable: true, progress, wait, cancellationToken,
+                        join: progress.UnderWayWithTheRecordedAnswer)
                     .ConfigureAwait(false);
                 if (answer.Answer is null)
                     return AccessCheckResult.Unverified(answer.Detail);
@@ -340,29 +372,81 @@ public sealed class OperatorAccessCheck
     // The account's answer, or its lookup's outcome. Waits for a lookup with the caller's wait token; never cancels it.
     private async Task<AccountAnswerResult> AnswerCoreAsync(
         string userSid, string? accountName, string askedBy, bool lookUpEvenIfUsable, CheckProgress? progress,
-        CancellationToken wait, CancellationToken cancellationToken)
+        CancellationToken wait, CancellationToken cancellationToken, Lookup? join = null)
     {
         Lookup lookup;
         var started = false;
-        lock (_sync)
+        while (true)
         {
-            if (!_accounts.TryGetValue(userSid, out var account))
-                _accounts[userSid] = account = new AccountState();
-
-            if (!lookUpEvenIfUsable && account.Answer is { } recorded && IsUsable(recorded))
-                return new AccountAnswerResult(recorded, "The account's recorded answer.");
-
-            if (account.Lookup is { } underWay)
+            Lookup? held = null;
+            lock (_sync)
             {
-                lookup = underWay;
+                if (!_accounts.TryGetValue(userSid, out var account))
+                    _accounts[userSid] = account = new AccountState();
+
+                if (join is null && !lookUpEvenIfUsable && account.Answer is { } recorded && IsUsable(recorded))
+                {
+                    // Taken together with the recorded answer, so a re-read of it shares this lookup.
+                    if (progress is not null)
+                        progress.UnderWayWithTheRecordedAnswer = account.Lookup;
+                    return new AccountAnswerResult(recorded, "The account's recorded answer.");
+                }
+
+                if (join is not null)
+                {
+                    lookup = join;
+                }
+                else if (account.Lookup is { Ended: true } abandoned)
+                {
+                    held = abandoned;
+                    lookup = abandoned;
+                }
+                else if (account.Lookup is { } underWay)
+                {
+                    lookup = underWay;
+                }
+                else if (wait.IsCancellationRequested)
+                {
+                    // The caller has gone, or its bound ran out before it got here: no lookup is started on its behalf.
+                    if (account.Answer is null)
+                        _accounts.Remove(userSid);
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new AccountAnswerResult(null, PreparationTimedOut());
+                }
+                else
+                {
+                    var created = new Lookup(Clock.GetTimestamp());
+                    lookup = created;
+                    account.Lookup = created;
+                    // Never run inline: the lookup takes this lock when it ends.
+                    created.Outcome = Task.Run(() => RunLookupAsync(userSid, accountName, created), CancellationToken.None);
+                    started = true;
+                }
+
+                // Under the lock, so a check whose own bound runs out from here says it was waiting on the directory.
+                if (progress is not null)
+                    progress.Waiting = lookup;
             }
-            else
+
+            if (held is null)
+                break;
+
+            // The account's last lookup has ended and its read has not returned: no other read is started until it does.
+            try
             {
-                lookup = new Lookup(Clock.GetTimestamp());
-                account.Lookup = lookup;
-                // Never run inline: the lookup takes this lock when it ends.
-                lookup.Outcome = Task.Run(() => RunLookupAsync(userSid, accountName, lookup), CancellationToken.None);
-                started = true;
+                await held.Released.Task.WaitAsync(wait).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                return new AccountAnswerResult(
+                    null,
+                    "The account's last directory lookup has not returned, so no other was started. " + TimedOut(held.Report))
+                { FromLookup = true };
             }
         }
 
@@ -371,9 +455,10 @@ public sealed class OperatorAccessCheck
             _logger.LogInformation(
                 "Directory lookup started for {Account} ({AskedBy})", string.IsNullOrWhiteSpace(accountName) ? userSid : accountName, askedBy);
         }
-
-        if (progress is not null)
-            progress.Waiting = lookup;
+        else
+        {
+            JoinedALookup?.Invoke(askedBy);
+        }
 
         LookupOutcome outcome;
         try
@@ -407,30 +492,49 @@ public sealed class OperatorAccessCheck
     // One lookup, under its own token and bound. Ends at its bound whether or not the directory stops; only an answer writes.
     private async Task<LookupOutcome> RunLookupAsync(string userSid, string? accountName, Lookup lookup)
     {
+        if (BeforeRead is { } beforeRead)
+            await beforeRead().ConfigureAwait(false);
+
+        // The lookup's one bound, from its creation: the reader is given what is left of it, and nothing when nothing is.
+        var remaining = _options.LookupTimeout - Stopwatch.GetElapsedTime(lookup.Created);
         var token = new CancellationTokenSource();
-        token.CancelAfter(_options.LookupTimeout);
+        if (remaining > TimeSpan.Zero)
+            token.CancelAfter(remaining);
 
         LookupOutcome outcome;
+        Task<OperatorDirectoryMembership>? read = null;
         try
         {
+            if (remaining <= TimeSpan.Zero)
+                throw new TimeoutException();
+
             var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
-            var read = Task.Run(
+            read = Task.Run(
                 () => _directory is IReportingOperatorMembershipDirectory reporting
                     ? reporting.GetMembershipAsync(userSid, netBiosDomain, lookup.Report, token.Token)
                     : _directory.GetMembershipAsync(userSid, netBiosDomain, token.Token),
                 CancellationToken.None);
 
-            // The token is released when the read itself ends, which may be after this lookup has ended at its bound.
+            // The token is released when the read itself ends, which may be after this lookup has ended at its bound; the
+            // account's reservation with it.
             _ = read.ContinueWith(task =>
             {
                 _ = task.Exception;
                 token.Dispose();
+                lock (_sync)
+                {
+                    if (lookup.Ended)
+                        ReleaseLocked(userSid, lookup);
+                }
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-            var membership = await read.WaitAsync(_options.LookupTimeout).ConfigureAwait(false);
+            var membership = await read.WaitAsync(remaining).ConfigureAwait(false);
+            // The clock is read again before the answer is published: one that came after the bound is not used.
             outcome = membership?.GroupSids is null
                 ? LookupOutcome.Failed("The directory lookup returned no answer.")
-                : LookupOutcome.Answered(new AccountAnswer(membership, lookup.Started));
+                : Stopwatch.GetElapsedTime(lookup.Created) >= _options.LookupTimeout
+                    ? LookupOutcome.Failed(TimedOut(lookup.Report))
+                    : LookupOutcome.Answered(new AccountAnswer(membership, lookup.Started));
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
@@ -441,23 +545,33 @@ public sealed class OperatorAccessCheck
             outcome = LookupOutcome.Failed($"The directory lookup failed: {ex.Message}");
         }
 
+        if (read is null)
+            token.Dispose();
+
+        var recorded = false;
         lock (_sync)
         {
             if (!_accounts.TryGetValue(userSid, out var account))
                 _accounts[userSid] = account = new AccountState();
 
             if (outcome.Answer is { } answer && (account.Answer is null || account.Answer.Started <= answer.Started))
+            {
                 account.Answer = answer;
+                recorded = true;
+            }
 
-            if (ReferenceEquals(account.Lookup, lookup))
-                account.Lookup = null;
-
-            if (account.Answer is null && account.Lookup is null)
-                _accounts.Remove(userSid);
+            // A read still running keeps its directory slot, and the account keeps this lookup until it returns: a read
+            // that ignores its cancellation is never joined by a second for the same account.
+            lookup.Ended = true;
+            if (read is null || read.IsCompleted)
+                ReleaseLocked(userSid, lookup);
 
             if (outcome.Answer is not null)
                 SweepLocked(userSid);
         }
+
+        if (recorded)
+            AnswerRecorded?.Invoke(userSid, outcome.Answer!);
 
         if (outcome.Answer is null)
         {
@@ -466,6 +580,65 @@ public sealed class OperatorAccessCheck
         }
 
         return outcome;
+    }
+
+    /// <summary>
+    /// Raised, outside the lock, with every answer a lookup of this check records, so the circuit's own recorded answers
+    /// decide on it too while they exist. A failed lookup raises nothing.
+    /// </summary>
+    internal event Action<string, AccountAnswer>? AnswerRecorded;
+
+    /// <summary>
+    /// Records an answer the circuit's own check read, stamped with its read's start on <see cref="Clock"/>, unless the
+    /// account's recorded answer is newer: whichever path read the directory last, its answer is the one both decide on.
+    /// Raises nothing.
+    /// </summary>
+    internal void Record(string userSid, OperatorDirectoryMembership membership, long started)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userSid);
+        ArgumentNullException.ThrowIfNull(membership);
+
+        lock (_sync)
+        {
+            if (!_accounts.TryGetValue(userSid, out var account))
+                _accounts[userSid] = account = new AccountState();
+
+            if (account.Answer is null || account.Answer.Started <= started)
+                account.Answer = new AccountAnswer(membership, started);
+
+            SweepLocked(userSid);
+        }
+    }
+
+    /// <summary>True while the account's lookup has ended and its directory read has not returned, for a test.</summary>
+    internal bool LookupEndedAndReadHeldFor(string userSid)
+    {
+        lock (_sync)
+            return _accounts.TryGetValue(userSid, out var account) && account.Lookup is { Ended: true };
+    }
+
+    /// <summary>Every recorded answer right now, usable or not, for the circuit's check to start from.</summary>
+    internal IReadOnlyList<(string UserSid, AccountAnswer Answer)> RecordedAnswers()
+    {
+        lock (_sync)
+            return _accounts.Where(entry => entry.Value.Answer is not null).Select(entry => (entry.Key, entry.Value.Answer!)).ToList();
+    }
+
+    // The lookup and its read have both ended: the account is free for another. Once per lookup.
+    private void ReleaseLocked(string userSid, Lookup lookup)
+    {
+        if (lookup.ReadEnded)
+            return;
+
+        lookup.ReadEnded = true;
+        if (_accounts.TryGetValue(userSid, out var account) && ReferenceEquals(account.Lookup, lookup))
+        {
+            account.Lookup = null;
+            if (account.Answer is null)
+                _accounts.Remove(userSid);
+        }
+
+        lookup.Released.TrySetResult();
     }
 
     // Every other account whose answer the rule no longer allows and whose lookup is not under way (aud-a29j's rule).
@@ -510,6 +683,9 @@ public sealed class OperatorAccessCheck
                 return _accounts.Where(entry => entry.Value.Answer is not null).Select(entry => entry.Key).ToArray();
         }
     }
+
+    private string PreparationTimedOut() =>
+        $"The access check's preparation (the access settings and the configured group names) did not finish within {_options.LookupTimeout.TotalSeconds:0} seconds, so the directory was not asked.";
 
     private string TimedOut(MembershipReadReport? report)
     {
@@ -655,11 +831,21 @@ public sealed class OperatorAccessCheck
     {
         public long Started { get; } = started;
 
+        // When it was created, in real time: its one bound of LookupTimeout runs from here, queueing included.
+        public long Created { get; } = Stopwatch.GetTimestamp();
+
         // Set under the lock before anyone else can see this lookup.
         public Task<LookupOutcome>? Outcome;
 
         // How far the directory read has got, kept current by a directory that reports it.
         public MembershipReadReport Report { get; } = new();
+
+        // Set under the lock. Ended: the lookup has its outcome. ReadEnded: its directory read has returned too, and with
+        // it the directory's slot; until then the lookup stays the account's, so no other read is started for it.
+        public bool Ended;
+        public bool ReadEnded;
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed record LookupOutcome(AccountAnswer? Answer, string Detail)
@@ -673,5 +859,8 @@ public sealed class OperatorAccessCheck
     private sealed class CheckProgress
     {
         public volatile Lookup? Waiting;
+
+        // The account's lookup under way when the check took its recorded answer, if any.
+        public volatile Lookup? UnderWayWithTheRecordedAnswer;
     }
 }
