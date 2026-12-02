@@ -1052,6 +1052,10 @@ Bulk update Exchange licensing SKU assignments (extensionAttribute11) via CSV up
 - CSV upload with validation against allowed license types
 - Configurable allowed license values (default: E5, EOP2+SOP2, F3, F3+EOP1)
 - Uses Delinea credentials for Active Directory operations
+- A run that completed with no failed row and updated at least one account ends its result with "This change was made
+  in on-premises Active Directory only: if an updated account is synced to the cloud, the cloud shows it only after the
+  next directory sync." The app does not know whether an account is synced, so the sentence is conditional. A run with
+  a failed row, or one that updated nobody, does not carry it, and the admin mail does not quote it
 - Section access key: `LicensingUpdates`
 
 ### Conference Rooms (`/conference-rooms`)

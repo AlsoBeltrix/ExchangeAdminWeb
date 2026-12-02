@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using AePage = ExchangeAdminWeb.Components.Pages.ADAttributeEditor;
 using GmPage = ExchangeAdminWeb.Components.Pages.GroupManagement;
+using LicPage = ExchangeAdminWeb.Components.Pages.LicensingUpdates;
 using SsgPage = ExchangeAdminWeb.Components.Pages.SelfServiceGroups;
 
 namespace ExchangeAdminWeb.Tests;
@@ -372,6 +373,83 @@ public sealed class OnPremisesSyncLineTests : IDisposable
             true, null, AttributeEditorHarness.PrincipalFor(user), "OnPremAD", false, null, null));
         SetField(page, "pendingChanges", changes.ToList());
         return page;
+    }
+
+    // ---- Licensing Updates ------------------------------------------------------------------
+
+    public static TheoryData<int, int> LicensingRunsThatUpdatedNobody() => new() { { 0, 1 }, { 0, 0 } };
+
+    [Fact]
+    public async Task Licensing_ARunThatUpdatedAccounts_EndsWithTheSyncLine()
+    {
+        var page = LicensingPageFor(new Licensing(new LicenseBulkResult(true, null, 1, Succeeded: 1, Unchanged: 0, Protected: 0, Failed: 0,
+            [new LicenseApplyRow("alice@contoso.test", "alice@contoso.test", "Success", "E1", "E3", null)])));
+
+        await Invoke(page, "RunApply");
+
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.True(shown.success);
+        Assert.EndsWith(" " + OnPremisesSyncNote.Line("an updated account is"), shown.message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Licensing_ARunWithAFailedRow_DoesNotCarryTheSyncLine()
+    {
+        var page = LicensingPageFor(new Licensing(new LicenseBulkResult(false, "1 row(s) failed.", 2, Succeeded: 1, Unchanged: 0, Protected: 0, Failed: 1,
+        [
+            new LicenseApplyRow("alice@contoso.test", "alice@contoso.test", "Success", "E1", "E3", null),
+            new LicenseApplyRow("bob@contoso.test", "bob@contoso.test", "Error", "E1", null, "Access is denied."),
+        ])));
+
+        await Invoke(page, "RunApply");
+
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.False(shown.success);
+        Assert.DoesNotContain("directory sync", shown.message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(LicensingRunsThatUpdatedNobody))]
+    public async Task Licensing_ARunThatUpdatedNobody_DoesNotCarryTheSyncLine(int succeeded, int unchanged)
+    {
+        var page = LicensingPageFor(new Licensing(new LicenseBulkResult(true, null, 1, succeeded, unchanged, Protected: 1 - unchanged, Failed: 0, [])));
+
+        await Invoke(page, "RunApply");
+
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.True(shown.success);
+        Assert.DoesNotContain("directory sync", shown.message, StringComparison.Ordinal);
+    }
+
+    private LicPage LicensingPageFor(Licensing service)
+    {
+        var page = new LicPage();
+        SetProperty(page, "LicenseService", service);
+        SetProperty(page, "Progress", _progress);
+        SetProperty(page, "Audit", _audit);
+        SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
+        SetProperty(page, "AuthStateProvider", Authentication());
+        SetProperty(page, "AuthorizationService", Allowing());
+        SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
+        SetProperty(page, "Logger", NullLogger<LicPage>.Instance);
+        SetField(page, "currentUser", "CONTOSO\\operator");
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "ticketNumber", Ticket);
+        SetField(page, "previewResult", new LicensePreviewResult(true, null, "E3",
+        [
+            new LicensePreviewRow("alice@contoso.test",
+                new ResolvedDirectoryPrincipal("AD", "Alice", "alice@contoso.test", "alice", "alice@contoso.test",
+                    "CN=Alice,OU=Users,DC=contoso,DC=test", "5a5a5a5a-0000-4000-8000-000000000001", null),
+                "E1", "E3", null),
+        ]));
+        return page;
+    }
+
+    private sealed class Licensing(LicenseBulkResult answer)
+        : LicensingUpdatesService(null!, null!, null!, null!, null!, null!, NullLogger<LicensingUpdatesService>.Instance)
+    {
+        public override Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser) =>
+            Task.FromResult(answer);
     }
 
     // ---- harness ----------------------------------------------------------------------------

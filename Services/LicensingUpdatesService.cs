@@ -133,7 +133,7 @@ public class LicensingUpdatesService
     /// would silently make every caller that forgot it unable to service - or invite an ambient
     /// lookup, which attributes a bypass to whoever is on the thread. Null refuses.
     /// </param>
-    public async Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser)
+    public virtual async Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser)
     {
         var creds = await _moduleCredentials.GetCredentialsAsync("LicensingUpdates", "licensing apply");
         if (creds == null)
