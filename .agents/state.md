@@ -1498,6 +1498,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   ASCII. No further Codex pass (a repair). NOT DONE, to a fresh agent (`r9`): part B (P2-P12) and three missing
   tests. Noted, not changed: the cloud single-change path in `MailboxPermissions.razor` still decides notices
   from applied rather than changed rights. Part C of the earlier list stays queued.
+  (bb) INCIDENT 2026-12-01 ~19:00: DRIVE C: OF THIS HOST (which serves production) WAS FULL - about 100 MB free of
+  256 GB. Cause: the xUnit suite's temp root `%TEMP%\ExchangeAdminWebTests` held 243,064 leftover folders, from
+  every test run since 2026-11-13 (`ExchangeAdminWeb.Tests/TempDir.cs` deletes best-effort; many are never
+  deleted), and the day's several dozen full runs filled the disk. Both running agents (Emergency Disable round
+  2b, permissions `r9`) stopped when their runs failed for lack of space and deleted nothing. The supervisor,
+  with no test running, deleted that one folder (the tests' own; nothing else was touched; no process was
+  stopped) and changed the slot script `gated.ps1` (old scratchpad): before any `dotnet test` it removes that
+  root's folders older than two hours and REFUSES to start (exit 99) when C: has under 5 GB free. Told to the
+  owner. OWED, as a small repo fix (a defect of the test suite, not of the app): the tests clean their own temp
+  root - one sub-folder per run, removed when the run ends, and a sweep of old ones at start. STOPPED MID-WORK by
+  the incident: Emergency Disable at 8ba456d3 with item 13 (G8) uncommitted in the worktree `h7`, no closing
+  gates; permissions `r9` at c2a83365 with item 4 (P5) uncommitted, items 5-9 not done.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
