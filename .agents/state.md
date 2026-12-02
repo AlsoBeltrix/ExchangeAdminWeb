@@ -1605,6 +1605,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   on-premises secret field as the owner ruled for Delegate Settings; unset = the page says they are not shown)
   follows on the same branch once `r11` has merged. Slice 8 is a NEW change: one blind Codex review of the
   whole slice after it lands.
+  (bl) HYBRID SLICE 8, FIRST HALF HANDED BACK at 87ff0c6f on `feat/hybrid-8` (merged with master at 2.37.47;
+  AGENT-GATED: build 19 warnings; 11982 xUnit = 11950 + 32; format; diff-check; ASCII). NOT merged: held so the
+  whole slice merges once and gets its one blind Codex review. AD Group Management 2.16.13, Self-Service Groups
+  1.14.9, AD Attribute Editor 1.7.24, Licensing Updates 1.1.18: a write that changed something ends its green
+  banner with "This change was made in on-premises Active Directory only: if <the group / the account / an
+  updated account> is synced to the cloud, the cloud shows it only after the next directory sync." (one shared
+  piece, `Services/OnPremisesSyncNote.cs`; conditional because no module knows whether the object is synced; no
+  interval named). Not on a failure, a partial or a no-change. Agent-noticed, NOT changed: Comms-10k and
+  Conference Rooms name an interval ("typically ~30 minutes") and assume a sync - queued LOW; an Attribute
+  Editor undo from the Event Log does not add the sentence. SECOND HALF IN FLIGHT on the same branch (Opus
+  agent, scratchpad `brief-h8b.md`): the Delegation Report shows the on-premises Send As entries through the
+  shared read, with its own on-premises connection settings; not configured or unreadable is said, never an
+  empty list.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
