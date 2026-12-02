@@ -61,7 +61,7 @@ public sealed class MigrationBulkBatchActivityTests : IDisposable
         var page = Page();
         Field("tabIndex").SetValue(page, 2);
         string? busy = null;
-        Func<string, Task<PermissionResult>> stop = _ =>
+        Func<string, WriteAuthority, Task<PermissionResult>> stop = (_, _) =>
         {
             busy = page.RenderText();
             return Task.FromResult(PermissionResult.Ok());

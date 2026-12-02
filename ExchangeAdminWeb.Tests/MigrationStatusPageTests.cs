@@ -358,7 +358,7 @@ public class MigrationStatusPageTests
         // was removed, which is the question the audit log exists to answer.
         var body = GetMethodBody("ExecuteBulkBatchAction");
 
-        var loop = ExtractBlock(body, "foreach (var batchName in batchNames)");
+        var loop = ExtractBlock(body, BatchLoop);
         Assert.Contains("Audit.LogMigrationAction", loop, StringComparison.Ordinal);
         Assert.Contains("ticket", loop, StringComparison.Ordinal);
     }
@@ -368,13 +368,19 @@ public class MigrationStatusPageTests
     {
         // Hiding the checkbox column is not a security control (Constitution, Never Do). aud-a68: the denial is audited
         // through MigrationService.RecordDenial, as the single actions' are, so its "_Denied" row carries mutationAttempted
-        // false; the call is what is required now, comments stripped - the "_Denied" literal is RecordDenial's.
+        // false; the call is what is required now, comments stripped - the "_Denied" literal is RecordDenial's. The ask goes
+        // through the shared permission (MigrationService.ManagePermission), before the run and again before each batch's write.
         var body = StripLineComments(GetMethodBody("ExecuteBulkBatchAction"));
 
-        Assert.Contains("AuthorizationService.AuthorizeAsync", body, StringComparison.Ordinal);
+        Assert.Contains("MigrationService.ManagePermission(", body, StringComparison.Ordinal);
+        Assert.Contains("permission.AskOperatorAsync()", body, StringComparison.Ordinal);
+        Assert.Contains("action(batchName, authority)", body, StringComparison.Ordinal);
         Assert.Contains("MigrationManage", body, StringComparison.Ordinal);
         Assert.Contains("MigrationService.RecordDenial(", body, StringComparison.Ordinal);
     }
+
+    // The bulk batch executor's per-batch loop: the shared run that stops at a refusal of the operator's permission.
+    private const string BatchLoop = "BulkOutcomeSummary.RunUntilRefusedAsync(batchNames, name => name, async batchName =>";
 
     [Fact]
     public void TheBulkExecutorAggregatesPerBatchFailures()
@@ -506,7 +512,7 @@ public class MigrationStatusPageTests
         var guard = body.IndexOf("batchNames.Count == 0", StringComparison.Ordinal);
         Assert.True(guard > 0, "expected an empty-selection early return in the bulk executor");
 
-        var loop = body.IndexOf("foreach (var batchName in batchNames)", StringComparison.Ordinal);
+        var loop = body.IndexOf(BatchLoop, StringComparison.Ordinal);
         var notify = body.IndexOf("SendAdminNotificationAsync", StringComparison.Ordinal);
         Assert.True(guard < loop, "the empty-selection guard must precede the action loop");
         Assert.True(guard < notify, "the empty-selection guard must precede the admin notification");
@@ -518,7 +524,7 @@ public class MigrationStatusPageTests
         // Fifty emails for one operator action is a self-inflicted denial of the mailbox.
         var body = GetMethodBody("ExecuteBulkBatchAction");
 
-        var loop = ExtractBlock(body, "foreach (var batchName in batchNames)");
+        var loop = ExtractBlock(body, BatchLoop);
         Assert.DoesNotContain("SendAdminNotificationAsync", loop, StringComparison.Ordinal);
         Assert.Contains("SendAdminNotificationAsync", body, StringComparison.Ordinal);
     }

@@ -3382,10 +3382,10 @@
         await LoadMailboxesFor(batchName);
     }
 
-    private void CompleteBatch(string name) => StageBatchAction("Complete Batch", name, t => ExecuteBatchAction(() => MigrationSvc.CompleteMigrationBatchAsync(name), "CompleteMigrationBatch", name, t));
-    private void StopBatch(string name) => StageBatchAction("Stop Batch", name, t => ExecuteBatchAction(() => MigrationSvc.StopMigrationBatchAsync(name), "StopMigrationBatch", name, t));
-    private void ResumeBatch(string name) => StageBatchAction("Resume Batch", name, t => ExecuteBatchAction(() => MigrationSvc.StartMigrationBatchAsync(name), "StartMigrationBatch", name, t));
-    private void DeleteBatch(string name) => StageBatchAction("Delete Batch", name, t => ExecuteBatchAction(() => MigrationSvc.RemoveMigrationBatchAsync(name), "RemoveMigrationBatch", name, t));
+    private void CompleteBatch(string name) => StageBatchAction("Complete Batch", name, t => ExecuteBatchAction(authority => MigrationSvc.CompleteMigrationBatchAsync(name, authority), "CompleteMigrationBatch", name, t));
+    private void StopBatch(string name) => StageBatchAction("Stop Batch", name, t => ExecuteBatchAction(authority => MigrationSvc.StopMigrationBatchAsync(name, authority), "StopMigrationBatch", name, t));
+    private void ResumeBatch(string name) => StageBatchAction("Resume Batch", name, t => ExecuteBatchAction(authority => MigrationSvc.StartMigrationBatchAsync(name, authority), "StartMigrationBatch", name, t));
+    private void DeleteBatch(string name) => StageBatchAction("Delete Batch", name, t => ExecuteBatchAction(authority => MigrationSvc.RemoveMigrationBatchAsync(name, authority), "RemoveMigrationBatch", name, t));
     private void CompleteUser(string email) => StageUserAction("Complete User", email, t => ExecuteUserAction(authority => MigrationSvc.CompleteMigrationUserAsync(email, authority), "CompleteMigrationUser", email, t));
     // The approval's writes are several, in one pooled run after its reads: it is not yet asked before each of them.
     private void ApproveUser(string email) => StageUserAction("Approve User", email, t => ExecuteUserAction(_ => MigrationSvc.ApproveMigrationUserAsync(email), "ApproveMigrationUser", email, t));
@@ -3566,7 +3566,8 @@
             ? MigrationService.RecordTicketRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, refusal, targets)
             : null;
 
-    private async Task ExecuteBatchAction(Func<Task<PermissionResult>> action, string auditAction, string target, string ticket)
+    // As ExecuteUserAction: the action is handed the write's authority, which its service asks immediately before the command.
+    private async Task ExecuteBatchAction(Func<WriteAuthority, Task<PermissionResult>> action, string auditAction, string target, string ticket)
     {
         // Set before the first await - see CreateSingleMigrationBatch for why.
         actionInProgress = target;
@@ -3579,15 +3580,30 @@
         {
             if (await TicketRefusalAsync(auditAction, target, ticket) is { } ticketRefused) { batchActionResult = PermissionResult.Fail(actionFailure = ticketRefused); return; }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
+            var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, $"{auditAction} on {target}");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
                 {
-                    batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
-                        clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
+                    batchActionResult = PermissionResult.Fail(actionFailure = firstAsk.Refusal.CouldNotBeMade
+                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                            clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
                     return;
-                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
 
-            var result = await AuditedIfItThrows(() => action(), auditAction, target, ticket); // a throw is audited too
+            AdoptTheAskedOperator(firstAsk);
+            var authority = permission.ForTarget(MigrationService.ActionTarget);
+            var result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket); // a throw is audited too
+
+            // The service's own ask refused, immediately before the command: nothing was sent. Recorded as the refusal it is,
+            // mailed to no one, and nothing more is read.
+            if (result.RecheckRefusal is { } refusedAtTheWrite)
+            {
+                batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
+                    clientIpAddress, auditAction, target, ticket, refusedAtTheWrite));
+                return;
+            }
+
             batchActionResult = result;
             actionFailure = result.Success ? null : result.Message;
             try
@@ -3761,7 +3777,7 @@
         ExecuteBulkBatchAction(
             plan.Eligible,
             plan.Skipped,
-            name => MigrationSvc.RemoveMigrationBatchAsync(name),
+            (name, authority) => MigrationSvc.RemoveMigrationBatchAsync(name, authority),
             "RemoveMigrationBatch",
             "Migration_DeleteSelected",
             "Queued removal of",
@@ -3775,7 +3791,7 @@
         ExecuteBulkBatchAction(
             plan.Eligible,
             plan.Skipped,
-            name => MigrationSvc.CompleteMigrationBatchAsync(name),
+            (name, authority) => MigrationSvc.CompleteMigrationBatchAsync(name, authority),
             "CompleteMigrationBatch",
             "Migration_CompleteSelected",
             "Queued completion of",
@@ -3797,7 +3813,7 @@
         return ExecuteBulkBatchAction(
             plan.Eligible,
             plan.Skipped,
-            name => MigrationSvc.ScheduleMigrationBatchCompletionAsync(name, when),
+            (name, authority) => MigrationSvc.ScheduleMigrationBatchCompletionAsync(name, when, authority),
             "ScheduleMigrationBatchCompletion",
             "Migration_ScheduleSelected",
             $"Scheduled completion ({when:yyyy-MM-dd HH:mm} UTC) for",
@@ -3808,7 +3824,7 @@
         ExecuteBulkBatchAction(
             plan.Eligible,
             plan.Skipped,
-            name => MigrationSvc.StopMigrationBatchAsync(name),
+            (name, authority) => MigrationSvc.StopMigrationBatchAsync(name, authority),
             "StopMigrationBatch",
             "Migration_StopSelected",
             "Queued stop of",
@@ -3818,7 +3834,7 @@
         ExecuteBulkBatchAction(
             plan.Eligible,
             plan.Skipped,
-            name => MigrationSvc.RemoveMigrationBatchAsync(name),
+            (name, authority) => MigrationSvc.RemoveMigrationBatchAsync(name, authority),
             "RemoveMigrationBatch",
             "Migration_RemoveCompleted",
             "Queued removal of",
@@ -3828,7 +3844,7 @@
         ExecuteBulkBatchAction(
             plan.Eligible,
             plan.Skipped,
-            name => MigrationSvc.StartMigrationBatchAsync(name),
+            (name, authority) => MigrationSvc.StartMigrationBatchAsync(name, authority),
             "StartMigrationBatch",
             "Migration_ResumeSelected",
             "Queued restart of",
@@ -3843,8 +3859,9 @@
     /// them right.
     ///
     /// The rules, each load-bearing:
-    /// - Authorization is re-checked here, once, and a denial is audited. Hiding the checkbox
-    ///   column is not a security control.
+    /// - Authorization is asked here, before anything is read or sent, and a denial is audited.
+    ///   Hiding the checkbox column is not a security control. Each batch's write asks it again
+    ///   immediately before its command, and a refusal of it stops the run.
     /// - ONE audit event per batch, inside the loop. A run-level event cannot answer which batch
     ///   was removed, which is the question the audit log exists to answer.
     /// - Audit-write failures are WARNINGS, never operation failures: an audit failure must not
@@ -3858,7 +3875,7 @@
     private async Task ExecuteBulkBatchAction(
         IReadOnlyList<string> batchNames,
         IReadOnlyList<MigrationBatchSkip> skipped,
-        Func<string, Task<PermissionResult>> action,
+        Func<string, WriteAuthority, Task<PermissionResult>> action,
         string auditAction,
         string notificationAction,
         string verb,
@@ -3882,13 +3899,19 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
+            // Asked here once, before anything is read or sent for the run, and again by each batch's write immediately
+            // before its command (MigrationService.RunRecheckedAsync).
+            var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, running);
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
                 {
-                    batchActionResult = PermissionResult.Fail(bulkFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
-                        clientIpAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames));
+                    batchActionResult = PermissionResult.Fail(bulkFailure = firstAsk.Refusal.CouldNotBeMade
+                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction,
+                            $"{batchNames.Count} batch(es)", ticket, firstAsk.Refusal, batchNames)
+                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                            clientIpAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames));
                     return;
-                } // through RecordDenial, as the single actions' and the creates' denials are - the same "_Denied" row, with mutationAttempted false - and the run named in the banner and the activity, which said "Authorization denied." Its target is what the run would have acted on, the confirm bar's "N batch(es)" with the names in targets, where it was the notification action
+                } // a check that could not be made is said as that; a denial goes through RecordDenial, as the single actions' and the creates' denials are - the same "_Denied" row, with mutationAttempted false - and the run named in the banner and the activity, which said "Authorization denied." Its target is what the run would have acted on, the confirm bar's "N batch(es)" with the names in targets, where it was the notification action
 
             if (MigrationService.RefusesWithNoListLoaded(migrationBatches, "migration batch", out var noBatchList))
             {
@@ -3921,9 +3944,21 @@
             // Audit-write failures are warnings, never operation failures: an audit
             // failure must not make an already-completed removal look failed.
             var auditWarnings = new List<string>();
-            foreach (var batchName in batchNames)
+
+            // Each batch's write asks the permission again, immediately before its command. A refusal of it stops the run:
+            // the batch it refused and every one after it are not attempted, and the ones before stand.
+            AdoptTheAskedOperator(firstAsk);
+            var authority = permission.ForTarget(MigrationService.ActionTarget);
+            var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(batchNames, name => name, async batchName =>
             {
-                var result = await AuditedIfItThrows(() => action(batchName), auditAction, batchName, ticket); // the same, for the batch in flight
+                var result = await AuditedIfItThrows(() => action(batchName, authority), auditAction, batchName, ticket); // the same, for the batch in flight
+                if (result.RecheckRefusal is { } refused)
+                {
+                    actionOutcomes[batchName] = MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, batchName, ticket, refused);
+                    actionFailures.Add(batchName);
+                    return new BulkRowOutcome(batchName, false, refused.Message) { Refusal = refused };
+                }
+
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, batchName,
@@ -3950,7 +3985,13 @@
                     actionOutcomes[batchName] = result.Message ?? "Refused";
                     actionFailures.Add(batchName);
                 }
-            }
+
+                return new BulkRowOutcome(batchName, result.Success, result.Message ?? "");
+            });
+
+            var notAttempted = stoppedBy is null ? 0 : outcomes.Count - stoppedAt;
+            foreach (var unattempted in outcomes.Skip(stoppedAt + 1).Where(_ => stoppedBy is not null))
+                actionOutcomes[unattempted.Label] = MigrationService.NotAttemptedAfterRefusal;
 
             foreach (var skip in skipped)
                 actionOutcomes[skip.BatchName] = $"Skipped ({skip.Status})";
@@ -3983,29 +4024,41 @@
 
             var parts = new List<string> { $"{verb} {succeeded}" };
             if (errors.Count > 0) parts.Add($"{errors.Count} refused");
+            if (notAttempted > 0) parts.Add($"{notAttempted} not attempted");
             if (skipped.Count > 0) parts.Add($"{skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
-            var summary = string.Join(", ", parts) + " of " + (batchNames.Count + skipped.Count) + " batches.";
-            batchActionResult = errors.Count == 0
+            var summary = MigrationService.StoppedPartWay(stoppedBy, stoppedAt,
+                string.Join(", ", parts) + " of " + (batchNames.Count + skipped.Count) + " batches.");
+            var allDone = errors.Count == 0 && stoppedBy is null;
+            batchActionResult = allDone
                 ? new PermissionResult { Success = true, Message = summary, Detail = "Exchange works in the background - use Refresh to follow it. Per-batch results are on the rows." }
                 : PermissionResult.Fail(summary, "Per-batch results are on the rows.");
-            bulkFailure = errors.Count == 0 ? null : summary;
-            try
+            bulkFailure = allDone ? null : summary;
+
+            // A run refused at its first batch sent nothing: the refusal is mailed to no one, as a single one is not.
+            if (stoppedAt != 0)
             {
-                await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, notificationAction, errors.Count == 0, ticket,
-                    new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} batch(es)" },
-                    errors.Any() ? string.Join("; ", errors) : null);
-            }
-            catch (Exception ex)
-            {
-                Logger.LogWarning(ex, "Failed to send admin notification for {Action}", notificationAction);
+                try
+                {
+                    await Email.SendAdminNotificationAsync(
+                        currentUser, clientIpAddress, notificationAction, allDone, ticket,
+                        new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} batch(es)" },
+                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)));
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to send admin notification for {Action}", notificationAction);
+                }
             }
 
-            var savedResult = batchActionResult;
-            await LoadMigrationStatus();
-            batchActionResult = batchActionResult ?? savedResult;
+            // A run stopped by a refusal of the operator's permission reads nothing more on their authority.
+            if (stoppedBy is null)
+            {
+                var savedResult = batchActionResult;
+                await LoadMigrationStatus();
+                batchActionResult = batchActionResult ?? savedResult;
+            }
         }
         catch (Exception ex)
         {

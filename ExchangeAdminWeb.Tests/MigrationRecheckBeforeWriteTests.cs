@@ -231,4 +231,139 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.True(Assert.Single(_email.Mails).Success);
         Assert.Contains(_exchange.CallList(), call => call.StartsWith("Get-MigrationUser", StringComparison.Ordinal)); // the pane is refreshed
     }
+
+    // ---- a bulk batch action -----------------------------------------------------------------------------------------
+
+    private const string Wave12 = "Wave_12";
+    private const string Wave13 = "Wave_13";
+    private const string Wave14 = "Wave_14";
+
+    private static Task StopAll(RenderableMigration page, MigrationService service, params string[] batches)
+    {
+        Field("migrationBatches").SetValue(page, batches.Select(name => new MigrationBatchInfo { BatchName = name, Status = "Syncing" }).ToList());
+        return Call(page, "ExecuteBulkBatchAction", (IReadOnlyList<string>)batches, (IReadOnlyList<MigrationBatchSkip>)[],
+            (Func<string, WriteAuthority, Task<PermissionResult>>)((name, authority) => service.StopMigrationBatchAsync(name, authority)),
+            "StopMigrationBatch", "Migration_StopSelected", "Queued stop of", Ticket);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABatchRun_WhosePermissionGoesBetweenTwoWrites_KeepsTheFirst_SendsNoMore_AndSaysSo(bool unreadable)
+    {
+        _granted = 2; // the run's ask and the first batch's
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+        Field("currentUser").SetValue(page, "CONTOSO\\opened-the-page");
+
+        await StopAll(page, service, Wave12, Wave13, Wave14);
+
+        Assert.Equal([$"Stop-MigrationBatch {Wave12}"], Sent("Stop-MigrationBatch"));
+        Assert.Equal(3, _asks);
+        var why = unreadable ? "Authorization could not be re-checked" : "MigrationManage authorization denied";
+        var expected = $"Stopped part-way: your permission to manage migrations could no longer be confirmed ({why}). Queued stop of 1, 2 not attempted of 3 batches.";
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        Assert.Equal("Queued", Outcomes(page)[Wave12]);
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationBatch on 3 batch(es)"), Outcomes(page)[Wave13]);
+        Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Wave14]);
+
+        var rows = _exchange.AuditEvents();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(("StopMigrationBatch", Wave12, "Success"), (Action(rows[0]), rows[0].GetProperty("target").GetString(), rows[0].GetProperty("result").GetString()));
+        Assert.Equal(("StopMigrationBatch_Denied", Wave13), (Action(rows[1]), rows[1].GetProperty("target").GetString()));
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : "MigrationManage authorization denied", Error(rows[1]));
+        RecheckBeforeWriteHarness.AssertRefusalRow(rows[1], WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Equal(["operator", "operator"], rows.Select(row => row.GetProperty("user").GetString()));
+
+        var mail = Assert.Single(_email.Mails);
+        Assert.False(mail.Success);
+        Assert.Equal(["Succeeded=1 batch(es)"], mail.Rows);
+        Assert.StartsWith(expected, mail.Error, StringComparison.Ordinal);
+        // Nothing more is read on the authority of an operator whose permission refused: the batch list is not reloaded.
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("Get-MigrationBatch", StringComparison.Ordinal));
+        AssertRendered(page, expected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABatchRun_RefusedAtItsFirstWrite_SendsNothing_AndIsTheRefusal(bool unreadable)
+    {
+        _granted = 1; // the run's ask; the first batch's write is refused
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await StopAll(page, service, Wave12, Wave13);
+
+        Assert.Empty(Sent("Stop-MigrationBatch"));
+        var expected = unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationBatch on 2 batch(es)");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Wave13]);
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(("StopMigrationBatch_Denied", Wave12), (Action(row), row.GetProperty("target").GetString()));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task ABatchRun_WhoseCircuitIsMarkedRevokedWhileItsConnectionIsTaken_SendsNothing()
+    {
+        _exchange.WhileConnecting = () => _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await StopAll(page, service, Wave12, Wave13);
+
+        Assert.Empty(Sent("Stop-MigrationBatch"));
+        var expected = Denied("StopMigrationBatch on 2 batch(es)");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("StopMigrationBatch_Denied", Action(row));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task ABatchRun_WhosePermissionHolds_SendsEveryWrite_AsBefore()
+    {
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await StopAll(page, service, Wave12, Wave13);
+
+        Assert.Equal([$"Stop-MigrationBatch {Wave12}", $"Stop-MigrationBatch {Wave13}"], Sent("Stop-MigrationBatch"));
+        Assert.Equal(3, _asks);
+        Assert.Equal((true, "Queued stop of 2 of 2 batches."), (Shown(page).Success, Shown(page).Message));
+        Assert.Equal(2, _exchange.AuditEvents().Count);
+        Assert.True(Assert.Single(_email.Mails).Success);
+        Assert.Contains(_exchange.CallList(), call => call.StartsWith("Get-MigrationBatch", StringComparison.Ordinal)); // the list is refreshed
+    }
+
+    // The same rule for a single batch's action (reached by no control of the page today).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABatchAction_WhosePermissionGoesAfterThePagesAsk_SendsNothing_AndIsRecordedAsTheRefusal(bool unreadable)
+    {
+        _granted = 1;
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Call(page, "ExecuteBatchAction", (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationBatchAsync(Wave12, authority)),
+            "StopMigrationBatch", Wave12, Ticket);
+
+        Assert.Empty(Sent("Stop-MigrationBatch"));
+        Assert.Equal(2, _asks);
+        var expected = unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied($"StopMigrationBatch on {Wave12}");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("StopMigrationBatch_Denied", Action(row));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+    }
 }

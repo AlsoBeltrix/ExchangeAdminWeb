@@ -2053,10 +2053,11 @@ https://admin.exchange.microsoft.com/#/migration";
         }, allowRetry: true);
     }
 
-    public Task<PermissionResult> CompleteMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> CompleteMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Complete-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2064,7 +2065,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <summary>
@@ -2085,11 +2086,12 @@ https://admin.exchange.microsoft.com/#/migration";
     /// rather than silently performing an immediate completion. An operator who mistypes a date
     /// and gets an instant cutover instead of an error is the failure that matters here - the
     /// mailboxes move, and nothing undoes that. Use
-    /// <see cref="CompleteMigrationBatchAsync(string)"/> to complete now, deliberately.
+    /// <see cref="CompleteMigrationBatchAsync(string, WriteAuthority?)"/> to complete now, deliberately.
     /// </para>
     /// </remarks>
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> ScheduleMigrationBatchCompletionAsync(
-        string batchName, DateTime? completeAfterUtc)
+        string batchName, DateTime? completeAfterUtc, WriteAuthority? authority)
     {
         if (completeAfterUtc is { } when && when.ToUniversalTime() <= DateTime.UtcNow)
         {
@@ -2100,7 +2102,7 @@ https://admin.exchange.microsoft.com/#/migration";
         }
 
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             var command = ps.AddCommand("Set-MigrationBatch")
                             .AddParameter("Identity", batchName)
@@ -2123,7 +2125,7 @@ https://admin.exchange.microsoft.com/#/migration";
         }, () => completeAfterUtc is { } at
             ? ($"Migration batch '{batchName}' will complete after {at.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.", (string?)null)
             : ($"Scheduled completion cleared for migration batch '{batchName}'.", (string?)null),
-        allowRetry: true));
+        allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <summary>What a single migration action is, as the re-check's log lines name it.</summary>
@@ -2475,10 +2477,11 @@ https://admin.exchange.microsoft.com/#/migration";
     // batch then sits at Removing / Stopping / Starting for anything from seconds to minutes. The
     // messages say "queued" for that reason - reporting "removed" over a row the operator can still
     // see on screen reads as a broken app, and it was.
-    public Task<PermissionResult> RemoveMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> RemoveMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Remove-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2486,13 +2489,14 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> StopMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> StopMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Stop-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2500,13 +2504,14 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> StartMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> StartMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Start-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2514,7 +2519,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // aud-a23k. A size that could not be read used to be 0 - the read failing, no row, a size that did not parse, and any
