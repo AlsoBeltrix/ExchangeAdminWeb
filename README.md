@@ -254,7 +254,8 @@ retention holds are left out.
 ### Delegation Report (`/delegation-report`)
 
 Read who holds Full Access, Send As and calendar rights on a mailbox in Exchange Online. Read-only; every report is
-written to the audit log.
+written to the audit log, once - a report that fails before its reads (the Exchange Online connection busy, for one) as
+a failed lookup with the reason.
 
 - **Permission at every Check.** Each Check asks the report's permission afresh before anything is read, so a page left
   open after the module is disabled or the operator's section access is removed reads nothing. A refusal is shown and

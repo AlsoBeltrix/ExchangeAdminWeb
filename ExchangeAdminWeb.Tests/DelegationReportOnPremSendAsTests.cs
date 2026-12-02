@@ -346,6 +346,26 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(AuditRows(_temp.Path)), "result"));
     }
 
+    [Fact]
+    public async Task ThePage_RecordsAReportThatFailsBeforeItsReads_Once_AsAFailedLookupWithTheReason()
+    {
+        // No Exchange Online session to be had: the report throws out of the service before any read.
+        const string Busy = "Exchange service is busy. Please try again shortly.";
+        var service = Build(cloudTrustees: [], cloudConnectFailure: Busy);
+        var page = PageFor(service);
+        DelegationReportPageAuthorization.Answer(page);
+
+        await Call(page, "RunReport");
+
+        var shown = Field<DelegationReportResult>(page, "result")!.Error;
+        Assert.NotNull(shown);
+        var row = Assert.Single(AuditRows(_temp.Path));
+        Assert.Equal("DelegationReport", Text(row, "action"));
+        Assert.Equal(Mailbox, Text(row, "target"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(shown, Text(row, "error"));
+    }
+
     public static TheoryData<string> RefusedAsks => ["denied", "unreadable", "throws"];
 
     [Theory]
@@ -417,7 +437,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     /// <param name="configReadsAnswered">When set, the reads of this module's configuration after the first so many fail.</param>
     private StandInService Build(string[] cloudTrustees, int? ownSecret = OwnSecret,
         string? serverUri = "https://exchange.contoso.test/PowerShell/", string mailbox = "synced", int? configReadsAnswered = null,
-        string[]? cloudDenied = null)
+        string[]? cloudDenied = null, string? cloudConnectFailure = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -451,6 +471,8 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         var trace = new OperationTraceService(config, new JsonlLogService(config, NullLogger<JsonlLogService>.Instance));
         var pool = new ExoConnectionPool(config, moduleConfig, enablement, NullLogger<ExoConnectionPool>.Instance, trace, (_, generation, _) =>
         {
+            if (cloudConnectFailure is not null)
+                throw new InvalidOperationException(cloudConnectFailure);
             var state = InitialSessionState.CreateDefault2();
             state.Variables.Add(new SessionStateVariableEntry("CloudTrustees", cloudTrustees, null));
             state.Variables.Add(new SessionStateVariableEntry("CloudReads", CloudReads, null));

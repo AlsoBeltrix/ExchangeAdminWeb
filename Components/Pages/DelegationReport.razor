@@ -220,6 +220,7 @@
         using var activity = Progress.Begin(
             "Delegation Report", $"Reading delegation for {target}", ActivitySize.Unknown);
 
+        var audited = false;
         try
         {
             // The page being open is not the permission: the module may since have been disabled, or the operator's
@@ -228,6 +229,7 @@
             {
                 activity.Complete(false, refusal);
                 result = new DelegationReportResult { EmailAddress = target, Error = refusal };
+                audited = true;
                 Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, false, refusal,
                     extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
                 return;
@@ -242,12 +244,27 @@
             var problem = result.Error ?? JoinedOrNull(result.CalendarError,
                 result.OnPremSendAs == OnPremSendAsState.Unreadable ? result.OnPremSendAsNote : null);
             activity.Complete(problem == null, problem);
+            audited = true;
             Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, problem == null, problem);
         }
         catch (Exception ex)
         {
             activity.Complete(false, ex.Message);
             result = new DelegationReportResult { EmailAddress = target, Error = ex.Message };
+
+            // A report that failed before its reads - the Exchange Online pool busy, for one - is recorded all the same,
+            // once: not when the row above was the step that failed.
+            if (!audited)
+            {
+                try
+                {
+                    Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, false, ex.Message);
+                }
+                catch (Exception)
+                {
+                    // Nowhere left to record it; the page still shows the failure.
+                }
+            }
         }
         finally
         {
