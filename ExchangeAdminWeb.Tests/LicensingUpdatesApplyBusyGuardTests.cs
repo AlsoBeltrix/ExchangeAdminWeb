@@ -181,7 +181,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
     private static AuthenticationStateProvider Authentication()
     {
         var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+            [new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test")));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

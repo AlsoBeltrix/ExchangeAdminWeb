@@ -69,7 +69,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
     {
         var authState = Substitute.For<AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(Task.FromResult(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate")))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.PrimarySid, OperatorSid)], "Negotiate")))));
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(Task.FromResult(AuthorizationResult.Success()));
