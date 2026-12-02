@@ -263,12 +263,13 @@ public class LicensingUpdatesService
         if (run.StoppedBy is { } stoppedBy)
         {
             // Refused before any account's write was sent: the refusal itself. After one was sent, never "nothing was
-            // written": what was updated and what was not attempted.
+            // written": what was updated, the account it stopped at - refused, so not written - and those after it, which
+            // were not attempted.
             error = run.StoppedBeforeAnyWrite
                 ? stoppedBy.Message
                 : $"Stopped part-way: your permission to update licences could no longer be confirmed " +
                   $"({(stoppedBy.CouldNotBeMade ? AuthorizationRecheck.Unreadable : stoppedBy.Message)}). " +
-                  $"{succeeded} of {preview.Rows.Count} account(s) updated; " +
+                  $"{succeeded} of {preview.Rows.Count} account(s) updated; 1 refused, " +
                   $"{results.Count(r => r.Status == NotAttemptedStatus)} not attempted - see the results table.";
         }
         else

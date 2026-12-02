@@ -319,13 +319,14 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
 
         var shown = RenderedText(page);
         Assert.Contains("Stopped part-way", shown, StringComparison.Ordinal);
-        Assert.Contains("1 of 3 account(s) updated; 1 not attempted", shown, StringComparison.Ordinal);
+        Assert.Contains("1 of 3 account(s) updated; 1 refused, 1 not attempted", shown, StringComparison.Ordinal);
         Assert.Contains(LicensingUpdatesService.NotAttemptedAfterRefusal, shown, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("directory sync", shown, StringComparison.Ordinal);
         var mail = Assert.Single(_h.AdminNotices());
         Assert.False(mail.Success);
         Assert.StartsWith("Stopped part-way", mail.Error, StringComparison.Ordinal);
+        Assert.Contains("1 refused, 1 not attempted", mail.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", mail.Error, StringComparison.Ordinal);
     }
 
