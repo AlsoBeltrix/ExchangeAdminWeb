@@ -53,6 +53,8 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
             {
                 DuringTheSidRead?.Invoke();
                 var name = dn[3..dn.IndexOf(',')];
+                if (SidReadFailsFor.Contains(name))
+                    throw new InvalidOperationException("The SID read failed for the stand-in.");
                 return (name == "jdoe" ? Sid : $"S-1-5-21-1000-2000-3000-{2000 + name.Length}", $"guid-{name}");
             },
         };
@@ -247,6 +249,27 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         var mailed = (IReadOnlyDictionary<string, string>)_h.Email.ReceivedCalls()
             .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
         Assert.Equal("1", mailed["Failures"]);
+    }
+
+    /// <summary>The users whose SID read fails.</summary>
+    private HashSet<string> SidReadFailsFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // A protected user the SID step removes from the command is not logged off, so its servicer grant - withdrawn before
+    // the send - decides nothing: the other user is logged off, and the removed user's row is kept.
+    [Fact]
+    public async Task AProtectedUserTheSidStepRemoved_ItsWithdrawnGrant_DoesNotCancelTheOthersLogoff()
+    {
+        _protection.ProtectedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "jdoe" };
+        _h.SetServicers(ModuleId, ServicerGroup);
+        SidReadFailsFor.Add("jdoe");
+        DuringTheSidRead = () => _h.SetServicers(ModuleId);
+
+        var result = await Sweep(new SwitchableCircuit(_h.CurrentOperator), displayName: Operator, users: ["jdoe", "asmith"]);
+
+        Assert.Equal(1, _remote.Count);
+        Assert.True(result.Executed);
+        var removed = Assert.Single(result.Rows, row => row.Action == "sid-lookup-failed");
+        Assert.Equal("jdoe", removed.User);
     }
 
     // ---- the first ask, through the shared permission --------------------------------------------------------------

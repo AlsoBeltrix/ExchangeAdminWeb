@@ -475,7 +475,13 @@ public sealed class AccountLockoutRemediationService
                 // The logoff is one remote command over every machine. Built in full first; then the operator's
                 // authorization asked once more - the policies, and each protected user's servicer grant decided again -
                 // as the last thing awaited before it is sent, on the pool thread that sends it.
-                var authority = LogoffAuthority(context.Permission, servicedProtection);
+                // The servicer grants asked again are those of the protected users the command is sent for: a user the
+                // SID step removed (its row kept) is not logged off, so its grant decides nothing.
+                var notMapped = sidMapping.rows.Select(r => r.User).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var sentFor = servicedProtection
+                    .Where(entry => !notMapped.Contains(entry.Key))
+                    .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+                var authority = LogoffAuthority(context.Permission, sentFor);
                 using var remote = BuildRemoteSessionCommand(realMachines, execute: true, throttle, credentials.Value, sidMapping.sidNames);
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a remote logoff", () =>
                 {
