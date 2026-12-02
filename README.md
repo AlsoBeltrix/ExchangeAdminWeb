@@ -1777,6 +1777,14 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
 - A ticket number is required before any create, edit or delete runs: a blank one, or one
   ServiceNow rejects where that integration is enabled, is refused with an audited denial and
   nothing is sent to Graph
+- The permission is checked when a create, edit or delete starts, before the ticket is looked
+  up, and a last time once the app holds its Graph sign-in, as the final step before the
+  request is sent; an operator who lost it meanwhile is refused, nothing is sent and the
+  refusal is recorded. A check that could not be made - the access settings could not be
+  read, or it did not answer in time - refuses the same way and is told and recorded as
+  "Authorization could not be re-checked", never as a denial. The audit record of a refusal
+  says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
+  and, when the last check found it, `foundAtRecheck: true`
 - Full pagination support for large tenants
 - Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`)
 - **Requires:** Graph app registration with `Policy.ReadWrite.ConditionalAccess` permission

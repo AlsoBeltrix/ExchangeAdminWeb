@@ -908,9 +908,10 @@ then send with that token: `client.DeleteWithStatusAsync(endpoint, token)` or
 `client.PostNoContentWithStatusAsync(endpoint, body, token)`. Nothing is fetched
 between the ask and the request, so what throws from the send is the request
 itself. A `TakeTokenAsync` that fails is before any send: "not sent", never
-"outcome unknown". Only DELETE and POST-without-content have a token-in-hand form
-today; a write sent another way (PATCH, a POST with a body back) gets one added to
-`GraphTokenClient` beside them first.
+"outcome unknown". DELETE, POST and PATCH have a token-in-hand form
+(`PrepareDelete`, `PreparePostNoContent`, `PreparePatch`; `PreparedWrite.SendForDocumentAsync`
+for a POST whose answer is read, as Named Locations' create reads it); a write sent another
+way gets one added to `GraphTokenClient` beside them first.
 
 **An Exchange write** (`BlockedSenderService.UnblockAsync`): hand the ask to
 `ExchangeServiceBase.RunAsync` as `beforeFirstCommand`, which awaits it with the
@@ -993,7 +994,7 @@ A page's early asks are in addition to the re-check before the write (step 8 of
 the order for identity writes above), never instead of it.
 
 The modules brought to this so far are Blocked Senders, MFA Reset, Risky Users,
-Intune Devices and AD Attribute Editor with its undo from the Event Log. Every other
+Intune Devices, AD Attribute Editor with its undo from the Event Log, and Named Locations. Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

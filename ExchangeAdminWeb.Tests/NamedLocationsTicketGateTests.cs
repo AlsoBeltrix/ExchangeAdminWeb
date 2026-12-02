@@ -232,6 +232,7 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
         SetProperty(page, "Email", _email);
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(serviceNow));
