@@ -2264,6 +2264,34 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Jobs says "...has been removed. Reload the page." to someone refused at page open or when the directory could
   not be read (review 8 - the notice); the comment "GroupAuthorizationHandler is synchronous end to end" on
   the guarded pages is stale since slice 2. No review pass (repair): UNREVIEWED, not clean.
+  (dd) RE-CHECK BATCH 2, FAMILY D, CONFERENCE ROOMS MERGED ed7aa620 (Conference Rooms 2.22.4; no base bump -
+  no app-wide code changed; app stays 2.37.64). Three Opus agents in turn. SUPERVISOR-GATED at d84abebf (master
+  a3c8c8a7 merged in): build 17 warnings; 12748 xUnit = 12690 + 58; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. The page's bool `ReauthorizeAsync` is gone: the shared permission, asked first
+  at all six controls and again as the last step before EACH write - Room Finder (`Set-Place`, the AD
+  City/State/Country, time zone, working hours, the room list create and add in Exchange Online or by
+  `Set-ADGroup`), Room Type (each write of its pooled run through `SendWrite`; a synced room's on-premises
+  mail tip and tag), both CSV submits (asked as the last step before the enqueue; the job's owner and snapshot
+  from the account that ask read; an unreadable read queues nothing). A refusal part-way is the module's
+  partial with a separate "not attempted" list. Cancel established NOT a defect (the page cancels only a job
+  the server listed for this module). The protection exemption is untouched (`TargetProtection.NotAPrincipal`).
+  LAST GROUP: a reply lost on the Room Finder apply's five Exchange Online sends is its own step outcome ("Not
+  confirmed", an amber "?", `Undetermined`, the outcome-unknown mail), nothing after it is sent; `Set-Place`
+  and the time zone are read back once with reads the flow already had. VISIBLE CHANGES: (1) Exchange's real
+  "already a member" answer on a list that read again does NOT hold the room was "adding the room to its room
+  list failed" and is now "whether the room was added ... is not known ... Check the room in Exchange Online
+  before re-running" - the shared rule's reading (an error that names the objects otherwise than the command
+  sent them decides nothing); with the list holding the room it is still "Already in '<list>'", done. (2) A
+  queued job's row whose Exchange Online reply is lost is now counted partial with "Outcome unknown", not
+  failed (the job calls the same service method). LEFT, with reasons: the module's own controller locate (its
+  retry forces a rediscovery the shared one has no option for; its error wording differs) and its private
+  exception walk (the shared one follows every child of an aggregate, which could newly match a refusal).
+  STILL READS A LOST REPLY AS FAILED: the on-premises `Set-ADGroup` room-list add. REVIEW RUNNING: Codex
+  general pass and narrow write pass on a3c8c8a7..ed7aa620. OWNER'S DEV CHECKS: a Room Type apply refused
+  mid-run (the step list and banner); a CSV submit's job is owned by the clicking account and the runner takes
+  it; Exchange Online's real error text for a room list name in use and a member already present; that
+  `Get-Place` returns Capacity and Floor in a form equal to what was sent (else "not confirmed" where done);
+  the amber "?" step line.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

@@ -2020,3 +2020,9 @@ needed it (Migration, Calendar Permissions, Mailbox Permissions, Out of Office, 
 Analysis, Bulk Jobs), all 36 pages swept; the supervisor read the Bulk Jobs and Migration diffs. Gates on the
 merged tree at f27f8529 (12690 xUnit), MERGED ccd4d6ae, app 2.37.64. No further Codex pass (spend rule):
 recorded UNREVIEWED, not clean. The shared-code repairs of the same review (agent A) are still in flight.
+
+## Re-check batch 2, family D, Conference Rooms, merge ed7aa620 - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base a3c8c8a7 .. head ed7aa620;
+2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
+UNREVIEWED, not clean.
