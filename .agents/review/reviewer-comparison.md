@@ -1953,8 +1953,64 @@ items repaired, none disputed; the supervisor read the two services' diffs again
 Lockout Remediation 1.3.12; no base app version (no app-wide code changed). No further Codex pass (spend rule):
 recorded UNREVIEWED, not clean. With this the 2bg review's repairs are complete (RA, RB, RC).
 
-## Re-check batch 2, family E, Emergency Disable, merge 2e98398a - cross-family (Codex), RUNNING
+## Re-check batch 2, family E, Emergency Disable, merge 2e98398a - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 282e4b4b .. head 2e98398a;
-2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
-UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 282e4b4b .. head
+2e98398a; 2026-12-02; a general pass (G) and a narrow write pass (W); capability proof passed in both. Verbatim:
+`.agents/review/recheck-2e-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 5 HIGH, 5 MEDIUM, 2 LOW. Write pass: 4 HIGH, 4 MEDIUM (six of the eight are the
+general pass's, seen from the outcome side). Found sound: a missing authority, an unreadable store, a timed-out
+or cancelled ask refuse the write; after an earlier write the refusal reaches the closing path and the AD slot
+is released; a refusal at the first write closes the begun operation under its operation id with
+`mutationAttempted` false and no notice; a refusal at the stamp keeps the move and gives the stamp its own NOT
+MADE row; Sign out again refused sends nothing and says the sign-out is still owed; each Graph write is prepared
+before its ask and handed straight to the send; a revoke needs `value: true`.
+Triage by the supervisor (2026-12-02), the quoted lines read:
+
+- G1 / W1 (HIGH, ADMITTED): the four directory writes are verified, then built with the account's distinguished
+  name as their identity, then the ask is awaited, then they are sent: an account renamed and its name reused
+  during the ask is written to in place of the checked one. Before the range verification and send were one
+  step on one worker. Repair: every write by the objectGUID, and the account verified by objectGUID with its
+  name compared on the issuing worker with nothing awaited before the send.
+- G2 (HIGH, ADMITTED; the supervisor had noted it at the merge): the new moved-account comparison reads the
+  account BY the name it compares, so an ordinary move makes the read fail instead - the step is FAILED, no
+  refusal is set, and the run goes on to the cloud writes on a protection decision made where the account no
+  longer is. Its test's stand-in resolves the old name before it changes the answer. Repair with G1; the
+  stand-in moves the object first.
+- G3 (HIGH by the reviewer; DECLINED, the fifth time): a grant removed between the ask's answer and the queued
+  worker. The synchronous last read at issue is the circuit's mark, by design; the store is not read on the
+  issuing thread.
+- G4 / W3b (HIGH, ADMITTED): a refusal's owed decision takes "the cloud disable step is not OK" for "the cloud
+  account is enabled", so a cloud account already disabled whose revoke was withheld can end `NotNeeded`.
+- G5 / W3a (HIGH, ADMITTED): `syncStopped` is applied after the revoke's refusal exit, so a refused run tells
+  the security team to wait for a sync the service has just seen stopped.
+- G6 / W2 / W6 (ADMITTED): refusal rows built before `disabledOnPremises` is set say "The on-premises disable was
+  NOT made" beside `DisableAD = OK`; the directory-change refusal says "nothing was written" after a write.
+- G7 (MEDIUM, ADMITTED; older than the range on the stopped path, now reachable by a refusal): a sign-out owed
+  BY HAND is recorded but not shown - the step is added only for the states the page's button can settle.
+- G8 / W7 (MEDIUM, ADMITTED): the lockdown stamp replaces Notes with a value built before the ask; an edit made
+  during the ask is erased and the stamp reports success.
+- G9 (MEDIUM, ADMITTED): the closing audit names the servicer grant captured before the first write, not the
+  one the writes' asks actually held.
+- G10 (MEDIUM, ADMITTED): a Graph request is counted as a send of the run before its stage is known; one
+  proven not sent turns a nothing-written refusal into a partial-run notice.
+- G11 (LOW, ADMITTED in part): README says an ask does not re-read directory membership; since the session
+  check's slice 2 a policy evaluation may. README corrected. DECLINED: a change to the confirmation text (the
+  result says it when it happens; the mechanism is README's).
+- G12 (LOW, NOT A DEFECT): the base version was bumped after the merge (27fe426b, 2.37.63), outside the range.
+- W4 (HIGH by the reviewer; supervisor MEDIUM, ADMITTED): Sign out again says Done on a revoke that succeeded
+  though the account it assessed as disabled was re-enabled during the ask. The disabled condition is read
+  again before the obligation is closed.
+- W5 (MEDIUM, ADMITTED): a refusal's closing audit row carries the refusal as its detail and drops the per-step
+  summary, so a password reset not confirmed is not on the row. Per-step outcomes go in the row's own fields.
+- W8 (MEDIUM, ADMITTED): a first-write refusal says "It is still enabled on-premises" from the snapshot taken
+  before it. It says what this run did not do and the state as last read.
+- OLDER THAN THE RANGE, the reviewer's three: `AttemptAsync` inherits an unbounded response-body read (a stalled
+  body after an AD write would hold the closing row) - ADMITTED into this repair, since the module now depends
+  on it; the begun row's audit write is not checked, and a locator failure still permits writes that are not
+  pinned to a controller - QUEUED (the second is the module's choice for an emergency: it writes rather than
+  refuse).
+
+Repairs: one Opus agent (`brief-d2e-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
