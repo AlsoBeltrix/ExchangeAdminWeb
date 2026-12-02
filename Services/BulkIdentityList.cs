@@ -255,6 +255,15 @@ public static class BulkOutcomeSummary
 
         /// <summary>Just the rows that changed something, labelled.</summary>
         public IReadOnlyList<string> ChangedLines { get; init; } = [];
+
+        /// <summary>Rows done that needed no change: already as the batch asked.</summary>
+        public int AlreadyCount => Done - ChangedCount;
+
+        /// <summary>
+        /// What a result says of the rows that needed no change, said apart from the ones that changed: ", 9 already
+        /// member(s)" for <paramref name="already"/> "already member(s)", or nothing when every done row changed.
+        /// </summary>
+        public string AlreadyNote(string already) => AlreadyCount > 0 ? $", {AlreadyCount} {already}" : "";
     }
 
     public static Summary Of(IReadOnlyList<BulkRowOutcome> rows)

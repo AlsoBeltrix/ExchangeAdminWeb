@@ -305,22 +305,42 @@ public class PermissionValidator
     /// </summary>
     public virtual async Task<OnPremGrantee> BindGranteeOnPremAsync(string grantee)
     {
+        var (settled, recipient) = await LookUpGranteeForOnPremAsync(grantee);
+        return settled ?? await BindSyncedRecipientOnPremAsync(grantee, recipient!);
+    }
+
+    /// <summary>
+    /// The first half of <see cref="BindGranteeOnPremAsync"/>: Exchange Online asked who <paramref name="grantee"/> is, and
+    /// nothing else - no Microsoft Graph, no directory. Settled when that answers it (<see cref="OnPremGrantee.Unbound"/>,
+    /// or <see cref="OnPremGrantee.NoOnPremAccount"/> for a recipient Exchange Online reports as not directory-synced);
+    /// otherwise the directory-synced recipient, for <see cref="BindSyncedRecipientOnPremAsync"/>. Never throws.
+    /// </summary>
+    internal async Task<(OnPremGrantee? Settled, ResolvedRecipient? Recipient)> LookUpGranteeForOnPremAsync(string grantee)
+    {
         if (MalformedName(grantee) is { } malformed)
-            return OnPremGrantee.Unbound(malformed);
+            return (OnPremGrantee.Unbound(malformed), null);
 
         var lookup = await LookUpRecipientAsync(grantee, "binding the grantee to its on-premises account");
         var (answered, recipient) = lookup;
         if (!answered)
-            return OnPremGrantee.Unbound(lookup.Problem($"Exchange Online could not be asked who '{grantee}' is"));
+            return (OnPremGrantee.Unbound(lookup.Problem($"Exchange Online could not be asked who '{grantee}' is")), null);
         if (recipient is null)
-            return OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{grantee}'");
+            return (OnPremGrantee.Unbound($"Exchange Online holds no recipient for '{grantee}'"), null);
         if (recipient.RecipientGuid is not { } exchangeRecipient)
-            return OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{grantee}' to write the right for");
+            return (OnPremGrantee.Unbound($"Exchange Online gave no object GUID for '{grantee}' to write the right for"), null);
         if (!recipient.ExistsOnPrem)
-            return OnPremGrantee.NoOnPremAccount with { ExchangeRecipient = exchangeRecipient };
+            return (OnPremGrantee.NoOnPremAccount with { ExchangeRecipient = exchangeRecipient }, null);
 
-        return await BindBySidAsync(grantee, recipient, recipient.IsGroup ? "group" : "account") with { ExchangeRecipient = exchangeRecipient };
+        return (null, recipient);
     }
+
+    /// <summary>
+    /// The second half of <see cref="BindGranteeOnPremAsync"/>: a directory-synced recipient that
+    /// <see cref="LookUpGranteeForOnPremAsync"/> answered bound to the one on-premises object holding the on-premises SID
+    /// Microsoft Graph reports for it, under the directory-read credentials. Never throws.
+    /// </summary>
+    internal async Task<OnPremGrantee> BindSyncedRecipientOnPremAsync(string grantee, ResolvedRecipient recipient) =>
+        await BindBySidAsync(grantee, recipient, recipient.IsGroup ? "group" : "account") with { ExchangeRecipient = recipient.RecipientGuid };
 
     /// <summary>
     /// The grantee of a right on a mailbox that lives on-premises, bound on both sides: as

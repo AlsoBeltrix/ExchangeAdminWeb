@@ -702,7 +702,9 @@
         try
         {
             var outcome = await RemoveOneAsync(group, member, sendAdminEmail: true);
-            completed = ShowFor(group, outcome.Done ? PermissionResult.Ok(outcome.Message) : PermissionResult.Fail(outcome.Message));
+            completed = ShowFor(group, outcome.Done
+                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed))
+                : PermissionResult.Fail(outcome.Message));
         }
         finally
         {
@@ -810,7 +812,7 @@
                 }
             }
 
-            return new BulkRowOutcome(member.DisplayName, outcome.Result.Success, outcome.Result.Message);
+            return new BulkRowOutcome(member.DisplayName, outcome.Result.Success, outcome.Result.Message) { Changed = outcome.MembershipChanged };
         }
         catch (Exception ex)
         {
@@ -963,9 +965,9 @@
             selectedGuids.Clear();
             completed = ShowFor(group,
                 summary.Success
-                    ? PermissionResult.Ok($"{summary.Done} member(s) removed from {group.Name}.")
+                    ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
                     : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
-                outcomes, $"Remove selected: {summary.Done} of {summary.Requested} removed");
+                outcomes, $"Remove selected: {summary.ChangedCount} of {summary.Requested} removed{summary.AlreadyNote("already absent")}");
         }
         finally
         {
@@ -1004,7 +1006,9 @@
         try
         {
             var outcome = await ChangeOneAsync(group, identity, operation, sendAdminEmail: true);
-            completed = ShowFor(group, outcome.Done ? PermissionResult.Ok(outcome.Message) : PermissionResult.Fail(outcome.Message));
+            completed = ShowFor(group, outcome.Done
+                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed))
+                : PermissionResult.Fail(outcome.Message));
             if (outcome.Done)
                 memberIdentity = "";
         }
@@ -1115,7 +1119,7 @@
                 }
             }
 
-            return new BulkRowOutcome(member, outcome.Result.Success, outcome.Result.Message);
+            return new BulkRowOutcome(member, outcome.Result.Success, outcome.Result.Message) { Changed = outcome.MembershipChanged };
         }
         catch (Exception ex)
         {
@@ -1266,9 +1270,9 @@
 
             completed = ShowFor(group,
                 summary.Success
-                    ? PermissionResult.Ok($"{summary.Done} member(s) added to {group.Name}.")
+                    ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
                     : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
-                outcomes, $"Add resolved: {summary.Done} of {summary.Requested} added");
+                outcomes, $"Add resolved: {summary.ChangedCount} of {summary.Requested} added{summary.AlreadyNote("already member(s)")}");
             if (summary.Success)
             {
                 pasteText = "";

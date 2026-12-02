@@ -152,6 +152,7 @@ public sealed class DelegationReportSubmittedMailboxTests : IDisposable
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "emailAddress", mailbox);
+        DelegationReportPageAuthorization.Answer(page);
         return page;
     }
 
@@ -216,6 +217,9 @@ public sealed class DelegationReportSubmittedMailboxTests : IDisposable
         var delinea = new DelineaService(httpClientFactory, _config,
             Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
 
-        return (pool, new DelegationReportService(pool, delinea, Substitute.For<ILogger<DelegationReportService>>(), _config));
+        return (pool, new DelegationReportService(pool, delinea, Substitute.For<ILogger<DelegationReportService>>(), _config,
+            moduleCredentials: null, operationTrace: null,
+            lookUpMailbox: _ => Task.FromResult<(OnPremGrantee?, ResolvedRecipient?)>((OnPremGrantee.NoOnPremAccount, null)),
+            bindMailboxAccount: (_, _) => throw new InvalidOperationException("a cloud-only mailbox is never bound")));
     }
 }

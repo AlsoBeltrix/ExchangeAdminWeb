@@ -251,6 +251,53 @@ retention holds are left out.
   determined", saying why.
 - Section access key: `RecipientLookup`
 
+### Delegation Report (`/delegation-report`)
+
+Read who holds Full Access, Send As and calendar rights on a mailbox in Exchange Online. Read-only; every report is
+written to the audit log, once - a report that fails before its reads (the Exchange Online connection busy, for one) as
+a failed lookup with the reason.
+
+- **Permission at every Check.** Each Check asks the report's permission afresh before anything is read, so a page left
+  open after the module is disabled or the operator's section access is removed reads nothing. A refusal is shown and
+  recorded as a refused lookup; a permission that could not be checked refuses too, and says so.
+
+- **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
+  directory-synced, then this module's on-premises configuration is read; only when it is configured is a synced
+  mailbox bound to its on-premises account by the on-premises SID Microsoft Graph reports for it, as Mailbox
+  Permissions binds a grantee, and only then is the on-premises session opened. Exchange Online is asked who the
+  address is once: a mailbox with an on-premises account is read in Exchange Online by that recipient's mailbox GUID,
+  the recipient its account is bound from, so both columns describe one mailbox. The Send As section then lists the
+  entries of "Exchange Online" and "On-premises" apart, so an entry on one side only - such as a grant whose other half
+  is missing - shows as such. Each entry is marked Allow or Deny on both sides (in Exchange Online as
+  `Get-RecipientPermission` reports its `AccessControlType`, "(not reported)" when it does not), so a Deny is never
+  read as a holder. Names are listed as each side reports them (an address in Exchange Online, `DOMAIN\name` on-premises); the page does
+  not match them for you.
+- **The on-premises list** is the account's entries that name Send As, read by the account's objectGUID with the same
+  read Mailbox Permissions uses after an on-premises Send As change (`Get-User | Get-ADPermission`): each is marked Allow
+  or Deny, and "(inherited)" when on-premises Exchange reports it inherited. The account's own `NT AUTHORITY\SELF` entry
+  is left out, as in Exchange Online, and so is an entry that applies only to objects below the account. An entry giving
+  full control or every extended right, which also lets its holder send as the mailbox, is not listed. The account is
+  read on its own first: unless on-premises Exchange answers with exactly that one account, the entries "could not be
+  read" - an empty answer is never taken for an account with no entries.
+- **When it is not shown.** With no on-premises connection for this module (`OnPremExchange:ServerUri` unset, or no
+  `DelineaSecretId` in its Module Config) the page says "On-premises Send As entries are not shown because this
+  module's on-premises Exchange connection is not configured." and contacts nothing further on-premises - no Graph SID
+  read, no global catalog, no vault; Exchange Online's part is as before. When the module's configuration cannot be
+  read, whether the mailbox has an on-premises account cannot be asked, the account cannot be bound, the credential
+  cannot be retrieved or the read fails, it says "On-premises Send As entries could not be read: <why>." - never an
+  empty list, and never "not configured" - and the audit row is not a success, with that sentence as its reason. A
+  cloud-only mailbox opens nothing on-premises and the page says nothing about it.
+- **Requires:** the Exchange Online connection; for the on-premises Send As list, `OnPremExchange:ServerUri`, the
+  module's own on-premises Exchange credential ("On-Prem Exchange Delinea Secret ID", `DelineaSecretId`: an account that
+  may read permissions on-premises), and - for binding the mailbox to its account - the two shared credentials on Admin
+  Settings (Protected principals): the Graph Directory Read Credential (`ProtectedPrincipals` /
+  `GraphDirectoryReadSecretId`, which reads the on-premises SID from Microsoft Graph) and the Directory Read Credential
+  (`ProtectedPrincipals` / `DirectoryReadSecretId`, or `Security:ProtectedPrincipalDirectoryReadSecretId` when that is
+  unset, which finds the account holding it at a global catalog). On an
+  instance on the Delinea Platform each is read from its Platform counterpart (see Secret IDs). It never uses Mailbox
+  Permissions' secret; to use the same account, give the same secret ID.
+- Section access key: `DelegationReport`
+
 ### Out of Office (`/out-of-office`)
 
 Check a mailbox's automatic reply, or set, schedule or disable it, whether the mailbox lives in Exchange Online or on
@@ -922,7 +969,14 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   "Add resolved" adds the lines that resolved to exactly one object. Every member still
   runs the single-member path (per-row authorization, protection, read-back, audit), a
   per-row outcome table shows Done / Not done with the reason, and each batch writes one
-  summary audit event (success only when every row succeeded) and one summary admin email
+  summary audit event (success only when every row succeeded) and one summary admin email.
+  The result and the table title count the members actually added or removed, and say apart
+  those already as asked ("1 member(s) added to Finance, 9 already member(s).")
+- An on-prem AD add or remove that changed membership - single, or a batch in which every row succeeded - ends its
+  result with "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud
+  shows it after the next sync." The app does not know whether a group, or a member added to it, is in the sync's
+  scope, so the sentence promises neither. A failed, partial, unconfirmed or no-change result does not carry it, and no
+  mail quotes it
 - **Requires:** `GroupManagementOnPrem` section access for on-premises group modifications
 - Section access key: `GroupManagement`
 
@@ -949,7 +1003,13 @@ module previously had no README entry.)
   path (per-row authorization, eligibility, protection, read-back, audit, affected-member
   notification), a per-row outcome table shows Done / Not done with the reason, and each
   batch writes one summary audit event (success only when every row succeeded) and one
-  summary admin email
+  summary admin email. The result and the table title count the members actually added or
+  removed, and say apart those already as asked ("1 member(s) removed from Finance, 9 already absent.")
+- An add or remove that changed membership - single, or a batch in which every row succeeded - ends its result with
+  "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud shows it
+  after the next sync." The app does not know whether a group, or a member added to it, is in the sync's scope, so
+  the sentence promises neither. A failed, partial, unconfirmed or no-change result does not carry it, and no mail
+  quotes it
 - Section access key: `SelfServiceGroups`
 
 ### M365 Group Management (`/m365-group-management`)
@@ -1039,6 +1099,10 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   back ("Reverted") and those it did not ("Not confirmed"). If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
   the save goes to the domain name
   and judges by the values' own types, as before (a warning is logged)
+- A save that wrote and read back ends its result with "This change was made in on-premises Active Directory only. If
+  your directory sync covers it, the cloud shows it after the next sync." The app does not know whether an account or
+  an attribute is synced, so the sentence promises neither. A failed, refused or no-change save
+  does not carry it, and no notice quotes it; an undo from the Event Log does not add it
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
   permission, the changes actually being made - by the Editable Attributes rows as they stand at that moment, their
@@ -1067,6 +1131,10 @@ Bulk update Exchange licensing SKU assignments (extensionAttribute11) via CSV up
 - CSV upload with validation against allowed license types
 - Configurable allowed license values (default: E5, EOP2+SOP2, F3, F3+EOP1)
 - Uses Delinea credentials for Active Directory operations
+- A run that completed with no failed row and updated at least one account ends its result with "This change was made
+  in on-premises Active Directory only. If your directory sync covers it, the cloud shows it after the next sync." The
+  app does not know whether an account or its attribute is synced, so the sentence promises neither. A run with
+  a failed row, or one that updated nobody, does not carry it, and the admin mail does not quote it
 - Section access key: `LicensingUpdates`
 
 ### Conference Rooms (`/conference-rooms`)
