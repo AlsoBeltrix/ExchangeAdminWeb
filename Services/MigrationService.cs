@@ -2688,7 +2688,9 @@ https://admin.exchange.microsoft.com/#/migration";
             return !result.Success && (sent.AnswerLost is not null || applied.Count > 0)
                 ? new PermissionResult
                 {
-                    Success = false, Message = result.Message, Detail = result.Detail,
+                    Success = false,
+                    Message = result.Message,
+                    Detail = result.Detail,
                     AppliedRights = applied.Count > 0 ? applied.ToList() : null,
                     UnconfirmedRights = sent.AnswerLost is not null ? [ActionNotConfirmed] : null,
                 }
