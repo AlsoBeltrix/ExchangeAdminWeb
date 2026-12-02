@@ -296,7 +296,7 @@ lives first, and reads or writes on that side.
   connection held, and again if the connection pool runs the write once more on a fresh connection; on-premises once
   the write's session is open. Each check reads the app's own access settings afresh (the module enabled, its section
   access and groups, and for a protected mailbox the servicer entry) and whether the session has been revoked; a
-  removal from a directory group is seen at the next session re-check (Session Revalidation). A denial refuses with
+  removal from a directory group is detected by the next successful session re-check (see Session Revalidation). A denial refuses with
   nothing written; a check that could not be made is told and recorded as "Authorization could not be re-checked",
   never as a denial.
 - **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
@@ -828,7 +828,7 @@ tactical account; resetting a Global Administrator is the module's normal operat
   screen - as the last step before each write is sent to Entra: the employee-ID save and the
   password write. Each check reads the app's own access settings afresh (the module enabled, its
   section access and groups) and whether the session has been revoked; a removal from a directory
-  group is seen at the next session re-check (Session Revalidation). A check that refuses sends
+  group is detected by the next successful session re-check (see Session Revalidation). A check that refuses sends
   nothing more. Refused after the save, the reset says it stopped part-way and that the password was
   not reset, its audit record and alert that the password write was not attempted, and all three say what became of
   the number. A check that could not be made is told and recorded as "Authorization
@@ -1742,7 +1742,7 @@ Authorize or deauthorize DHCP servers in Active Directory.
   and a last time once the session is open and a domain controller has been found, as the
   final step before the change is sent. Each check reads the app's own access settings afresh
   (the module enabled, its section access and groups) and whether the session has been revoked;
-  a removal from a directory group is seen at the next session re-check (Session Revalidation).
+  a removal from a directory group is detected by the next successful session re-check (see Session Revalidation).
   A check that refuses sends nothing and the refusal is recorded. A check that could not be made - the access settings
   could not be read, or it did not answer in time - refuses the same way and is told and
   recorded as "Authorization could not be re-checked", never as a denial. The audit record of
@@ -1809,7 +1809,7 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   up, and a last time once the app holds its Graph sign-in, as the final step before the
   request is sent. Each check reads the app's own access settings afresh (the module enabled,
   its section access and groups) and whether the session has been revoked; a removal from a
-  directory group is seen at the next session re-check (Session Revalidation). A check that
+  directory group is detected by the next successful session re-check (see Session Revalidation). A check that
   refuses sends nothing and the refusal is recorded. A check that could not be made - the access settings could not be
   read, or it did not answer in time - refuses the same way and is told and recorded as
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal

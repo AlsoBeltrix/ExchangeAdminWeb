@@ -995,7 +995,7 @@ the order for identity writes above), never instead of it.
 
 The modules brought to this so far are Blocked Senders, MFA Reset, Risky Users,
 Intune Devices, AD Attribute Editor with its undo from the Event Log, Named Locations, DHCP
-Authorization and Cloud Password Reset. Every other
+Authorization, Cloud Password Reset and Out of Office. Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
