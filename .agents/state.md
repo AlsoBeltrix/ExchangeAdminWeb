@@ -1785,6 +1785,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Older than this work; proven on the three pages already fixed (Cloud Password Reset, Named Locations, M365
   Group Management). REPAIR IN FLIGHT: an Opus agent, branch `fix/unavailable-notice-renders`, worktree `unav`,
   scratchpad `brief-unavail.md` - one commit per page, each defect shown by a failing test first.
+  (bx) RE-CHECK BATCH 2: AD GROUP MANAGEMENT MERGED 9cd54ea1 (app 2.37.53 at 97a26786; AD Group Management
+  2.16.15). SUPERVISOR-GATED at 5ff31686 (the branch merged with master 8d5d7f35 by the supervisor; one conflict
+  in the guide's list of modules, both sides kept): build 19 warnings; 12219 xUnit = 12194 + 25; format;
+  diff-check; ASCII; merged tree identical outside `.agents`. The page builds one `WritePermission` per click
+  (both `GroupManagement` and `GroupManagementOnPrem`); the service prepares the write in full, then asks through
+  `SendOnPoolAsync` with only the `Invoke` after it; a batch asks before each member's write and a refusal of the
+  operator's own permission stops it ("Stopped part-way ... N of M ... K not attempted"). FINDING 9 OF THE SLICE
+  8 REVIEW REPAIRED HERE (add path too): `Set-ADGroup -Identity` is the group's objectGUID; the read-back reads
+  the group by GUID first and a group it cannot read is "could not be confirmed", never "removed". Both servicer
+  gates use the tri-state answer. Shared: `PermissionResult.RecheckRefusal`, `ProtectedPrincipalServicing`,
+  `BulkOutcomeSummary.RunUntilRefusedAsync` / `StoppedPartWay`, `GroupManagementService.ReadDirectMembership`.
+  DISCLOSED BY THE AGENT: one `sed -i` (a rename, no run going); a field-carry edit in the reserved
+  `MigrationService.cs` (two re-wraps; behaviour unchanged). NOT DONE by that agent, IN FLIGHT with a fresh Opus
+  agent (branch `fix/recheck-before-write-2g2` from 5ff31686, worktree `d2g2`, scratchpad `brief-d2g2.md`):
+  Self-Service Groups (finding 9 again), Licensing Updates (finding 10), Account Lockout Remediation. REVIEW
+  OWED: 0d81722f..(the merge of G2) - families B and G together, general + narrow. Seen and left: AD Group
+  Management's read-only gates (`CheckTargetProtectionAsync`, `GetMembersAsync`) still read an unreadable
+  servicer entry as "protected" (disclosures). OWNER'S DEV CHECKS: a single add and remove and a bulk batch;
+  the same on a group renamed between Load Members and the write; `Set-ADGroup -Identity <objectGUID>` with
+  `-Server <the group's domain>` writes a cross-domain member.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1851,7 +1871,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.52). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.53). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

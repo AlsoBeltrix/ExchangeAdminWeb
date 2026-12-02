@@ -51,8 +51,8 @@ public class GroupBulkActionsWiringTests
         Assert.Equal(1, CountOf(page, "GroupService.RemoveMemberAsync("));
         Assert.Contains("GroupService.RemoveMemberAsync(", Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync("), StringComparison.Ordinal);
 
-        Assert.Contains("await RemoveOneAsync(group, listed, ticket, sendAdminEmail: true)", Body(page, "private async Task RemoveMember(GroupMemberInfo listed)"), StringComparison.Ordinal);
-        Assert.Contains("await RemoveOneAsync(group, row, ticket, sendAdminEmail: false)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("await RemoveOneAsync(group, listed, ticket, sendAdminEmail: true,", Body(page, "private async Task RemoveMember(GroupMemberInfo listed)"), StringComparison.Ordinal);
+        Assert.Contains("RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -61,13 +61,15 @@ public class GroupBulkActionsWiringTests
         var page = AdminPage();
         var one = Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync(");
 
-        // gba-1: the check that counts runs immediately before EVERY row's write, inside the
-        // shared handler, and its denial is audited.
-        Assert.Contains("AuthorizationService.AuthorizeAsync(authState.User, \"GroupManagementOnPrem\")", one, StringComparison.Ordinal);
-        Assert.Contains("\"Authorization denied\"", one, StringComparison.Ordinal);
-        var iAuth = one.IndexOf("AuthorizationService.AuthorizeAsync(", StringComparison.Ordinal);
+        // gba-1: each row asks for itself before its lookups, its refusal recorded by what refused, and hands the
+        // permission to the service, which asks it again as the last step before the row's write
+        // (GroupManagementRecheckBeforeWriteTests drives that ask).
+        Assert.Contains("await permission.AskOperatorAsync()", one, StringComparison.Ordinal);
+        Assert.Contains("RefusedRowAsync(", one, StringComparison.Ordinal);
+        var iAuth = one.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var iWrite = one.IndexOf("GroupService.RemoveMemberAsync(", StringComparison.Ordinal);
-        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization re-check must precede the service write inside RemoveOneAsync.");
+        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization check must precede the service write inside RemoveOneAsync.");
+        Assert.Contains("listed.DistinguishedName, permission)", one, StringComparison.Ordinal);
 
         // The bulk loop itself makes no service write of its own.
         var bulk = Body(page, "private async Task RemoveSelectedAsync()");
@@ -82,7 +84,9 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"GroupManagement_BulkRemoveMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        // The detail is the summary's, or - for a batch the permission stopped part-way - what was written and what was not.
+        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         // Never a hard-coded success on the batch event.
         Assert.DoesNotContain("AuditBatch(action, group, ticket, true,", bulk, StringComparison.Ordinal);
     }
@@ -96,7 +100,7 @@ public class GroupBulkActionsWiringTests
         // D1: the loop passes sendAdminEmail: false and ONE summary email follows the loop.
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(bulk, "Email.SendAdminNotificationAsync("));
-        var iLoop = bulk.IndexOf("foreach (var row in rows)", StringComparison.Ordinal);
+        var iLoop = bulk.IndexOf("await BulkOutcomeSummary.RunUntilRefusedAsync(rows,", StringComparison.Ordinal);
         var iEmail = bulk.IndexOf("Email.SendAdminNotificationAsync(", StringComparison.Ordinal);
         Assert.True(iLoop >= 0 && iEmail > iLoop, "The summary email must follow the loop.");
 
@@ -160,9 +164,9 @@ public class GroupBulkActionsWiringTests
         Assert.Equal(1, CountOf(page, "GroupService.AddMemberAsync("));
         Assert.Contains("GroupService.AddMemberAsync(", Body(page, "private async Task<BulkRowOutcome> AddOneAsync("), StringComparison.Ordinal);
 
-        Assert.Contains("await AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true)", Body(page, "private async Task AddMember()"), StringComparison.Ordinal);
+        Assert.Contains("await AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true,", Body(page, "private async Task AddMember()"), StringComparison.Ordinal);
         // The batch passes the resolution's DN exactly as the picker passes its held DN (AC8).
-        Assert.Contains("await AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -171,11 +175,12 @@ public class GroupBulkActionsWiringTests
         var page = AdminPage();
         var one = Body(page, "private async Task<BulkRowOutcome> AddOneAsync(");
 
-        Assert.Contains("AuthorizationService.AuthorizeAsync(authState.User, \"GroupManagementOnPrem\")", one, StringComparison.Ordinal);
-        Assert.Contains("\"Authorization denied\"", one, StringComparison.Ordinal);
-        var iAuth = one.IndexOf("AuthorizationService.AuthorizeAsync(", StringComparison.Ordinal);
+        Assert.Contains("await permission.AskOperatorAsync()", one, StringComparison.Ordinal);
+        Assert.Contains("RefusedRowAsync(", one, StringComparison.Ordinal);
+        var iAuth = one.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var iWrite = one.IndexOf("GroupService.AddMemberAsync(", StringComparison.Ordinal);
-        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization re-check must precede the service write inside AddOneAsync.");
+        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization check must precede the service write inside AddOneAsync.");
+        Assert.Contains("memberDn, permission)", one, StringComparison.Ordinal);
 
         var bulk = Body(page, "private async Task AddResolvedAsync()");
         Assert.DoesNotContain("GroupService.AddMemberAsync(", bulk, StringComparison.Ordinal);
@@ -189,7 +194,8 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"GroupManagement_BulkAddMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("AuditBatch(action, group, ticket, true,", bulk, StringComparison.Ordinal);
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(bulk, "Email.SendAdminNotificationAsync("));

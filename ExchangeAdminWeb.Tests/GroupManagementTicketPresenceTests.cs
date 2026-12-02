@@ -146,7 +146,8 @@ public sealed class GroupManagementTicketPresenceTests : IDisposable
         await Run(page, write);
 
         Assert.Single(_authorization.ReceivedCalls());
-        Assert.DoesNotContain(AuditRows(), row => row.TryGetProperty("refusedAt", out _));
+        // The refusal recorded is the authorization check's, never the ticket's.
+        Assert.All(AuditRows(), row => Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString()));
         var shown = Shown(page);
         Assert.False(shown.Success);
         Assert.Contains("Authorization denied", shown.Message, StringComparison.Ordinal);
@@ -203,6 +204,7 @@ public sealed class GroupManagementTicketPresenceTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);

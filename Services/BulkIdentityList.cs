@@ -231,6 +231,12 @@ public sealed record BulkRowOutcome(string Label, bool Done, string Message)
     /// callers that do not distinguish keep their meaning.
     /// </summary>
     public bool Changed { get; init; } = true;
+
+    /// <summary>
+    /// The authorization refusal that stopped this member's write with nothing sent for it; null for every other
+    /// outcome. A refusal of the operator's own permission stops a batch: the members after it are not attempted.
+    /// </summary>
+    public WriteRefusal? Refusal { get; init; }
 }
 
 /// <summary>
@@ -265,6 +271,50 @@ public static class BulkOutcomeSummary
         /// </summary>
         public string AlreadyNote(string already) => AlreadyCount > 0 ? $", {AlreadyCount} {already}" : "";
     }
+
+    /// <summary>The detail of a member a batch did not attempt, once the operator's permission refused at an earlier member.</summary>
+    public const string NotAttemptedAfterRefusal = "Not attempted - the batch stopped when your permission could no longer be confirmed.";
+
+    /// <summary>
+    /// A batch's members, one at a time through the single member's path. A refusal of the operator's own permission -
+    /// at the member's ask or at the service's - stops the members after it, which are listed as not attempted; a
+    /// protected member or group the operator may not service is that member's refusal, and the batch goes on.
+    /// </summary>
+    public static async Task<(List<BulkRowOutcome> Outcomes, WriteRefusal? StoppedBy, int StoppedAt)> RunUntilRefusedAsync<T>(
+        IReadOnlyList<T> rows, Func<T, string> label, Func<T, Task<BulkRowOutcome>> one)
+    {
+        var outcomes = new List<BulkRowOutcome>(rows.Count);
+        WriteRefusal? stoppedBy = null;
+        var stoppedAt = -1;
+        foreach (var row in rows)
+        {
+            if (stoppedBy is not null)
+            {
+                outcomes.Add(new BulkRowOutcome(label(row), false, NotAttemptedAfterRefusal) { Changed = false });
+                continue;
+            }
+
+            var outcome = await one(row);
+            outcomes.Add(outcome);
+            if (outcome.Refusal is { OfTheTarget: false } refusal)
+            {
+                stoppedBy = refusal;
+                stoppedAt = outcomes.Count - 1;
+            }
+        }
+
+        return (outcomes, stoppedBy, stoppedAt);
+    }
+
+    /// <summary>
+    /// What a batch the operator's permission stopped part-way says, after an earlier member's write: why it stopped -
+    /// "Authorization could not be re-checked" for a check that could not be made - what was written and what was not
+    /// attempted. Never "Nothing was written": members before it may have been.
+    /// </summary>
+    public static string StoppedPartWay(WriteRefusal refusal, Summary summary, string verb, string already, int notAttempted) =>
+        $"Stopped part-way: your permission to change this group's membership could no longer be confirmed " +
+        $"({(refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable : refusal.Message)}). " +
+        $"{summary.ChangedCount} of {summary.Requested} member(s) {verb}{summary.AlreadyNote(already)}; {notAttempted} not attempted - see the outcome table.";
 
     public static Summary Of(IReadOnlyList<BulkRowOutcome> rows)
     {

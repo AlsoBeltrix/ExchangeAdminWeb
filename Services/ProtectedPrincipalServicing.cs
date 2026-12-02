@@ -224,7 +224,33 @@ public static class ProtectedPrincipalServicing
     /// failure and is used verbatim. <paramref name="ServicedNote"/> is set only when an
     /// authorised servicer overrode the refusal and must reach the audit call's extra.
     /// </summary>
-    public sealed record WriteTargetDecision(bool Allowed, string? FailReason, string? ServicedNote);
+    /// <remarks>
+    /// <paramref name="MatchedRules"/> are the rules a protected target matched; <paramref name="ServicerUnreadable"/> is true
+    /// when the target is protected and the servicer entry could not be read - nothing is known of the operator's grant,
+    /// which a write refuses as a check that could not be made (<see cref="ServicerUnreadableRefusal"/>), never as a
+    /// protected target the operator may not service.
+    /// </remarks>
+    public sealed record WriteTargetDecision(
+        bool Allowed, string? FailReason, string? ServicedNote, IReadOnlyList<string>? MatchedRules = null, bool ServicerUnreadable = false)
+    {
+        /// <summary>
+        /// What this decision found of the target, for the write's re-check: not protected, or protected and written only
+        /// while the operator may service it in <paramref name="moduleId"/> - decided again at every ask, qualified
+        /// "write target" as this gate's note is.
+        /// </summary>
+        /// <param name="notServiced">The refusal of an operator who may not service the target, in the caller's words.</param>
+        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, WriteRefusal notServiced)
+        {
+            if (!Allowed)
+                throw new InvalidOperationException("A write-target decision that refused the write cannot be stated as a write's target.");
+
+            return MatchedRules is { Count: > 0 } rules
+                ? TargetProtection.Protected(servicers, moduleId, rules, WriteTargetQualifier, notServiced)
+                : TargetProtection.NotProtected;
+        }
+    }
+
+    private const string WriteTargetQualifier = "write target";
 
     /// <summary>
     /// The one write-target gate every on-prem group module consults (plan T1): may members be
@@ -255,8 +281,10 @@ public static class ProtectedPrincipalServicing
             if (!check.IsProtected)
                 return new(true, null, null);
 
-            var note = NoteFor(servicers, actingUser, moduleId, check.MatchedRules, qualifier: "write target");
-            return note is null ? new(false, null, null) : new(true, null, note);
+            var (note, couldNotBeRead) = Servicing(servicers, actingUser, moduleId, check.MatchedRules, WriteTargetQualifier);
+            return note is null
+                ? new(false, null, null, check.MatchedRules, ServicerUnreadable: couldNotBeRead)
+                : new(true, null, note, check.MatchedRules);
         }
         catch (Exception ex)
         {

@@ -492,8 +492,11 @@ public sealed class ProtectedGroupWriteTargetTests : IDisposable
         // Wiring: every post-override failure return in both services is wrapped, so a failed
         // write on a protected target still audits who was authorised to attempt it.
         var gm = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "GroupManagementService.cs"));
-        Assert.Equal(7, System.Text.RegularExpressions.Regex.Matches(
+        // Before the write, the first check's note; after it, the note of the ask that let it go.
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(
             gm, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(combinedNote)")).Count);
+        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(
+            gm, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(note)")).Count);
         var ssg = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
             ssg, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(combinedNote)")).Count);
