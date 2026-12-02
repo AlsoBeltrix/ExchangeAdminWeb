@@ -1459,7 +1459,7 @@
                 @* R13, queue item 12. *@
                 <button class="dropdown-item" type="button"
                         disabled="@(IsBusy || pendingActionLabel != null)"
-                        title="Sets a future time for the selected batches to finalise, even while they are still syncing."
+                        title="Sets a future time for the selected batches to finalise, even while they are still syncing; a time that has passed by the moment it would be sent is not sent."
                         @onclick="StageScheduleSelected">
                     Schedule completion...
                 </button>
