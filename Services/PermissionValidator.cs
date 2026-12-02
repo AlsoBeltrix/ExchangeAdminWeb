@@ -628,11 +628,14 @@ public class PermissionValidator
     /// </remarks>
     public sealed record TargetValidation
     {
-        private TargetValidation(string? error, string? servicedNote, ValidatedMailbox? mailbox)
+        private TargetValidation(string? error, string? servicedNote, ValidatedMailbox? mailbox,
+            IReadOnlyList<string>? matchedRules = null, bool servicerUnreadable = false)
         {
             Error = error;
             ServicedNote = servicedNote;
             Mailbox = mailbox;
+            MatchedRules = matchedRules;
+            ServicerUnreadable = servicerUnreadable;
         }
 
         /// <summary>The refusal to show the operator and audit, or null to proceed.</summary>
@@ -644,13 +647,44 @@ public class PermissionValidator
         /// <summary>The mailbox the write is bound to. Non-null exactly when <see cref="Error"/> is null.</summary>
         public ValidatedMailbox? Mailbox { get; }
 
+        /// <summary>The protection rules a serviced target matched; null for a target that is not protected.</summary>
+        public IReadOnlyList<string>? MatchedRules { get; }
+
+        /// <summary>
+        /// The target is protected and the servicer entry could not be read: nothing is known of the operator's grant.
+        /// <see cref="Error"/> is then the refusal of a check that could not be made
+        /// (<see cref="ProtectedPrincipalServicing.ServicerUnreadableRefusal"/>), never the protected target's refusal.
+        /// </summary>
+        public bool ServicerUnreadable { get; }
+
         public static TargetValidation Allow(ValidatedMailbox mailbox) =>
             new(null, null, mailbox ?? throw new ArgumentNullException(nameof(mailbox)));
 
         public static TargetValidation Deny(string error) => new(error, null, null);
 
-        public static TargetValidation Serviced(string note, ValidatedMailbox mailbox) =>
-            new(null, note, mailbox ?? throw new ArgumentNullException(nameof(mailbox)));
+        public static TargetValidation Serviced(string note, IReadOnlyList<string> matchedRules, ValidatedMailbox mailbox) =>
+            new(null, note, mailbox ?? throw new ArgumentNullException(nameof(mailbox)), matchedRules);
+
+        internal static TargetValidation ServicerEntryUnreadable() =>
+            new(ProtectedPrincipalServicing.ServicerUnreadableRefusal.Message, null, null, servicerUnreadable: true);
+
+        /// <summary>
+        /// What this validation found of the target, for the write's re-check: not protected, or protected and written
+        /// only while the operator may service it in <paramref name="moduleId"/> - decided again at every ask.
+        /// </summary>
+        /// <param name="notServiced">The refusal of an operator who may not service the target, in the caller's words.</param>
+        public TargetProtection ForRecheck(ProtectedPrincipalServicerService servicers, string moduleId, WriteRefusal notServiced)
+        {
+            if (Error is not null)
+                throw new InvalidOperationException("A target validation that refused the write cannot be stated as a write's target.");
+
+            if (ServicedNote is null)
+                return TargetProtection.NotProtected;
+
+            return MatchedRules is { Count: > 0 } rules
+                ? TargetProtection.Protected(servicers, moduleId, rules, qualifier: null, notServiced)
+                : throw new InvalidOperationException("A serviced target validation names no rule the target matched.");
+        }
     }
 
     /// <summary>
@@ -780,9 +814,11 @@ public class PermissionValidator
                 // An authorised servicer for THIS module may proceed. moduleId is passed by the
                 // caller and never defaulted, so a Mailbox grant cannot authorise Calendar or
                 // Out of Office.
-                var note = ServicerNote(actingUser, moduleId, result.MatchedRules);
+                var (note, couldNotBeRead) = ServicerNote(actingUser, moduleId, result.MatchedRules);
                 if (note is not null)
-                    return await BindWriteTargetAsync(targetMailbox, note, centralResolved, centralMailbox, legacy: default);
+                    return await BindWriteTargetAsync(targetMailbox, note, result.MatchedRules, centralResolved, centralMailbox, legacy: default);
+                if (couldNotBeRead)
+                    return ServicerEntryUnreadable(targetMailbox);
 
                 _logger.LogWarning("Attempted operation on protected principal: {Target} (rules: {Rules})", targetMailbox, string.Join(", ", result.MatchedRules));
                 return TargetValidation.Deny($"Access denied: {targetMailbox} is protected and cannot be modified through this interface.");
@@ -821,9 +857,11 @@ public class PermissionValidator
                 }
                 if (typedResult.IsProtected)
                 {
-                    var typedNote = ServicerNote(actingUser, moduleId, typedResult.MatchedRules);
+                    var (typedNote, typedCouldNotBeRead) = ServicerNote(actingUser, moduleId, typedResult.MatchedRules);
                     if (typedNote is not null)
-                        return await BindWriteTargetAsync(targetMailbox, typedNote, centralResolved, centralMailbox, legacy: default);
+                        return await BindWriteTargetAsync(targetMailbox, typedNote, typedResult.MatchedRules, centralResolved, centralMailbox, legacy: default);
+                    if (typedCouldNotBeRead)
+                        return ServicerEntryUnreadable(targetMailbox);
 
                     _logger.LogWarning(
                         "Attempted operation on protected principal by the address typed: {Target} (rules: {Rules})",
@@ -858,15 +896,26 @@ public class PermissionValidator
             // mechanism, so a servicer grant must apply here too - otherwise whether an operator
             // can service a VIP would depend on WHICH list happens to name them, which is
             // invisible from the UI and impossible to reason about.
-            var note = ServicerNote(actingUser, moduleId, [$"excluded-user list: {targetMailbox}"]);
+            string[] listed = [$"excluded-user list: {targetMailbox}"];
+            var (note, couldNotBeRead) = ServicerNote(actingUser, moduleId, listed);
             if (note is not null)
-                return await BindWriteTargetAsync(targetMailbox, note, centralResolved, centralMailbox, exclusion);
+                return await BindWriteTargetAsync(targetMailbox, note, listed, centralResolved, centralMailbox, exclusion);
+            if (couldNotBeRead)
+                return ServicerEntryUnreadable(targetMailbox);
 
             _logger.LogWarning("Attempted operation on excluded user: {Target}", targetMailbox);
             return TargetValidation.Deny($"Access denied: {targetMailbox} is protected and cannot be modified through this interface.");
         }
 
-        return await BindWriteTargetAsync(targetMailbox, servicedNote: null, centralResolved, centralMailbox, exclusion);
+        return await BindWriteTargetAsync(targetMailbox, servicedNote: null, matchedRules: null, centralResolved, centralMailbox, exclusion);
+    }
+
+    // A protected target whose servicer entry could not be read: refused as a check that could not be made, never as
+    // the protected target's refusal.
+    private TargetValidation ServicerEntryUnreadable(string targetMailbox)
+    {
+        _logger.LogWarning("Blocking operation on protected principal {Target} - the servicer entry could not be read", targetMailbox);
+        return TargetValidation.ServicerEntryUnreadable();
     }
 
     /// <summary>
@@ -889,6 +938,7 @@ public class PermissionValidator
     private async Task<TargetValidation> BindWriteTargetAsync(
         string targetMailbox,
         string? servicedNote,
+        IReadOnlyList<string>? matchedRules,
         bool centralResolved,
         ValidatedMailbox? centralMailbox,
         ExclusionCheck legacy)
@@ -938,7 +988,7 @@ public class PermissionValidator
 
         return servicedNote is null
             ? TargetValidation.Allow(mailbox)
-            : TargetValidation.Serviced(servicedNote, mailbox);
+            : TargetValidation.Serviced(servicedNote, matchedRules!, mailbox);
     }
 
     /// <summary>The refusal for a target with no mailbox the write could be bound to.</summary>
@@ -973,7 +1023,8 @@ public class PermissionValidator
     }
 
     /// <summary>
-    /// The servicer note for this operator in this module, or null to refuse.
+    /// The servicer note for this operator in this module, or null to refuse - with <c>CouldNotBeRead</c> true when the
+    /// servicer entry could not be read.
     /// </summary>
     /// <remarks>
     /// Refuses outright when <paramref name="moduleId"/> is absent. That is what makes the
@@ -981,15 +1032,15 @@ public class PermissionValidator
     /// service - and a future caller that forgets the module id gets the refusing behaviour rather
     /// than a borrowed grant.
     /// </remarks>
-    private string? ServicerNote(
+    private (string? Note, bool CouldNotBeRead) ServicerNote(
         System.Security.Claims.ClaimsPrincipal? actingUser,
         string? moduleId,
         IEnumerable<string> matchedRules)
     {
         if (actingUser is null || string.IsNullOrWhiteSpace(moduleId))
-            return null;
+            return (null, false);
 
-        return ProtectedPrincipalServicing.NoteFor(_servicers, actingUser, moduleId, matchedRules);
+        return ProtectedPrincipalServicing.Servicing(_servicers, actingUser, moduleId, matchedRules);
     }
 
     /// <summary>The self-grant check's name in the timing line (kd-88).</summary>
