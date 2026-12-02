@@ -2134,6 +2134,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   schedules (the test of `Start-MigrationBatch -Identity <BatchGuid>`); M365 and Named Locations writes still
   show done on real 201/204 answers; a Cloud Password Reset reveal still shows the password once to the same
   operator; a Message Analysis export still notifies the prefilled address.
+  (cv) RE-CHECK BATCH 2, FAMILIES D AND E STARTED (two Opus agents): D Conference Rooms (branch
+  `fix/recheck-before-write-2d`, worktree `d2d`, scratchpad `brief-d2d.md` - its protection exemption kept
+  exactly, the page's bool `ReauthorizeAsync` replaced by the shared permission, the ask before each write of
+  a multi-write click, the job submission / cancel / remove in scope, the queued job's own rows out of scope);
+  E Emergency Disable (branch `fix/recheck-before-write-2e`, worktree `d2e`, `brief-d2e.md` - a refusal
+  part-way is a step outcome: later writes are not sent and the run still ends with its closing row, its owed
+  decision and its notice; `NoteFor` moved; stop-and-hand-back if the service needs more than the reference
+  reshaping). Each is a NEW change: one Codex general + narrow pass after its merge. STILL TO START: H the
+  admin pages; session-check slice 3 (after slice 2's review). STILL IN FLIGHT: RB, session-check slice 2.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
