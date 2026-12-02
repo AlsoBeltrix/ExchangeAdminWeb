@@ -58,6 +58,15 @@ public sealed record LicenseBulkResult(
 
     /// <summary>The run was stopped by <see cref="StoppedBy"/> before any account's write was sent: nothing was written.</summary>
     public bool StoppedBeforeAnyWrite { get; init; }
+
+    /// <summary>Accounts whose write was sent and whose outcome is not known: counted apart from <see cref="Failed"/>.</summary>
+    public int NotConfirmed { get; init; }
+
+    /// <summary>
+    /// The run is not a success and every account not done is one whose outcome is not known: recorded Undetermined and
+    /// mailed as an outcome not known, never as failed.
+    /// </summary>
+    public bool OutcomeUnknown { get; init; }
 }
 
 public class LicensingUpdatesService
@@ -217,9 +226,10 @@ public class LicensingUpdatesService
         var unchanged = results.Count(r => r.Status == "Unchanged");
         var protectedCount = results.Count(r => r.Status == "Protected");
         var checkFailedCount = results.Count(r => r.Status == "CheckFailed");
-        // Every row that is not done fails the run: an error, a write the read-back did not show, a refusal of the
-        // operator's permission and the rows it left not attempted.
-        var failed = results.Count(r => r.Status is "Error" or NotConfirmedStatus or RefusedStatus or NotAttemptedStatus);
+        // Every row that is not done fails the run: an error, a refusal of the operator's permission and the rows it left
+        // not attempted - and a write whose outcome is not known, counted apart.
+        var failed = results.Count(r => r.Status is "Error" or RefusedStatus or NotAttemptedStatus);
+        var notConfirmed = results.Count(r => r.Status == NotConfirmedStatus);
 
         foreach (var row in results)
         {
@@ -243,7 +253,8 @@ public class LicensingUpdatesService
                     row.Status == "Success" || row.Status == "Unchanged",
                     ticketNumber: ticket,
                     errorDetail: row.Refusal?.Recorded ?? row.Error,
-                    extra: extra);
+                    extra: extra,
+                    filedAs: row.Status == NotConfirmedStatus ? AuditResult.Undetermined : null);
             }
             catch (Exception auditEx)
             {
@@ -254,9 +265,11 @@ public class LicensingUpdatesService
         // A protected account refused at the ask before its write - its servicer grant gone - wrote nothing: the run goes on
         // to the next account, but is no success.
         var refusedAtTheSend = results.Count(r => r.Status == "Protected" && r.Refusal is not null);
-        var overallSuccess = checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0;
+        var overallSuccess = checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0 && notConfirmed == 0;
+        // Every account not done is one whose outcome is not known: an outcome not known, never a failure.
+        var outcomeUnknown = !overallSuccess && notConfirmed > 0 && checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0;
         scope.Complete(overallSuccess, !overallSuccess
-            ? $"{checkFailedCount} check failures, {failed} errors, {refusedAtTheSend} refused before the write"
+            ? $"{checkFailedCount} check failures, {failed} errors, {notConfirmed} not confirmed, {refusedAtTheSend} refused before the write"
             : null);
 
         string? error;
@@ -269,13 +282,17 @@ public class LicensingUpdatesService
                 ? stoppedBy.Message
                 : $"Stopped part-way: your permission to update licences could no longer be confirmed " +
                   $"({(stoppedBy.CouldNotBeMade ? AuthorizationRecheck.Unreadable : stoppedBy.Message)}). " +
-                  $"{succeeded} of {preview.Rows.Count} account(s) updated; 1 refused, " +
+                  $"{succeeded} of {preview.Rows.Count} account(s) updated" +
+                  $"{(notConfirmed > 0 ? $", {notConfirmed} not confirmed" : "")}; 1 refused, " +
                   $"{results.Count(r => r.Status == NotAttemptedStatus)} not attempted - see the results table.";
         }
         else
         {
             error = checkFailedCount > 0 ? "Protection system unavailable for some targets."
+                : failed > 0 && notConfirmed > 0 ? $"{failed} row(s) failed and {notConfirmed} could not be confirmed - see the results table."
                 : failed > 0 ? $"{failed} row(s) failed."
+                : refusedAtTheSend > 0 && notConfirmed > 0 ? $"{refusedAtTheSend} protected account(s) refused before the write and {notConfirmed} could not be confirmed - see the results table."
+                : notConfirmed > 0 ? $"{notConfirmed} account(s) could not be confirmed: the write was sent and the read-back did not show the value - see the results table."
                 : refusedAtTheSend > 0 ? $"{refusedAtTheSend} protected account(s) refused before the write: nothing was written to them - see the results table."
                 : null;
         }
@@ -285,6 +302,8 @@ public class LicensingUpdatesService
         {
             StoppedBy = run.StoppedBy,
             StoppedBeforeAnyWrite = run.StoppedBeforeAnyWrite,
+            NotConfirmed = notConfirmed,
+            OutcomeUnknown = outcomeUnknown,
         };
     }
 

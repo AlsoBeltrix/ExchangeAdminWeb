@@ -28,7 +28,7 @@
 
 <div class="container-fluid">
     <div class="alert alert-info py-2 mb-3">
-        <small>Bulk update Exchange licensing SKU assignments via CSV upload. Target attribute: <code>extensionAttribute11</code>. Each account is read back after its write; one that does not show the value is NotConfirmed.</small>
+        <small>Bulk update Exchange licensing SKU assignments (<code>extensionAttribute11</code>) via CSV upload. Every write is read back, even one that reported an error; one the read-back cannot settle is "Not confirmed". An account moved or renamed since it was checked is refused.</small>
     </div>
     <h1 class="mb-4">Licensing Updates<ModuleVersion /></h1>
 
@@ -137,6 +137,10 @@
                             <span class="badge bg-secondary me-1">@applyResult.Unchanged unchanged</span>
                             <span class="badge bg-warning text-dark me-1">@applyResult.Protected protected</span>
                             <span class="badge bg-danger me-1">@applyResult.Failed failed</span>
+                            @if (applyResult.NotConfirmed > 0)
+                            {
+                                <span class="badge bg-warning text-dark me-1">@applyResult.NotConfirmed not confirmed</span>
+                            }
                         </div>
                         <div>
                             <table class="table table-sm mb-0">
@@ -157,11 +161,12 @@
                                             "Success" => "table-success",
                                             "Unchanged" => "",
                                             "Protected" => "table-warning",
+                                            LicensingUpdatesService.NotConfirmedStatus => "table-warning",
                                             _ => "table-danger"
                                         };
                                         <tr class="@rowClass">
                                             <td><small>@(row.UserPrincipalName ?? row.InputIdentity)</small></td>
-                                            <td><small><strong>@row.Status</strong></small></td>
+                                            <td><small><strong>@(row.Status == LicensingUpdatesService.NotConfirmedStatus ? "Not confirmed" : row.Status)</strong></small></td>
                                             <td><small>@(row.PreviousValue ?? "—")</small></td>
                                             <td><small>@(row.NewValue ?? "—")</small></td>
                                             <td><small class="text-danger">@row.Error</small></td>
@@ -442,8 +447,9 @@
                         ["Succeeded"] = applied.Succeeded.ToString(),
                         ["Unchanged"] = applied.Unchanged.ToString(),
                         ["Protected/Blocked"] = applied.Protected.ToString(),
-                        ["Failed"] = applied.Failed.ToString()
-                    }, applied.Error);
+                        ["Failed"] = applied.Failed.ToString(),
+                        ["Not confirmed"] = applied.NotConfirmed.ToString()
+                    }, applied.Error, outcomeUnknown: applied.OutcomeUnknown);
             }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for licensing apply"); }
         }

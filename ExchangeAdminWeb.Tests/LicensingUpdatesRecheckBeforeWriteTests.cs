@@ -408,13 +408,38 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
 
         await Call(page, "RunApply");
 
+        // Not known is its own outcome: the row Undetermined, the table "Not confirmed", the mail an outcome not known.
         var row = Assert.Single(_h.AuditRows());
-        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Undetermined", Text(row, "result"));
         Assert.Contains($"[{LicensingUpdatesService.NotConfirmedStatus}]", Text(row, "target"), StringComparison.Ordinal);
         var shown = RenderedText(page);
-        Assert.Contains("Not confirmed", shown, StringComparison.Ordinal);
+        Assert.Matches(@"\b1\s+not confirmed", shown);
+        Assert.Matches(@"\b0\s+failed", shown);
+        Assert.Matches(@"Not confirmed\s+E1", shown); // the row's status cell, before its previous value
+        Assert.DoesNotContain(" NotConfirmed ", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("directory sync", shown, StringComparison.Ordinal);
         Assert.False(Assert.Single(_h.AdminNotices()).Success);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), Assert.Single(_h.AdminMails()).Body, StringComparison.Ordinal);
+    }
+
+    // A run with a failed account beside one not confirmed is a failure: the not-confirmed row stays Undetermined, the mail
+    // says failed, never an outcome not known.
+    [Fact]
+    public async Task AFailedAccountBesideOneNotConfirmed_IsMailedAsAFailure()
+    {
+        var page = PageFor(2);
+        _dir.WritesDropped = true;
+        _dir.Accounts.RemoveAt(1);
+        _dir.Accounts.Add(new StandInDirectory.Account { Dn = People[1].Dn, Guid = Guid.Parse("5a5a5a5a-0000-4000-8000-0000000000aa"), Value = "E1" });
+
+        await Call(page, "RunApply");
+
+        var rows = _h.AuditRows();
+        Assert.Equal("Undetermined", Text(rows[0], "result"));
+        Assert.Equal("Failed", Text(rows[1], "result"));
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.DoesNotContain(StatusRow("NOT CONFIRMED"), mail.Body, StringComparison.Ordinal);
+        Assert.Contains("1 row(s) failed and 1 could not be confirmed", RenderedText(page), StringComparison.Ordinal);
     }
 
     // An account that cannot be read back after its write says nothing of the value: not confirmed, never updated.
@@ -431,7 +456,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         await Call(page, "RunApply");
 
         var row = Assert.Single(_h.AuditRows());
-        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Undetermined", Text(row, "result"));
         Assert.Contains("could not be read back", RenderedText(page), StringComparison.Ordinal);
     }
 
