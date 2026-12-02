@@ -635,7 +635,11 @@
 
             if (result.Success)
             {
-                operationResult = completed = (true, $"Successfully updated {result.AppliedChanges?.Count ?? 0} attribute(s) for {target.DisplayName}.");
+                // A save that wrote says the cloud follows only at the next directory sync; one that found nothing to
+                // change does not.
+                operationResult = completed = (true, OnPremisesSyncNote.After(
+                    $"Successfully updated {result.AppliedChanges?.Count ?? 0} attribute(s) for {target.DisplayName}.",
+                    result.AppliedChanges is { Count: > 0 }, "the account is"));
 
                 showDiffPreview = false;
                 pendingChanges = new();

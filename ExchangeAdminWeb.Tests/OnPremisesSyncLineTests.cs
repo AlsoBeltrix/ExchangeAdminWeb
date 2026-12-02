@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using AePage = ExchangeAdminWeb.Components.Pages.ADAttributeEditor;
 using GmPage = ExchangeAdminWeb.Components.Pages.GroupManagement;
 using SsgPage = ExchangeAdminWeb.Components.Pages.SelfServiceGroups;
 
@@ -290,6 +291,87 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         public override Task<MembershipChangeResult> RemoveListedMemberAsync(
             string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser, string? memberDn = null) =>
             Task.FromResult(answer);
+    }
+
+    // ---- AD Attribute Editor ----------------------------------------------------------------
+
+    // The editor's real service over AttributeEditorHarness's in-memory directory: no domain is reached.
+
+    [Fact]
+    public async Task AttributeEditor_ASaveThatWroteAndReadBack_EndsWithTheSyncLine()
+    {
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex();
+        var page = AttributeEditorPageShowing(h, alex, new AttributeChange("title", "Job Title", "Analyst", "Lead Analyst"));
+
+        await Invoke(page, "ConfirmSave");
+
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.True(shown.success);
+        Assert.Single(h.Ad.Sets);
+        Assert.EndsWith(" " + OnPremisesSyncNote.Line("the account is"), shown.message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AttributeEditor_ASaveTheReadBackDoesNotConfirm_DoesNotCarryTheSyncLine()
+    {
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex();
+        h.Ad.SetChangesNothing = true;
+        var page = AttributeEditorPageShowing(h, alex, new AttributeChange("title", "Job Title", "Analyst", "Lead Analyst"));
+
+        await Invoke(page, "ConfirmSave");
+
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.False(shown.success);
+        Assert.Single(h.Ad.Sets);
+        Assert.DoesNotContain("directory sync", shown.message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AttributeEditor_ASaveWithNothingToChange_DoesNotCarryTheSyncLine()
+    {
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex(title: "Lead Analyst");
+        var page = AttributeEditorPageShowing(h, alex, new AttributeChange("title", "Job Title", "Analyst", "Lead Analyst"));
+
+        await Invoke(page, "ConfirmSave");
+
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.True(shown.success);
+        Assert.Empty(h.Ad.Sets);
+        Assert.DoesNotContain("directory sync", shown.message, StringComparison.Ordinal);
+    }
+
+    private AePage AttributeEditorPageShowing(AttributeEditorHarness h, LocalAd.User user, params AttributeChange[] changes)
+    {
+        var granted = new HashSet<string>(StringComparer.Ordinal) { "ADAttributeEditor", "ADAttributeEditorLevel1" };
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(call => Task.FromResult(granted.Contains(call.ArgAt<string>(2))
+                ? AuthorizationResult.Success()
+                : AuthorizationResult.Failed()));
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(AttributeEditorHarness.Operator()));
+
+        var page = new AePage();
+        SetProperty(page, "EditorService", h.Service);
+        SetProperty(page, "Progress", _progress);
+        SetProperty(page, "ProtectedPrincipalService", h.Protection);
+        SetProperty(page, "Servicers", h.Servicers);
+        SetProperty(page, "AuthStateProvider", authState);
+        SetProperty(page, "AuthorizationService", authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
+        SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
+        SetProperty(page, "Email", h.Email);
+        SetProperty(page, "Logger", NullLogger<AePage>.Instance);
+        SetField(page, "currentUser", @"EXAMPLE\operator");
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "ticketNumber", Ticket);
+        SetField(page, "lookupResult", new AttributeLookupResult(
+            true, null, AttributeEditorHarness.PrincipalFor(user), "OnPremAD", false, null, null));
+        SetField(page, "pendingChanges", changes.ToList());
+        return page;
     }
 
     // ---- harness ----------------------------------------------------------------------------

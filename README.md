@@ -1020,6 +1020,10 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   back ("Reverted") and those it did not ("Not confirmed"). If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
   the save goes to the domain name
   and judges by the values' own types, as before (a warning is logged)
+- A save that wrote and read back ends its result with "This change was made in on-premises Active Directory only: if
+  the account is synced to the cloud, the cloud shows it only after the next directory sync." The app does not know
+  whether an account or an attribute is synced, so the sentence is conditional. A failed, refused or no-change save
+  does not carry it, and no notice quotes it; an undo from the Event Log does not add it
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
   permission, the changes actually being made - by the Editable Attributes rows as they stand at that moment, their
