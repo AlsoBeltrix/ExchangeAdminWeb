@@ -2675,15 +2675,17 @@ rendered (aud-a29g).
   not answer within 60 seconds, or the access settings or the sign-in cannot be read - the page is
   refused (fail closed) and the audit line's reason is `Unverified`; no older answer stands in for
   it, no failure is counted, and nothing else changes. During a directory outage a page load waits
-  for the lookup, at most 60 seconds, and the status frame shows it loading. Page requests keep
-  their own answers, apart from the open tabs' checks: an answer whose lookup started less than
-  `RevalidationInterval` ago confirms the request without a read; when none does, one lookup is
-  made for the account, shared by every page request that needs it meanwhile. A refusal is always
-  decided by a fresh read, so restored access works at the next request. So page loads cost at most
-  one directory read per account per interval, beside the tabs' own checks. An operator
-  removed from a group within one interval of their account's last check can therefore still have
-  one page rendered; the tab it opens is ended by its own check on connect, and every later page
-  request is refused. The off-switch turns this check off too.
+  for the lookup, at most 60 seconds, and the status frame shows it loading. Page requests and the
+  open tabs' checks share their answers: the answer read last for an account, by either, is the
+  one both decide on. An answer whose lookup started less than `RevalidationInterval` ago confirms
+  a page request without a read; when none does, one lookup is made for the account, shared by
+  every page request that needs it meanwhile, and a lookup whose directory command has not returned
+  keeps the account's place, so no second one is started beside it. A recorded refusal is read
+  again by each page request (overlapping ones share that read), so restored access works at the
+  next request; a failed lookup is tried again by the next request. After a removal, an open tab is
+  ended by its own next check; once any check, a tab's or a page request's, has read the removal,
+  every reload is refused. Until one has, a reload within one interval of the last confirming read
+  is still rendered. The off-switch turns this check off too.
 - Under Kerberos a reload brings back the same group list until Windows renews its ticket, so an
   operator who keeps being signed out after their access was restored should sign out of Windows
   and back in.

@@ -73,8 +73,9 @@ public sealed record MembershipRevalidationResult(
 /// </para>
 /// <para>
 /// The app's page requests are no longer checked here: <see cref="Middleware.PageRequestRevalidationMiddleware"/> asks
-/// <see cref="OperatorAccessCheck"/>, which keeps its own answers, so a page request neither reads nor charges this
-/// class's answers and count. What follows describes <see cref="RevalidatePageRequestAsync"/> as it stands until the
+/// <see cref="OperatorAccessCheck"/>. The two share every answer either reads, both ways, so the answer read last for an
+/// account, by either, is the one both decide on; a page request's failed lookup charges nothing here. What follows
+/// describes <see cref="RevalidatePageRequestAsync"/> as it stands until the
 /// circuit moves onto that check too. Every successful directory read is recorded per account,
 /// and a page request may be confirmed by a recorded answer whose read started less than
 /// <see cref="CircuitRevalidationOptions.Interval"/> ago - the window an open circuit already has -
@@ -135,18 +136,40 @@ public sealed class CircuitMembershipRevalidator
     private readonly object _answersSync = new();
 
     private readonly ILogger _logger;
+    private readonly OperatorAccessCheck? _accessCheck;
+    private readonly TimeProvider? _clock;
     private long _fallbacks;
 
     public CircuitMembershipRevalidator(
         IOperatorMembershipDirectory directory,
         AuthorizationGroupInventory inventory,
         CircuitRevalidationOptions options,
-        ILogger<CircuitMembershipRevalidator>? logger = null)
+        ILogger<CircuitMembershipRevalidator>? logger = null,
+        OperatorAccessCheck? accessCheck = null)
     {
         _directory = directory;
         _inventory = inventory;
         _options = options;
         _logger = (ILogger?)logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        // The page request's check and this one share every answer either reads, both ways.
+        _accessCheck = accessCheck;
+        if (accessCheck is not null)
+        {
+            // Subscribed first, then the answers it already holds - page requests run before the first tab creates this
+            // class - so none is missed; recording keeps the newer of two either way.
+            accessCheck.AnswerRecorded += OnAccessCheckRecorded;
+            foreach (var (userSid, answer) in accessCheck.RecordedAnswers())
+                OnAccessCheckRecorded(userSid, answer);
+        }
+    }
+
+    // An answer the page request's check read: recorded here as one of this class's own reads would be, unless a newer
+    // one is held. Not handed back.
+    private void OnAccessCheckRecorded(string userSid, AccountAnswer answer)
+    {
+        lock (_answersSync)
+            RecordLocked(userSid, answer.Membership, answer.Started, share: false);
     }
 
     /// <summary>
@@ -170,9 +193,14 @@ public sealed class CircuitMembershipRevalidator
 
     /// <summary>
     /// The monotonic clock a recorded answer's age is measured on. A test sets its own; nothing else
-    /// does (the <see cref="Services.OperatorMembershipDirectory.WorkerScheduler"/> pattern).
+    /// does (the <see cref="Services.OperatorMembershipDirectory.WorkerScheduler"/> pattern). Unset, it is the page
+    /// request's check's clock, so the answers the two share are stamped on one clock.
     /// </summary>
-    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+    internal TimeProvider Clock
+    {
+        get => _clock ?? _accessCheck?.Clock ?? TimeProvider.System;
+        init => _clock = value;
+    }
 
     /// <summary>The circuit's check: the open check and the interval loop. Always reads the directory.</summary>
     public Task<MembershipRevalidationResult> RevalidateAsync(
@@ -469,8 +497,12 @@ public sealed class CircuitMembershipRevalidator
     /// <summary>Run as a path has settled a check, for a test that waits for both; nothing else sets it.</summary>
     internal Action<SettlingPath>? AfterSettling { get; init; }
 
-    private void RecordLocked(string userSid, OperatorDirectoryMembership membership, long started)
+    private void RecordLocked(string userSid, OperatorDirectoryMembership membership, long started, bool share = true)
     {
+        // The page request's check decides on the newest answer too (it keeps the newer of the two).
+        if (share)
+            _accessCheck?.Record(userSid, membership, started);
+
         // A later read replaces the answer, and with it the count of failed reads in a row (rev-e1): the directory has
         // answered since. An earlier read never replaces a later answer; and a read that started no later than a failed
         // read the answer was charged with does not show the directory answering after that failure, so its answer
