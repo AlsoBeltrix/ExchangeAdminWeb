@@ -2166,6 +2166,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   slice 2: "Directory lookup started for <account> (Policy <Section>)" at most once per account per interval;
   a test account removed from a module's group is refused at its next click that asks the policy; Admin
   Settings still opens for an admin; with the off switch no lookup lines for policy decisions.
+  (cx) SLICE 2's REVIEW RETURNED AND TRIAGED (no CRITICAL; 7 HIGH, 5 MEDIUM; verbatim
+  `.agents/review/session-check-slice2-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). REPAIRS
+  DISPATCHED, two Opus agents, before slice 3: (A) branch `fix/session-check-slice2-repairs`, worktree `sca2r`,
+  `brief-sca2r.md` - the shared code: an admin policy granted only on a confirmed group of that policy; one
+  account per decision; a waiter given the answer the store holds; settings re-read after a wait; a definite
+  denial said as a denial; inventory preparation bounded; README scoped; AND Module Config's delegated grant
+  decided on the directory's answer (review 5 - moved from the triage's agent B to A, since it needs the
+  handler's rule and A owns those files). (B) branch `fix/session-check-slice2-pages`, worktree `sca2p`,
+  `brief-sca2p.md` - every page swept for a control reachable before the page's own verdict (Migration's status
+  tab, the recipient autocomplete on Calendar and Mailbox Permissions named by the reviewer) and Bulk Jobs'
+  failure branch. NOT repaired: review 8 (the plan states it; slice 3's notice); review 10 routed to Mailbox
+  Permissions as its own small repair (QUEUED); the servicer grant on the directory's answer (QUEUED). No
+  further Codex pass on these repairs (spend rule): they will be recorded UNREVIEWED, not clean.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
