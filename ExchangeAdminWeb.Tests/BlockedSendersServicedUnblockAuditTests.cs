@@ -133,7 +133,7 @@ public sealed class BlockedSendersServicedUnblockAuditTests : IDisposable
         var page = new QuietPage();
         _renderer.Dispatcher.InvokeAsync(() => _renderer.Attach(page)).GetAwaiter().GetResult();
         var servicer = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, "CONTOSO\\execsupport"), new Claim(ClaimTypes.Role, ServicerGroupSid)],
+            [new Claim(ClaimTypes.Name, "CONTOSO\\execsupport"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.Role, ServicerGroupSid)],
             "Negotiate", ClaimTypes.Name, ClaimTypes.Role));
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(servicer));

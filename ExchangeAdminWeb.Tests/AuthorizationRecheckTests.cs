@@ -195,6 +195,179 @@ public sealed class AuthorizationRecheckTests
         Assert.Equal(WriteAuthorityStandIn.Denied, refusal.Message);
     }
 
+    // ---- one operation, one account: every ask is held to the account of the first ----------------------------
+
+    private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";
+
+    /// <summary>The principal the circuit holds at each read; a reconnect hands it another.</summary>
+    private sealed class Circuit
+    {
+        public System.Security.Claims.ClaimsPrincipal Principal { get; set; } = WriteAuthorityStandIn.Operator();
+    }
+
+    /// <summary>A signed-in account, a fresh object; the stand-in grants every policy to any signed-in principal.</summary>
+    private static System.Security.Claims.ClaimsPrincipal SignedIn(string? accountSid, string name = "CONTOSO\\other")
+    {
+        var claims = new List<System.Security.Claims.Claim> { new(System.Security.Claims.ClaimTypes.Name, name) };
+        if (accountSid is not null)
+            claims.Add(new(System.Security.Claims.ClaimTypes.PrimarySid, accountSid));
+        return new(new System.Security.Claims.ClaimsIdentity(claims, "Negotiate"));
+    }
+
+    private static WritePermission PermissionOn(Circuit circuit) =>
+        WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => circuit.Principal);
+
+    private static void AssertTheAccountChangedRefusal(WriteRefusal? refusal)
+    {
+        Assert.NotNull(refusal);
+        Assert.Equal(AuthorizationRecheck.AccountChanged, refusal.Message);
+        Assert.Equal(AuthorizationRecheck.AccountChanged, refusal.Recorded);
+        Assert.Equal(WriteRefusal.AccountChangedStep, refusal.RefusedAt);
+        Assert.Equal(WriteRefusal.AccountChangedStep, refusal.Extra()["refusedAt"]);
+        Assert.Equal(false, refusal.Extra()["mutationAttempted"]);
+        Assert.False(refusal.CouldNotBeMade);
+        Assert.False(refusal.OfTheTarget);
+        Assert.True(refusal.AtRecheck);
+    }
+
+    // The circuit comes to hold another account, which holds every permission, between the first ask and the ask before
+    // the send: the send is refused as the account changed, and nothing is sent.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherAccountOnTheCircuitAfterTheFirstAsk_IsRefusedAtTheSend_AndNothingIsSent(bool onThePool)
+    {
+        var circuit = new Circuit();
+        var permission = PermissionOn(circuit);
+        Assert.True((await permission.AskOperatorAsync()).Granted);
+
+        circuit.Principal = SignedIn(OtherAccountSid);
+        var sends = 0;
+        var authority = permission.ForTarget(TargetProtection.NotProtected);
+        var sent = onThePool
+            ? await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a test write", () => ++sends)
+            : await AuthorizationRecheck.SendAsync(authority, _logger, "a test write", () => Task.FromResult(++sends));
+
+        Assert.Equal(0, sends);
+        AssertTheAccountChangedRefusal(sent.Refusal);
+    }
+
+    // A pooled write asks its last check again on every attempt: the retry's ask, made after the circuit came to hold
+    // another account, refuses, and the refusal the pool hands back is the account's.
+    [Fact]
+    public async Task AnotherAccountOnTheCircuitBeforeThePoolsRetry_IsRefusedAtTheRetrysAsk()
+    {
+        var circuit = new Circuit();
+        var recheck = new CommandRecheck(PermissionOn(circuit).ForTarget(TargetProtection.NotProtected), _logger, "a test write");
+        Assert.Null(await recheck.AskAsync());
+        Assert.Null(recheck.AtTheCommand());
+
+        circuit.Principal = SignedIn(OtherAccountSid);
+
+        Assert.Equal(AuthorizationRecheck.AccountChanged, await recheck.AskAsync());
+        AssertTheAccountChangedRefusal(recheck.Refusal);
+    }
+
+    // Two writes of one operation: the first is sent under the first account; the second, asked after the circuit came
+    // to hold another account, is refused, and only the first was sent.
+    [Fact]
+    public async Task AnotherAccountOnTheCircuitBetweenTwoWrites_RefusesTheSecond_AndOnlyTheFirstIsSent()
+    {
+        var circuit = new Circuit();
+        var authority = PermissionOn(circuit).ForTarget(TargetProtection.NotProtected);
+        var sends = 0;
+
+        var first = await AuthorizationRecheck.SendAsync(authority, _logger, "a test write", () => Task.FromResult(++sends));
+        circuit.Principal = SignedIn(OtherAccountSid);
+        var second = await AuthorizationRecheck.SendAsync(authority, _logger, "a test write", () => Task.FromResult(++sends));
+
+        Assert.Null(first.Refusal);
+        Assert.Equal(1, sends);
+        AssertTheAccountChangedRefusal(second.Refusal);
+    }
+
+    // The revalidation replaces the principal with a new object on each successful re-check: the same account, read
+    // from a new object, is the operation's account, and the write goes.
+    [Fact]
+    public async Task TheSameAccountInANewPrincipal_IsTheOperationsAccount_AndTheWriteGoes()
+    {
+        var circuit = new Circuit();
+        var permission = PermissionOn(circuit);
+        Assert.True((await permission.AskOperatorAsync()).Granted);
+
+        circuit.Principal = SignedIn(RecheckBeforeWriteHarness.OperatorSid, "CONTOSO\\operator");
+        var sends = 0;
+        var sent = await AuthorizationRecheck.SendAsync(permission.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(++sends));
+
+        Assert.Null(sent.Refusal);
+        Assert.Equal(1, sends);
+    }
+
+    // A signed-in principal with no usable account SID cannot be held to an account: its ask is one that could not be
+    // made, at the first ask and at a later one. One not signed in keeps the policy's refusal.
+    [Fact]
+    public async Task APrincipalWithNoAccountSid_IsRefusedAsACheckThatCouldNotBeMade_AndAnAnonymousOneKeepsThePolicysRefusal()
+    {
+        var circuit = new Circuit { Principal = SignedIn(null) };
+        var first = await PermissionOn(circuit).AskOperatorAsync();
+
+        circuit.Principal = WriteAuthorityStandIn.Operator();
+        var permission = PermissionOn(circuit);
+        Assert.True((await permission.AskOperatorAsync()).Granted);
+        circuit.Principal = SignedIn("not a SID");
+        var later = await permission.ForTarget(TargetProtection.NotProtected).AskAsync();
+
+        circuit.Principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+        var anonymous = await PermissionOn(circuit).AskOperatorAsync();
+
+        Assert.False(first.Granted);
+        Assert.True(first.Refusal.CouldNotBeMade);
+        Assert.NotNull(later);
+        Assert.True(later.CouldNotBeMade);
+        Assert.False(anonymous.Granted);
+        Assert.Equal(WriteAuthorityStandIn.Denied, anonymous.Refusal.Message);
+        Assert.False(anonymous.Refusal.CouldNotBeMade);
+    }
+
+    // Everything built from a permission shares its binding: what Requiring, Also and ForTarget make of it, and a
+    // question asked of the operator, all refuse once the circuit holds another account.
+    [Fact]
+    public async Task WhatIsBuiltFromAPermission_SharesItsAccount()
+    {
+        var circuit = new Circuit();
+        var permission = PermissionOn(circuit);
+        Assert.True((await permission.AskOperatorAsync()).Granted);
+        circuit.Principal = SignedIn(OtherAccountSid);
+
+        AssertTheAccountChangedRefusal(await permission.Requiring("Another", "Not held.").ForTarget(TargetProtection.NotProtected).AskAsync());
+        AssertTheAccountChangedRefusal(await permission.Also(_ => Task.FromResult<WriteRefusal?>(null)).ForTarget(TargetProtection.NotProtected).AskAsync());
+        AssertTheAccountChangedRefusal((await permission.Requiring("Another", "Not held.").AskOperatorAsync()).Refusal);
+        var (answer, refusal) = await permission.AskOfOperatorAsync(_ => Task.FromResult(42));
+        Assert.Equal(0, answer);
+        Assert.NotNull(refusal);
+        Assert.Equal(WriteRefusal.AccountChangedStep, refusal.RefusedAt);
+    }
+
+    // The binding lives in the permission a click builds: a new permission, for the next click by the account the circuit
+    // now holds, starts fresh and is not refused because of the last.
+    [Fact]
+    public async Task ANewPermissionForTheNextClick_IsNotBoundByTheLast()
+    {
+        var circuit = new Circuit();
+        Assert.True((await PermissionOn(circuit).AskOperatorAsync()).Granted);
+        circuit.Principal = SignedIn(OtherAccountSid);
+
+        var sends = 0;
+        var permission = PermissionOn(circuit);
+        Assert.True((await permission.AskOperatorAsync()).Granted);
+        var sent = await AuthorizationRecheck.SendAsync(permission.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(++sends));
+
+        Assert.Null(sent.Refusal);
+        Assert.Equal(1, sends);
+    }
+
     // ---- a protected target: who may service it is decided again at every ask ---------------------------------
 
     [Fact]

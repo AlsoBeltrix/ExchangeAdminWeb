@@ -41,6 +41,7 @@ public sealed class UnreadableAuthorizationStoreRecheckTests : IDisposable
     private readonly ClaimsPrincipal _operator = new(new ClaimsIdentity(
         [
             new Claim(ClaimTypes.Name, "CONTOSO\\operator"),
+            new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid),
             new Claim(ClaimTypes.GroupSid, GroupSid),
             new Claim(ClaimTypes.GroupSid, AdminGroupSid),
         ],

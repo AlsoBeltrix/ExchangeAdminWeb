@@ -883,6 +883,14 @@ re-checked. Nothing was written."), `CouldNotBeMade` true. An ask abandoned at t
 bound only read; it ends late and changes nothing, because `ServicedNote` is set by
 the caller that waited.
 
+A permission is bound to the signed-in account of its first ask (its `PrimarySid`
+account SID, as the session revalidation reads it): every later ask through it or
+anything built from it (`Requiring`, `Also`, `ForTarget`, the service's and the
+pool's asks) that reads a different account refuses with
+`AuthorizationRecheck.AccountChanged`, `RefusedAt` `AccountChanged`, and a signed-in
+principal with no usable account SID is an ask that could not be made. So build a
+new `WritePermission` for every click, never one kept across clicks.
+
 The page, for every write:
 
 1. Build the `WritePermission`.

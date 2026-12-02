@@ -145,7 +145,7 @@ public sealed class BlockedSendersSubmittedUnblockTests : IDisposable
         var page = new Page();
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "Negotiate"))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"))));
         Set(page, "Progress", _progress);
         Set(page, "Audit", _audit);
         Set(page, "AuthStateProvider", auth);

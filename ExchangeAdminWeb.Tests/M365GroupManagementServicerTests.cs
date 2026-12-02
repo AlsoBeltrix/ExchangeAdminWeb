@@ -140,7 +140,7 @@ public sealed class M365GroupManagementServicerTests : IDisposable
 
     private static ClaimsPrincipal UserIn(string groupSid) =>
         new(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, "ANALOG\\tester"), new Claim(ClaimTypes.Role, groupSid)],
+            [new Claim(ClaimTypes.Name, "ANALOG\\tester"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.Role, groupSid)],
             "TestAuth"));
 
     // The operator's permission holds throughout, and the circuit holds the same operator the gate was handed: the
