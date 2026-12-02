@@ -1,9 +1,7 @@
 using System.Net;
-using System.Reflection;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
-using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,8 +14,10 @@ namespace ExchangeAdminWeb.Tests;
 /// <summary>
 /// A refused write is shown on the rendered page whatever the module's availability check finds at that render: a
 /// refusal because the permission store could not be read can meet a module configuration that cannot be read either,
-/// and the page then says the configuration could not be read - not that the module is not configured.
+/// and the page then says the configuration could not be read - not that the module is not configured. Configured,
+/// Secret ID not set and unreadable are decided from one read of the configuration.
 /// </summary>
+/// <remarks>Rendered by Blazor's own renderer (<see cref="RenderedPage"/>), which rejects an unbalanced render tree.</remarks>
 public sealed class NamedLocationsRefusalShownTests : IDisposable
 {
     private const string Endpoint = "/identity/conditionalAccess/namedLocations";
@@ -32,6 +32,8 @@ public sealed class NamedLocationsRefusalShownTests : IDisposable
 
     public void Dispose()
     {
+        foreach (var rendered in _rendered)
+            rendered.Dispose();
         _h.Dispose();
         _dir.Dispose();
     }
@@ -46,10 +48,9 @@ public sealed class NamedLocationsRefusalShownTests : IDisposable
         Assert.Empty(_h.Graph.Requests);
 
         // The configuration database cannot be read at the render that follows the refusal.
-        SetProperty(page, "LocationService", new NamedLocationsService(
-            NullLogger<NamedLocationsService>.Instance, new GraphClientFactory(UnreadableModuleConfig(), null!, Substitute.For<IHttpClientFactory>())));
+        SetProperty(page, "LocationService", ServiceOver(new ModuleConfigRepository(new UnreadableConfigStore())));
 
-        var shown = RenderedText(page);
+        var shown = Rendered(page);
         Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
         Assert.Contains("Named Locations module configuration could not be read.", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("is not configured", shown, StringComparison.Ordinal);
@@ -59,27 +60,58 @@ public sealed class NamedLocationsRefusalShownTests : IDisposable
     public void A_module_with_no_secret_set_still_says_it_is_not_configured()
     {
         var page = PageFor();
-        SetProperty(page, "LocationService", new NamedLocationsService(
-            NullLogger<NamedLocationsService>.Instance, new GraphClientFactory(ReadableModuleConfig(), null!, Substitute.For<IHttpClientFactory>())));
+        SetProperty(page, "LocationService", ServiceOver(TestConfigStore.CreateModuleConfig(_dir.Path)));
 
-        var shown = RenderedText(page);
+        var shown = Rendered(page);
         Assert.Contains("Named Locations module is not configured. Set", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("could not be read", shown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_configured_module_whose_configuration_fails_one_read_is_never_said_to_be_not_configured()
+    {
+        // The Secret ID is set; the next read of the configuration fails and every read after it succeeds.
+        var store = new FlakyConfigStore(TestConfigStore.Create(_dir.Path));
+        var repository = new ModuleConfigRepository(store);
+        repository.SaveModule("NamedLocations", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "42" });
+
+        var page = PageFor();
+        SetProperty(page, "LocationService", ServiceOver(repository));
+        store.FailNextReads = 1;
+
+        var shown = Rendered(page);
+        Assert.DoesNotContain("is not configured", shown, StringComparison.Ordinal);
+        Assert.Contains("Named Locations module configuration could not be read.", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_configured_module_renders_its_page()
+    {
+        var page = PageFor();
+
+        var shown = Rendered(page);
+        Assert.Contains("New Location", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not configured", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be read", shown, StringComparison.Ordinal);
+    }
+
     private readonly TempDir _dir = new();
+    private readonly List<RenderedPage> _rendered = [];
 
-    private ModuleConfigService ReadableModuleConfig() =>
-        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_dir.Path), NullLogger<ModuleConfigService>.Instance);
+    private string Rendered(Page page)
+    {
+        var rendered = new RenderedPage(page, "named-locations");
+        _rendered.Add(rendered);
+        return rendered.Text();
+    }
 
-    private ModuleConfigService UnreadableModuleConfig() =>
-        new(new ModuleCatalog(), Environment(), new ModuleConfigRepository(new UnreadableConfigStore()), NullLogger<ModuleConfigService>.Instance);
-
-    private IWebHostEnvironment Environment()
+    private NamedLocationsService ServiceOver(ModuleConfigRepository repository)
     {
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(_dir.Path);
-        return env;
+        var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, repository, NullLogger<ModuleConfigService>.Instance);
+        return new NamedLocationsService(NullLogger<NamedLocationsService>.Instance,
+            new GraphClientFactory(moduleConfig, null!, Substitute.For<IHttpClientFactory>()));
     }
 
     private Page PageFor()
@@ -96,21 +128,6 @@ public sealed class NamedLocationsRefusalShownTests : IDisposable
         return page;
     }
 
-#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
-    private static string RenderedText(Page page)
-    {
-        using var builder = new RenderTreeBuilder();
-        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
-        var frames = builder.GetFrames();
-        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
-        {
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
-            _ => "",
-        }));
-    }
-#pragma warning restore BL0006
-
     /// <summary>A config store that cannot be read.</summary>
     private sealed class UnreadableConfigStore : IConfigStore
     {
@@ -121,5 +138,28 @@ public sealed class NamedLocationsRefusalShownTests : IDisposable
         public T Write<T>(Func<SqliteConnection, SqliteTransaction, T> write) => throw new InvalidOperationException("store unreadable");
 
         public void Write(Action<SqliteConnection, SqliteTransaction> write) => throw new InvalidOperationException("store unreadable");
+    }
+
+    /// <summary>A config store whose next <see cref="FailNextReads"/> reads fail, and whose reads after them succeed.</summary>
+    private sealed class FlakyConfigStore(IConfigStore inner) : IConfigStore
+    {
+        public int FailNextReads { get; set; }
+
+        public long GetChangeToken() => inner.GetChangeToken();
+
+        public T Read<T>(Func<SqliteConnection, T> read)
+        {
+            if (FailNextReads > 0)
+            {
+                FailNextReads--;
+                throw new InvalidOperationException("store briefly unreadable");
+            }
+
+            return inner.Read(read);
+        }
+
+        public T Write<T>(Func<SqliteConnection, SqliteTransaction, T> write) => inner.Write(write);
+
+        public void Write(Action<SqliteConnection, SqliteTransaction> write) => inner.Write(write);
     }
 }

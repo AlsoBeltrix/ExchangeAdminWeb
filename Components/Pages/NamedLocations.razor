@@ -42,19 +42,19 @@
         </div>
     }
 
-    @if (!LocationService.IsAvailable)
+    @* One read of the configuration decides configured, Secret ID not set, or unreadable. An if/else, never a return,
+       so the container always closes. *@
+    @{ var configuration = LocationService.Configuration; }
+    @if (configuration == GraphModuleConfiguration.SecretIdNotSet)
     {
-        @if (LocationService.ConfigurationReadable)
-        {
-            <div class="alert alert-danger">Named Locations module is not configured. Set @LocationService.SecretIdFieldLabel in Module Config.</div>
-        }
-        else
-        {
-            <div class="alert alert-danger">Named Locations module configuration could not be read. Try again shortly.</div>
-        }
-        return;
+        <div class="alert alert-danger">Named Locations module is not configured. Set @LocationService.SecretIdFieldLabel in Module Config.</div>
     }
-
+    else if (configuration == GraphModuleConfiguration.Unreadable)
+    {
+        <div class="alert alert-danger">Named Locations module configuration could not be read. Try again shortly.</div>
+    }
+    else
+    {
     <div class="row g-3">
         <div class="col-lg-8">
             <div class="card mb-3">
@@ -222,6 +222,7 @@
             </div>
         </div>
     </div>
+    }
 </div>
 
 @code {

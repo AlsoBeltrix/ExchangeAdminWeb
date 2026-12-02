@@ -1,7 +1,5 @@
 using System.Net;
-using System.Reflection;
 using ExchangeAdminWeb.Services;
-using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.Logging.Abstractions;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 using Page = ExchangeAdminWeb.Components.Pages.NamedLocations;
@@ -9,25 +7,32 @@ using Page = ExchangeAdminWeb.Components.Pages.NamedLocations;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// A create Graph answered with a success status is a create done, whatever its answer's body: the location's id is
-/// read for the log only where the answer carries it as a string on an object, and any other shape - a number, a root
-/// that is not an object, a body that is not JSON, none at all - leaves the banner, the audit row and the mail saying
-/// it was created, and the list is read again.
+/// A create Graph answered with 201 Created is a create done, whatever its answer's body: the location's id is read for
+/// the log only where the answer carries it as a string on an object, and any other shape - a number, a root that is not
+/// an object, a body that is not JSON, none at all, one that breaks while it is read - leaves the banner, the audit row
+/// and the mail saying it was created, and the list is read again. Another success status is not a create confirmed.
 /// </summary>
 /// <remarks>
 /// The compiled page's handler, driven by reflection over the real <see cref="NamedLocationsService"/>, the real Graph
-/// client factory with a stand-in vault, and a stand-in Graph.
+/// client factory with a stand-in vault, and a stand-in Graph; the page rendered by Blazor's own renderer
+/// (<see cref="RenderedPage"/>).
 /// </remarks>
 public sealed class NamedLocationsCreateAnswerTests : IDisposable
 {
     private const string Endpoint = "/identity/conditionalAccess/namedLocations";
 
     private readonly RecheckBeforeWriteHarness _h = new();
+    private readonly List<RenderedPage> _rendered = [];
 
     public NamedLocationsCreateAnswerTests() =>
         _h.Graph[$"GET {Endpoint}"] = (HttpStatusCode.OK, """{"value":[]}""");
 
-    public void Dispose() => _h.Dispose();
+    public void Dispose()
+    {
+        foreach (var rendered in _rendered)
+            rendered.Dispose();
+        _h.Dispose();
+    }
 
     public static TheoryData<string, string> FormsAndAnswers()
     {
@@ -69,6 +74,52 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
     [Theory]
     [InlineData("ip")]
     [InlineData("country")]
+    public async Task A_create_answered_201_whose_body_breaks_while_it_is_read_is_still_a_create(string form)
+    {
+        _h.Graph[$"POST {Endpoint}"] = (HttpStatusCode.Created, """{"id":"7c1d2e3f"}""");
+        _h.Graph.BrokenBodies.Add($"POST {Endpoint}");
+        var page = PageFor(form);
+
+        await Call(page, "SaveLocation");
+
+        var shown = RenderedText(page);
+        Assert.Contains("Created", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed", shown, StringComparison.Ordinal);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.True(Assert.Single(_h.AdminNotices()).Success);
+    }
+
+    [Theory]
+    [InlineData("ip", HttpStatusCode.Accepted)]
+    [InlineData("country", HttpStatusCode.Accepted)]
+    [InlineData("ip", HttpStatusCode.OK)]
+    public async Task A_create_answered_with_a_success_other_than_201_is_reported_audited_and_mailed_as_not_confirmed(
+        string form, HttpStatusCode status)
+    {
+        _h.Graph[$"POST {Endpoint}"] = (status, "");
+        var page = PageFor(form);
+
+        await Call(page, "SaveLocation");
+
+        var unconfirmed = $"Graph accepted the request for location 'Head office' ({(int)status}) but did not confirm it. "
+            + "Refresh the list to see whether it exists before trying again.";
+        var shown = RenderedText(page);
+        Assert.Contains(unconfirmed, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Created", shown, StringComparison.Ordinal);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("NamedLocations_Create", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(unconfirmed, Text(row, "error"));
+
+        var notice = Assert.Single(_h.AdminNotices());
+        Assert.False(notice.Success);
+        Assert.Equal(unconfirmed, notice.Error);
+    }
+
+    [Theory]
+    [InlineData("ip")]
+    [InlineData("country")]
     public async Task A_create_Graph_refused_is_still_reported_as_failed(string form)
     {
         _h.Graph[$"POST {Endpoint}"] = (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"no"}}""");
@@ -94,18 +145,10 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
         return page;
     }
 
-#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
-    private static string RenderedText(Page page)
+    private string RenderedText(Page page)
     {
-        using var builder = new RenderTreeBuilder();
-        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
-        var frames = builder.GetFrames();
-        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
-        {
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
-            _ => "",
-        }));
+        var rendered = new RenderedPage(page, "named-locations");
+        _rendered.Add(rendered);
+        return rendered.Text();
     }
-#pragma warning restore BL0006
 }

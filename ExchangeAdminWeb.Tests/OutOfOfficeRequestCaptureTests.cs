@@ -519,6 +519,22 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
     }
 
+    [Fact]
+    public async Task TheFirstChecksDenial_IsRecordedInItsOwnWords_WithTheRefusalFields()
+    {
+        var (page, _) = BuildPage("auth", authorized: false);
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
+        Assert.Equal("Authorization denied (re-check)", row.GetProperty("error").GetString());
+        Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.False(row.TryGetProperty(WriteRefusal.AtRecheckKey, out var found) && found.ValueKind == System.Text.Json.JsonValueKind.True,
+            "The first check's denial is not one found at a re-check.");
+    }
+
     // Sweep item 41. The ticket was gated only by the Set button's markup: it is now checked behind the button - presence by
     // the shared rule, then ServiceNow where enabled - before the target check, and the refusal is recorded as this page's
     // other refusals are, with the refusal fields. Nothing is read or written.

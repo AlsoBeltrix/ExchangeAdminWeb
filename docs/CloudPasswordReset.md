@@ -125,6 +125,7 @@ rather than what the module did.
 | `NotificationsDisabled` | The deployment-wide user-notification switch is off. | Nothing can be delivered; turn it on or use the reveal path. |
 | `TicketInvalid` / `TicketValidatorUnavailable` | The ticket gate refused. | |
 | `ProtectedPrincipal` / `ProtectionCheckFailed` | Protected target, or the check could not run. | An authorised servicer may proceed. |
+| `PermissionDenied` / `PermissionUnreadable` | The operator does not hold the reset permission, or it could not be read when asked - at the start or immediately before a write. | Check the operator's access; an unreadable permission is not a denial, so retry once it can be read. |
 | `PasswordPolicyRejected` | Entra rejected the generated password against tenant policy. | Report it - the generator is meant to satisfy the policy by construction. |
 | `GeneratorFailed` | 100 attempts failed to reach the strength floor. | Report it. The generator refuses rather than issuing something weaker. |
 
@@ -225,7 +226,8 @@ a rule leaves the switch off.
 **A save Entra refuses, or does not answer, does not stop the reset.** The destination was
 verified from the directory before the save and does not depend on it, so the password still
 goes to the owner. The save's audit event and alert say the number was not saved (or, with no
-answer, that it is not known whether it was), and the next reset of that account looks it up
+answer or one - a server or gateway error, a time-out - that does not say, that it is not known
+whether it was), and the next reset of that account looks it up
 again. Until the registration holds the write grant (Required before first use, item 5), every
 save is refused this way.
 

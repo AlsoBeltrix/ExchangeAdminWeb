@@ -99,7 +99,11 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         var row = Assert.Single(run.AuditRows());
         Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        Assert.Equal("PermissionUnreadable", Text(row, "refusalReason"));
         AssertRefusedAtTheRecheck(row);
+
+        var alert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal("PermissionUnreadable", alert.Details["Refused because"]);
     }
 
     [Fact]
@@ -144,27 +148,49 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         run.Confirm();
 
         Assert.False(run.Backend.Service.IsAvailable);
-        var shown = RenderedText(run.Page);
+        var shown = run.RenderedText();
         Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
         Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
     }
 
-#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
-    private static string RenderedText(ExchangeAdminWeb.Components.Pages.CloudPasswordReset page)
+    [Fact]
+    public void A_revealed_password_is_shown_with_its_result_when_the_secret_id_is_removed_before_the_render()
     {
-        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
-        typeof(ExchangeAdminWeb.Components.Pages.CloudPasswordReset)
-            .GetMethod("BuildRenderTree", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .Invoke(page, [builder]);
-        var frames = builder.GetFrames();
-        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        // Nobody answers to the account's name, so the reset reveals the password; the module's Secret ID is removed
+        // between the accepted write and the render.
+        using var run = new CloudPasswordResetPageRun(
+            new StandInForest(DomainA, DomainB),
+            new Dictionary<string, string>(CloudPasswordResetPageRun.FillOn) { ["GraphDelineaSecretId"] = "4242" })
         {
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
-            _ => "",
-        }));
+            CanSeePasswords = true,
+        };
+        Assert.True(run.Backend.Service.IsAvailable);
+
+        run.Preflight();
+        run.Confirm();
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.NotNull(run.WrittenPassword);
+
+        run.Backend.ModuleConfig.SaveModuleConfig(CloudPasswordResetService.ModuleId,
+            new Dictionary<string, string>(CloudPasswordResetPageRun.FillOn));
+        Assert.False(run.Backend.Service.IsAvailable);
+
+        var shown = run.RenderedText();
+        Assert.Contains($"The password for {CloudPasswordResetPageRun.AccountUpn} was reset and is shown below.", shown, StringComparison.Ordinal);
+        Assert.Contains(run.WrittenPassword!, shown, StringComparison.Ordinal);
+        Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
     }
-#pragma warning restore BL0006
+
+    [Fact]
+    public void The_page_of_a_module_that_is_not_configured_renders_its_notice()
+    {
+        using var run = PasswordOnly();
+
+        Assert.False(run.Backend.Service.IsAvailable);
+        var shown = run.RenderedText();
+        Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Check account", shown, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void Permission_held_throughout_the_password_write_is_asked_again_and_sent()
@@ -230,6 +256,7 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         var row = Assert.Single(run.AuditRows());
         Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
         Assert.Equal("Planned", Text(row, "employeeIdFill"));
+        Assert.Equal("PermissionUnreadable", Text(row, "refusalReason"));
         AssertRefusedAtTheRecheck(row);
     }
 
@@ -268,6 +295,9 @@ public class CloudPasswordResetRecheckBeforeWriteTests
                 Assert.Equal("PermissionDenied", Text(refused, "refusalReason"));
                 Assert.Equal("NotAttempted", Text(refused, "passwordDelivery"));
                 Assert.Equal("Written", Text(refused, "employeeIdFill"));
+                Assert.Equal(
+                    $"The password write was not attempted: {ResetDenied.TrimEnd('.')}. The employee ID {Number} was saved on the account.",
+                    Text(refused, "error"));
                 AssertRefusedAtTheRecheck(refused);
             });
 
@@ -276,6 +306,10 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
         Assert.False(resetAlert.Success);
         Assert.Equal("Written", resetAlert.Details["Employee ID filled in"]);
+        Assert.Equal("PermissionDenied", resetAlert.Details["Refused because"]);
+        Assert.Equal(
+            $"The password write was not attempted: {ResetDenied.TrimEnd('.')}. The employee ID {Number} was saved on the account.",
+            resetAlert.Details["Result"]);
     }
 
     [Fact]
@@ -293,6 +327,81 @@ public class CloudPasswordResetRecheckBeforeWriteTests
             + $"The password was not reset. The employee ID {Number} was saved on the account.",
             run.ResultMessage);
         Assert.DoesNotContain("Nothing was written", run.ResultMessage, StringComparison.Ordinal);
+
+        const string Recorded = $"The password write was not attempted: Authorization could not be re-checked. The employee ID {Number} was saved on the account.";
+        var refused = run.AuditRows().Single(row => Text(row, "action") == "CloudPasswordReset_Execute");
+        Assert.Equal(Recorded, Text(refused, "error"));
+        Assert.Equal("PermissionUnreadable", Text(refused, "refusalReason"));
+        Assert.Equal("Written", Text(refused, "employeeIdFill"));
+        AssertRefusedAtTheRecheck(refused);
+
+        var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal("PermissionUnreadable", resetAlert.Details["Refused because"]);
+        Assert.Equal(Recorded, resetAlert.Details["Result"]);
+    }
+
+    [Fact]
+    public void Permission_withdrawn_after_a_save_whose_answer_was_lost_records_that_the_password_write_was_not_attempted()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest())
+        {
+            ResetChecksAllowed = 2,
+            SaveAnswer = () => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+        };
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Single(run.Writes);
+        Assert.Null(run.WrittenPassword);
+
+        const string Recorded = $"The password write was not attempted: {ResetDenied}"
+            + " The employee ID was sent to Entra ID but no answer came back, so it is not known whether it was saved.";
+        var refused = run.AuditRows().Single(row => Text(row, "action") == "CloudPasswordReset_Execute");
+        Assert.Equal(Recorded, Text(refused, "error"));
+        Assert.Equal("PermissionDenied", Text(refused, "refusalReason"));
+        Assert.Equal("WriteIndeterminate", Text(refused, "employeeIdFill"));
+        AssertRefusedAtTheRecheck(refused);
+
+        var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal(Recorded, resetAlert.Details["Result"]);
+        Assert.Equal("WriteIndeterminate", resetAlert.Details["Employee ID filled in"]);
+    }
+
+    [Fact]
+    public void A_logger_that_throws_on_the_refusal_before_the_save_leaves_it_a_refusal_and_nothing_is_sent()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest()) { ResetChecksAllowed = 1 };
+        run.Backend.Log.ThrowsOn = line => line.Contains("refused by the authorization re-check", StringComparison.Ordinal);
+
+        run.Preflight();
+        run.Confirm();
+
+        // Refused at the save: nothing sent, and the reset did not go on to the password write.
+        Assert.Equal(2, run.ResetChecks);
+        Assert.Empty(run.Writes);
+        Assert.Equal(ResetDenied, run.ResultMessage);
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("PermissionDenied", Text(row, "refusalReason"));
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    [Fact]
+    public void A_logger_that_throws_on_the_refusal_before_the_password_write_leaves_it_a_refusal()
+    {
+        using var run = PasswordOnly();
+        run.ResetChecksAllowed = 1;
+        run.Backend.Log.ThrowsOn = line => line.Contains("refused by the authorization re-check", StringComparison.Ordinal);
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        Assert.Equal(ResetDenied, run.ResultMessage);
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("NotAttempted", Text(row, "passwordDelivery"));
+        Assert.Equal("PermissionDenied", Text(row, "refusalReason"));
+        AssertRefusedAtTheRecheck(row);
     }
 
     [Fact]

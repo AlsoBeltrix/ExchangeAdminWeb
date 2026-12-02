@@ -222,8 +222,14 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
             .Select(call => call.GetArguments())
             .ToList();
 
+    /// <summary>The page's text as Blazor's own renderer renders it now (<see cref="RenderedPage"/>), after the handlers have run.</summary>
+    public string RenderedText() => (_rendered ??= new RenderedPage(Page, "cloud-password-reset")).Text();
+
+    private RenderedPage? _rendered;
+
     public void Dispose()
     {
+        _rendered?.Dispose();
         Backend.Dispose();
         _logs.Dispose();
     }

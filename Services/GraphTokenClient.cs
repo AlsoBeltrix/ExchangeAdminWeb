@@ -282,24 +282,26 @@ public sealed class GraphTokenClient
         /// Hands the request to the transport as <see cref="SendAsync"/> does, and reads what a success answered. The
         /// status decides the write, as <see cref="SendAsync"/>'s does; the document is optional data beside it - null
         /// for a failure, for a success that answered nothing and for one whose answer is not JSON - and never turns
-        /// a success into a failure.
+        /// a success into a failure. The answer is taken once its headers arrive, so a body that breaks or cannot be
+        /// decoded afterwards is no document, never a failed write.
         /// </summary>
         public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, JsonDocument? Document)> SendForDocumentAsync(
             CancellationToken cancellationToken = default)
         {
             using var request = _request;
-            var response = await _httpClient.SendAsync(request, cancellationToken);
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             if (!response.IsSuccessStatusCode) return (false, response.StatusCode, null);
-
-            var content = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (string.IsNullOrWhiteSpace(content)) return (true, response.StatusCode, null);
 
             try
             {
-                return (true, response.StatusCode, JsonDocument.Parse(content));
+                var content = await response.Content.ReadAsStringAsync(cancellationToken);
+                return string.IsNullOrWhiteSpace(content)
+                    ? (true, response.StatusCode, null)
+                    : (true, response.StatusCode, JsonDocument.Parse(content));
             }
-            catch (JsonException)
+            catch (Exception)
             {
+                // The status was received and decides the write; the body is optional data beside it.
                 return (true, response.StatusCode, null);
             }
         }

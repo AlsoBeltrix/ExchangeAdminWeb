@@ -167,6 +167,9 @@ internal sealed class CloudPasswordResetHarness : IDisposable
 
         private int _tokenRequests;
 
+        /// <summary>When set, the token endpoint answers 503: Graph sign-in fails, with the configuration and the credentials good.</summary>
+        public bool TokenUnavailable { get; set; }
+
         /// <summary>How Graph answers the recorded request; a test may throw from here to stand for one lost in flight.</summary>
         public Func<Request, HttpResponseMessage> Respond { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
 
@@ -175,6 +178,8 @@ internal sealed class CloudPasswordResetHarness : IDisposable
             if (request.RequestUri!.Host == "login.microsoftonline.com")
             {
                 Interlocked.Increment(ref _tokenRequests);
+                if (TokenUnavailable)
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("""{"access_token":"test-token","expires_in":3600}"""),
@@ -201,11 +206,17 @@ internal sealed class CloudPasswordResetHarness : IDisposable
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
+        /// <summary>When set, a line it matches is recorded and then throws, as a logging provider that fails does.</summary>
+        public Func<string, bool>? ThrowsOn { get; set; }
+
         public void Log<TState>(
             LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            var message = formatter(state, exception);
             lock (_entries)
-                _entries.Add((logLevel, formatter(state, exception)));
+                _entries.Add((logLevel, message));
+            if (ThrowsOn?.Invoke(message) == true)
+                throw new InvalidOperationException("The logging provider failed.");
         }
     }
 
