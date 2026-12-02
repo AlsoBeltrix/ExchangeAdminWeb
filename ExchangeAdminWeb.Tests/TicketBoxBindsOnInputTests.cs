@@ -193,6 +193,9 @@ public sealed class TicketBoxBindsOnInputTests
 
     private sealed class QuietMigration : Migration
     {
+        // The page's own check passed when it opened: the form is drawn past it.
+        public QuietMigration() => typeof(Migration).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, true);
+
         protected override void BuildRenderTree(RenderTreeBuilder builder) { }
         public void Markup(RenderTreeBuilder builder) => base.BuildRenderTree(builder);
     }

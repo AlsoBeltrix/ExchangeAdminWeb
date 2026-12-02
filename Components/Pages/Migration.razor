@@ -19,6 +19,13 @@
 
 <PageTitle>Exchange Migration</PageTitle>
 
+@if (!authChecked)
+{
+    @* Nothing until the page's own check has succeeded: that check can wait for the directory, and a control drawn
+       before it answers could read Exchange for an operator it is about to refuse. *@
+    return;
+}
+
 <div class="container-fluid mt-4">
     <div class="alert alert-info py-2 mb-3"><small>Migration actions are logged for audit purposes, including eligibility checks, batch creation, and status changes.</small></div>
     <h2>Exchange Migration<ModuleVersion /></h2>
@@ -1605,6 +1612,9 @@
     private bool isLoadingStatus = false;
     private bool batchesLoaded = false;
     private bool accessDenied = false;
+    // The page's own check SUCCEEDED. Raised last in OnInitializedAsync, never on a refusal; every read and write below
+    // returns at once while it is false.
+    private bool authChecked;
     // The open batch is addressable: it lives in the URL as ?batch=<name>, so browser Back, a
     // refresh and a circuit reconnect restore it instead of silently collapsing the page.
     //
@@ -1837,6 +1847,7 @@
         clientIpAddress = ClientInfo.IpAddress != "Unknown"
             ? ClientInfo.IpAddress
             : ClientInfo.GetIpForUser(currentUser);
+        authChecked = true;
     }
 
     // Deliberately a one-line delegation with no logic of its own. Everything it does happens in
@@ -1885,6 +1896,7 @@
     // owns it, so a superseded load does not un-busy the page while its successor runs.
     private async Task LoadMailboxesFor(string batchName)
     {
+        if (!authChecked) return;
         loadingBatchUsers = batchName;
         mailboxLoadFailed = false;
 
@@ -1919,6 +1931,7 @@
     // equality check and nothing is fetched twice.
     private async Task SyncOpenBatchFromUrl()
     {
+        if (!authChecked) return;
         // Prerendering runs a whole lifecycle on the server before the circuit exists, and the
         // interactive render then runs it again on a fresh instance. Without this the batch named
         // in a pasted link would be pulled from Exchange twice and the first result discarded.
@@ -1978,6 +1991,7 @@
 
     private async Task CheckSingleEligibility()
     {
+        if (!authChecked) return;
         // A second click while the page is busy is ignored, not run beside it: Check is disabled on IsBusy,
         // but the browser's copy of that is one round trip stale.
         if (IsBusy)
@@ -2054,6 +2068,7 @@
 
     private async Task CreateSingleMigrationBatch()
     {
+        if (!authChecked) return;
         // A second click while the page is busy is ignored, not run beside it: Create is disabled on IsBusy,
         // but the browser's copy of that is one round trip stale.
         if (IsBusy)
@@ -2269,6 +2284,7 @@
 
     private async Task CheckBulkEligibility()
     {
+        if (!authChecked) return;
         // A second click while the page is busy is ignored, as in CheckSingleEligibility.
         if (IsBusy)
             return;
@@ -2338,6 +2354,7 @@
 
     private async Task CreateMigrationBatch()
     {
+        if (!authChecked) return;
         // A second click while the page is busy is ignored, as in CreateSingleMigrationBatch.
         if (IsBusy)
             return;
@@ -2477,6 +2494,7 @@
 
     private async Task SelectStatusTab()
     {
+        if (!authChecked) return;
         if (IsBusy) return;
         await LoadMigrationStatus();
     }
@@ -2509,6 +2527,7 @@
     // pasted ?batch= link can load the list it needs without collapsing the batch it came for.
     private async Task LoadBatchList()
     {
+        if (!authChecked) return;
         tabIndex = 2;
         isLoadingStatus = true;
         ResetBatchPage();
@@ -3124,6 +3143,7 @@
 
     private async Task StartReportExport()
     {
+        if (!authChecked) return;
         // These two stage nothing, so StageBatchAction never runs and the menu they were clicked
         // from would stay open over the result banner.
         mailboxActionsMenuOpen = false;
@@ -3245,6 +3265,7 @@
     // says so instead of delivering an empty archive.
     private async Task DownloadReportExportAsync()
     {
+        if (!authChecked) return;
         mailboxActionsMenuOpen = false;
 
         if (isDownloadingCsv || expandedBatch == null || selectedMailboxes.Count == 0)
@@ -3612,6 +3633,7 @@
     // As ExecuteUserAction: the action is handed the write's authority, which its service asks immediately before the command.
     private async Task ExecuteBatchAction(Func<WriteAuthority, Task<PermissionResult>> action, string auditAction, string target, string ticket)
     {
+        if (!authChecked) return;
         // Set before the first await - see CreateSingleMigrationBatch for why.
         actionInProgress = target;
         batchActionResult = null;
@@ -3692,6 +3714,7 @@
     // before a pooled connection is taken for them; it is in addition to the service's, never instead of it.
     private async Task ExecuteUserAction(Func<WriteAuthority, Task<PermissionResult>> action, string auditAction, string target, string ticket)
     {
+        if (!authChecked) return;
         // Set before the first await - see CreateSingleMigrationBatch for why.
         actionInProgress = target;
         batchActionResult = null;
@@ -3943,6 +3966,7 @@
         string verb,
         string ticket)
     {
+        if (!authChecked) return;
         // Set before the first await - see CreateSingleMigrationBatch for why. The guards moved
         // inside the try so the existing finally clears both flags on every early return.
         var running = $"{auditAction} on {batchNames.Count} batch(es)"; actionInProgress = bulkBatchActivity = running; // named from its action, as a single action's activity is
@@ -4157,6 +4181,7 @@
         string verb,
         string ticket)
     {
+        if (!authChecked) return;
         // Set before the first await - see CreateSingleMigrationBatch for why.
         actionInProgress = "mailboxes";
         batchActionResult = null;
@@ -4361,6 +4386,7 @@
 
     private async Task SearchUser()
     {
+        if (!authChecked) return;
         if (string.IsNullOrWhiteSpace(searchQuery) || migrationBatches == null) return;
 
         var query = searchQuery.Trim();
@@ -4558,6 +4584,7 @@
 
     private async Task FetchUserReport(string emailAddress)
     {
+        if (!authChecked) return;
         var batch = expandedBatch;
         if (batch == null) return;
 
@@ -4738,6 +4765,7 @@
 
     private async Task DownloadCsvAsync()
     {
+        if (!authChecked) return;
         if (migrationBatches is not { Count: > 0 })
             return;
 
@@ -4799,6 +4827,7 @@
     // on someone's workstation, and who did that is worth knowing.
     private async Task ExportOpenReportAsync()
     {
+        if (!authChecked) return;
         if (reportUser == null || userReport == null)
             return;
 

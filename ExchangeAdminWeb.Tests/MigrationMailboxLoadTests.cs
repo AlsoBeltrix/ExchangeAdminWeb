@@ -168,6 +168,9 @@ public sealed class MigrationMailboxLoadTests : IDisposable
     // the actual display branches, without a browser, component lifecycle or live Exchange.
     private sealed class RenderableMigration : Migration
     {
+        // The page's own check passed when it opened: what is rendered here is the page past it.
+        public RenderableMigration() => typeof(Migration).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, true);
+
 #pragma warning disable BL0006 // Inspect render frames solely in this focused component regression test.
         public string RenderText()
         {
