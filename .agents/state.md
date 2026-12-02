@@ -1950,6 +1950,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   for slice 1: page loads by one account inside five minutes log one "Directory lookup started ...
   (PageRequest)" line per interval; a test account removed from its group gets the 403 with the membership
   words; access given back works at the next reload; the off switch lets pages through with no lookup line.
+  (ci) RE-CHECK BATCH 2: MIGRATION, SECOND PART MERGED fc771d33 (Migration 1.27.21; module code only, app stays
+  2.37.56). SUPERVISOR-GATED at 01d8b47d (the branch merged with master at 2.37.56 by the supervisor, since
+  session-check slice 1 had landed after the agent's gate): build 19 warnings; 12356 xUnit = 12341 + 15; format;
+  diff-check; ASCII; merged tree identical outside `.agents`. The bulk batch actions ask before each batch's
+  command (`CommandRecheck` as `beforeFirstCommand`, the shared stop-at-refusal loop). Approve asks before EACH
+  of its up-to-seven writes with `RefusalAtTheCommand(recheck)` on the issuing thread after the reads; a refusal
+  before the first is a plain refusal, one after an earlier write is `MigrationService.ApprovalStoppedPartWay`
+  ("Already applied: ... Not attempted: ..."), recorded Failed with that text and mailed. The four single batch
+  handlers are still unreachable from the page. LAST GROUP IN FLIGHT (the creates, the `NoteFor` move; branch
+  `fix/recheck-before-write-2c3`, worktree `d2c3`, scratchpad `brief-d2c3.md`). REVIEW OWED: Migration's whole
+  range (c95379af-era d71c4405 .. the creates' merge), general + narrow. OWNER'S DEV CHECKS: a bulk batch Stop
+  and Resume on two test batches; Approve of a NeedsApproval mailbox in a batch of its own and in a batch of
+  many still runs every step.
+  (cj) SESSION CHECK, SLICE 1 REVIEWED (Codex, no CRITICAL, 2 HIGH / 5 MEDIUM / 4 LOW;
+  `.agents/review/session-check-slice1-codex-2026-12-02.md`; triage in `reviewer-comparison.md`). The HIGH
+  ones: the plan's two interim sets of recorded answers let a newer refusal on one path be outvoted by an older
+  confirmation on the other (a tab ended for a disabled account, reloads still rendering until the page answer
+  ages out) - repaired INSIDE the approved scope by making the newest answer for a SID the one both paths use;
+  and one account's hung reads could take all four directory slots. REPAIRS IN FLIGHT (branch
+  `fix/session-check-slice1-repairs`, worktree `sca1r`, scratchpad `brief-sca1r.md`). SLICE 2 starts after
+  they merge.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
