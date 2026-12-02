@@ -141,19 +141,31 @@ public sealed class AccountLockoutRemediationService
         // The ticket is sanitized once, here, so the gate, the trace, the audit rows and the notification all
         // judge and record the same string.
         request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
-        var result = await LogoffLockoutSourcesCoreAsync(request, context);
-        await NotifyLogoffAdminAsync("AccountLockout_LogoffSources", request, null, result, context);
+        // The operation's operator: replaced, for an execute request, by the operator its first ask read - the account
+        // the notification names too.
+        var operation = new OperationOperator(context);
+        var result = await LogoffLockoutSourcesCoreAsync(request, operation);
+        await NotifyLogoffAdminAsync("AccountLockout_LogoffSources", request, null, result, operation.Value);
         return result;
+    }
+
+    /// <summary>An operation's operator, as its first ask read it: what its audit rows and its notification name.</summary>
+    private sealed class OperationOperator(AccountLockoutOperatorContext context)
+    {
+        public AccountLockoutOperatorContext Value { get; set; } = context;
     }
 
     private async Task<AccountLogoffResult> LogoffLockoutSourcesCoreAsync(
         AccountLockoutLogoffRequest request,
-        AccountLockoutOperatorContext context)
+        OperationOperator operation)
     {
+        var context = operation.Value;
         const string action = "LogoffFromLockoutSources";
         if (request.Execute)
         {
-            var refusal = await RefuseBeforeDirectoryWorkAsync(action, true, request.TicketNumber, context);
+            string? refusal;
+            (refusal, context) = await RefuseBeforeDirectoryWorkAsync(action, true, request.TicketNumber, context);
+            operation.Value = context;
             if (refusal != null)
             {
                 using var scope = _operationTrace.BeginOperation(
@@ -200,15 +212,17 @@ public sealed class AccountLockoutRemediationService
     {
         // Sanitized once, before the trace scope opens; see LogoffLockoutSourcesAsync.
         request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
-        var result = await SweepScopedComputersCoreAsync(request, context);
-        await NotifyLogoffAdminAsync("AccountLockout_SweepScoped", null, request, result, context);
+        var operation = new OperationOperator(context);
+        var result = await SweepScopedComputersCoreAsync(request, operation);
+        await NotifyLogoffAdminAsync("AccountLockout_SweepScoped", null, request, result, operation.Value);
         return result;
     }
 
     private async Task<AccountLogoffResult> SweepScopedComputersCoreAsync(
         AccountScopedLogoffRequest request,
-        AccountLockoutOperatorContext context)
+        OperationOperator operation)
     {
+        var context = operation.Value;
         using var scope = _operationTrace.BeginOperation(
             ModuleId,
             "SweepScopedComputers",
@@ -240,14 +254,16 @@ public sealed class AccountLockoutRemediationService
                 return EmptyLogoffResult(message);
             }
 
-            var refusal = await RefuseBeforeDirectoryWorkAsync("SweepScopedComputers", request.Execute, request.TicketNumber, context);
+            string? refusal;
+            (refusal, context) = await RefuseBeforeDirectoryWorkAsync("SweepScopedComputers", request.Execute, request.TicketNumber, context);
+            operation.Value = context;
             if (refusal != null)
             {
                 scope.Complete(false, refusal);
                 return EmptyLogoffResult(refusal);
             }
 
-            var credentials = await GetCredentialsAsync("enumerate scoped computers");
+            var credentials = await CredentialLookup("enumerate scoped computers");
             if (credentials == null)
             {
                 const string message = "Module credentials are not configured or unavailable.";
@@ -291,35 +307,52 @@ public sealed class AccountLockoutRemediationService
     }
 
     /// <summary>
-    /// The refusals that need no directory, in the order an operator is told them: module access, a readable
-    /// configuration and, for an execute request, the ticket and the permission to log users off. Both logoff
-    /// paths ask this before they fetch a credential. Returns the refusal, or null to go on.
+    /// The refusals that need no directory, in the order an operator is told them: for an execute request the
+    /// operation's first ask of its permission, made by the page (<see cref="AccountLockoutOperatorContext.FirstAsk"/>:
+    /// module access and the permission to log users off, through the shared permission the send asks again, so the
+    /// operation is bound to the account that ask read), otherwise module access;
+    /// then a readable configuration and, for an execute request, the ticket. Both logoff paths ask this before they fetch
+    /// a credential. Returns the refusal, or null to go on, and the context to go on with: for an execute request, the
+    /// operator this ask read, by whose name the operation is audited and mailed.
     /// </summary>
-    private async Task<string?> RefuseBeforeDirectoryWorkAsync(
+    private async Task<(string? Refusal, AccountLockoutOperatorContext Context)> RefuseBeforeDirectoryWorkAsync(
         string action,
         bool execute,
         string ticketNumber,
         AccountLockoutOperatorContext context)
     {
-        var access = await _authorization.AuthorizeAsync(context.Principal, AccessPolicy);
-        if (!access.Succeeded)
-            return "You are not authorized to access account lockout remediation.";
+        if (execute)
+        {
+            // An execute request without a permission stated is refused, as the send refuses it: nothing is looked up on
+            // an authority not stated.
+            // The page made the operation's first ask, through the permission the send asks again, at the click.
+            var ask = context.Permission is not null && context.FirstAsk is { } firstAsk
+                ? firstAsk
+                : new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck: false));
+            if (!ask.Granted)
+            {
+                var extra = ask.Refusal.Extra();
+                extra["execute"] = true;
+                AuditLogoff(context, action, "(multiple)", false, ticketNumber, ask.Refusal.Recorded, extra);
+                return (ask.Refusal.Message, context);
+            }
+
+            context = context with { Principal = ask.Operator, DisplayName = ask.Operator.Identity?.Name ?? context.DisplayName };
+        }
+        else
+        {
+            var access = await _authorization.AuthorizeAsync(context.Principal, AccessPolicy);
+            if (!access.Succeeded)
+                return ("You are not authorized to access account lockout remediation.", context);
+        }
 
         if (_moduleConfig.IsModuleCorrupt(ModuleId))
-            return "Module configuration is corrupt. Account lockout remediation is unavailable.";
+            return ("Module configuration is corrupt. Account lockout remediation is unavailable.", context);
 
-        if (!execute)
-            return null;
+        if (execute && !TicketGate.IsPresent(ticketNumber))
+            return (TicketGate.RequiredMessage, context);
 
-        if (!TicketGate.IsPresent(ticketNumber))
-            return TicketGate.RequiredMessage;
-
-        var logoff = await _authorization.AuthorizeAsync(context.Principal, LogoffPolicy);
-        if (logoff.Succeeded)
-            return null;
-
-        AuditLogoff(context, action, "(multiple)", false, ticketNumber, "Authorization denied.", new Dictionary<string, object?> { ["execute"] = true });
-        return LogoffDeniedMessage;
+        return (null, context);
     }
 
     public int GetDefaultThrottleLimit() => ClampThrottle(ReadIntConfig("DefaultThrottleLimit"));
@@ -353,6 +386,10 @@ public sealed class AccountLockoutRemediationService
 
         // Set once the remote step is reached on an execute request: what the result's Executed reports.
         var logoffAttempted = false;
+
+        // The rows of the users the guard blocked: carried into every result after it, so a user blocked beside one
+        // logged off is reported, counted and mailed with the rest.
+        var guardRows = new List<ComputerSessionActionRow>();
 
         try
         {
@@ -408,12 +445,13 @@ public sealed class AccountLockoutRemediationService
                 var guard = await GuardTargetUsersAsync(realMachines, context, ticketNumber, action, servicedProtection);
                 realMachines = guard.machineMap;
                 approvedPrincipals = guard.approved;
-                if (guard.rows.Count > 0 && realMachines.Count == 0)
+                guardRows = guard.rows;
+                if (guardRows.Count > 0 && realMachines.Count == 0)
                 {
-                    var blocked = guard.rows.Count(r => !r.Success);
+                    var blocked = guardRows.Count(r => !r.Success);
                     var message = $"All target users were blocked before logoff. {blocked} blocked row(s).";
                     scope.Complete(false, message);
-                    return new AccountLogoffResult(false, message, false, 0, 0, blocked, guard.rows);
+                    return new AccountLogoffResult(false, message, false, 0, 0, blocked, guardRows);
                 }
             }
 
@@ -428,7 +466,8 @@ public sealed class AccountLockoutRemediationService
             {
                 // The rows are assembled the way the main path assembles them, so a run that found only
                 // events with no caller computer still explains itself with its blank-source rows.
-                var earlyRows = sidMapping.rows.ToList();
+                var earlyRows = guardRows.ToList();
+                earlyRows.AddRange(sidMapping.rows);
                 earlyRows.AddRange(includeBlankSourceRows.Select(BlankSourceRow));
                 var blocked = earlyRows.Count(r => !r.Success);
                 var message = $"No target user could be matched to a directory SID. {blocked} blocked row(s).";
@@ -444,7 +483,14 @@ public sealed class AccountLockoutRemediationService
                 // The logoff is one remote command over every machine. Built in full first; then the operator's
                 // authorization asked once more - the policies, and each protected user's servicer grant decided again -
                 // as the last thing awaited before it is sent, on the pool thread that sends it.
-                var authority = LogoffAuthority(context.Permission, servicedProtection);
+                // The servicer grants asked again are those of the protected users the command is sent for: a user the
+                // SID step removed (its row kept) is not logged off, so its grant decides nothing.
+                var notMapped = sidMapping.rows.Select(r => r.User).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var sentFor = servicedProtection
+                    .Where(entry => !notMapped.Contains(entry.Key))
+                    .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
+                var notesAtTheSend = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var authority = LogoffAuthority(context.Permission, sentFor, notesAtTheSend);
                 using var remote = BuildRemoteSessionCommand(realMachines, execute: true, throttle, credentials.Value, sidMapping.sidNames);
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a remote logoff", () =>
                 {
@@ -458,10 +504,25 @@ public sealed class AccountLockoutRemediationService
                     AuditLogoff(context, action, "(multiple)", false, ticketNumber, refusal.Recorded, extra);
                     _operationTrace.Step("AuthorizeBeforeRemoteLogoff", "Failed", details: new Dictionary<string, object?> { ["policy"] = LogoffPolicy });
                     scope.Complete(false, refusal.Message);
-                    return EmptyLogoffResult(refusal.Message);
+                    // Nothing was sent; the users blocked before the send are still reported.
+                    var notSentRows = guardRows.Concat(sidMapping.rows).ToList();
+                    return new AccountLogoffResult(false, refusal.Message, false, 0, 0, notSentRows.Count(r => !r.Success), notSentRows);
                 }
 
                 rows = sent.Result!;
+
+                // Each serviced protected user's row, now the command was sent: its own outcome - every session row of
+                // the user a success - carrying the note of the grant that held at the send.
+                foreach (var user in sentFor.Keys)
+                {
+                    var label = approvedPrincipals is not null && approvedPrincipals.TryGetValue(user, out var principal)
+                        && !string.IsNullOrWhiteSpace(principal.SamAccountName) ? principal.SamAccountName! : user;
+                    var userRows = rows.Where(r => string.Equals(r.User, label, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var userDone = userRows.Count > 0 && userRows.All(r => r.Success);
+                    AuditLogoff(context, action, user, userDone, ticketNumber,
+                        userDone ? null : "The logoff was sent; see the session rows for this user.",
+                        ProtectedPrincipalServicing.Extra(notesAtTheSend.GetValueOrDefault(user)) ?? new Dictionary<string, object?>());
+                }
             }
             else
             {
@@ -473,6 +534,7 @@ public sealed class AccountLockoutRemediationService
             }
 
             var allRows = rows.ToList();
+            allRows.AddRange(guardRows);
             allRows.AddRange(sidMapping.rows);
 
             allRows.AddRange(includeBlankSourceRows.Select(BlankSourceRow));
@@ -502,9 +564,9 @@ public sealed class AccountLockoutRemediationService
             _operationTrace.Step(action, "Failed", backend: "WinRM", exception: ex);
             AuditLogoff(context, action, "(multiple)", false, ticketNumber, SafeError(ex), new Dictionary<string, object?> { ["execute"] = execute });
             scope.Complete(false, message, ex);
-            return new AccountLogoffResult(false, message, logoffAttempted, machineMap.Count, 0, 1, [
-                new ComputerSessionActionRow("", "", "", "", "failed", false, SafeError(ex))
-            ]);
+            var failedRows = guardRows.ToList();
+            failedRows.Add(new ComputerSessionActionRow("", "", "", "", "failed", false, SafeError(ex)));
+            return new AccountLogoffResult(false, message, logoffAttempted, machineMap.Count, 0, failedRows.Count(r => !r.Success), failedRows);
         }
     }
 
@@ -609,13 +671,11 @@ public sealed class AccountLockoutRemediationService
                 continue;
             }
 
-            // A serviced override succeeds, so it cannot ride errorDetail - that field is written as
-            // null on success and the record of who permitted it would vanish. Audited here, per
-            // user, because this method is where the override decision was actually made.
+            // A protected user a servicer may log off: the grant is decided again at the send, and the user's row - its
+            // outcome, carrying the note of the grant that held there - is written after the command, never here: no
+            // row may say a logoff succeeded before it was sent.
             if (servicedNote is not null)
             {
-                AuditLogoff(context, action, user, true, ticketNumber, null,
-                    ProtectedPrincipalServicing.Extra(servicedNote));
                 servicedProtection?.Add(user, protection);
             }
 
@@ -651,11 +711,13 @@ public sealed class AccountLockoutRemediationService
     /// its grant decided again at every ask, of the operator as read then. One command logs several users off, so each
     /// protected one is a requirement of its own; none stated by the page refuses.
     /// </summary>
-    private WriteAuthority? LogoffAuthority(WritePermission? permission, Dictionary<string, ProtectedPrincipalResult> servicedProtection)
+    private WriteAuthority? LogoffAuthority(
+        WritePermission? permission, Dictionary<string, ProtectedPrincipalResult> servicedProtection,
+        System.Collections.Concurrent.ConcurrentDictionary<string, string> notesAtTheSend)
     {
         var needed = permission;
         foreach (var (user, check) in servicedProtection)
-            needed = needed?.Also(ask => Task.FromResult(ServicerRecheck(ask.Operator, user, check)));
+            needed = needed?.Also(ask => Task.FromResult(ServicerRecheck(ask.Operator, user, check, notesAtTheSend)));
 
         return needed?.ForTarget(servicedProtection.Count == 0
             ? TargetProtection.NotProtected
@@ -663,11 +725,17 @@ public sealed class AccountLockoutRemediationService
     }
 
     // A protected user's servicer grant, decided again of the operator as read at this ask.
-    private WriteRefusal? ServicerRecheck(System.Security.Claims.ClaimsPrincipal operatorNow, string user, ProtectedPrincipalResult check)
+    // The note of a grant that holds is kept for the user's row written after the command.
+    private WriteRefusal? ServicerRecheck(
+        System.Security.Claims.ClaimsPrincipal operatorNow, string user, ProtectedPrincipalResult check,
+        System.Collections.Concurrent.ConcurrentDictionary<string, string> notesAtTheSend)
     {
         var (note, couldNotBeRead) = ProtectedPrincipalServicing.Servicing(_servicers, operatorNow, ModuleId, check.MatchedRules, qualifier: user);
         if (note is not null)
+        {
+            notesAtTheSend[user] = note;
             return null;
+        }
 
         return couldNotBeRead
             ? ProtectedPrincipalServicing.ServicerUnreadableRefusal

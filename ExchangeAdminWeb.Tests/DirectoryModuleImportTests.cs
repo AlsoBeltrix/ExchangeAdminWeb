@@ -473,11 +473,11 @@ public sealed class DirectoryModuleImportTests : IDisposable
                 Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}"], calls);
                 break;
             case "the disable":
-                Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, adSlotHeld: true));
+                Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
                 Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADUser|{TargetDn}"], calls);
                 break;
             case "the lockdown move":
-                var (steps, outcome, stamp) = await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, adSlotHeld: true);
+                var (steps, outcome, stamp) = await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true);
                 Assert.Equal(LockdownOutcome.Moved, outcome);
                 Assert.Equal(LockdownStampOutcome.Stamped, stamp);
                 Assert.Equal(["LockdownMove", "LockdownStamp"], steps.Select(s => s.Step));
@@ -485,7 +485,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
                 Assert.Contains($"Move-ADObject|{TargetDn}|{LockdownOu}", calls);
                 break;
             default:
-                Assert.Equal(new DisableStepResult("ResetPassword", "OK", null), await service.ExecuteResetPassword(Target, Creds, adSlotHeld: true));
+                Assert.Equal(new DisableStepResult("ResetPassword", "OK", null), await service.ExecuteResetPassword(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
                 Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADAccountPassword|{TargetDn}"], calls);
                 break;
         }
@@ -504,9 +504,9 @@ public sealed class DirectoryModuleImportTests : IDisposable
         var failure = step switch
         {
             "the pre-state read" => (await Assert.ThrowsAnyAsync<RuntimeException>(() => service.ReadAdEnabledState(Target, Creds))).Message,
-            "the disable" => Failed(await service.ExecuteDisableAD(Target, Creds, adSlotHeld: true), "DisableAD"),
-            "the lockdown move" => Failed(await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, adSlotHeld: true)),
-            _ => Failed(await service.ExecuteResetPassword(Target, Creds, adSlotHeld: true), "ResetPassword"),
+            "the disable" => Failed(await service.ExecuteDisableAD(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true), "DisableAD"),
+            "the lockdown move" => Failed(await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true)),
+            _ => Failed(await service.ExecuteResetPassword(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true), "ResetPassword"),
         };
 
         Assert.Contains(ImportFailure, failure, StringComparison.Ordinal);
@@ -561,11 +561,11 @@ public sealed class DirectoryModuleImportTests : IDisposable
         switch (step)
         {
             case "the disable":
-                Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, adSlotHeld: true));
+                Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
                 Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADUser|{TargetDn}"], calls);
                 break;
             case "the lockdown move":
-                var (steps, outcome, stamp) = await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, adSlotHeld: true);
+                var (steps, outcome, stamp) = await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true);
                 Assert.Equal(LockdownOutcome.Moved, outcome);
                 Assert.Equal(LockdownStampOutcome.Stamped, stamp);
                 Assert.Equal(["LockdownMove", "LockdownStamp"], steps.Select(s => s.Step));
@@ -576,7 +576,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
                 ], calls);
                 break;
             default:
-                Assert.Equal(new DisableStepResult("ResetPassword", "OK", null), await service.ExecuteResetPassword(Target, Creds, adSlotHeld: true));
+                Assert.Equal(new DisableStepResult("ResetPassword", "OK", null), await service.ExecuteResetPassword(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
                 Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADAccountPassword|{TargetDn}"], calls);
                 break;
         }

@@ -1134,14 +1134,14 @@ public class EmergencyDisableService
         _logger = logger;
     }
 
-    /// <param name="actingUser">
-    /// The operator, for the protected-principal servicer decision. REQUIRED and not defaulted: a
-    /// null principal refuses, and a default would quietly make every caller that forgot it into a
-    /// caller that cannot service - or, worse, invite an ambient lookup.
+    /// <param name="permission">
+    /// What the disable needs of its operator, from the page that holds them: asked again, with the protected-principal
+    /// servicer decision for the account, as the last step before each write. REQUIRED and not defaulted: a null
+    /// permission refuses, and a default would quietly make every caller that forgot it into one that is never asked.
     /// </param>
     /// <param name="moveToLockdownOu">
     /// Whether the operator left the lockdown step armed. Required and NOT defaulted, for the
-    /// same reason <paramref name="actingUser"/> is: a default quietly turns every caller that
+    /// same reason <paramref name="permission"/> is: a default quietly turns every caller that
     /// forgot it into a caller with different security behaviour.
     /// </param>
     /// <param name="confirmedCloud">
@@ -1150,7 +1150,7 @@ public class EmergencyDisableService
     /// </param>
     public async Task<EmergencyDisableResult> DisableAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation confirmedCloud, bool moveToLockdownOu)
+        WritePermission? permission, CloudConfirmation confirmedCloud, bool moveToLockdownOu)
     {
         // Decision 2026-11-09: the ticket is judged, traced and recorded sanitized - control and format characters
         // removed, then trimmed.
@@ -1178,16 +1178,19 @@ public class EmergencyDisableService
         steps.Add(new DisableStepResult("TicketValidation", "OK", null));
 
         // 1. Protected principal check (fail-closed)
-        var protection = await JudgeProtectionForDisableAsync(target, actingUser);
+        var protection = await JudgeProtectionForDisableAsync(target, permission);
         if (protection.Refusal is { } protectionRefusal)
         {
             _operationTrace.Step("ProtectedPrincipalCheck", protection.Trace, details: protection.TraceDetails);
-            steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", protectionRefusal));
+            steps.Add(protection.Typed is { } typed
+                ? new DisableStepResult(typed.RefusedAt, "REFUSED", protectionRefusal)
+                : new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", protectionRefusal));
             opScope.Complete(false, protectionRefusal);
-            LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", protectionRefusal);
+            LogRefusal(target, performedBy, ip, ticket, protection);
             return new EmergencyDisableResult(false, protectionRefusal, null, steps);
         }
         var servicedNote = protection.ServicedNote;
+        var run = new DisableRunAuthority(protection.Authority);
         if (servicedNote is not null)
         {
             // A serviced override is a visible step rather than a silent OK. The step trail is
@@ -1299,18 +1302,19 @@ public class EmergencyDisableService
         {
             var changed = ChangedSinceLookup(target, asItIsNow);
             target = asItIsNow;
-            var again = await JudgeProtectionForDisableAsync(target, actingUser);
+            var again = await JudgeProtectionForDisableAsync(target, permission);
             if (again.Refusal is { } refusedWhereItIs)
             {
                 var msg = $"{refusedWhereItIs} {changed}";
                 _operationTrace.Step("ProtectedPrincipalCheck", again.Trace, details: again.TraceDetails);
                 steps.Add(new DisableStepResult("ProtectedPrincipalCheck", "BLOCKED", msg));
                 opScope.Complete(false, msg);
-                LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", msg);
+                LogRefusal(target, performedBy, ip, ticket, again with { Refusal = msg });
                 return new EmergencyDisableResult(false, msg, null, steps);
             }
 
             servicedNote = again.ServicedNote;
+            run = new DisableRunAuthority(again.Authority);
             steps.Add(new DisableStepResult("ProtectedPrincipalCheck", servicedNote is null ? "OK" : "SERVICED",
                 servicedNote is null ? changed : $"{servicedNote} {changed}"));
         }
@@ -1374,6 +1378,20 @@ public class EmergencyDisableService
             CloudWrites = CloudWritesFor(cloud),
             Steps = steps
         };
+
+        // The operator's permission, and the servicer grant for a protected account, asked again before the run goes on
+        // record: everything since the last ask - the vault, the directory and Graph reads - took time. A refusal here is
+        // a disable refused before any write, recorded as one. Each write asks again, as the last step before it is sent.
+        if (await AuthorizationRecheck.RefusalAsync(run.Authority, _logger, "an emergency disable") is { } beforeTheRecord)
+        {
+            _operationTrace.Step(beforeTheRecord.RefusedAt, "Failed", details: new Dictionary<string, object?> { ["reason"] = beforeTheRecord.Message });
+            steps.Add(new DisableStepResult(beforeTheRecord.RefusedAt, "REFUSED", beforeTheRecord.Message));
+            opScope.Complete(false, beforeTheRecord.Message);
+            LogRefusal(target, performedBy, ip, ticket, beforeTheRecord);
+            return new EmergencyDisableResult(false, beforeTheRecord.Message, null, steps);
+        }
+
+        servicedNote = run.Authority?.ServicedNote ?? servicedNote;
 
         // 5. Write snapshot to disk BEFORE mutations
         try
@@ -1443,13 +1461,17 @@ public class EmergencyDisableService
                 {
                     // 6a/6b/6c. Hold the AD slot across every AD mutation so another emergency op cannot interleave between disable, reset and the lockdown move.
                     // The controller located before the first read takes every write of the run.
+                    // Each write asks the operator's permission as its last step before it is sent; one refused ends the
+                    // run there (StopIfRefused), and the run closes below with what it did.
                     (disableAdResult, adEnabledAfterTheDisable) = await ExecuteDisableADObservedAsync(
-                        target, adCreds.Value, adSlotHeld: true, preAdEnabled, writeController);
+                        target, adCreds.Value, run, adSlotHeld: true, preAdEnabled, writeController);
                     steps.Add(disableAdResult);
+                    StopIfRefused(run);
 
                     BetweenSteps("ResetPassword");
-                    resetPwResult = await ExecuteResetPassword(target, adCreds.Value, adSlotHeld: true, writeController);
+                    resetPwResult = await ExecuteResetPassword(target, adCreds.Value, run, adSlotHeld: true, writeController);
                     steps.Add(resetPwResult);
+                    StopIfRefused(run);
                     BetweenSteps("LockdownMove");
 
                     // The move is gated on the AD disable only. A failed password reset or Entra
@@ -1463,10 +1485,11 @@ public class EmergencyDisableService
                     if (lockdownDecision.Proceed)
                     {
                         var (lockdownSteps, outcome, stampOutcome) = await ExecuteMoveToLockdownOu(
-                            target, adCreds.Value, lockdownOuDn!.Trim(), adSlotHeld: true, writeController);
+                            target, adCreds.Value, lockdownOuDn!.Trim(), run, adSlotHeld: true, writeController);
                         steps.AddRange(lockdownSteps);
                         lockdownOutcome = outcome;
                         lockdownStampOutcome = stampOutcome;
+                        StopIfRefused(run);
                     }
                     else
                     {
@@ -1542,8 +1565,9 @@ public class EmergencyDisableService
                     // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
                     // next sync, so the doomed write is skipped and recorded as not-applicable rather than failed.
                     BetweenSteps("RevokeEntraSessions");
-                    (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
+                    (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient, run);
                     steps.Add(revokeResult);
+                    StopIfRefused(run);
                     BetweenSteps("DisableEntra");
 
                     var skipReason = SyncedCloudDisableSkipped(
@@ -1565,12 +1589,14 @@ public class EmergencyDisableService
                     // nothing owed. A disable that is not made does not hold the revoke back - it is still sent,
                     // and the account, left enabled, is owed.
                     BetweenSteps("DisableEntra");
-                    (disableEntraResult, cloudEnabledAfterTheDisable) = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient);
+                    (disableEntraResult, cloudEnabledAfterTheDisable) = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient, run);
                     steps.Add(disableEntraResult);
+                    StopIfRefused(run);
 
                     BetweenSteps("RevokeEntraSessions");
-                    (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient);
+                    (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient, run);
                     steps.Add(revokeResult);
+                    StopIfRefused(run);
                 }
 
                 // 6e. The second sign-out. The revoke above ran while the cloud still showed a synced account
@@ -1600,6 +1626,11 @@ public class EmergencyDisableService
                 }
             }
         }
+        catch (RunRefused)
+        {
+            // A write's ask refused: the write was not sent, and no write after it is. The run closes below as every run
+            // does, with each step it did not make said as not made, and why.
+        }
         catch (Exception ex)
         {
             // An error no step caught, somewhere among the writes. What was done stays done, and is not left
@@ -1612,7 +1643,70 @@ public class EmergencyDisableService
                 $"The run stopped on an error it did not expect: {ex.Message.Trim().TrimEnd('.')}. The steps above are what it did; a step that is not listed was not reached."));
         }
 
-        if (stoppedOn is not null)
+        // A write refused at its ask. Every write the run had still to make is a row that says it was not made, and why:
+        // the same rows whether the refusal came before the first write or between two.
+        var refused = run.Refusal;
+        if (refused is not null)
+        {
+            var notMade = NotMadeBecause(refused);
+            _operationTrace.Step(refused.RefusedAt, "Failed", details: new Dictionary<string, object?> { ["reason"] = refused.Message, ["afterAWrite"] = run.Sent });
+            if (!steps.Any(step => step.Step == "DisableAD"))
+                steps.Add(disableAdResult = new DisableStepResult("DisableAD", NotMadeStatus, notMade));
+            if (!steps.Any(step => step.Step == "ResetPassword"))
+                steps.Add(resetPwResult = new DisableStepResult("ResetPassword", NotMadeStatus, notMade));
+            if (moveToLockdownOu && !steps.Any(step => step.Step == "LockdownMove"))
+            {
+                lockdownOutcome = LockdownOutcome.Skipped;
+                steps.Add(new DisableStepResult("LockdownMove", NotMadeStatus, notMade));
+            }
+
+            if (steps.Any(step => step is { Step: "LockdownMove", Status: NotMadeStatus }) && !steps.Any(step => step.Step == "LockdownStamp"))
+                steps.Add(new DisableStepResult("LockdownStamp", NotMadeStatus, notMade));
+
+            if (cloud is not null && graphClient is not null)
+            {
+                if (!steps.Any(step => step.Step == "DisableEntra"))
+                    steps.Add(disableEntraResult = isSynced
+                        ? new DisableStepResult("DisableEntra", "SKIPPED", SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName))
+                        : new DisableStepResult("DisableEntra", NotMadeStatus, notMade));
+                if (!steps.Any(step => step.Step == "RevokeEntraSessions"))
+                    steps.Add(revokeResult = new DisableStepResult("RevokeEntraSessions", NotMadeStatus, notMade));
+            }
+            else if (!steps.Any(step => step.Step == "RevokeEntraSessions"))
+            {
+                var noCloudWrite = CloudLookupText.NotMade(lookup);
+                steps.Add(revokeResult = new DisableStepResult("RevokeEntraSessions", "SKIPPED", noCloudWrite));
+                steps.Add(disableEntraResult = new DisableStepResult("DisableEntra", "SKIPPED", noCloudWrite));
+            }
+
+            steps.Add(new DisableStepResult(RefusedStep, "REFUSED", refused.Message));
+        }
+
+        // Refused at the first write's ask: nothing was written. The run closes with its closing row - the row its begun
+        // row is paired with - saying that nothing was attempted, owes nothing and mails nobody, as a disable refused
+        // before any write mails nobody.
+        if (refused is not null && !run.Sent)
+        {
+            var nothingWritten = NothingWrittenAtTheFirstWrite(refused, preAdEnabled);
+            var firstSnapshot = snapshot with { Steps = new List<DisableStepResult>(steps) };
+            try
+            {
+                PersistSnapshot(firstSnapshot);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to update snapshot file with final step results for operation {OpId}", opScope.OperationId);
+            }
+
+            opScope.Complete(false, nothingWritten);
+            LogClosedWithNothingWritten(target, performedBy, ip, ticket, steps, nothingWritten, moveToLockdownOu, lockdownOutcome,
+                lockdownStampOutcome, lookup.Kind, opScope.OperationId, refused);
+            return new EmergencyDisableResult(false, nothingWritten, firstSnapshot, steps, SecurityNotificationOutcome.NotAttempted,
+                SecondSignOutState.NotNeeded, RevokeOutcome.NotAttempted, lookup.Kind, lookup.Detail, false, target, cloud is null || isSynced,
+                cloud?.ObjectId, cloud is null ? null : graphClient?.TenantId, adEnabledAfterTheDisable == false, false);
+        }
+
+        if (stoppedOn is not null || refused is not null)
         {
             // What is owed for a run that stopped is decided on the cautious reading: the cloud account it was
             // to sign out is taken as still enabled unless this run disabled it, and its sign-out as made only
@@ -1650,18 +1744,20 @@ public class EmergencyDisableService
             or CloudLookupKind.PlanChanged or CloudLookupKind.SeveralUnderTheSid or CloudLookupKind.Unreadable
             or CloudLookupKind.SourceNotEstablished;
         // A run that stopped on an error it did not expect is not a success, whatever its steps had done by then.
-        var allMutationsSucceeded = stoppedOn is null && (cloud is null
+        // So is a run a refusal stopped among its writes.
+        var stopped = stoppedOn is not null || refused is not null;
+        var allMutationsSucceeded = !stopped && (cloud is null
             ? onPremisesDone && !cloudLeftUntouched
             : IsOverallSuccess(disableAdResult.Status, resetPwResult.Status, revokeResult.Status, disableEntraResult.Status, lockdownOutcome));
 
         // A revoke that was sent and not answered is not a failed step. When it is the only thing in doubt
         // the run's outcome is unknown, and it is said and filed as that rather than as a failure.
-        var revokeUnconfirmedOnly = stoppedOn is null && revokeOutcome == RevokeOutcome.Undetermined && IsOverallSuccess(
+        var revokeUnconfirmedOnly = !stopped && revokeOutcome == RevokeOutcome.Undetermined && IsOverallSuccess(
             disableAdResult.Status, resetPwResult.Status, "OK", disableEntraResult.Status, lockdownOutcome);
 
         // On-premises done and the cloud account under the name left alone: not a failed step either, and
         // not a success - the run says what it did, what it did not touch, and what is to be done about it.
-        var incompleteInTheCloud = stoppedOn is null && cloudLeftUntouched && onPremisesDone;
+        var incompleteInTheCloud = !stopped && cloudLeftUntouched && onPremisesDone;
 
         // The writes that were sent, ended in an error and could not be read back - and the password reset the
         // directory did not answer. Such a step is neither made nor failed: the run is not a success with one,
@@ -1671,12 +1767,12 @@ public class EmergencyDisableService
         // A lockdown move withheld because the disable is not confirmed is that doubt's consequence, not a
         // step that failed: the run says it was not made, and is not a known failure for it.
         var lockdownWithheld = disableNotConfirmed && lockdownOutcome == LockdownOutcome.Skipped;
-        var stepsUnconfirmedOnly = stoppedOn is null && notConfirmed.Count > 0 && !cloudLeftUntouched && IsOverallSuccess(
+        var stepsUnconfirmedOnly = !stopped && notConfirmed.Count > 0 && !cloudLeftUntouched && IsOverallSuccess(
             AsIfMade(disableAdResult.Status), AsIfMade(resetPwResult.Status),
             cloud is null || revokeOutcome == RevokeOutcome.Undetermined ? "OK" : revokeResult.Status,
             cloud is null ? "SKIPPED" : AsIfMade(disableEntraResult.Status),
             lockdownOutcome == LockdownOutcome.NotConfirmed || lockdownWithheld ? LockdownOutcome.Moved : lockdownOutcome);
-        var notConfirmedError = stoppedOn is not null || notConfirmed.Count == 0 ? null
+        var notConfirmedError = stopped || notConfirmed.Count == 0 ? null
             : stepsUnconfirmedOnly
                 ? NotConfirmedError(
                     revokeOutcome == RevokeOutcome.Undetermined ? [.. notConfirmed, "RevokeEntraSessions"] : notConfirmed, lockdownWithheld)
@@ -1684,6 +1780,7 @@ public class EmergencyDisableService
 
         var overallSuccess = allMutationsSucceeded;
         var overallError = allMutationsSucceeded ? null
+            : refused is not null ? RefusedAmongItsWrites(refused)
             : stoppedOn is not null ? StoppedAmongItsWrites(stoppedOn)
             : incompleteInTheCloud ? CloudLookupText.Incomplete(lookup.Detail!, lookup.Kind)
             : revokeUnconfirmedOnly ? RevokeUnconfirmedError
@@ -1697,7 +1794,7 @@ public class EmergencyDisableService
             // The writer does not throw for a row it could not write: it says so, and that is read here.
             var written = LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
                 moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
-                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId);
+                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId, refused);
             if (written != JsonlWriteOutcome.Written)
             {
                 _logger.LogError("The closing audit row of the disable of {Upn} could not be written ({Outcome})", target.UserPrincipalName, written);
@@ -1731,7 +1828,7 @@ public class EmergencyDisableService
         var notification = await SendSecurityNotificationAsync(target, performedBy, ip, ticket, overallSuccess, steps,
             moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome, revokeUnconfirmedOnly,
             incompleteInTheCloud ? overallError : null, lookup.Kind, isSynced, notConfirmedError, stepsUnconfirmedOnly,
-            disabledOnPremises && disableAdResult.Status != "OK");
+            disabledOnPremises && disableAdResult.Status != "OK", refused is not null ? overallError : null);
 
         // An emergency disable the security team never heard about is exactly what someone
         // will later go looking for, so the gap is recorded durably rather than only shown
@@ -1767,6 +1864,97 @@ public class EmergencyDisableService
     internal static string StoppedAmongItsWrites(string error) =>
         $"The run stopped on an error it did not expect ({error.Trim().TrimEnd('.')}). What its steps did before that stands: "
         + "review the step details, check the account, and run the disable again for what is missing.";
+
+    /// <summary>
+    /// What each write of one run asks as its last step before it is sent (<see cref="Authority"/>), and what became of
+    /// those asks: the first refusal, which ends the run, and whether any write was sent before it.
+    /// </summary>
+    internal sealed class DisableRunAuthority(WriteAuthority? authority)
+    {
+        public WriteAuthority? Authority { get; } = authority;
+
+        /// <summary>The refusal that stopped the run; null while every ask has let its write go.</summary>
+        public WriteRefusal? Refusal { get; private set; }
+
+        /// <summary>Whether a write of the run was sent.</summary>
+        public bool Sent { get; private set; }
+
+        /// <summary>A write's ask refused: the write is not sent, and the run makes no write after it.</summary>
+        internal DisableStepResult Refused(string step, WriteRefusal refusal)
+        {
+            Refusal ??= refusal;
+            return new DisableStepResult(step, NotMadeStatus, NotMadeBecause(refusal));
+        }
+
+        /// <summary>A write's ask let it go, and it was handed to the directory or to Graph.</summary>
+        internal void Went() => Sent = true;
+    }
+
+    /// <summary>
+    /// The closing row of a run whose first write's ask refused: the row its begun row is paired with, by the operation's
+    /// id, saying that nothing was attempted and what refused. A row that cannot be written is said in the steps.
+    /// </summary>
+    private void LogClosedWithNothingWritten(
+        ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, List<DisableStepResult> steps, string nothingWritten,
+        bool lockdownRequested, LockdownOutcome lockdownOutcome, LockdownStampOutcome lockdownStampOutcome, CloudLookupKind cloud,
+        string operationId, WriteRefusal refused)
+    {
+        try
+        {
+            var written = LogAudit(target, performedBy, ip, ticket, false, steps, nothingWritten, servicedNote: null,
+                lockdownRequested, lockdownOutcome, lockdownStampOutcome, SecondSignOutState.NotNeeded, RevokeOutcome.NotAttempted,
+                null, cloud, operationId, refused, mutationAttempted: false);
+            if (written != JsonlWriteOutcome.Written)
+            {
+                _logger.LogError("The closing audit row of the disable of {Upn} could not be written ({Outcome})", target.UserPrincipalName, written);
+                steps.Add(new DisableStepResult("AuditRow", "FAILED", ClosingRowNotWritten));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The audit row of the disable of {Upn} could not be written", target.UserPrincipalName);
+            steps.Add(new DisableStepResult("AuditRow", "FAILED", ClosingRowNotWritten));
+        }
+    }
+
+    /// <summary>Ends the run's writes once a write's ask has refused; the run closes as every run closes.</summary>
+    private sealed class RunRefused : Exception;
+
+    private static void StopIfRefused(DisableRunAuthority run)
+    {
+        if (run.Refusal is not null)
+            throw new RunRefused();
+    }
+
+    /// <summary>The status of a write a run did not make because its ask refused, and of every write after it.</summary>
+    internal const string NotMadeStatus = "NOT MADE";
+
+    /// <summary>The row that names the refusal that stopped a run.</summary>
+    internal const string RefusedStep = "Authorization";
+
+    /// <summary>The step of a refusal of a write whose account is no longer where, or what, its protection check read.</summary>
+    internal const string ChangedInTheDirectoryStep = "ChangedInTheDirectory";
+
+    /// <summary>What a write's re-read says of an account that changed in the directory since its protection was checked.</summary>
+    internal const string ChangedInTheDirectory = "The account changed in the directory since it was checked; nothing was written.";
+
+    /// <summary>Why a write was not made, in its row: the refusal, in the module's words for it.</summary>
+    internal static string NotMadeBecause(WriteRefusal refusal) =>
+        refusal.CouldNotBeMade ? "Not made - your permission to disable accounts could not be re-checked."
+        : refusal.RefusedAt == WriteRefusal.AccountChangedStep ? $"Not made - {AuthorizationRecheck.AccountChanged.TrimEnd('.').ToLowerInvariant()}."
+        : refusal.RefusedAt == ChangedInTheDirectoryStep ? "Not made - the account changed in the directory since it was checked."
+        : refusal.OfTheTarget ? "Not made - you may no longer service this protected account."
+        : "Not made - your permission to disable accounts could no longer be confirmed.";
+
+    /// <summary>What a disable says when the first write's ask refused: nothing was written, and the account was not disabled.</summary>
+    internal static string NothingWrittenAtTheFirstWrite(WriteRefusal refusal, bool enabledBefore) =>
+        $"{NotMadeBecause(refusal)} Nothing was written: the account was NOT disabled."
+        + (enabledBefore ? " It is still enabled on-premises." : "");
+
+    /// <summary>What a disable says when a write's ask refused after an earlier write of the run was sent.</summary>
+    internal static string RefusedAmongItsWrites(WriteRefusal refusal) =>
+        $"The run stopped among its writes: {NotMadeBecause(refusal).Replace("Not made - ", "", StringComparison.Ordinal).TrimEnd('.')}. "
+        + "What its steps did before that stands, and the steps marked NOT MADE were not sent: review the step details, check the account, and run the disable again for what is missing.";
 
     /// <summary>The steps of a run whose write was sent and whose outcome is not known, in the order they ran. Pure.</summary>
     internal static List<string> NotConfirmedSteps(
@@ -1823,7 +2011,12 @@ public class EmergencyDisableService
     /// on - with the servicing note when the account is protected and this operator may service it.
     /// <see cref="Trace"/> and <see cref="TraceDetails"/> are what the operation trace is told of it.
     /// </summary>
-    private sealed record ProtectionVerdict(string? Refusal, string? ServicedNote, string Trace, Dictionary<string, object?>? TraceDetails);
+    /// <see cref="Authority"/> is what each write of the run asks last: the operator's permission and, for a protected
+    /// account, who may service it, decided again at every ask. <see cref="Typed"/> is the shared ask's refusal when that
+    /// is what refused - the operator's permission, a check that could not be made - rather than the check itself.
+    private sealed record ProtectionVerdict(
+        string? Refusal, string? ServicedNote, string Trace, Dictionary<string, object?>? TraceDetails,
+        WriteAuthority? Authority = null, WriteRefusal? Typed = null);
 
     /// <summary>
     /// The protected-principal check (fail closed) and, for a protected account, the servicing decision. One
@@ -1834,8 +2027,7 @@ public class EmergencyDisableService
     /// An authorised servicer may proceed. Protection is evaluated first and never weakened - servicing only
     /// decides whether THIS operator may act on a target already known to be protected.
     /// </remarks>
-    private async Task<ProtectionVerdict> JudgeProtectionAsync(
-        ResolvedDirectoryPrincipal target, System.Security.Claims.ClaimsPrincipal? actingUser)
+    private async Task<ProtectionVerdict> JudgeProtectionAsync(ResolvedDirectoryPrincipal target, WritePermission? permission)
     {
         var result = await _protectedPrincipalService.CheckAsync(target);
         if (result.CheckFailed)
@@ -1844,26 +2036,38 @@ public class EmergencyDisableService
                 new Dictionary<string, object?> { ["reason"] = result.Reason });
         }
 
-        if (!result.IsProtected)
-            return new ProtectionVerdict(null, null, "Success", null);
+        var protectedRefusal = $"Target is a protected principal: {result.Reason}";
+        var authority = permission?.ForTarget(result.IsProtected
+            ? TargetProtection.Protected(_servicers, ServicerModuleId, result.MatchedRules, qualifier: null,
+                new WriteRefusal(protectedRefusal, WriteRefusal.ProtectedPrincipalStep))
+            : TargetProtection.NotProtected);
+        var matched = result.IsProtected ? new Dictionary<string, object?> { ["matchedRules"] = result.MatchedRules } : null;
 
-        var servicedNote = ProtectedPrincipalServicing.NoteFor(_servicers, actingUser, ServicerModuleId, result.MatchedRules);
-        var matched = new Dictionary<string, object?> { ["matchedRules"] = result.MatchedRules };
-        return servicedNote is null
-            ? new ProtectionVerdict($"Target is a protected principal: {result.Reason}", null, "Blocked", matched)
-            : new ProtectionVerdict(null, servicedNote, "Serviced", matched);
+        // The operator's permission and, for a protected account, the servicer grant as it stands now: one ask, through the
+        // shared piece. A servicer entry that could not be read is a check that could not be made, said as that - never
+        // the protected account's refusal.
+        if (await AuthorizationRecheck.RefusalAsync(authority, _logger, "an emergency disable") is { } refusal)
+        {
+            return refusal.OfTheTarget
+                ? new ProtectionVerdict(protectedRefusal, null, "Blocked", matched)
+                : new ProtectionVerdict(refusal.Message, null, "Failed", new Dictionary<string, object?> { ["reason"] = refusal.Message },
+                    Typed: refusal);
+        }
+
+        return result.IsProtected
+            ? new ProtectionVerdict(null, authority!.ServicedNote, "Serviced", matched, authority)
+            : new ProtectionVerdict(null, null, "Success", null, authority);
     }
 
     /// <summary>
     /// The check as a disable makes it: one that throws is a check that failed - the run is refused, fail
     /// closed, with the refusal's audit row - and not an error that ends the run with no row at all.
     /// </summary>
-    private async Task<ProtectionVerdict> JudgeProtectionForDisableAsync(
-        ResolvedDirectoryPrincipal target, System.Security.Claims.ClaimsPrincipal? actingUser)
+    private async Task<ProtectionVerdict> JudgeProtectionForDisableAsync(ResolvedDirectoryPrincipal target, WritePermission? permission)
     {
         try
         {
-            return await JudgeProtectionAsync(target, actingUser);
+            return await JudgeProtectionAsync(target, permission);
         }
         catch (Exception ex)
         {
@@ -2595,8 +2799,46 @@ public class EmergencyDisableService
         return new LockdownStampResult(true, combined, null);
     }
 
-    internal async Task<DisableStepResult> ExecuteDisableAD(ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false) =>
-        (await ExecuteDisableADObservedAsync(target, creds, adSlotHeld, enabledBefore: true, server: null)).Step;
+    internal async Task<DisableStepResult> ExecuteDisableAD(
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, DisableRunAuthority run, bool adSlotHeld = false) =>
+        (await ExecuteDisableADObservedAsync(target, creds, run, adSlotHeld, enabledBefore: true, server: null)).Step;
+
+    /// <summary>
+    /// A directory session a write was prepared on and is still to be sent on: open across the write's ask, so that the
+    /// ask is the last thing awaited before the command is handed over. Disposing it closes the session.
+    /// </summary>
+    private sealed class DirectoryWrite(Runspace runspace, PowerShell shell, PSCredential credential) : IDisposable
+    {
+        public PowerShell Shell { get; } = shell;
+        public PSCredential Credential { get; } = credential;
+
+        public void Dispose()
+        {
+            Shell.Dispose();
+            runspace.Dispose();
+        }
+    }
+
+    /// <summary>Opens a directory session for a write and imports the module: blocking, so run on the pool.</summary>
+    private DirectoryWrite OpenDirectoryWrite((string username, string password, string domain) creds)
+    {
+        var runspace = CreateDirectoryRunspace();
+        PowerShell? ps = null;
+        try
+        {
+            runspace.Open();
+            ps = PowerShell.Create();
+            ps.Runspace = runspace;
+            ActiveDirectoryModuleImport.Import(ps);
+            return new DirectoryWrite(runspace, ps, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain));
+        }
+        catch
+        {
+            ps?.Dispose();
+            runspace.Dispose();
+            throw;
+        }
+    }
 
     /// <summary>The on-premises disable, and the account's enabled state as last observed once it has run.</summary>
     /// <returns>
@@ -2610,8 +2852,8 @@ public class EmergencyDisableService
     /// write goes to whichever answers, and such a write is not confirmed - another controller may not yet show it.
     /// </param>
     private async Task<(DisableStepResult Step, bool? EnabledAfter)> ExecuteDisableADObservedAsync(
-        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld, bool enabledBefore,
-        string? server)
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, DisableRunAuthority run, bool adSlotHeld,
+        bool enabledBefore, string? server)
     {
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return (new DisableStepResult("DisableAD", "FAILED", "AD throttle timeout."), enabledBefore);
@@ -2622,47 +2864,71 @@ public class EmergencyDisableService
         var verifyFailed = false;
         try
         {
-            var done = await Task.Run(() =>
+            // Prepared on the pool: the session opened, the account re-read and verified, the command built. Then the
+            // operator's permission is asked, as the last thing awaited, and the command is handed over on the pool.
+            var (write, ended) = await Task.Run(() =>
             {
-                using var runspace = CreateDirectoryRunspace();
-                runspace.Open();
-                using var ps = PowerShell.Create();
-                ps.Runspace = runspace;
-
-                ActiveDirectoryModuleImport.Import(ps);
-
-                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-
-                // A check that throws has failed as one that answers "not this object" has.
-                verifyFailed = true;
-                var verifyError = VerifyBoundObject(ps, target, credential, server);
-                if (verifyError != null)
+                var session = OpenDirectoryWrite(creds);
+                try
                 {
-                    _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                    return (new DisableStepResult("DisableAD", "FAILED", verifyError), (bool?)null);
+                    var ps = session.Shell;
+
+                    // A check that throws has failed as one that answers "not this object" has.
+                    verifyFailed = true;
+                    var (verifyError, changed) = VerifyBoundObject(ps, target, session.Credential, server);
+                    if (changed)
+                    {
+                        verifyFailed = false;
+                        session.Dispose();
+                        return ((DirectoryWrite?)null, (DisableStepResult?)run.Refused("DisableAD", ChangedRefusal()));
+                    }
+
+                    if (verifyError != null)
+                    {
+                        _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
+                        session.Dispose();
+                        return (null, new DisableStepResult("DisableAD", "FAILED", verifyError));
+                    }
+
+                    verifyFailed = false;
+
+                    ps.AddCommand("Set-ADUser")
+                      .AddParameter("Identity", target.DistinguishedName)
+                      .AddParameter("Enabled", false)
+                      .AddParameter("Credential", session.Credential)
+                      .AddParameter("ErrorAction", "Stop");
+                    OnServer(ps, server);
+                    return (session, null);
                 }
-
-                verifyFailed = false;
-
-                ps.AddCommand("Set-ADUser")
-                  .AddParameter("Identity", target.DistinguishedName)
-                  .AddParameter("Enabled", false)
-                  .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                OnServer(ps, server);
-                writeSent = true;
-                ps.Invoke();
-                ps.Commands.Clear();
-
-                if (ps.HadErrors)
-                    throw new InvalidOperationException(ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser -Enabled $false failed.");
-
-                _operationTrace.Step("DisableAD", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Enabled $false", target: target.DistinguishedName);
-                return (new DisableStepResult("DisableAD", "OK", null), (bool?)false);
+                catch
+                {
+                    session.Dispose();
+                    throw;
+                }
             });
 
-            // The check before the write failed: nothing was sent, and the account is read again.
-            return verifyFailed ? (done.Item1, await EnabledAsReadAgainAsync()) : done;
+            if (write is null)
+                return verifyFailed ? (ended!, await EnabledAsReadAgainAsync()) : (ended!, enabledBefore);
+
+            using (write)
+            {
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "an on-premises disable", () =>
+                {
+                    var ps = write.Shell;
+                    writeSent = true;
+                    run.Went();
+                    ps.Invoke();
+                    ps.Commands.Clear();
+
+                    if (ps.HadErrors)
+                        throw new InvalidOperationException(ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser -Enabled $false failed.");
+
+                    _operationTrace.Step("DisableAD", "Success", backend: "ActiveDirectory", command: "Set-ADUser -Enabled $false", target: target.DistinguishedName);
+                    return (new DisableStepResult("DisableAD", "OK", null), (bool?)false);
+                });
+
+                return sent.Refusal is { } refusal ? (run.Refused("DisableAD", refusal), enabledBefore) : sent.Result;
+            }
         }
         catch (Exception ex)
         {
@@ -2741,6 +3007,7 @@ public class EmergencyDisableService
         ResolvedDirectoryPrincipal target,
         (string username, string password, string domain) creds,
         string lockdownOuDn,
+        DisableRunAuthority run,
         bool adSlotHeld = false,
         string? server = null)
     {
@@ -2752,53 +3019,74 @@ public class EmergencyDisableService
         var moveSent = false;
         try
         {
-            return await Task.Run(() =>
+            // Prepared on the pool - the session, the re-read, the destination's read and the command - then asked, then
+            // sent. The session stays open for the stamp, which is asked for in its turn.
+            var (write, ended) = await Task.Run(() =>
             {
-                using var runspace = CreateDirectoryRunspace();
-                runspace.Open();
-                using var ps = PowerShell.Create();
-                ps.Runspace = runspace;
-
-                ActiveDirectoryModuleImport.Import(ps);
-
-                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-
-                var verifyError = VerifyBoundObject(ps, target, credential, server);
-                if (verifyError != null)
+                var session = OpenDirectoryWrite(creds);
+                try
                 {
-                    _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                    return (Only("LockdownMove", "FAILED", verifyError), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
+                    var ps = session.Shell;
+                    var (verifyError, changed) = VerifyBoundObject(ps, target, session.Credential, server);
+                    if (changed)
+                    {
+                        session.Dispose();
+                        return ((DirectoryWrite?)null, ([run.Refused("LockdownMove", ChangedRefusal())], LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted));
+                    }
+
+                    if (verifyError != null)
+                    {
+                        _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
+                        session.Dispose();
+                        return (null, (Only("LockdownMove", "FAILED", verifyError), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted));
+                    }
+
+                    // Confirm the destination exists rather than letting Move-ADObject guess or
+                    // fail obscurely. A missing OU fails the step closed - it never picks another.
+                    ps.AddCommand("Get-ADOrganizationalUnit")
+                      .AddParameter("Identity", lockdownOuDn)
+                      .AddParameter("Credential", session.Credential)
+                      .AddParameter("ErrorAction", "Stop");
+                    OnServer(ps, server);
+                    var ouLookup = ps.Invoke();
+                    var ouLookupFailed = ps.HadErrors || ouLookup.Count == 0;
+                    var ouLookupError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
+                    ps.Commands.Clear();
+                    ps.Streams.Error.Clear();
+
+                    if (ouLookupFailed)
+                    {
+                        var err = $"Configured lockdown OU could not be read: {ouLookupError ?? "no such organizational unit."} The account was NOT moved.";
+                        _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", command: "Get-ADOrganizationalUnit");
+                        session.Dispose();
+                        return (null, (Only("LockdownMove", "FAILED", err), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted));
+                    }
+
+                    ps.AddCommand("Move-ADObject")
+                      .AddParameter("Identity", target.DistinguishedName)
+                      .AddParameter("TargetPath", lockdownOuDn)
+                      .AddParameter("Credential", session.Credential)
+                      .AddParameter("ErrorAction", "Stop");
+                    OnServer(ps, server);
+                    return ((DirectoryWrite?)session, default((List<DisableStepResult>, LockdownOutcome, LockdownStampOutcome)));
                 }
-
-                // Confirm the destination exists rather than letting Move-ADObject guess or
-                // fail obscurely. A missing OU fails the step closed - it never picks another.
-                ps.AddCommand("Get-ADOrganizationalUnit")
-                  .AddParameter("Identity", lockdownOuDn)
-                  .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                OnServer(ps, server);
-                var ouLookup = ps.Invoke();
-                var ouLookupFailed = ps.HadErrors || ouLookup.Count == 0;
-                var ouLookupError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
-                ps.Commands.Clear();
-                ps.Streams.Error.Clear();
-
-                if (ouLookupFailed)
+                catch
                 {
-                    var err = $"Configured lockdown OU could not be read: {ouLookupError ?? "no such organizational unit."} The account was NOT moved.";
-                    _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", command: "Get-ADOrganizationalUnit");
-                    return (Only("LockdownMove", "FAILED", err), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
+                    session.Dispose();
+                    throw;
                 }
+            });
 
-                var previousParent = ParentDnOf(target.DistinguishedName) ?? "(unknown)";
+            if (write is null)
+                return ended;
 
-                ps.AddCommand("Move-ADObject")
-                  .AddParameter("Identity", target.DistinguishedName)
-                  .AddParameter("TargetPath", lockdownOuDn)
-                  .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                OnServer(ps, server);
+            using var held = write;
+            var previousParent = ParentDnOf(target.DistinguishedName) ?? "(unknown)";
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown move", () =>
+            {
+                var ps = write.Shell;
                 moveSent = true;
+                run.Went();
                 ps.Invoke();
                 var moveFailed = ps.HadErrors;
                 var moveError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -2809,28 +3097,32 @@ public class EmergencyDisableService
                     throw new InvalidOperationException(moveError ?? "Move-ADObject failed.");
 
                 _operationTrace.Step("LockdownMove", "Success", backend: "ActiveDirectory", command: "Move-ADObject", target: lockdownOuDn);
-
-                // The DN changed with the move, so every write from here binds by ObjectGUID.
-                // The stamp gets its OWN step row rather than a sentence inside this one: a
-                // failed breadcrumb behind a green LockdownMove is invisible in the table, the
-                // notification and the audit at once (edl-2).
-                var (stampOutcome, stampDetail) = StampPreviousOu(ps, target, credential, previousParent, server);
-
-                return (
-                    [
-                        new DisableStepResult("LockdownMove", "OK", $"Moved to {lockdownOuDn}."),
-                        new DisableStepResult("LockdownStamp", StampStatus(stampOutcome), stampDetail)
-                    ],
-                    LockdownOutcome.Moved,
-                    stampOutcome);
+                return true;
             });
+
+            if (sent.Refusal is { } refusal)
+                return ([run.Refused("LockdownMove", refusal)], LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted);
+
+            // The DN changed with the move, so every write from here binds by ObjectGUID.
+            // The stamp gets its OWN step row rather than a sentence inside this one: a
+            // failed breadcrumb behind a green LockdownMove is invisible in the table, the
+            // notification and the audit at once (edl-2). It is a write of its own, asked for in its turn.
+            var (stampOutcome, stampDetail) = await StampPreviousOuAsync(write, target, previousParent, server, run);
+
+            return (
+                [
+                    new DisableStepResult("LockdownMove", "OK", $"Moved to {lockdownOuDn}."),
+                    new DisableStepResult("LockdownStamp", stampOutcome is null ? NotMadeStatus : StampStatus(stampOutcome.Value), stampDetail)
+                ],
+                LockdownOutcome.Moved,
+                stampOutcome ?? LockdownStampOutcome.NotAttempted);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "LockdownMove step failed for {Target}", target.UserPrincipalName);
             _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", command: moveSent ? "Move-ADObject" : null, exception: ex);
             return moveSent
-                ? await ReadTheMoveBackAsync(target, creds, lockdownOuDn, ex.Message, server)
+                ? await ReadTheMoveBackAsync(target, creds, lockdownOuDn, ex.Message, server, run)
                 : (Only("LockdownMove", "FAILED", ex.Message), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted);
         }
         finally
@@ -2847,7 +3139,7 @@ public class EmergencyDisableService
     /// </summary>
     private async Task<(List<DisableStepResult> Steps, LockdownOutcome Outcome, LockdownStampOutcome Stamp)> ReadTheMoveBackAsync(
         ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, string lockdownOuDn, string error,
-        string? server)
+        string? server, DisableRunAuthority run)
     {
         string? whereItIs;
         string? notRead = null;
@@ -2889,33 +3181,30 @@ public class EmergencyDisableService
 
         // The breadcrumb is still to be written, in a session of its own: the one the move ran in is gone.
         var previousParent = ParentDnOf(target.DistinguishedName) ?? "(unknown)";
-        var (stampOutcome, stampDetail) = await Task.Run(() =>
+        (LockdownStampOutcome? Outcome, string Detail) stamped;
+        DirectoryWrite? session = null;
+        try
         {
-            try
-            {
-                using var runspace = CreateDirectoryRunspace();
-                runspace.Open();
-                using var ps = PowerShell.Create();
-                ps.Runspace = runspace;
-
-                ActiveDirectoryModuleImport.Import(ps);
-
-                return StampPreviousOu(ps, target, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain), previousParent, server);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Lockdown stamp failed for {Target}", target.UserPrincipalName);
-                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}");
-            }
-        });
+            session = await Task.Run(() => OpenDirectoryWrite(creds));
+            stamped = await StampPreviousOuAsync(session, target, previousParent, server, run);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Lockdown stamp failed for {Target}", target.UserPrincipalName);
+            stamped = (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}");
+        }
+        finally
+        {
+            session?.Dispose();
+        }
 
         return (
             [
                 new DisableStepResult("LockdownMove", "OK", ReadBackText.MoveFoundInPlace(lockdownOuDn, error)),
-                new DisableStepResult("LockdownStamp", StampStatus(stampOutcome), stampDetail)
+                new DisableStepResult("LockdownStamp", stamped.Outcome is { } outcome ? StampStatus(outcome) : NotMadeStatus, stamped.Detail)
             ],
             LockdownOutcome.Moved,
-            stampOutcome);
+            stamped.Outcome ?? LockdownStampOutcome.NotAttempted);
     }
 
     /// <summary>One step, as the list shape the move method returns.</summary>
@@ -2929,16 +3218,38 @@ public class EmergencyDisableService
     /// the record. The outcome is reported separately so a failed breadcrumb is visible rather
     /// than buried in a successful move's detail text (edl-2).
     /// </summary>
-    private (LockdownStampOutcome Outcome, string Detail) StampPreviousOu(
+    /// <returns>The stamp's outcome and detail; a null outcome for a stamp not made because its ask refused.</returns>
+    private async Task<(LockdownStampOutcome? Outcome, string Detail)> StampPreviousOuAsync(
+        DirectoryWrite session, ResolvedDirectoryPrincipal target, string previousParentDn, string? server, DisableRunAuthority run)
+    {
+        // Prepared on the pool on the move's own session - the Notes re-read and the write built - then asked, then sent.
+        var (ended, before, written) = await Task.Run(() => PrepareStamp(session.Shell, target, session.Credential, previousParentDn, server));
+        if (ended is { } done)
+            return done;
+
+        BetweenSteps("LockdownStamp");
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown stamp", () =>
+        {
+            run.Went();
+            return IssueStamp(session.Shell, target, session.Credential, server, before!, written!, previousParentDn);
+        });
+
+        if (sent.Refusal is { } refusal)
+            return (null, run.Refused("LockdownStamp", refusal).Detail!);
+
+        return sent.Result;
+    }
+
+    /// <summary>
+    /// The stamp's preparation: the Notes re-read by the account's GUID and the write built on the session, not sent.
+    /// Answers with the stamp's outcome when it ends here; otherwise with the Notes as read and as the write sets them.
+    /// </summary>
+    private ((LockdownStampOutcome?, string)? Ended, string? Before, string? Written) PrepareStamp(
         PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string previousParentDn, string? server)
     {
         if (string.IsNullOrEmpty(target.ObjectGuid))
-            return (LockdownStampOutcome.Failed, "Previous OU NOT stamped: the target has no recorded ObjectGUID to bind the write to.");
+            return ((LockdownStampOutcome.Failed, "Previous OU NOT stamped: the target has no recorded ObjectGUID to bind the write to."), null, null);
 
-        // The Notes as read before the stamp and as the stamp writes them, once its write is about to be sent: from then
-        // on an error does not say it is missing.
-        string? before = null;
-        string? written = null;
         try
         {
             ps.AddCommand("Get-ADUser")
@@ -2954,14 +3265,14 @@ public class EmergencyDisableService
             ps.Streams.Error.Clear();
 
             if (readFailed)
-                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: could not re-read the moved object ({readError ?? "no object returned"}).");
+                return ((LockdownStampOutcome.Failed, $"Previous OU NOT stamped: could not re-read the moved object ({readError ?? "no object returned"})."), null, null);
 
             var existingInfo = reRead[0].Properties["info"]?.Value?.ToString();
             var stamp = BuildLockdownStamp(existingInfo, previousParentDn, DateTime.UtcNow);
             if (!stamp.Ok)
             {
                 _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = stamp.Error });
-                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {stamp.Error}");
+                return ((LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {stamp.Error}"), null, null);
             }
 
             ps.AddCommand("Set-ADUser")
@@ -2970,8 +3281,27 @@ public class EmergencyDisableService
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             OnServer(ps, server);
-            before = existingInfo ?? "";
-            written = stamp.Value!;
+            return (null, existingInfo ?? "", stamp.Value!);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Lockdown stamp failed for {Target}", target.UserPrincipalName);
+            _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", exception: ex);
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            return ((LockdownStampOutcome.Failed, $"Previous OU NOT stamped: {ex.Message}"), null, null);
+        }
+    }
+
+    /// <summary>
+    /// The stamp's write, built by <see cref="PrepareStamp"/>, handed over and read: run only once its ask has let it go.
+    /// Sent, an error does not say the stamp is missing: the Notes are read back before it is called that.
+    /// </summary>
+    private (LockdownStampOutcome? Outcome, string Detail) IssueStamp(
+        PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server, string before, string written, string previousParentDn)
+    {
+        try
+        {
             ps.Invoke();
             var writeFailed = ps.HadErrors;
             var writeError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message;
@@ -3066,7 +3396,8 @@ public class EmergencyDisableService
 
     /// <param name="server">The controller the run's writes go to; null, whichever answers.</param>
     internal async Task<DisableStepResult> ExecuteResetPassword(
-        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, bool adSlotHeld = false, string? server = null)
+        ResolvedDirectoryPrincipal target, (string username, string password, string domain) creds, DisableRunAuthority run,
+        bool adSlotHeld = false, string? server = null)
     {
         if (!adSlotHeld && !await _adThrottle.WaitAsync(TimeSpan.FromSeconds(30)))
             return new DisableStepResult("ResetPassword", "FAILED", "AD throttle timeout.");
@@ -3076,36 +3407,56 @@ public class EmergencyDisableService
         var resetSent = false;
         try
         {
-            return await Task.Run(() =>
+            // Prepared on the pool - the session, the re-read, the new password and the command - then asked, then sent.
+            var (write, ended) = await Task.Run(() =>
             {
-                using var runspace = CreateDirectoryRunspace();
-                runspace.Open();
-                using var ps = PowerShell.Create();
-                ps.Runspace = runspace;
-
-                ActiveDirectoryModuleImport.Import(ps);
-
-                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-
-                var verifyError = VerifyBoundObject(ps, target, credential, server);
-                if (verifyError != null)
+                var session = OpenDirectoryWrite(creds);
+                try
                 {
-                    _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                    return new DisableStepResult("ResetPassword", "FAILED", verifyError);
+                    var ps = session.Shell;
+                    var (verifyError, changed) = VerifyBoundObject(ps, target, session.Credential, server);
+                    if (changed)
+                    {
+                        session.Dispose();
+                        return ((DirectoryWrite?)null, (DisableStepResult?)run.Refused("ResetPassword", ChangedRefusal()));
+                    }
+
+                    if (verifyError != null)
+                    {
+                        _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
+                        session.Dispose();
+                        return (null, new DisableStepResult("ResetPassword", "FAILED", verifyError));
+                    }
+
+                    var newPassword = GenerateRandomPassword(32);
+                    var secureNewPassword = new System.Security.SecureString();
+                    foreach (var c in newPassword) secureNewPassword.AppendChar(c);
+
+                    ps.AddCommand("Set-ADAccountPassword")
+                      .AddParameter("Identity", target.DistinguishedName)
+                      .AddParameter("NewPassword", secureNewPassword)
+                      .AddParameter("Reset")
+                      .AddParameter("Credential", session.Credential)
+                      .AddParameter("ErrorAction", "Stop");
+                    OnServer(ps, server);
+                    return (session, null);
                 }
+                catch
+                {
+                    session.Dispose();
+                    throw;
+                }
+            });
 
-                var newPassword = GenerateRandomPassword(32);
-                var secureNewPassword = new System.Security.SecureString();
-                foreach (var c in newPassword) secureNewPassword.AppendChar(c);
+            if (write is null)
+                return ended!;
 
-                ps.AddCommand("Set-ADAccountPassword")
-                  .AddParameter("Identity", target.DistinguishedName)
-                  .AddParameter("NewPassword", secureNewPassword)
-                  .AddParameter("Reset")
-                  .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                OnServer(ps, server);
+            using var held = write;
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a password reset", () =>
+            {
+                var ps = write.Shell;
                 resetSent = true;
+                run.Went();
                 ps.Invoke();
                 ps.Commands.Clear();
 
@@ -3124,6 +3475,8 @@ public class EmergencyDisableService
                 _operationTrace.Step("ResetPassword", "Success", backend: "ActiveDirectory", command: "Set-ADAccountPassword -Reset", target: target.DistinguishedName);
                 return new DisableStepResult("ResetPassword", "OK", null);
             });
+
+            return sent.Refusal is { } refusal ? run.Refused("ResetPassword", refusal) : sent.Result!;
         }
         catch (Exception ex)
         {
@@ -3155,21 +3508,18 @@ public class EmergencyDisableService
     /// left, "refused" only for an answer that says the revoke was not made.
     /// </remarks>
     private async Task<(DisableStepResult Step, RevokeOutcome Outcome)> ExecuteRevokeEntraSessions(
-        CloudAccount cloud, string upn, GraphTokenClient graphClient)
+        CloudAccount cloud, string upn, GraphTokenClient graphClient, DisableRunAuthority run)
     {
         const string command = "POST /users/{id}/revokeSignInSessions";
 
-        GraphWriteAttempt attempt;
-        try
-        {
-            attempt = await graphClient.PostNoContentAttemptAsync($"/users/{Uri.EscapeDataString(cloud.ObjectId)}/revokeSignInSessions");
-        }
-        catch (Exception ex)
-        {
-            // The attempt reports its own failures; whatever still escapes it is not known to be before the send.
-            attempt = new GraphWriteAttempt(GraphWriteStage.Unanswered, null, null, ex);
-        }
+        // The token taken and the request built, then the operator's permission asked as the last thing awaited, then the
+        // request handed over. A token that cannot be had is a request that never left.
+        var sent = await SendPreparedAsync(graphClient, run, "a session revoke",
+            token => graphClient.PreparePostNoContent($"/users/{Uri.EscapeDataString(cloud.ObjectId)}/revokeSignInSessions", null, token));
+        if (sent.Refusal is { } refusal)
+            return (run.Refused("RevokeEntraSessions", refusal), RevokeOutcome.NotAttempted);
 
+        var attempt = sent.Result!;
         var (outcome, detail) = ClassifyRevoke(attempt);
         if (outcome == RevokeOutcome.Revoked)
         {
@@ -3193,6 +3543,32 @@ public class EmergencyDisableService
     /// (or a 408), which says the service failed and not whether the revoke was made before it did. "Nothing
     /// was revoked" is said only where it is known.
     /// </remarks>
+    /// <summary>
+    /// One Graph write of a run: the token taken and the request built before the ask, then the ask and the handover
+    /// (<see cref="AuthorizationRecheck.SendAsync{T}"/>). It reports how far the write got as the attempt-shaped writes
+    /// do; a token that cannot be had, or a request that cannot be built, never left.
+    /// </summary>
+    private async Task<SentWrite<GraphWriteAttempt>> SendPreparedAsync(
+        GraphTokenClient graphClient, DisableRunAuthority run, string write, Func<GraphTokenClient.TokenInHand, GraphTokenClient.PreparedWrite> prepare)
+    {
+        GraphTokenClient.PreparedWrite request;
+        try
+        {
+            request = prepare(await graphClient.TakeTokenAsync());
+        }
+        catch (Exception ex)
+        {
+            return new SentWrite<GraphWriteAttempt>(null, new GraphWriteAttempt(GraphWriteStage.NotSent, null, null, ex));
+        }
+
+        var sent = await AuthorizationRecheck.SendAsync(run.Authority, _logger, write, () =>
+        {
+            run.Went();
+            return request.AttemptAsync();
+        });
+        return sent;
+    }
+
     internal static (RevokeOutcome Outcome, string? Detail) ClassifyRevoke(GraphWriteAttempt attempt)
     {
         switch (attempt.Stage)
@@ -3270,7 +3646,7 @@ public class EmergencyDisableService
     /// sent a revoke mails. It uses the module's own credentials and the same ticket, protected-principal and
     /// servicing checks as the disable.
     /// </remarks>
-    /// <param name="actingUser">The operator, for the protected-principal servicer decision; required, as on the disable.</param>
+    /// <param name="permission">What the sign-out needs of its operator, asked again as the last step before the revoke; required, as on the disable.</param>
     /// <param name="confirmedCloud">
     /// The cloud account as the check showed it and the operator confirmed it. Required: the revoke goes only
     /// to that object, found that way, and a match by name only is signed out only when it was included.
@@ -3281,9 +3657,9 @@ public class EmergencyDisableService
     /// </param>
     public Task<SecondSignOutResult> SignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation confirmedCloud,
+        WritePermission? permission, CloudConfirmation confirmedCloud,
         (string ObjectId, string? Tenant)? owedFor = null) =>
-        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmedCloud, owedFor);
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, permission, confirmedCloud, owedFor);
 
     /// <summary>
     /// The check before the confirmation: the same ticket, protection and credential gates and the same reads
@@ -3299,13 +3675,13 @@ public class EmergencyDisableService
     /// </remarks>
     public Task<SecondSignOutResult> CheckSignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser) =>
-        RunSignOutAgainAsync(target, ticket, performedBy, ip, actingUser, confirmedCloud: null);
+        WritePermission? permission) =>
+        RunSignOutAgainAsync(target, ticket, performedBy, ip, permission, confirmedCloud: null);
 
     /// <param name="confirmedCloud">What the operator confirmed, for the run that sends; null for the check, which sends nothing.</param>
     private async Task<SecondSignOutResult> RunSignOutAgainAsync(
         ResolvedDirectoryPrincipal target, string ticket, string performedBy, string ip,
-        System.Security.Claims.ClaimsPrincipal? actingUser, CloudConfirmation? confirmedCloud,
+        WritePermission? permission, CloudConfirmation? confirmedCloud,
         (string ObjectId, string? Tenant)? owedFor = null)
     {
         var confirmed = confirmedCloud is not null;
@@ -3329,24 +3705,32 @@ public class EmergencyDisableService
                 ticket: ticket);
 
             // One exit for every run that sent no revoke: the trace, the refusal's audit row, the answer.
-            SecondSignOutResult NotRevoked(SecondSignOutOutcome outcome, string step, string message, string? note = null)
+            SecondSignOutResult NotRevoked(SecondSignOutOutcome outcome, string step, string message, string? note = null, bool foundAtRecheck = false)
             {
                 _operationTrace.Step(step, "Failed", details: new Dictionary<string, object?> { ["reason"] = message });
                 opScope.Complete(false, message);
-                LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, note, refusedAt: step);
+                LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, note, refusedAt: step, foundAtRecheck: foundAtRecheck);
                 return settled = new SecondSignOutResult(outcome, message);
             }
+
+            // A refusal of the shared ask - the operator's permission, a check that could not be made - in its own words.
+            SecondSignOutResult RefusedByTheAsk(WriteRefusal refusal) =>
+                NotRevoked(SecondSignOutOutcome.Refused, refusal.RefusedAt, SecondSignOutText.StillOwed(refusal.Message.Replace(" Nothing was written.", "", StringComparison.Ordinal)),
+                    foundAtRecheck: refusal.AtRecheck);
 
             stage = "TicketValidation";
             if (TicketGate.Problem(ticket) is { } ticketRefusal)
                 return NotRevoked(SecondSignOutOutcome.Refused, "TicketValidation", SelfGrantRefusalRecord.TicketRefused(ticketRefusal));
 
             stage = "ProtectedPrincipalCheck";
-            var protection = await JudgeProtectionAsync(target, actingUser);
+            var protection = await JudgeProtectionAsync(target, permission);
+            if (protection.Typed is { } askRefused)
+                return RefusedByTheAsk(askRefused);
             if (protection.Refusal is { } protectionRefusal)
                 return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck", protectionRefusal);
 
             var servicedNote = protection.ServicedNote;
+            var run = new DisableRunAuthority(protection.Authority);
 
             stage = "GetGraphCredentials";
             GraphTokenClient? graphClient;
@@ -3384,12 +3768,15 @@ public class EmergencyDisableService
                 stage = "ProtectedPrincipalCheck";
                 var changed = ChangedSinceLookup(target, asItIsNow);
                 target = asItIsNow;
-                var again = await JudgeProtectionAsync(target, actingUser);
+                var again = await JudgeProtectionAsync(target, permission);
+                if (again.Typed is { } askRefusedWhereItIs)
+                    return RefusedByTheAsk(askRefusedWhereItIs);
                 if (again.Refusal is { } refusedWhereItIs)
                     return NotRevoked(SecondSignOutOutcome.Refused, "ProtectedPrincipalCheck",
                         $"{refusedWhereItIs} {changed} Nothing was sent.");
 
                 servicedNote = again.ServicedNote;
+                run = new DisableRunAuthority(again.Authority);
                 upn = target.UserPrincipalName;
                 stage = "ReadState";
             }
@@ -3407,7 +3794,12 @@ public class EmergencyDisableService
             }
 
             stage = "RevokeEntraSessions";
-            var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient);
+            // The revoke asks the operator's permission as its last step before it is sent: refused, nothing is sent, and
+            // the sign-out is still owed.
+            var (revokeResult, revoke) = await ExecuteRevokeEntraSessions(cloud, upn, graphClient, run);
+            if (run.Refusal is { } revokeRefused)
+                return RefusedByTheAsk(revokeRefused);
+            servicedNote = run.Authority?.ServicedNote ?? servicedNote;
             revokeSent = revoke == RevokeOutcome.NotSent ? null : revoke;
 
             // Never sent: nothing was written, so it is a refusal like the ones above it, with its row and no mail.
@@ -3736,13 +4128,16 @@ public class EmergencyDisableService
         string? refusedAt,
         AuditResult? filedAs = null,
         bool matchedByName = false,
-        CloudAccount? sentTo = null)
+        CloudAccount? sentTo = null,
+        bool foundAtRecheck = false)
     {
         var revoked = outcome is SecondSignOutOutcome.Done or SecondSignOutOutcome.SignedOutNowStillOwed
             or SecondSignOutOutcome.SignedOutEnabledOnPremises;
         var extra = refusedAt != null
             ? SelfGrantRefusalRecord.RefusalExtra(refusedAt)
             : new Dictionary<string, object?>();
+        if (refusedAt != null && foundAtRecheck)
+            extra[WriteRefusal.AtRecheckKey] = true;
         // A revoke sent to a cloud account matched by its name says so in its row, as the disable's row does.
         if (matchedByName)
             extra["cloudAccount"] = CloudLookupKind.MatchedByName.ToString();
@@ -3793,14 +4188,19 @@ public class EmergencyDisableService
     /// a read back found it enabled, the earlier reading for a request that did nothing, and null when nothing shows
     /// this run disabled it.
     /// </returns>
-    private async Task<(DisableStepResult Step, bool? EnabledAfter)> ExecuteDisableEntra(CloudAccount cloud, string upn, GraphTokenClient graphClient)
+    private async Task<(DisableStepResult Step, bool? EnabledAfter)> ExecuteDisableEntra(
+        CloudAccount cloud, string upn, GraphTokenClient graphClient, DisableRunAuthority run)
     {
         const string command = "PATCH /users/{id} accountEnabled=false";
 
         GraphWriteAttempt attempt;
         try
         {
-            attempt = await graphClient.PatchAttemptAsync($"/users/{Uri.EscapeDataString(cloud.ObjectId)}", new { accountEnabled = false });
+            var sent = await SendPreparedAsync(graphClient, run, "a cloud disable",
+                token => graphClient.PreparePatch($"/users/{Uri.EscapeDataString(cloud.ObjectId)}", new { accountEnabled = false }, token));
+            if (sent.Refusal is { } refusal)
+                return (run.Refused("DisableEntra", refusal), cloud.Enabled);
+            attempt = sent.Result!;
         }
         catch (Exception ex)
         {
@@ -3942,6 +4342,24 @@ public class EmergencyDisableService
             SelfGrantRefusalRecord.RefusalExtra(step));
     }
 
+    /// <summary>The same row for a refusal of the shared ask: recorded by what refused, as it is wherever it is found.</summary>
+    private void LogRefusal(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, WriteRefusal refusal) =>
+        _audit.LogModuleAction(performedBy, ip, "EmergencyDisable_Refused", "EmergencyDisable", target.UserPrincipalName, false, ticket,
+            refusal.Recorded, refusal.Extra());
+
+    /// <summary>The row of a protection check that refused: the shared ask's refusal when it was that, otherwise the check's own.</summary>
+    private void LogRefusal(ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, ProtectionVerdict verdict)
+    {
+        if (verdict.Typed is { } typed)
+        {
+            LogRefusal(target, performedBy, ip, ticket, typed with { Message = verdict.Refusal ?? typed.Message, AuditDetail = verdict.Refusal ?? typed.Recorded });
+        }
+        else
+        {
+            LogRefusal(target, performedBy, ip, ticket, "ProtectedPrincipalCheck", verdict.Refusal!);
+        }
+    }
+
     /// <summary>The audit action of the row written when a disable is about to make its first write.</summary>
     internal const string BegunAction = "EmergencyDisable_Begun";
 
@@ -4044,7 +4462,9 @@ public class EmergencyDisableService
         RevokeOutcome revoke,
         AuditResult? filedAs,
         CloudLookupKind cloud,
-        string operationId)
+        string operationId,
+        WriteRefusal? refused = null,
+        bool mutationAttempted = true)
     {
         var stepSummary = steps
             .Where(s => IsReportedStep(s.Step))
@@ -4078,6 +4498,16 @@ public class EmergencyDisableService
         // the row names that operator and the time, and this says the match was theirs to make.
         if (cloud == CloudLookupKind.MatchedByName && NameOnlyMatches == NameOnlyMatchRule.Offered)
             extra["nameOnlyMatchIncludedByOperator"] = true;
+
+        // A run a write's ask stopped: what refused, that it was found at the re-check, and - when it stopped at the
+        // first write - that nothing was attempted. A run that had written before it was stopped attempted what it wrote.
+        if (refused is not null)
+        {
+            foreach (var (key, value) in refused.Extra())
+                extra[key] = value;
+            if (mutationAttempted)
+                extra.Remove("mutationAttempted");
+        }
 
         // The operation trace already records a "Serviced" step, but the trace is diagnostic and
         // the audit log is the durable record - different stores, different retention, different
@@ -4124,7 +4554,9 @@ public class EmergencyDisableService
         // Whether such steps are all that keeps the run from a success: then it is not sent as FAILED.
         bool stepsUnconfirmedOnly = false,
         // Whether this run's disable was not made and the account was read disabled before it.
-        bool disabledBeforeTheRun = false)
+        bool disabledBeforeTheRun = false,
+        // Set for a run a refusal stopped among its writes: its result, which says what was not made and why.
+        string? refusedError = null)
     {
         try
         {
@@ -4155,7 +4587,7 @@ public class EmergencyDisableService
                     ?? SecondSignOutText.For(secondSignOut, revoke, cloudSynced);
 
             var errorDetail = success ? null
-                : incompleteInTheCloud ?? notConfirmedError ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
+                : refusedError ?? incompleteInTheCloud ?? notConfirmedError ?? (revokeUnconfirmedOnly ? RevokeUnconfirmedError
                 : "One or more steps failed. Manual follow-up required.");
 
             return await DispatchNoticeAsync(target, performedBy, ip, "EmergencyDisable", success, ticket, stepDetails, errorDetail,
@@ -4175,7 +4607,7 @@ public class EmergencyDisableService
     /// </summary>
     private static bool IsReportedStep(string step) =>
         step is "CloudAccount" or "DisableAD" or "ResetPassword" or "RevokeEntraSessions" or "DisableEntra" or "LockdownMove"
-            or "LockdownStamp" or "SecondSignOut" or "UnexpectedError" or "AuditRow";
+            or "LockdownStamp" or "SecondSignOut" or "UnexpectedError" or "AuditRow" or RefusedStep;
 
     /// <summary>
     /// What the disable's notice states in place of SUCCESS or FAILED, or null when one of those is the truth.
@@ -4563,7 +4995,11 @@ public class EmergencyDisableService
     /// its OU could not be read. The re-read is judged by what it returns, as before: no object, or another GUID, refuses;
     /// its failure is the one it throws, which the step's catch reports.
     /// </remarks>
-    private static string? VerifyBoundObject(PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server)
+    /// <returns>
+    /// Why the write may not go, or null; and whether that is because the account the directory answers for is no longer
+    /// the one its protection was checked on - another distinguished name than the one the check read.
+    /// </returns>
+    private static (string? Error, bool Changed) VerifyBoundObject(PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server)
     {
         ps.AddCommand("Get-ADUser")
           .AddParameter("Identity", target.DistinguishedName)
@@ -4583,17 +5019,26 @@ public class EmergencyDisableService
         }
 
         if (reRead.Count == 0)
-            return "Target object no longer exists at the recorded DN.";
+            return ("Target object no longer exists at the recorded DN.", false);
 
         if (!string.IsNullOrEmpty(target.ObjectGuid))
         {
             var freshGuid = reRead[0].Properties["ObjectGUID"]?.Value?.ToString();
             if (!string.Equals(freshGuid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
-                return $"Bound-object mismatch: expected GUID {target.ObjectGuid}, found {freshGuid}.";
+                return ($"Bound-object mismatch: expected GUID {target.ObjectGuid}, found {freshGuid}.", false);
         }
 
-        return null;
+        // The account is read by the name its protection was checked on, so one the directory answers for under another
+        // name is not where the check read it. A read that reports no name says nothing either way.
+        var freshDn = reRead[0].Properties["DistinguishedName"]?.Value?.ToString();
+        if (!string.IsNullOrWhiteSpace(freshDn) && !string.Equals(freshDn.Trim(), target.DistinguishedName?.Trim(), StringComparison.OrdinalIgnoreCase))
+            return (ChangedInTheDirectory, true);
+
+        return (null, false);
     }
+
+    /// <summary>The refusal of a write whose account changed in the directory since its protection was checked.</summary>
+    private static WriteRefusal ChangedRefusal() => new(ChangedInTheDirectory, ChangedInTheDirectoryStep, AtRecheck: true);
 
     /// <summary>Sends the command just added to one domain controller, when one is named; with none, to whichever answers.</summary>
     private static void OnServer(PowerShell ps, string? server)

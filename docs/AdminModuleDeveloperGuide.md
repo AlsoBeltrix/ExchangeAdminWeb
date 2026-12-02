@@ -1022,7 +1022,12 @@ and Calendar Permissions (each cloud and on-premises Set, Add and removal, singl
 command through `CommandRecheck`; its target from `PermissionValidator.ProtectionForRecheck`) and Mailbox Permissions
 (Full Access, Send As and each side of a Send As on a synced mailbox, cloud and on-premises, single change and CSV
 row, each asked at its own command through `CommandRecheck`; a refusal after a write of the same change leaves that
-write standing and said, never "nothing was written"; its target as Calendar Permissions'). Every other
+write standing and said, never "nothing was written"; its target as Calendar Permissions') and Emergency Disable
+(each of a disable's up to six writes - the on-premises disable, the password reset, the lockdown move, the stamp,
+the cloud disable and the revoke - asked as its last step, with one more ask before the run goes on record; a refusal
+at the first write closes the run's begun row with its own closing row, nothing attempted and no notice, and one after
+a write ends the run as every run that wrote ends, the writes not sent shown not made with the cause; Sign out
+again's revoke asked the same way). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
