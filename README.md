@@ -911,6 +911,12 @@ tactical account; resetting a Global Administrator is the module's normal operat
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
   and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+- A password to be shown on screen is shown only to the account that asked for it: once Entra has
+  accepted the write, the reset and reveal permissions are asked once more, held to the account of
+  the reset's first ask. A changed account, a revoked session or a withdrawn reveal permission
+  discards the password unshown; the result says the password was changed and could not be shown,
+  and to run the reset again, audited `CloudPasswordReset_DeliveryFailed` with `passwordDelivery:
+  RevealRefused`.
 - A password write or employee-ID save that Entra may have applied without saying so (no answer
   came back, or an answer such as a gateway time-out) is said as not known, never as "no change
   was made"; the password is discarded, the audit record is filed Undetermined and the alert is

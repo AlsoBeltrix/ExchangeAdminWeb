@@ -93,8 +93,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
                     : AuthorizationResult.Failed()));
 
         var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"))));
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(CurrentOperator)));
 
         Protection = new StandInProtection(
             Backend.Environment, Backend.Settings, Backend.ModuleConfig,
@@ -152,6 +151,10 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
 
     /// <summary>How many times the reset permission was asked.</summary>
     public int ResetChecks => Volatile.Read(ref _resetChecks);
+
+    /// <summary>The operator the circuit holds at each read: the signed-in operator until a test puts another account there.</summary>
+    public ClaimsPrincipal CurrentOperator { get; set; } = new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"));
 
     /// <summary>The circuit's revocation the page's asks read.</summary>
     public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();

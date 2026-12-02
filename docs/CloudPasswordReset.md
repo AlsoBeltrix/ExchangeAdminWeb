@@ -210,6 +210,12 @@ see a password by provoking a send failure. The account is briefly in a state wh
 its password; running the reset again fixes it. This logs at **Critical** and audits as
 `CloudPasswordReset_DeliveryFailed`.
 
+**The password was changed but could not be shown.** A password to be revealed is shown only to the
+account that asked for it: after Entra accepts the write, the reset and reveal permissions are asked
+once more, held to the account of the reset's first ask. A changed account, a revoked session or a
+withdrawn reveal permission drops the password unshown, logs at **Critical** and audits as
+`CloudPasswordReset_DeliveryFailed` with `passwordDelivery` `RevealRefused`. Run the reset again.
+
 **An operator can still direct a password wrongly, but only by changing the directory.** The
 module reads the destination from the directory and does not second-guess it. If the directory
 holds the wrong mailbox for an employee ID, the password goes to the wrong person. That is a
