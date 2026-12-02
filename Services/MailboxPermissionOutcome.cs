@@ -118,14 +118,14 @@ public static class MailboxPermissionOutcome
         var where = onPrem && writtenOnPrem ? " (on-premises)" : "";
 
         if (unconfirmed.Count > 0)
-            return NotConfirmed(targetMailbox, where, "granted", granted, failed, unconfirmed);
+            return NotConfirmed(targetMailbox, where, "granted", granted, failed, unconfirmed, outcomes);
 
         if (failed.Count > 0 && granted.Count > 0)
         {
             return new PermissionResult
             {
                 Success = false,
-                Message = $"Partial: granted {string.Join(", ", granted)} on {targetMailbox}{where}. "
+                Message = $"{Partial("granted", "already in place", granted, outcomes, targetMailbox, where)} "
                           + $"Failed: {string.Join("; ", failed)}",
                 // The applied rights, so the caller's audit row records what actually landed
                 // rather than only that something went wrong.
@@ -181,14 +181,14 @@ public static class MailboxPermissionOutcome
         var where = onPrem && writtenOnPrem ? " (on-premises)" : "";
 
         if (unconfirmed.Count > 0)
-            return NotConfirmed(targetMailbox, where, "removed", removed, failed, unconfirmed);
+            return NotConfirmed(targetMailbox, where, "removed", removed, failed, unconfirmed, outcomes);
 
         if (failed.Count > 0 && removed.Count > 0)
         {
             return new PermissionResult
             {
                 Success = false,
-                Message = $"Partial: removed {string.Join(", ", removed)} on {targetMailbox}{where}. "
+                Message = $"{Partial("removed", "already absent", removed, outcomes, targetMailbox, where)} "
                           + $"Failed: {string.Join("; ", failed)}",
                 Detail = string.Join(", ", removed),
                 AppliedRights = removed
@@ -216,12 +216,29 @@ public static class MailboxPermissionOutcome
     /// took and what Exchange refused are said as such, and the rest is said not confirmed, with the session's own words and
     /// what to do. <see cref="PermissionResult.UnconfirmedRights"/> names those rights, so the record is filed Undetermined.
     /// </summary>
+    /// <summary>
+    /// What a result that went part-way says of the rights that took: those that changed as <paramref name="verb"/>, those
+    /// Exchange answered as changing nothing as <paramref name="alreadySo"/> - never one as the other.
+    /// </summary>
+    private static string Partial(string verb, string alreadySo, List<string> done, IReadOnlyList<RightOutcome> outcomes, string targetMailbox,
+        string where, string lead = "Partial: ")
+    {
+        var unchanged = done.Where(right => outcomes.Any(o => o.Right == right && o.Succeeded && o.Unchanged && o.Note is null)).ToList();
+        var changed = done.Except(unchanged).ToList();
+        var said = changed.Count > 0 ? $"{lead}{verb} {string.Join(", ", changed)} on {targetMailbox}{where}." : $"{lead}nothing was {verb} on {targetMailbox}{where}.";
+        if (lead.Length == 0)
+            said = $"{char.ToUpperInvariant(said[0])}{said[1..]}";
+        return unchanged.Count == 0
+            ? said
+            : $"{said} {string.Join(", ", unchanged)} {(unchanged.Count == 1 ? "was" : "were")} {alreadySo} (Exchange reported nothing to change).";
+    }
+
     private static PermissionResult NotConfirmed(string targetMailbox, string where, string verb, List<string> done,
-        List<string> failed, List<RightOutcome> unconfirmed)
+        List<string> failed, List<RightOutcome> unconfirmed, IReadOnlyList<RightOutcome> outcomes)
     {
         var said = new List<string>();
         if (done.Count > 0)
-            said.Add($"{char.ToUpperInvariant(verb[0])}{verb[1..]} {string.Join(", ", done)} on {targetMailbox}{where}.");
+            said.Add(Partial(verb, verb == "granted" ? "already in place" : "already absent", done, outcomes, targetMailbox, where, lead: ""));
         if (failed.Count > 0)
             said.Add($"Failed: {string.Join("; ", failed.Select(f => f.Trim().TrimEnd('.')))}.");
         var rights = unconfirmed.Select(o => o.Right).ToList();
