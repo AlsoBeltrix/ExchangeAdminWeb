@@ -99,8 +99,15 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// The operator the circuit holds now: the signed-in operator, a member of both servicer groups, until
     /// <see cref="RevokeTheCircuit"/>.
     /// </summary>
-    public ClaimsPrincipal CurrentOperator { get; private set; } = new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.Role, ServicerGroup), new Claim(ClaimTypes.Role, OtherServicerGroup)],
+    public ClaimsPrincipal CurrentOperator { get; private set; } = SignedIn(Operator, OperatorSid);
+
+    /// <summary>The account SID of <see cref="Operator"/>.</summary>
+    public const string OperatorSid = "S-1-5-21-1000-2000-3000-1001";
+
+    /// <summary>A signed-in principal of <paramref name="account"/>, a member of both servicer groups, as a fresh object.</summary>
+    public static ClaimsPrincipal SignedIn(string account, string accountSid) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, account), new Claim(ClaimTypes.PrimarySid, accountSid),
+            new Claim(ClaimTypes.Role, ServicerGroup), new Claim(ClaimTypes.Role, OtherServicerGroup)],
         "Negotiate"));
 
     /// <summary>

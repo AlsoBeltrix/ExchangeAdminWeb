@@ -15,7 +15,7 @@ internal static class PageAuthorizationStandIn
 {
     /// <summary>The signed-in operator a page is given when the test names none.</summary>
     public static ClaimsPrincipal Operator { get; } =
-        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "Negotiate"));
+        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"));
 
     /// <summary>Signs <paramref name="user"/> in on <paramref name="page"/> and allows every policy it asks about.</summary>
     public static void AllowEveryPolicy(object page, ClaimsPrincipal? user = null)

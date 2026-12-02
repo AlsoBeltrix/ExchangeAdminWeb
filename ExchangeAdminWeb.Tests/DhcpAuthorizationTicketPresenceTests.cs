@@ -234,7 +234,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         var page = new Page();
         var authState = Substitute.For<AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"))));
 
         SetProperty(page, "Audit", _audit);
         SetProperty(page, "Tickets", new TicketGate(serviceNow));

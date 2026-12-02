@@ -20,7 +20,8 @@ internal static class WriteAuthorityStandIn
 
     /// <summary>The signed-in operator every stand-in answers with unless told otherwise.</summary>
     public static ClaimsPrincipal Operator() =>
-        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "Negotiate"));
+        new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"));
 
     /// <summary>The operator still holds everything, and the target is not protected: the answer of a test that is not about the re-check.</summary>
     public static WriteAuthority Allowing() => Permission(_ => true).ForTarget(TargetProtection.NotProtected);
