@@ -1875,3 +1875,9 @@ kept only as the member value of the write; every filter and search base by the 
 objectGUID, re-read once after the search). Supervisor-gated at fa0b6735 (12544 xUnit), MERGED 5dbc7727, app
 2.37.59. No further Codex pass (spend rule): recorded UNREVIEWED, not clean. RB (Licensing, Account Lockout)
 and RC (the Graph modules, Cloud Password Reset, Message Analysis) are still in flight.
+
+OUTCOME, Migration and family F review, the permissions modules (RE) (2026-12-02): six of the seven items
+repaired (the servicer note per right is queued LOW: it needs a field on the shared `PermissionResult`),
+supervisor-gated at a524c429 (12564 xUnit), MERGED 5bb1d5b5, app 2.37.60. No further Codex pass (spend rule):
+recorded UNREVIEWED, not clean. The Migration half (RD) and the Graph modules' half of the families B and G
+review (RC) are complete on their branches and in the supervisor's combined trial gate.
