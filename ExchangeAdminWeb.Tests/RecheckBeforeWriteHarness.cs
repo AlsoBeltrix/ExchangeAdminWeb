@@ -383,7 +383,25 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
                 : Answer(HttpStatusCode.NotFound, "{}");
             if (BrokenBodies.Contains(sent))
                 answered.Content = new BrokenContent();
+            if (StalledBodies.Contains(sent))
+                answered.Content = new StalledContent();
             return Task.FromResult(answered);
+        }
+
+        /// <summary>The requests whose answer's body never ends: the status and headers arrive, and nothing more ever does.</summary>
+        public HashSet<string> StalledBodies { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>A body that never ends and does not honour its token.</summary>
+        private sealed class StalledContent : HttpContent
+        {
+            protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+                new TaskCompletionSource().Task;
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
+            }
         }
 
         private static HttpResponseMessage Answer(HttpStatusCode status, string body) =>

@@ -23,10 +23,42 @@ public class CloudPasswordResetSignInFailureTests
 
         Assert.False(outcome.Success);
         Assert.Equal(CloudPasswordResetRefusal.GraphReadFailed, outcome.Refusal);
-        Assert.Equal("Graph sign-in failed, so the password change was not sent. No change was made.", outcome.Message);
+        Assert.Equal("Graph sign-in failed, so the password change was not sent. The password was not changed.", outcome.Message);
         Assert.Empty(h.Graph.Requests);
         Assert.Contains(h.Log.Entries, entry => entry.Level == LogLevel.Error
             && entry.Message.Contains("Graph sign-in for the password write", StringComparison.Ordinal));
+    }
+
+    // The employee ID is saved, then the password step's sign-in fails: the result, the reset's record and its alert say
+    // the password was not changed AND that the number was saved - never "no change was made".
+    [Fact]
+    public void A_failed_sign_in_after_a_saved_employee_id_says_what_became_of_both()
+    {
+        var forest = new StandInForest("one.example.test", "two.example.test");
+        forest.Add("two.example.test", "jdoe", "0001234", "Jo.Doe@Example.Test", "Jo Doe");
+        using var run = new CloudPasswordResetPageRun(forest);
+        run.SaveAnswer = () =>
+        {
+            // Saved; every later sign-in fails.
+            run.Backend.Graph.TokenUnavailable = true;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
+        };
+
+        run.Preflight();
+        run.Confirm();
+
+        const string NotChanged = "Graph sign-in failed, so the password change was not sent. The password was not changed.";
+        const string Saved = "The employee ID 0001234 was saved on the account.";
+        Assert.Null(run.WrittenPassword);
+        Assert.False(run.ResultSuccess);
+        Assert.Equal($"{NotChanged} {Saved}", run.ResultMessage);
+
+        var reset = Assert.Single(run.AuditRows(), row => row.GetProperty("action").GetString() == "CloudPasswordReset_Execute");
+        Assert.Equal($"{NotChanged} {Saved}", reset.GetProperty("error").GetString());
+        Assert.DoesNotContain("No change was made", run.AuditText(), StringComparison.Ordinal);
+
+        var alert = Assert.Single(run.AdminAlerts("Cloud password reset"));
+        Assert.Equal($"{NotChanged} {Saved}", alert.Details["Result"]);
     }
 
     [Fact]

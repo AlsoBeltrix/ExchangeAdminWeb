@@ -85,8 +85,9 @@ public class NamedLocationsService
     /// that throws or does not answer, refuses. A refusal sends nothing and comes back as
     /// <see cref="NamedLocationResult.RecheckRefusal"/>.
     /// </param>
+    /// <param name="notKnown">What the operator is told when the send threw and may have reached Graph.</param>
     private async Task<NamedLocationResult> WriteAsync<T>(
-        WriteAuthority? authority, string write,
+        WriteAuthority? authority, string write, string notKnown,
         Func<GraphTokenClient, GraphTokenClient.TokenInHand, GraphTokenClient.PreparedWrite> prepare,
         Func<GraphTokenClient.PreparedWrite, Task<T>> send,
         Func<T, NamedLocationResult> read)
@@ -95,35 +96,85 @@ public class NamedLocationsService
         var token = await client.TakeTokenAsync();
         var request = prepare(client, token);
 
-        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(request));
-        return sent.Refusal is { } refusal
-            ? new NamedLocationResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
-            : read(sent.Result!);
+        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => AttemptAsync(send, request));
+        if (sent.Refusal is { } refusal)
+            return new NamedLocationResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal };
+
+        var (answer, lost) = sent.Result;
+        if (lost is null)
+            return read(answer!);
+
+        // The send threw. Only a request that provably never left is a failure; any other throw - a time-out, a
+        // connection dropped after the request went - may have followed Graph acting on it.
+        if (request.ProvablyNotSent(lost))
+        {
+            AuthorizationRecheck.Report(() => _logger.LogError(lost, "Graph could not be reached for {Write}; nothing was sent", write));
+            return new NamedLocationResult { Success = false, Message = GraphNotReached };
+        }
+
+        AuthorizationRecheck.Report(() => _logger.LogError(lost, "{Write} was sent and Graph's answer was not received; its outcome is not known", write));
+        return NotKnown($"Graph's answer was not received, so it is not known whether {notKnown}");
+    }
+
+    // Nothing here but the send: what it threw is the request's own, and is read by the caller, outside the ask.
+    private static async Task<(T? Answer, Exception? Lost)> AttemptAsync<T>(
+        Func<GraphTokenClient.PreparedWrite, Task<T>> send, GraphTokenClient.PreparedWrite request)
+    {
+        try
+        {
+            return (await send(request), null);
+        }
+        catch (Exception ex)
+        {
+            return (default, ex);
+        }
+    }
+
+    internal const string GraphNotReached = "Graph could not be reached; nothing was sent.";
+
+    /// <summary>A write that was sent and whose outcome is not known: never said as done, nor as not done.</summary>
+    private static NamedLocationResult NotKnown(string message) => new() { Success = false, OutcomeUnknown = true, Message = message };
+
+    /// <summary>
+    /// How an answer to an update or a delete is read: an answer that leaves the outcome unknown
+    /// (<see cref="GraphTokenClient.LeavesTheOutcomeUnknown"/>), a refusal, a success that is not the completion status
+    /// (<see cref="GraphTokenClient.ConfirmsTheChange"/>), or done.
+    /// </summary>
+    private static NamedLocationResult ReadChange(
+        (bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError) answer, string notKnown, string failed, Func<NamedLocationResult> done)
+    {
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+            return NotKnown($"Graph's answer ({(int)answer.StatusCode}) does not show whether {notKnown}");
+        if (!answer.Ok)
+            return new NamedLocationResult { Success = false, Message = failed };
+        if (!GraphTokenClient.ConfirmsTheChange(answer.StatusCode))
+            return NotKnown($"Graph accepted the request ({(int)answer.StatusCode}) but did not confirm whether {notKnown}");
+        return done();
     }
 
     private Task<NamedLocationResult> CreateAsync(string displayName, Dictionary<string, object> body, WriteAuthority? authority,
         Func<string?, NamedLocationResult> created) =>
-        WriteAsync(authority, "a named location create",
+        WriteAsync(authority, "a named location create", CreatedNotKnown(displayName),
             (client, token) => client.PreparePostNoContent(LocationsEndpoint, body, token),
             request => request.SendForDocumentAsync(),
             answer =>
             {
                 using (answer.Document)
                 {
-                    // The status decides the create: only 201 Created confirms it. Another success - an accepted request
-                    // still in progress - is not a create done. The id is for the log alone, read only where the answer
-                    // carries it as a string on an object; any other shape leaves it unknown and the create still done.
+                    // The status decides the create: only 201 Created confirms it. An answer that leaves the outcome
+                    // unknown - a gateway time-out among them - and another success - an accepted request still in
+                    // progress - are not a create done, nor one refused. The id is for the log alone, read only where the
+                    // answer carries it as a string on an object; any other shape leaves it unknown and the create still done.
+                    if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+                        return NotKnown($"Graph's answer ({(int)answer.StatusCode}) does not show whether {CreatedNotKnown(displayName)}");
+
                     if (!answer.Ok)
                         return new NamedLocationResult { Success = false, Message = "Failed to create named location. Check module configuration and Graph app access." };
 
                     if (answer.StatusCode != System.Net.HttpStatusCode.Created)
                     {
-                        return new NamedLocationResult
-                        {
-                            Success = false,
-                            Message = $"Graph accepted the request for location '{displayName}' ({(int)answer.StatusCode}) but did not confirm it. "
-                                + "Refresh the list to see whether it exists before trying again.",
-                        };
+                        return NotKnown($"Graph accepted the request for location '{displayName}' ({(int)answer.StatusCode}) but did not confirm it. "
+                            + "Refresh the list to see whether it exists before trying again.");
                     }
 
                     return created(answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
@@ -133,12 +184,21 @@ public class NamedLocationsService
                 }
             });
 
-    private Task<NamedLocationResult> UpdateAsync(string id, Dictionary<string, object> body, WriteAuthority? authority,
+    private static string CreatedNotKnown(string displayName) =>
+        $"location '{displayName}' was created. Refresh the list to see whether it exists before trying again.";
+
+    private static string UpdatedNotKnown(string displayName) =>
+        $"'{displayName}' was updated. Refresh the list to see what it holds before trying again.";
+
+    private static string DeletedNotKnown(string displayName) =>
+        $"'{displayName}' was deleted. Refresh the list to see whether it is still there before trying again.";
+
+    private Task<NamedLocationResult> UpdateAsync(string id, string displayName, Dictionary<string, object> body, WriteAuthority? authority,
         Func<NamedLocationResult> updated) =>
-        WriteAsync(authority, "a named location update",
+        WriteAsync(authority, "a named location update", UpdatedNotKnown(displayName),
             (client, token) => client.PreparePatch($"{LocationsEndpoint}/{Uri.EscapeDataString(id)}", body, token),
             request => request.SendAsync(),
-            answer => answer.Ok ? updated() : new NamedLocationResult { Success = false, Message = "Failed to update named location." });
+            answer => ReadChange(answer, UpdatedNotKnown(displayName), "Failed to update named location.", updated));
 
     public Task<NamedLocationResult> CreateIpLocationAsync(string displayName, List<string> cidrRanges, bool isTrusted, WriteAuthority? authority)
     {
@@ -192,7 +252,7 @@ public class NamedLocationsService
             }).ToList()
         };
 
-        return UpdateAsync(id, body, authority, () =>
+        return UpdateAsync(id, displayName, body, authority, () =>
         {
             _logger.LogInformation("Updated IP named location '{Name}' (id={Id})", displayName, id);
             return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
@@ -209,7 +269,7 @@ public class NamedLocationsService
             ["includeUnknownCountriesAndRegions"] = includeUnknown
         };
 
-        return UpdateAsync(id, body, authority, () =>
+        return UpdateAsync(id, displayName, body, authority, () =>
         {
             _logger.LogInformation("Updated country named location '{Name}' (id={Id})", displayName, id);
             return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
@@ -217,17 +277,14 @@ public class NamedLocationsService
     }
 
     public Task<NamedLocationResult> DeleteAsync(string id, string displayName, WriteAuthority? authority) =>
-        WriteAsync(authority, "a named location delete",
+        WriteAsync(authority, "a named location delete", DeletedNotKnown(displayName),
             (client, token) => client.PrepareDelete($"{LocationsEndpoint}/{Uri.EscapeDataString(id)}", token),
             request => request.SendAsync(),
-            answer =>
+            answer => ReadChange(answer, DeletedNotKnown(displayName), "Failed to delete named location.", () =>
             {
-                if (!answer.Ok)
-                    return new NamedLocationResult { Success = false, Message = "Failed to delete named location." };
-
                 _logger.LogInformation("Deleted named location '{Name}' (id={Id})", displayName, id);
                 return new NamedLocationResult { Success = true, Message = $"Deleted '{displayName}'." };
-            });
+            }));
 
     private static NamedLocation ParseNamedLocation(JsonElement item)
     {
@@ -295,4 +352,10 @@ public class NamedLocationResult
 
     /// <summary>The authorization re-check made immediately before the write refused it: nothing was sent.</summary>
     public WriteRefusal? RecheckRefusal { get; init; }
+
+    /// <summary>
+    /// The write was sent and whether Graph applied it is not known: its answer was lost, it left the outcome unknown, or
+    /// it accepted the request without confirming it. Never a success, and never a failure.
+    /// </summary>
+    public bool OutcomeUnknown { get; init; }
 }

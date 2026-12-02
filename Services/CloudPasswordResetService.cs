@@ -975,7 +975,7 @@ public class CloudPasswordResetService
             // The generator refuses rather than degrading. Nothing about the attempts is logged.
             _logger.LogError(ex, "The password generator refused for target {ObjectId}", objectId);
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GeneratorFailed,
-                "A password meeting the required strength could not be generated. No change was made.");
+                "A password meeting the required strength could not be generated. The password was not changed.");
         }
 
         var body = new
@@ -998,7 +998,7 @@ public class CloudPasswordResetService
         {
             _logger.LogError(ex, "The Graph sign-in for the password write on {ObjectId} failed; nothing was sent", objectId);
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
-                "Graph sign-in failed, so the password change was not sent. No change was made.");
+                "Graph sign-in failed, so the password change was not sent. The password was not changed.");
         }
 
         var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
@@ -1019,9 +1019,10 @@ public class CloudPasswordResetService
             // nothing supports, and would audit a write that may exist as one that never happened.
             // The account could be left with a password nobody knows while the record says the
             // reset never ran (review finding cpr-8).
-            _logger.LogCritical(ex,
+            // Every log from here on decides nothing: one that throws must not change the outcome it reports.
+            AuthorizationRecheck.Report(() => _logger.LogCritical(ex,
                 "The password write for {ObjectId} was issued and its outcome is UNKNOWN. The password may have been changed. Verify the account before retrying",
-                objectId);
+                objectId));
 
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.WriteIndeterminate,
                 "The password change was sent to Entra ID but no response came back, so it is not known whether it applied. "
@@ -1040,9 +1041,9 @@ public class CloudPasswordResetService
 
         if (ok)
         {
-            _logger.LogInformation(
+            AuthorizationRecheck.Report(() => _logger.LogInformation(
                 "Password reset accepted by Entra for {ObjectId}, forceChangePasswordNextSignIn={Force}",
-                objectId, forceChangeAtNextSignIn);
+                objectId, forceChangeAtNextSignIn));
             return new CloudPasswordResetOutcome(true, password, CloudPasswordResetRefusal.None, "");
         }
 
@@ -1050,9 +1051,9 @@ public class CloudPasswordResetService
         // lost answer, and never "no change was made".
         if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
         {
-            _logger.LogCritical(
+            AuthorizationRecheck.Report(() => _logger.LogCritical(
                 "The password write for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN. The password may have been changed. Verify the account before retrying",
-                objectId, (int)status);
+                objectId, (int)status));
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.WriteIndeterminate,
                 $"The password change was sent to Entra ID and its answer ({(int)status}) does not say whether it applied. "
                 + "The password has been discarded and NOT delivered. Check the account before running this again - "
@@ -1064,14 +1065,15 @@ public class CloudPasswordResetService
         // less as a success.
         if (status == System.Net.HttpStatusCode.BadRequest)
         {
-            _logger.LogError("Entra rejected the generated password for {ObjectId} on policy grounds", objectId);
+            AuthorizationRecheck.Report(() => _logger.LogError("Entra rejected the generated password for {ObjectId} on policy grounds", objectId));
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.PasswordPolicyRejected,
-                "Entra ID rejected the generated password against the tenant's password policy. No change was made.");
+                "Entra ID rejected the generated password against the tenant's password policy. The password was not changed.");
         }
 
-        _logger.LogError("Password reset for {ObjectId} failed with {Status}: {SafeError}", objectId, (int)status, safeError);
+        AuthorizationRecheck.Report(() =>
+            _logger.LogError("Password reset for {ObjectId} failed with {Status}: {SafeError}", objectId, (int)status, safeError));
         return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
-            $"The password change failed ({(int)status}). No change was made.");
+            $"The password change failed ({(int)status}). The password was not changed.");
     }
 
     /// <summary>
@@ -1172,9 +1174,10 @@ public class CloudPasswordResetService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex,
+            // Every log from here on decides nothing: one that throws must not change the outcome it reports.
+            AuthorizationRecheck.Report(() => _logger.LogError(ex,
                 "The employee ID save for {ObjectId} was sent and its outcome is UNKNOWN; check the account's employee ID",
-                objectId);
+                objectId));
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteIndeterminate, null,
                 "The employee ID was sent to Entra ID but no answer came back, so it is not known whether it was saved.");
         }
@@ -1190,7 +1193,7 @@ public class CloudPasswordResetService
 
         if (ok)
         {
-            _logger.LogInformation("Employee ID {EmployeeId} saved on {ObjectId}", employeeId, objectId);
+            AuthorizationRecheck.Report(() => _logger.LogInformation("Employee ID {EmployeeId} saved on {ObjectId}", employeeId, objectId));
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.Written, status,
                 $"The employee ID {employeeId} was saved on the account.");
         }
@@ -1198,13 +1201,15 @@ public class CloudPasswordResetService
         // A server or gateway error, or a time-out, can come back once Entra has saved the number: not known, never "not saved".
         if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
         {
-            _logger.LogError("The employee ID save for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN: {SafeError}",
-                objectId, (int)status, safeError);
+            AuthorizationRecheck.Report(() => _logger.LogError(
+                "The employee ID save for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN: {SafeError}",
+                objectId, (int)status, safeError));
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteIndeterminate, status,
                 $"The employee ID was sent to Entra ID and its answer ({(int)status}) does not say whether it was saved: check the account's employee ID.");
         }
 
-        _logger.LogError("Entra refused the employee ID save for {ObjectId} with {Status}: {SafeError}", objectId, (int)status, safeError);
+        AuthorizationRecheck.Report(() =>
+            _logger.LogError("Entra refused the employee ID save for {ObjectId} with {Status}: {SafeError}", objectId, (int)status, safeError));
         return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, status,
             $"The employee ID was not saved: Entra ID refused it ({(int)status}).");
     }

@@ -210,7 +210,7 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
   Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10
 - Subject and Message ID filters work on every range, including a 90-day one
 - Per-message delivery-detail exports above the live threshold run as background jobs. The notification email carries a link to the Downloadable Reports page (`/message-analysis/reports`), never the export itself, so the data stays behind the login gate
-- Submitting a detail export asks the module's permission and Trace Search afresh as the last step before the job is queued, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made says "Authorization could not be re-checked", never a denial
+- Submitting a detail export asks the module's permission and Trace Search as it starts and afresh as the last step before the job is queued, both held to one signed-in account, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. That account owns the job, is the audit record's operator and - when the notify box was left as the page filled it - is the one notified; an address the operator typed is kept as typed. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made - the section access the job's record is taken from included - says "Authorization could not be re-checked", never a denial
 - A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation), against Trace Search as well as the module's own permission: it runs only while a group that gave its operator Trace Search when it was queued is still allowed for Trace Search. If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Denied, which is never downloadable. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before. A detail export queued before Trace Search was enforced carries no record of it and is refused the same way
 - The notification recipient box is pre-filled with the operator's own address and is freely editable: any address may be added, and clearing it entirely is valid and means no email is sent. The export is still produced and still listed on the Downloadable Reports page. Administrators are never added to the recipient set
 - Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit
@@ -917,6 +917,16 @@ tactical account; resetting a Global Administrator is the module's normal operat
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
   and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+- A password to be shown on screen is shown only to the account that asked for it: once Entra has
+  accepted the write, the reset and reveal permissions are asked once more, held to the account of
+  the reset's first ask. A changed account, a revoked session or a withdrawn reveal permission
+  discards the password unshown; the result says the password was changed and could not be shown,
+  and to run the reset again, audited `CloudPasswordReset_DeliveryFailed` with `passwordDelivery:
+  RevealRefused`.
+- A password write or employee-ID save that Entra may have applied without saying so (no answer
+  came back, or an answer such as a gateway time-out) is said as not known, never as "no change
+  was made"; the password is discarded, the audit record is filed Undetermined and the alert is
+  sent NOT CONFIRMED.
 - **Permission**: the reset permission is checked when the reset starts, before the ticket is
   looked up, and again - with the reveal permission as well when the password is to be shown on
   screen - as the last step before each write is sent to Entra: the employee-ID save and the
@@ -1133,9 +1143,17 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
   revoked; a removal from a directory group is detected by the next successful session re-check (Session
   Revalidation). A check that refuses sends nothing; one that could not be made is told and recorded as "Authorization
   could not be re-checked", never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted:
-  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph answer that does not show whether a
-  write was applied (a gateway time-out, say) is reported as that, never as not done; a group create counts as done
-  only on Graph's 201 Created; a Graph sign-in that fails is said as "Graph sign-in failed; nothing was sent."
+  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph sign-in that fails is said as
+  "Graph sign-in failed; nothing was sent."
+- **Outcome of a write:** a write counts as done only on Graph's completion status - 201 Created for a group create,
+  204 No Content (or 200 OK) for an update, a delete or a member or owner change. A write whose outcome Graph's answer
+  does not show is reported as not known, with "Check the group before trying again", never as done or as not done:
+  an answer that leaves it unknown (a gateway time-out, say), a success that only accepts the request (202 Accepted),
+  or an answer that was lost after the request was sent (a time-out, a dropped connection). Its audit record is filed
+  Undetermined and the administrators' mail is sent NOT CONFIRMED. A request that provably
+  never left (the connection to Graph was never made) is a failure: "Graph could not be reached; nothing was sent."
+- The result of a write is shown above the "not configured" notice; a module configuration that could not be read is
+  told apart from a Secret ID that is not set, from one read of the configuration
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`
@@ -2006,8 +2024,12 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
   and, when the last check found it, `foundAtRecheck: true`
-- A create is reported as created only when Graph answers `201 Created`. Any other success is
-  reported, audited and mailed as accepted but not confirmed, with a prompt to refresh the list
+- A create is reported as created only when Graph answers `201 Created`, an edit or a delete only on
+  `204 No Content` (or `200 OK`). Any other success (`202 Accepted`), an answer that leaves the outcome
+  unknown (a gateway time-out, say) and an answer lost after the request was sent are reported as not
+  known, with a prompt to refresh the list before trying again - never as done or as failed: the audit
+  record is filed Undetermined and the administrators' mail is sent NOT CONFIRMED. A request
+  that provably never left is a failure: "Graph could not be reached; nothing was sent."
 - The result of a create, edit or delete is shown above the "not configured" notice, so a
   refusal stays visible; a module configuration that could not be read is told apart from a
   Secret ID that is not set, from one read of the configuration
