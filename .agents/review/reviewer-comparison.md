@@ -1708,3 +1708,5 @@ Opus agent, supervisor-gated at b9eeacc4 (12194 xUnit), MERGED 6f837e35, app 2.3
 (spend rule): the repair range is recorded UNREVIEWED, not clean. Its report-only sweep found six more pages
 with a `return;` inside an open element; their repair is its own small slice (`brief-unavail.md`). G1 (the
 write permission bound to the account of its first ask) is still queued as its own shared-piece slice.
+
+OUTCOME, finding G1 of the review of 008f7a53..ebc5faa0 (2026-12-02): repaired in the shared piece by one Opus agent (the write's permission is bound to the account of its first ask), agent-gated at 7f25460b (12277 xUnit), MERGED 8466efaf, app 2.37.55. No Codex pass (spend rule): recorded UNREVIEWED, not clean.
