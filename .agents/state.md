@@ -2120,6 +2120,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `New-MigrationBatch` returns an object carrying `BatchGuid`. RD's agent saw one failure in an unrelated
   logging test (`ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...`, passed alone) - the known
   flaky class.
+  (cu) RC AND RD MERGED: 966a576b (the Graph modules' repairs) and 238edc9d (Migration's repairs), app 2.37.61
+  at e3d9ea28. SUPERVISOR-GATED TOGETHER on the trial tree e2f83f0e (master 2a4abfaa + both branches): build 18
+  warnings; 12626 xUnit = 12564 + 50 + 12; format; diff-check; ASCII; master's tree after both merges identical
+  to the gated trial outside `.agents`. As (ct) describes. Repair ranges NOT re-reviewed (spend rule). WITH
+  THIS, EVERY ADMITTED FINDING OF THE FOUR BATCH-2 REVIEWS IS REPAIRED OR NAMED AS QUEUED, except RB (Licensing,
+  Account Lockout - in flight). QUEUED from these rounds (LOW, not started): the servicer note per right on
+  Mailbox Permissions' rows; a mailbox that changed between its protection check and the write; the
+  on-premises Send As alone path's cancel during its second ask; Named Locations logs inside its success
+  closures; M365 and Named Locations still name the page-load account on rows; Migration's single-action path
+  files a not-confirmed result as Failed; `GraphTokenClient.WriteAttemptAsync`'s success-body read has no
+  deadline. OWNER'S DEV CHECKS added: a Migration create with auto-start and auto-complete really starts and
+  schedules (the test of `Start-MigrationBatch -Identity <BatchGuid>`); M365 and Named Locations writes still
+  show done on real 201/204 answers; a Cloud Password Reset reveal still shows the password once to the same
+  operator; a Message Analysis export still notifies the prefilled address.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2186,7 +2200,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.60). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.61). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

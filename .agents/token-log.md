@@ -655,3 +655,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-02 session check on action, slice 1 repairs: Opus 352K tokens; merged 22d4b924, app 2.37.58; supervisor-gated at f3c100f6 (12445); no review pass (repair). Slice 2 dispatched.
 - 2026-12-02 the group modules' review repairs (three Opus agents: 352K + 477K + 262K tokens): merged 5dbc7727, app 2.37.59; supervisor-gated at fa0b6735 (12544); no review pass (repair).
 - 2026-12-02 the permissions modules' review repairs: Opus 429K tokens; merged 5bb1d5b5, app 2.37.60; supervisor-gated at a524c429 (12564); no review pass (repair). RC (Opus 493K) and RD (Opus 460K) complete, in one combined supervisor trial gate.
+- 2026-12-02 the Graph modules' repairs (Opus 493K) and Migration's repairs (Opus 460K): merged 966a576b and 238edc9d, app 2.37.61; one combined supervisor trial gate (12626); no review pass (repairs).

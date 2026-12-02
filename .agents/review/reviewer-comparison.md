@@ -1881,3 +1881,8 @@ repaired (the servicer note per right is queued LOW: it needs a field on the sha
 supervisor-gated at a524c429 (12564 xUnit), MERGED 5bb1d5b5, app 2.37.60. No further Codex pass (spend rule):
 recorded UNREVIEWED, not clean. The Migration half (RD) and the Graph modules' half of the families B and G
 review (RC) are complete on their branches and in the supervisor's combined trial gate.
+
+OUTCOME, the Graph modules (RC, families B and G review) and Migration (RD, Migration and family F review)
+(2026-12-02): every admitted item repaired on each branch, gated together by the supervisor on one trial tree
+(12626 xUnit), MERGED 966a576b and 238edc9d, app 2.37.61. No further Codex pass (spend rule): recorded
+UNREVIEWED, not clean.
