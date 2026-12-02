@@ -1046,6 +1046,19 @@ public class CloudPasswordResetService
             return new CloudPasswordResetOutcome(true, password, CloudPasswordResetRefusal.None, "");
         }
 
+        // A server or gateway error, or a time-out, can come back once Entra has changed the password: as unknown as a
+        // lost answer, and never "no change was made".
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
+        {
+            _logger.LogCritical(
+                "The password write for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN. The password may have been changed. Verify the account before retrying",
+                objectId, (int)status);
+            return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.WriteIndeterminate,
+                $"The password change was sent to Entra ID and its answer ({(int)status}) does not say whether it applied. "
+                + "The password has been discarded and NOT delivered. Check the account before running this again - "
+                + "if the change did apply, nobody currently knows the password.");
+        }
+
         // A 400 is the tenant's password policy rejecting the value, which is a different thing
         // from a permission or plumbing failure and must never surface as a generic error - still
         // less as a success.
@@ -1179,6 +1192,15 @@ public class CloudPasswordResetService
             _logger.LogInformation("Employee ID {EmployeeId} saved on {ObjectId}", employeeId, objectId);
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.Written, status,
                 $"The employee ID {employeeId} was saved on the account.");
+        }
+
+        // A server or gateway error, or a time-out, can come back once Entra has saved the number: not known, never "not saved".
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
+        {
+            _logger.LogError("The employee ID save for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN: {SafeError}",
+                objectId, (int)status, safeError);
+            return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteIndeterminate, status,
+                $"The employee ID was sent to Entra ID and its answer ({(int)status}) does not say whether it was saved: check the account's employee ID.");
         }
 
         _logger.LogError("Entra refused the employee ID save for {ObjectId} with {Status}: {SafeError}", objectId, (int)status, safeError);

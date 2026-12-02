@@ -226,7 +226,8 @@ a rule leaves the switch off.
 **A save Entra refuses, or does not answer, does not stop the reset.** The destination was
 verified from the directory before the save and does not depend on it, so the password still
 goes to the owner. The save's audit event and alert say the number was not saved (or, with no
-answer, that it is not known whether it was), and the next reset of that account looks it up
+answer or one - a server or gateway error, a time-out - that does not say, that it is not known
+whether it was), and the next reset of that account looks it up
 again. Until the registration holds the write grant (Required before first use, item 5), every
 save is refused this way.
 
