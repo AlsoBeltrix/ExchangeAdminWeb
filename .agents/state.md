@@ -1583,6 +1583,28 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (bi) PERMISSIONS PART C IN FLIGHT: branch `fix/hybrid-review-repairs-10`, worktree `r10`, Opus agent
   (scratchpad `brief-r10.md`): N1 (the cloud single banner for an unchanged right), N2, then A9, A10, A11 first
   half, B4-B10, the Part C additions - each checked against current code first, since six merges have landed.
+  (bj) PERMISSIONS PART C, FIRST HALF MERGED 0e50f2ad (app 2.37.47 at 351651c7; Mailbox Permissions 1.9.4,
+  Calendar Permissions 1.5.4, Migration 1.27.19). Agent `r10`, one commit per item with a guard proof.
+  SUPERVISOR-GATED at 3d6678f0 (the branch merged with master 109639bd by the supervisor, since the test temp
+  merge had landed after the agent's own gate): build 19 warnings; 11950 xUnit = 11935 + 15; format; diff-check;
+  ASCII; merged tree identical outside `.agents`. Done: N1 (the cloud single banner says "No change" for a right
+  already present), N2 (the cloud later-step people's notices go through `PeopleToTellOf`), A9 (a Send As removal
+  typed as a SID says it was made on one side only, in the banner, the row and the administrators' mail), A10,
+  A11 first half (the run mail lists rows written whose later step failed), B4 (the later-step record is the
+  row's own action plus `_Error`), B6 (Migration's name check stops a create only on a lost answer or the
+  pre-flight error, not on an error's words; one old theory row that asserted a stop for a worded session error
+  was replaced). Repair range NOT re-reviewed (spend rule). OWNER'S DEV CHECKS: a SID Send As removal on a synced
+  mailbox shows the one-side sentence; a cloud grant of a right already present shows "No change"; a Migration
+  create whose batch name holds "connection" or "session" and whose name read fails goes on with the "could not
+  be checked" note.
+  (bk) IN FLIGHT: `r11` (branch `fix/hybrid-review-repairs-11` from 3d6678f0; scratchpad `brief-r11.md`): B5
+  with its pins, B7, B8, B9, the Part C additions, the calendar later-step record name; B10's suite-wide
+  reseeding is NOT started and stays out. `h8` (branch `feat/hybrid-8`; scratchpad `brief-h8a.md`): hybrid
+  slice 8, gap 12 - the four on-premises-only writers say the cloud follows at the next sync. Slice 8's gap 13
+  (Delegation Report shows the on-premises Send As entries, through the Mailbox Permissions read, with its own
+  on-premises secret field as the owner ruled for Delegate Settings; unset = the page says they are not shown)
+  follows on the same branch once `r11` has merged. Slice 8 is a NEW change: one blind Codex review of the
+  whole slice after it lands.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1649,7 +1671,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.46). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.47). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
