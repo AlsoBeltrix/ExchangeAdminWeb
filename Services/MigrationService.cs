@@ -2381,7 +2381,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <summary>
@@ -2463,7 +2463,7 @@ https://admin.exchange.microsoft.com/#/migration";
             passed = false;
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => completeAfterUtc is { } at
+        }, () => completeAfterUtc is { } at
             ? ($"Migration batch '{batchName}' will complete after {at.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.", (string?)null)
             : ($"Scheduled completion cleared for migration batch '{batchName}'.", (string?)null),
         allowRetry: true, beforeFirstCommand: recheck)));
@@ -2556,7 +2556,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration completion initiated for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration completion initiated for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">
@@ -2892,7 +2892,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration stopped for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration stopped for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
@@ -2907,7 +2907,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration resumed for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration resumed for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
@@ -2922,7 +2922,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration user {emailAddress} removed.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration user {emailAddress} removed.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // These three cmdlets return when Exchange ACCEPTS the request, not when the work is done: the
@@ -2941,7 +2941,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
