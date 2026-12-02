@@ -1170,8 +1170,9 @@ https://admin.exchange.microsoft.com/#/migration";
     }
 
     /// <summary>
-    /// The clock a create reads the time of its attempt from, just before its first write is sent: the time an
-    /// unknown create's message tells a batch found under its name by. A test sets it.
+    /// The clock a create reads the time of its attempt from, just before its first write is sent - the time an
+    /// unknown create's message tells a batch found under its name by - and a schedule reads "now" from, at the page and
+    /// again immediately before its command. A test sets it.
     /// </summary>
     internal Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
 
@@ -2275,7 +2276,7 @@ https://admin.exchange.microsoft.com/#/migration";
     public Task<PermissionResult> ScheduleMigrationBatchCompletionAsync(
         string batchName, DateTime? completeAfterUtc, WriteAuthority? authority)
     {
-        if (completeAfterUtc is { } when && when.ToUniversalTime() <= DateTime.UtcNow)
+        if (completeAfterUtc is { } when && when.ToUniversalTime() <= UtcNow())
         {
             return Task.FromResult(PermissionResult.Fail(
                 "That time has already passed. To finalise the batch now, use Complete instead - "
@@ -2283,8 +2284,24 @@ https://admin.exchange.microsoft.com/#/migration";
                 + "immediately."));
         }
 
+        return ScheduleUnlessPassedAsync(batchName, completeAfterUtc, authority);
+    }
+
+    /// <summary>
+    /// What a schedule whose time passed while it waited for its ask, its connection or a retry is told: nothing was sent,
+    /// since Exchange takes a past CompleteAfter as "complete at the first opportunity".
+    /// </summary>
+    internal const string ScheduleTimePassedBeforeSent =
+        "That time passed before the schedule could be sent, so nothing was sent. Pick a later time, or use Complete to finalise the batch now.";
+
+    /// <summary>The step a schedule withheld because its time had passed is recorded as refused at.</summary>
+    internal const string ScheduleTimeStep = "ScheduleTime";
+
+    private async Task<PermissionResult> ScheduleUnlessPassedAsync(string batchName, DateTime? completeAfterUtc, WriteAuthority? authority)
+    {
+        var passed = false;
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        var result = await RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             var command = ps.AddCommand("Set-MigrationBatch")
                             .AddParameter("Identity", batchName)
@@ -2302,12 +2319,25 @@ https://admin.exchange.microsoft.com/#/migration";
                 command.AddParameter("CompleteAfter", null);
             }
 
+            // On each attempt, after the ask and immediately before the command: a time that passed meanwhile is not sent.
+            if (completeAfterUtc is { } due && due.ToUniversalTime() <= UtcNow())
+            {
+                ps.Commands.Clear();
+                passed = true;
+                return;
+            }
+
+            passed = false;
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
         }, () => completeAfterUtc is { } at
             ? ($"Migration batch '{batchName}' will complete after {at.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.", (string?)null)
             : ($"Scheduled completion cleared for migration batch '{batchName}'.", (string?)null),
         allowRetry: true, beforeFirstCommand: recheck)));
+
+        return passed && result.RecheckRefusal is null
+            ? new PermissionResult { Success = false, Message = ScheduleTimePassedBeforeSent, RefusedBeforeWrite = ScheduleTimeStep }
+            : result;
     }
 
     /// <summary>What a single migration action is, as the re-check's log lines name it.</summary>

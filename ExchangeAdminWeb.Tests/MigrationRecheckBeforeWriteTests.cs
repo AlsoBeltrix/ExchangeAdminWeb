@@ -343,6 +343,30 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.Contains(_exchange.CallList(), call => call.StartsWith("Get-MigrationBatch", StringComparison.Ordinal)); // the list is refreshed
     }
 
+    // A schedule whose time passes while it waits - for its ask, its connection, a retry: the time is read again
+    // immediately before the command, and a past one is not sent, since Exchange takes it as "complete now".
+    [Fact]
+    public async Task ASchedule_WhoseTimePassesBeforeItIsSent_SendsNothing_AndSaysTheTimePassed()
+    {
+        var when = DateTime.UtcNow.AddMinutes(5);
+        var service = _exchange.Service();
+        var reads = 0;
+        service.UtcNow = () => Interlocked.Increment(ref reads) == 1 ? when.AddMinutes(-5) : when.AddMinutes(1); // the first read is the page-time check
+        _exchange.Batches[Wave12] = Batch(Wave12);
+        var page = Page(service);
+        Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo> { new() { BatchName = Wave12, Status = "Syncing" } });
+
+        await Call(page, "ExecuteBulkBatchAction", (IReadOnlyList<string>)[Wave12], (IReadOnlyList<MigrationBatchSkip>)[],
+            (Func<string, WriteAuthority, Task<PermissionResult>>)((name, authority) => service.ScheduleMigrationBatchCompletionAsync(name, when, authority)),
+            "ScheduleMigrationBatchCompletion", "Migration_ScheduleSelected", "Scheduled completion for", Ticket);
+
+        Assert.Empty(Sent("Set-MigrationBatch"));
+        Assert.Equal(2, _asks); // the run's ask and the batch's: the time is read after it
+        Assert.Null(((System.Management.Automation.PSObject)_exchange.Batches[Wave12]!).Properties["CompleteAfter"].Value);
+        Assert.Equal(MigrationService.ScheduleTimePassedBeforeSent, Outcomes(page)[Wave12]);
+        AssertRendered(page, MigrationService.ScheduleTimePassedBeforeSent);
+    }
+
     // ---- an approval: up to seven writes in one pooled run, each asked ------------------------------------------------
 
     private static string[] ApprovalWrites(string address) =>
