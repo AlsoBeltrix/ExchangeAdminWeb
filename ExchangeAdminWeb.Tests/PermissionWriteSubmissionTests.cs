@@ -1057,6 +1057,48 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.Equal(failure.Message, row.GetProperty("error").GetString());
     }
 
+    // A row whose write returned and whose next step then fails, driven through the loop itself: the row stays the success
+    // its write was, its later step is recorded under the row's own action with "_Error" - never the name a row that threw
+    // before its write is recorded under - and the run's administrators' mail names it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABulkRowWrittenWhoseLaterStepFails_StaysASuccess_IsRecordedUnderItsOwnAction_AndIsInTheRunsMail(bool mailbox)
+    {
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
+        var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
+        _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
+        var validator = _h.NothingProtectedValidator(resolver);
+        var failure = new InvalidOperationException("the stand-in's step after the write failed");
+
+        BulkOperationResult bulk;
+        if (mailbox)
+        {
+            var service = new MailboxLocatedInTheCloud(_h, _h.Pool) { AfterACsvRowsWrite = () => throw failure };
+            bulk = await service.ProcessMailboxPermissionsCsvAsync(
+                Csv("Target,User,FullAccess,SendAs,AutoMapping\n" + $"{Typed},{Trustee},True,False,False\n"), isAdd: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+        }
+        else
+        {
+            var service = new CalendarLocatedInTheCloud(_h, _h.Pool) { AfterACsvRowsWrite = () => throw failure };
+            bulk = await service.ProcessCalendarPermissionsCsvAsync(
+                Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+        }
+
+        var own = mailbox ? "BulkAdd_FullAccess" : "BulkSetCalendar";
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        Assert.True(entry.LaterStepFailed);
+        Assert.Equal(1, bulk.SuccessCount);
+        Assert.Contains($"LATER STEP FAILED - data row 1: {Typed} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
+        var rows = _h.AuditRows();
+        Assert.Equal("Success", Assert.Single(rows, r => r.GetProperty("action").GetString() == own).GetProperty("result").GetString());
+        var later = Assert.Single(rows, r => r.GetProperty("action").GetString() == own + PermissionChangeFailure.LaterStepRecordSuffix);
+        Assert.Equal(entry.Message, later.GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task ACalendarRemovalWhoseRetryCannotBindAfterItsFirstSend_IsNoRefusalBeforeTheWrite_AndSaysTheRetryCouldNotBind()
     {

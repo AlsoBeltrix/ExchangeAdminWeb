@@ -778,6 +778,21 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         await email.DidNotReceiveWithAnyArgs().SendOwnerNotificationAsync(default!, default!, default!, default!, default);
     }
 
+    // The banner of that change says what happened - no change - as the on-premises change's banner does, never "has been
+    // granted".
+    [Fact]
+    public async Task ACloudMailboxRightExchangeAnswersAsUnchanged_IsSaidAsNoChangeInTheBanner()
+    {
+        _h.Warnings["Add-MailboxPermission"] =
+            "The appropriate access control entry is already present on the object \"CN=shared\" for account \"other\".";
+
+        var (result, _) = await Submit(MailboxPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, email: EmailWhere(null));
+
+        Assert.True(result.Success, result.Message);
+        Assert.StartsWith($"No change: {Other} already had FullAccess on ", result.Message);
+        Assert.DoesNotContain("has been granted", result.Message);
+    }
+
     [Theory]
     [MemberData(nameof(Pages))]
     public async Task AWrittenChange_WhenItsRecordThrows_StandsAsWritten(string page)
@@ -874,6 +889,29 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var later = Assert.Single(rows, row => Text(row, "result") == "Failed");
         Assert.Equal(Text(written, "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(later, "action"));
         Assert.Equal(result.Message, Text(later, "error"));
+    }
+
+    // The notices a cloud change's later-step failure lists as not sent are the ones the change owed: a right Exchange
+    // answered as already in place owes the grantee and the owner nothing, so neither is listed.
+    [Fact]
+    public async Task ACloudRightExchangeAnswersAsUnchanged_WhoseLaterStepFails_ListsNoPeoplesNoticeAsNotSent()
+    {
+        _h.Warnings["Add-MailboxPermission"] =
+            "The appropriate access control entry is already present on the object \"CN=shared\" for account \"other\".";
+        var email = EmailWhere("admin");
+        email.UserNotificationsEnabled.Returns(true);
+        var component = new MailboxPermissions();
+        Wire(component, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, new PermissionWriteSubmissionTests.LoggerThatThrows<MailboxPermissions>(), email);
+        Set(component, "MailboxService", new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace));
+        SetField(component, "grantFullAccess", true);
+        SetField(component, "grantSendAs", false);
+        SetField(component, "affectedUser", Other);
+
+        await Call(component, "SubmitSingle");
+
+        var result = Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result"));
+        Assert.True(result.Success, result.Message);
+        Assert.EndsWith($"Not sent: {PermissionChangeFailure.TellingTheAdministrators}.", result.Message);
     }
 
     [Theory]

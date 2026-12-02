@@ -1141,14 +1141,13 @@ https://admin.exchange.microsoft.com/#/migration";
         new[] { "Identity", "Name" }.Any(property =>
             string.Equals(batch.Properties[property]?.Value?.ToString()?.Trim(), batchName.Trim(), StringComparison.OrdinalIgnoreCase));
 
-    // What a failed read shows of the session it ran on, by the shared reading and none of this module's own: no answer
-    // came back (FailureReading.AnswerLost); its invoke classified a dead or suspect session (the tracker's connection
-    // flag); or the pre-flight error says the session is not connected. A create is not sent on such a session. An
-    // error that came back and shows none of these - answered, or undecided - is a read Exchange did not make good,
+    // What a failed read shows of the session it ran on, by its structure and none of its words: no answer came back
+    // (FailureReading.AnswerLost), or the pre-flight error says the session is not connected. A create is not sent on
+    // such a session. An error that came back and shows neither - answered, or undecided, whatever words it carries, a
+    // batch named after an address holding "connection" or "session" included - is a read Exchange did not make good,
     // on a session that still answers.
     private static bool ShowsTheSessionFailed(Exception ex, ConnectionErrorTracker own) =>
         ReadFailure(ex, own) == FailureReading.AnswerLost
-        || own.HasConnectionError
         || own.HasRetriablePrecheckError
         || ExoConnectionPool.IsRetriablePrecheckError(ex);
 
