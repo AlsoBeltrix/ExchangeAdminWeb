@@ -398,7 +398,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         Fail("Complete-MigrationBatch", how, message);
         var service = _exchange.Service();
         var page = _exchange.Page(service);
-        Func<Task<PermissionResult>> approve = () => service.ApproveMigrationUserAsync(Address);
+        Func<WriteAuthority, Task<PermissionResult>> approve = _ => service.ApproveMigrationUserAsync(Address);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
 

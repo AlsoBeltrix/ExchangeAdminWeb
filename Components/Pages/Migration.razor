@@ -8,6 +8,7 @@
 @inject EmailService Email
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject IJSRuntime JS
@@ -2903,29 +2904,30 @@
     // same eligible/skipped split, same preview. Five actions, matching the five per-row buttons
     // they replace.
     private void StageCompleteMailboxes() => StageMailboxAction(
-        MigrationUserAction.Complete, "Complete", e => MigrationSvc.CompleteMigrationUserAsync(e),
+        MigrationUserAction.Complete, "Complete", (e, authority) => MigrationSvc.CompleteMigrationUserAsync(e, authority),
         "CompleteMigrationUser", "Migration_CompleteMailboxes", "Queued completion of");
 
+    // The approval's writes are several, in one pooled run after its reads: it is not yet asked before each of them.
     private void StageApproveMailboxes() => StageMailboxAction(
-        MigrationUserAction.Approve, "Approve", e => MigrationSvc.ApproveMigrationUserAsync(e),
+        MigrationUserAction.Approve, "Approve", (e, _) => MigrationSvc.ApproveMigrationUserAsync(e),
         "ApproveMigrationUser", "Migration_ApproveMailboxes", "Queued approval of");
 
     private void StagePauseMailboxes() => StageMailboxAction(
-        MigrationUserAction.Pause, "Pause", e => MigrationSvc.StopMigrationUserAsync(e),
+        MigrationUserAction.Pause, "Pause", (e, authority) => MigrationSvc.StopMigrationUserAsync(e, authority),
         "StopMigrationUser", "Migration_PauseMailboxes", "Queued pause of");
 
     private void StageResumeMailboxes() => StageMailboxAction(
-        MigrationUserAction.Resume, "Resume", e => MigrationSvc.ResumeMigrationUserAsync(e),
+        MigrationUserAction.Resume, "Resume", (e, authority) => MigrationSvc.ResumeMigrationUserAsync(e, authority),
         "ResumeMigrationUser", "Migration_ResumeMailboxes", "Queued resume of");
 
     private void StageRemoveMailboxes() => StageMailboxAction(
-        MigrationUserAction.Clear, "Remove", e => MigrationSvc.RemoveMigrationUserAsync(e),
+        MigrationUserAction.Clear, "Remove", (e, authority) => MigrationSvc.RemoveMigrationUserAsync(e, authority),
         "RemoveMigrationUser", "Migration_RemoveMailboxes", "Queued removal of");
 
     private void StageMailboxAction(
         MigrationUserAction action,
         string label,
-        Func<string, Task<PermissionResult>> call,
+        Func<string, WriteAuthority, Task<PermissionResult>> call,
         string auditAction,
         string notifyAction,
         string verb)
@@ -3052,7 +3054,7 @@
         StageBatchAction("Remove completed", $"{staged.Eligible.Count} mailbox(es)", ticket =>
             ExecuteBulkMailboxAction(
                 MigrationUserActionPlanner.Plan(batchUsers, agreed, MigrationUserAction.Clear),
-                e => MigrationSvc.RemoveMigrationUserAsync(e),
+                (e, authority) => MigrationSvc.RemoveMigrationUserAsync(e, authority),
                 "RemoveMigrationUser", "Migration_RemoveMailboxes", "Queued removal of", ticket));
 
         pendingUserAction = MigrationUserAction.Clear;
@@ -3084,7 +3086,7 @@
     private System.Security.Claims.ClaimsPrincipal? operatorPrincipal;
     [Inject] private SectionAccessService SectionAccess { get; set; } = default!;
 
-    private void StartReportExport()
+    private async Task StartReportExport()
     {
         // These two stage nothing, so StageBatchAction never runs and the menu they were clicked
         // from would stay open over the result banner.
@@ -3093,41 +3095,90 @@
         if (IsBusy || expandedBatch == null || selectedMailboxes.Count == 0 || operatorPrincipal == null)
             return;
 
+        var exportedBatch = expandedBatch;
         var payload = new ExchangeAdminWeb.Services.Jobs.MigrationReportExportJobPayload
         {
-            BatchName = expandedBatch,
+            BatchName = exportedBatch,
             // Table order, so the job record reads the way the operator's screen did.
             EmailAddresses = FilteredSortedMailboxes()
                 .Where(u => selectedMailboxes.Contains(u.EmailAddress))
                 .Select(u => u.EmailAddress)
                 .ToList(),
         };
+        var jobId = Guid.NewGuid().ToString("N");
+        var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload);
+        var submittedAt = DateTime.UtcNow;
+        var described = $"{payload.EmailAddresses.Count} mailbox(es) in {exportedBatch}";
 
-        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+        // What the submission is allowed on: the module's own permission, the one the job's snapshot carries. Asked once,
+        // afresh, as the last step before the job is queued, with the circuit's revocation mark read once more
+        // immediately before the enqueue. The job is completed in the ask, of the operator as read there: its owner and
+        // its snapshot. A section store that cannot be read makes the ask one that could not be made, and nothing is queued.
+        var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a report export job submission")
+            .Requiring("MigrationCheck", "Authorization denied.", "Authorization denied");
+        ExchangeAdminWeb.Services.Jobs.BulkJob? job = null;
+        string? submitter = null;
+        var authority = permission
+            .Also(ask =>
+            {
+                submitter = ask.Operator.Identity?.Name is { Length: > 0 } name ? name : currentUser;
+                job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+                {
+                    Id = jobId,
+                    ModuleId = ExchangeAdminWeb.Services.Jobs.MigrationReportExportProcessor.ModuleName,
+                    JobType = ExchangeAdminWeb.Services.Jobs.MigrationReportExportJobPayload.JobType,
+                    Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
+                    SubmittedBy = submitter,
+                    SubmittedByDisplay = submitter,
+                    SubmittedIp = clientIpAddress,
+                    // No ticket: R31d. A read does not take one.
+                    Ticket = null,
+                    AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
+                        ask.Operator, "MigrationCheck", SectionAccess.GetGroupsForSection("MigrationCheck")).ToJson(),
+                    PayloadJson = payloadJson,
+                    SubmittedAtUtc = submittedAt,
+                };
+                return Task.FromResult<WriteRefusal?>(null);
+            })
+            .ForTarget(TargetProtection.NotAPrincipal("a report export job reads migration reports and writes no principal"));
+
+        // Busy while the ask is answered, so a second click cannot queue a second job.
+        actionInProgress = "report export";
+        SentWrite<ExchangeAdminWeb.Services.Jobs.BulkJob> sent;
+        try
         {
-            Id = Guid.NewGuid().ToString("N"),
-            ModuleId = ExchangeAdminWeb.Services.Jobs.MigrationReportExportProcessor.ModuleName,
-            JobType = ExchangeAdminWeb.Services.Jobs.MigrationReportExportJobPayload.JobType,
-            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
-            SubmittedBy = currentUser,
-            SubmittedByDisplay = currentUser,
-            SubmittedIp = clientIpAddress,
-            // No ticket: R31d. A read does not take one.
-            Ticket = null,
-            AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                operatorPrincipal, "MigrationCheck", SectionAccess.GetGroupsForSection("MigrationCheck")).ToJson(),
-            PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
-            SubmittedAtUtc = DateTime.UtcNow,
-        };
+            sent = await AuthorizationRecheck.SendAsync(authority, Logger, "a report export job submission",
+                () => { BulkJobs.Enqueue(job!); return Task.FromResult(job!); });
+        }
+        finally
+        {
+            actionInProgress = null;
+        }
 
-        BulkJobs.Enqueue(job);
+        if (sent.Refusal is { } refusal)
+        {
+            batchActionResult = PermissionResult.Fail(refusal.Message);
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration", described, false, "",
+                    refusal.Recorded, refusal.Extra());
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Audit failed for the refused Migration bulk report export submission");
+            }
+            return;
+        }
+
+        currentUser = submitter ?? currentUser;
+        job = sent.Result!;
         reportExportJobId = job.Id;
         reportExportCount = payload.EmailAddresses.Count;
 
         try
         {
             Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration",
-                $"{payload.EmailAddresses.Count} mailbox(es) in {expandedBatch}; job {job.Id}", true);
+                $"{described}; job {job.Id}", true);
         }
         catch (Exception ex)
         {
@@ -3335,11 +3386,12 @@
     private void StopBatch(string name) => StageBatchAction("Stop Batch", name, t => ExecuteBatchAction(() => MigrationSvc.StopMigrationBatchAsync(name), "StopMigrationBatch", name, t));
     private void ResumeBatch(string name) => StageBatchAction("Resume Batch", name, t => ExecuteBatchAction(() => MigrationSvc.StartMigrationBatchAsync(name), "StartMigrationBatch", name, t));
     private void DeleteBatch(string name) => StageBatchAction("Delete Batch", name, t => ExecuteBatchAction(() => MigrationSvc.RemoveMigrationBatchAsync(name), "RemoveMigrationBatch", name, t));
-    private void CompleteUser(string email) => StageUserAction("Complete User", email, t => ExecuteUserAction(() => MigrationSvc.CompleteMigrationUserAsync(email), "CompleteMigrationUser", email, t));
-    private void ApproveUser(string email) => StageUserAction("Approve User", email, t => ExecuteUserAction(() => MigrationSvc.ApproveMigrationUserAsync(email), "ApproveMigrationUser", email, t));
-    private void PauseUser(string email) => StageUserAction("Pause User", email, t => ExecuteUserAction(() => MigrationSvc.StopMigrationUserAsync(email), "StopMigrationUser", email, t));
-    private void ResumeUser(string email) => StageUserAction("Resume User", email, t => ExecuteUserAction(() => MigrationSvc.ResumeMigrationUserAsync(email), "ResumeMigrationUser", email, t));
-    private void ClearUser(string email) => StageUserAction("Clear User", email, t => ExecuteUserAction(() => MigrationSvc.RemoveMigrationUserAsync(email), "RemoveMigrationUser", email, t));
+    private void CompleteUser(string email) => StageUserAction("Complete User", email, t => ExecuteUserAction(authority => MigrationSvc.CompleteMigrationUserAsync(email, authority), "CompleteMigrationUser", email, t));
+    // The approval's writes are several, in one pooled run after its reads: it is not yet asked before each of them.
+    private void ApproveUser(string email) => StageUserAction("Approve User", email, t => ExecuteUserAction(_ => MigrationSvc.ApproveMigrationUserAsync(email), "ApproveMigrationUser", email, t));
+    private void PauseUser(string email) => StageUserAction("Pause User", email, t => ExecuteUserAction(authority => MigrationSvc.StopMigrationUserAsync(email, authority), "StopMigrationUser", email, t));
+    private void ResumeUser(string email) => StageUserAction("Resume User", email, t => ExecuteUserAction(authority => MigrationSvc.ResumeMigrationUserAsync(email, authority), "ResumeMigrationUser", email, t));
+    private void ClearUser(string email) => StageUserAction("Clear User", email, t => ExecuteUserAction(authority => MigrationSvc.RemoveMigrationUserAsync(email, authority), "RemoveMigrationUser", email, t));
 
     // R13. True while a Schedule is staged: the confirm step then asks for a time as well as a
     // ticket, and Confirm stays disabled until both are present.
@@ -3576,7 +3628,10 @@
         }
     }
 
-    private async Task ExecuteUserAction(Func<Task<PermissionResult>> action, string auditAction, string target, string ticket)
+    // The action is handed the write's authority and its service asks it as the last thing before the command is sent
+    // (MigrationService.RunRecheckedAsync). The ask here, after the ticket, refuses an operator who lost the permission
+    // before a pooled connection is taken for them; it is in addition to the service's, never instead of it.
+    private async Task ExecuteUserAction(Func<WriteAuthority, Task<PermissionResult>> action, string auditAction, string target, string ticket)
     {
         // Set before the first await - see CreateSingleMigrationBatch for why.
         actionInProgress = target;
@@ -3597,15 +3652,30 @@
         {
             if (await TicketRefusalAsync(auditAction, target, ticket) is { } ticketRefused) { batchActionResult = PermissionResult.Fail(actionFailure = ticketRefused); return; }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
+            var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, $"{auditAction} on {target}");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
                 {
-                    batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
-                        clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
+                    batchActionResult = PermissionResult.Fail(actionFailure = firstAsk.Refusal.CouldNotBeMade
+                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                            clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
                     return;
-                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
 
-            var result = await AuditedIfItThrows(() => action(), auditAction, target, ticket); // a throw is audited too
+            AdoptTheAskedOperator(firstAsk);
+            var authority = permission.ForTarget(MigrationService.ActionTarget);
+            var result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket); // a throw is audited too
+
+            // The service's own ask refused, immediately before the command: nothing was sent. Recorded as the refusal it is,
+            // and mailed to no one.
+            if (result.RecheckRefusal is { } refusedAtTheWrite)
+            {
+                batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
+                    clientIpAddress, auditAction, target, ticket, refusedAtTheWrite));
+                return;
+            }
+
             batchActionResult = result;
             actionFailure = result.Success ? null : result.Message;
             try
@@ -3643,6 +3713,14 @@
             actionInProgress = null;
             activity.Complete(actionFailure is null, actionFailure);
         }
+    }
+
+    // The operator a write's rows and mails name: the account its first ask read, not the one the page read when it opened.
+    // Every later ask of the same operation is held to that account (WritePermission).
+    private void AdoptTheAskedOperator(OperatorRecheck firstAsk)
+    {
+        if (firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked)
+            currentUser = asked;
     }
 
     // kd-33. A write whose action throws is audited too. Each executor wrote its row once the action returned, so a sign-in
@@ -3951,7 +4029,7 @@
     // as failed; nothing eligible is "nothing to do" and touches Exchange not at all.
     private async Task ExecuteBulkMailboxAction(
         MigrationUserActionPlan plan,
-        Func<string, Task<PermissionResult>> action,
+        Func<string, WriteAuthority, Task<PermissionResult>> action,
         string auditAction,
         string notificationAction,
         string verb,
@@ -3973,12 +4051,19 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationManage")).Succeeded)
+            // Asked here once, before anything is read or sent for the run, and again by each mailbox's write immediately
+            // before its command (MigrationService.RunRecheckedAsync).
+            var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger,
+                $"{auditAction} on {plan.Eligible.Count} mailbox(es)");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
                 {
-                    batchActionResult = PermissionResult.Fail(bulkFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
-                        clientIpAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)",
-                        $"{plan.Eligible.Count} mailbox(es)", ticket, "MigrationManage", plan.Eligible));
+                    batchActionResult = PermissionResult.Fail(bulkFailure = firstAsk.Refusal.CouldNotBeMade
+                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction,
+                            $"{plan.Eligible.Count} mailbox(es)", ticket, firstAsk.Refusal, plan.Eligible)
+                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                            clientIpAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)",
+                            $"{plan.Eligible.Count} mailbox(es)", ticket, "MigrationManage", plan.Eligible));
                     return;
                 } // the same, for the mailbox run; and the same target, "N mailbox(es)" with the addresses in targets
 
@@ -4007,9 +4092,20 @@
             var errors = new List<string>();
             var auditWarnings = new List<string>();
 
-            foreach (var email in plan.Eligible)
+            // Each mailbox's write asks the permission again, immediately before its command. A refusal of it stops the
+            // run: the mailbox it refused and every one after it are not attempted, and the ones before stand.
+            AdoptTheAskedOperator(firstAsk);
+            var authority = permission.ForTarget(MigrationService.ActionTarget);
+            var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(plan.Eligible, email => email, async email =>
             {
-                var result = await AuditedIfItThrows(() => action(email), auditAction, email, ticket); // the same, for the mailbox in flight
+                var result = await AuditedIfItThrows(() => action(email, authority), auditAction, email, ticket); // the same, for the mailbox in flight
+                if (result.RecheckRefusal is { } refused)
+                {
+                    actionOutcomes[email] = MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, email, ticket, refused);
+                    actionFailures.Add(email);
+                    return new BulkRowOutcome(email, false, refused.Message) { Refusal = refused };
+                }
+
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, email,
@@ -4032,7 +4128,13 @@
                     actionOutcomes[email] = result.Message ?? "Refused";
                     actionFailures.Add(email);
                 }
-            }
+
+                return new BulkRowOutcome(email, result.Success, result.Message ?? "");
+            });
+
+            var notAttempted = stoppedBy is null ? 0 : outcomes.Count - stoppedAt;
+            foreach (var unattempted in outcomes.Skip(stoppedAt + 1).Where(_ => stoppedBy is not null))
+                actionOutcomes[unattempted.Label] = MigrationService.NotAttemptedAfterRefusal;
 
             foreach (var skip in plan.Skipped)
                 actionOutcomes[skip.EmailAddress] = $"Skipped ({skip.Status})";
@@ -4050,32 +4152,40 @@
 
             var parts = new List<string> { $"{verb} {succeeded}" };
             if (errors.Count > 0) parts.Add($"{errors.Count} refused");
+            if (notAttempted > 0) parts.Add($"{notAttempted} not attempted");
             if (plan.Skipped.Count > 0) parts.Add($"{plan.Skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
-            var summary = string.Join(", ", parts) + " of "
-                + (plan.Eligible.Count + plan.Skipped.Count) + " mailboxes.";
-            batchActionResult = errors.Count == 0
+            var summary = MigrationService.StoppedPartWay(stoppedBy, stoppedAt, string.Join(", ", parts) + " of "
+                + (plan.Eligible.Count + plan.Skipped.Count) + " mailboxes.");
+            var allDone = errors.Count == 0 && stoppedBy is null;
+            batchActionResult = allDone
                 ? new PermissionResult { Success = true, Message = summary, Detail = "Exchange works in the background - use Refresh to follow it. Per-mailbox results are on the rows." }
                 : PermissionResult.Fail(summary, "Per-mailbox results are on the rows.");
-            bulkFailure = errors.Count == 0 ? null : summary;
-            try
+            bulkFailure = allDone ? null : summary;
+
+            // A run refused at its first mailbox sent nothing: the refusal is mailed to no one, as a single one is not.
+            if (stoppedAt != 0)
             {
-                await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, notificationAction, errors.Count == 0, ticket,
-                    new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} mailbox(es)" },
-                    errors.Any() ? string.Join("; ", errors) : null);
-            }
-            catch (Exception ex)
-            {
-                Logger.LogWarning(ex, "Failed to send admin notification for {Action}", notificationAction);
+                try
+                {
+                    await Email.SendAdminNotificationAsync(
+                        currentUser, clientIpAddress, notificationAction, allDone, ticket,
+                        new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} mailbox(es)" },
+                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)));
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to send admin notification for {Action}", notificationAction);
+                }
             }
 
             // Refresh THIS pane only. The catalogue has not changed - these actions move
             // mailboxes inside one batch - so reloading it would be the batch pane silently doing
             // the mailbox pane's work.
+            // A run stopped by a refusal of the operator's permission reads nothing more on their authority.
             var savedResult = batchActionResult;
-            if (expandedBatch != null)
+            if (expandedBatch != null && stoppedBy is null)
                 await LoadMailboxesFor(expandedBatch);
             batchActionResult ??= savedResult;
 

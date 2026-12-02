@@ -246,7 +246,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         _exchange.Batches[Address] = Batch(Address, status: "Stopped");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
-        Func<Task<PermissionResult>> approve = () => service.ApproveMigrationUserAsync(Address);
+        Func<WriteAuthority, Task<PermissionResult>> approve = _ => service.ApproveMigrationUserAsync(Address);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
 
@@ -425,7 +425,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         AMigrationUser("Synced");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
-        Func<Task<PermissionResult>> approve = () => service.ApproveMigrationUserAsync(Address);
+        Func<WriteAuthority, Task<PermissionResult>> approve = _ => service.ApproveMigrationUserAsync(Address);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
 
@@ -448,7 +448,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         Field("batchUsers").SetValue(page, loaded);
         var plan = MigrationUserActionPlanner.Plan(loaded, [Address], MigrationUserAction.Approve);
         Assert.Equal([Address], plan.Eligible);
-        Func<string, Task<PermissionResult>> approve = email => service.ApproveMigrationUserAsync(email);
+        Func<string, WriteAuthority, Task<PermissionResult>> approve = (email, _) => service.ApproveMigrationUserAsync(email);
 
         await Call(page, "ExecuteBulkMailboxAction", plan, approve, "ApproveMigrationUser", "Migration_ApproveMailboxes", "Queued approval of", "INC0001");
 
