@@ -429,6 +429,33 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal(EntrySid, result.WrittenGrantee);
     }
 
+    // An entry typed by its SID, as the folder showed it, that Exchange Online answers it holds no entry for may have been
+    // removed by the module's own earlier send of this removal, whose answer was lost: the removal is not confirmed, not
+    // failed - whatever shape the answer comes in. A user typed by name answered so stays the plain failure.
+    [Theory]
+    [InlineData("NT User:" + EntrySid, true)]
+    [InlineData(EntrySid, true)]
+    [InlineData("NT User:" + EntrySid, false)]
+    public async Task ACloudRemovalByAnEntrysSid_AnsweredNoEntry_IsNotConfirmed_NotFailed(string shown, bool recordedShape)
+    {
+        if (!recordedShape)
+            _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{shown}"] = ExchangeWriteHarness.Refused(
+                $"There is no existing permission entry found for user: {shown}.", System.Management.Automation.ErrorCategory.ObjectNotFound);
+
+        var result = await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), shown, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.StartsWith($"Whether the calendar permission of {shown} on the calendar of shared@contoso.test was removed could not be confirmed: ", result.Message);
+        Assert.Contains($"Exchange reports no permission entry for {shown} on this calendar now.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+
+        _h.FolderPermissionRefusals.Clear();
+        var named = await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
+        Assert.False(named.Success);
+        Assert.False(named.Unconfirmed, named.Message);
+    }
+
     [Theory]
     [InlineData("NT User:S-1-5-32-544")] // a system principal's SID, not an account's
     [InlineData("NT User:")]

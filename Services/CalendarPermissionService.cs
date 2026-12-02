@@ -282,9 +282,12 @@ public class CalendarPermissionService : ExchangeServiceBase
                     // Whether this attempt's command left its outcome unknown, for Unanswered: a retry's attempt replaces
                     // the first's, which the pool retries only on the pre-flight error. The failure goes on as it is.
                     // Exchange's answer that the user holds no entry is known whatever its shape: there is nothing of
-                    // theirs on the folder, and the removal is the plain failure that says so.
+                    // theirs on the folder, and the removal is the plain failure that says so - except of an entry typed
+                    // by its SID, as the folder showed it: the Exchange Online module sends a request again by itself on
+                    // some server errors, so that answer can follow this removal's own first send, whose answer was lost.
+                    // Whether this removal took it away is then unknown.
                     noEntry = AnsweredNoPermissionEntry(removalFailure, tracker);
-                    unanswered = !noEntry && OutcomeUnknown(removalFailure, tracker);
+                    unanswered = noEntry ? folderSid is not null : OutcomeUnknown(removalFailure, tracker);
                     throw;
                 }
             }, () => ($"Calendar permission removed for {user} on the calendar of {resolvedMailbox} ({calendarPath})", null), allowRetry: true,

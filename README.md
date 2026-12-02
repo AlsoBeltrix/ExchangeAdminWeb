@@ -2451,7 +2451,9 @@ response and on some transient server errors. So an answer that says the state a
 exists" on an add, "no existing permission entry" on a removal - can follow a change the module's own first send
 made. Such an answer tells what Exchange holds now, not that this attempt changed nothing, and the app's message says
 only that: a calendar removal answered "no existing permission entry" is `Failed` in Exchange's words, followed by
-"Exchange reports no permission entry for <user> on this calendar now." Send As is read back instead.
+"Exchange reports no permission entry for <user> on this calendar now." A removal in Exchange Online of an entry typed
+by its SID, as the folder showed it, answered so is `Undetermined` instead ("could not be confirmed"), with the same
+words: the folder held that entry, so the module's own first send may have removed it. Send As is read back instead.
 
 Some writes are also read back once Exchange or the directory
 accepted them (Send As, an on-premises Out of Office change, a Conference Rooms directory write): a read-back that
