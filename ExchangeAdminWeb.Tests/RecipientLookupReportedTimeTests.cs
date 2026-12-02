@@ -148,6 +148,7 @@ public sealed class RecipientLookupReportedTimeTests : IDisposable
 
     private async Task<string> LookedUp(Page page)
     {
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         var result = await CreateService().GetRecipientInfoAsync(Mailbox);
         Assert.Null(result.Error);
         Assert.Empty(result.Warnings);

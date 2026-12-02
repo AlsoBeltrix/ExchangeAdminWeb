@@ -657,6 +657,7 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
             Set(component, "Logger", NullLogger<CalendarPermissions>.Instance);
             SetField(component, "accessRight", CalendarAccessRight.Reviewer);
         }
+        SetField(component, "authChecked", true); // the page's own check passed when it opened; these tests drive what follows
 
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(_jdoe));

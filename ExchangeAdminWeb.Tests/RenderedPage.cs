@@ -24,14 +24,16 @@ internal sealed class RenderedPage : IDisposable
     private int? _componentId;
 
     /// <param name="route">The page's route, without its leading slash, as the module version line looks it up.</param>
-    public RenderedPage(IComponent page, string route)
+    /// <param name="services">What else the page's child components inject (a recipient look-ahead's connection pool).</param>
+    public RenderedPage(IComponent page, string route, Action<IServiceCollection>? services = null)
     {
         _page = page;
-        _renderer = new PageRenderer(new ServiceCollection()
+        var collection = new ServiceCollection()
             .AddSingleton<NavigationManager>(new TestNavigation(route))
             .AddSingleton<ExchangeAdminWeb.Modules.ModuleCatalog>()
-            .AddSingleton(NSubstitute.Substitute.For<Microsoft.JSInterop.IJSRuntime>())
-            .BuildServiceProvider());
+            .AddSingleton(NSubstitute.Substitute.For<Microsoft.JSInterop.IJSRuntime>());
+        services?.Invoke(collection);
+        _renderer = new PageRenderer(collection.BuildServiceProvider());
     }
 
     /// <summary>The page's text as the renderer renders it now.</summary>
@@ -48,6 +50,16 @@ internal sealed class RenderedPage : IDisposable
             _ => "",
         }));
     }).GetAwaiter().GetResult();
+
+    /// <summary>The types of the child components the page renders now, as the renderer renders it.</summary>
+    public IReadOnlyList<Type> Children()
+    {
+        Text();
+        return _renderer.Dispatcher.InvokeAsync(() => _renderer.Frames(_componentId!.Value)
+            .Where(frame => frame.FrameType == RenderTreeFrameType.Component)
+            .Select(frame => frame.ComponentType)
+            .ToList()).GetAwaiter().GetResult();
+    }
 
     public void Dispose() => _renderer.Dispose();
 
