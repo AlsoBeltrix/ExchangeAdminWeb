@@ -340,6 +340,46 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.True(SaysCouldNotBeRead(context));
     }
 
+    // ---- a lookup's waiters are given the answer the store holds -----------------------------------------------------------
+
+    private static async Task Until(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.True(condition(), "the condition was not reached");
+    }
+
+    // Two reads of one account held apart: the policy's lookup, and the circuit's own read, which records what it read
+    // through the check's Record as it does in the app. The circuit's read says the account is disabled; it either started
+    // after the policy's lookup (and so is newer) or before it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALookupFinishingAfterAnotherReadOfTheAccount_HandsItsWaitersTheNewerOfTheTwo(bool theOtherReadStartedLater)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var beforeTheLookup = _rig.Clock.GetTimestamp();
+        _rig.Clock.Advance(TimeSpan.FromSeconds(1));
+        _rig.Directory.Answer = Member(GroupSid);
+        _rig.Directory.Hold = release.Task;
+
+        var deciding = DecideAsync(ModulePolicy, SignIn(GroupSid));
+        await Until(() => _rig.Directory.Lookups == 1);
+        _rig.Clock.Advance(TimeSpan.FromSeconds(1));
+        _rig.Check.Record(
+            AccountSid,
+            new OperatorDirectoryMembership(new HashSet<string> { GroupSid }, AccountEnabled: false),
+            theOtherReadStartedLater ? _rig.Clock.GetTimestamp() : beforeTheLookup);
+        release.SetResult();
+        var context = await deciding;
+
+        // The newer refusal decides when the other read is newer; the lookup's own answer when it is.
+        Assert.Equal(!theOtherReadStartedLater, context.HasSucceeded);
+        Assert.False(SaysCouldNotBeRead(context));
+        Assert.Equal(!theOtherReadStartedLater, _rig.Check.UsableAnswerFor(AccountSid)!.Membership.AccountEnabled);
+    }
+
     // ---- one account per decision -----------------------------------------------------------------------------------------
 
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";

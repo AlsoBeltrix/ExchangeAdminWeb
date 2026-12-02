@@ -615,10 +615,19 @@ public sealed class OperatorAccessCheck
             if (!_accounts.TryGetValue(userSid, out var account))
                 _accounts[userSid] = account = new AccountState();
 
-            if (outcome.Answer is { } answer && (account.Answer is null || account.Answer.Started <= answer.Started))
+            if (outcome.Answer is { } answer)
             {
-                account.Answer = answer;
-                recorded = true;
+                if (account.Answer is null || account.Answer.Started <= answer.Started)
+                {
+                    account.Answer = answer;
+                    recorded = true;
+                }
+                else
+                {
+                    // A newer answer was recorded while this lookup ran - another path read the account later. It is the one
+                    // this lookup's waiters decide on, as everyone else does: an older answer is never handed on over it.
+                    outcome = LookupOutcome.Superseded(account.Answer);
+                }
             }
 
             // A read still running keeps its directory slot, and the account keeps this lookup until it returns: a read
@@ -949,6 +958,9 @@ public sealed class OperatorAccessCheck
     private sealed record LookupOutcome(AccountAnswer? Answer, string Detail)
     {
         public static LookupOutcome Answered(AccountAnswer answer) => new(answer, "The directory answered.");
+
+        public static LookupOutcome Superseded(AccountAnswer newer) =>
+            new(newer, "The directory answered; a newer answer for the account, read meanwhile, decides.");
 
         public static LookupOutcome Failed(string detail) => new(null, detail);
     }
