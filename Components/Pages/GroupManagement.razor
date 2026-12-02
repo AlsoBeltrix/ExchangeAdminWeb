@@ -1194,7 +1194,7 @@
             {
                 // Refused at the first member: nothing was attempted, and the batch's row is the refusal.
                 AuditBatch(action, group!, ticket, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, refusal: stoppedBy);
-                if (IsCurrentSelection(group, current))
+                if (IsCurrentSelection(group!, current))
                 {
                     bulkOutcome = outcomes;
                     bulkOutcomeTitle = $"Remove selected: 0 of {summary.Requested} removed";
