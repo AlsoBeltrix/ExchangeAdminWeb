@@ -827,7 +827,7 @@ public class MigrationStatusPageTests
 
         // The executor acts on the plan's ELIGIBLE list only - nothing is sent for a skipped row.
         var exec = GetMethodBody("ExecuteBulkMailboxAction");
-        Assert.Contains("foreach (var email in plan.Eligible)", exec, StringComparison.Ordinal);
+        Assert.Contains("BulkOutcomeSummary.RunUntilRefusedAsync(plan.Eligible,", exec, StringComparison.Ordinal);
         Assert.Contains("actionOutcomes[skip.EmailAddress]", exec, StringComparison.Ordinal);
 
         // Per-item outcomes, never a blanket banner (Known Failure Class 2).
@@ -875,7 +875,7 @@ public class MigrationStatusPageTests
 
         // R31a: it goes to the background runner, not the circuit. Twenty minutes a report means
         // fifty ticked mailboxes is potentially a whole day.
-        Assert.Contains("BulkJobs.Enqueue(job)", body, StringComparison.Ordinal);
+        Assert.Contains("BulkJobs.Enqueue(job!)", body, StringComparison.Ordinal);
         Assert.DoesNotContain("await MigrationSvc", body, StringComparison.Ordinal);
 
         // And the operator is told the cost before it starts.

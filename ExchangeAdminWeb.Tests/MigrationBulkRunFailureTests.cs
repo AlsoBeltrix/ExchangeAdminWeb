@@ -48,7 +48,7 @@ public sealed class MigrationBulkRunFailureTests : IDisposable
         else
         {
             Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Syncing" } });
-            Func<string, Task<PermissionResult>> pause = email => service.StopMigrationUserAsync(email);
+            Func<string, WriteAuthority, Task<PermissionResult>> pause = (email, authority) => service.StopMigrationUserAsync(email, authority);
             await Call(page, handler, new MigrationUserActionPlan([Address], []), pause,
                 "StopMigrationUser", "Migration_PauseMailboxes", "Queued pause of", Ticket);
         }

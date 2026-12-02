@@ -91,6 +91,8 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
     private BulkJob QueueMigrationReportExport(JobAuthorizationStores stores, ClaimsPrincipal? principal)
     {
         var page = new MigrationPage();
+        // Every policy allowed, as for the detail export: what the queued job records is decided from the section's groups.
+        PageAuthorizationStandIn.AllowEveryPolicy(page, principal);
         Set(page, "BulkJobs", _queue);
         Set(page, "SectionAccess", stores.Sections);
         Set(page, "Audit", _audit);
@@ -101,7 +103,9 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         SetField(page, "batchUsers", new List<MigrationUserInfo> { new() { EmailAddress = "a@x.com", Status = "Synced" } });
         Field<HashSet<string>>(page, "selectedMailboxes")!.Add("a@x.com");
 
-        typeof(MigrationPage).GetMethod("StartReportExport", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+        // The submission's ask is answered on the thread pool, so the handler is waited for.
+        Assert.True(((Task)typeof(MigrationPage).GetMethod("StartReportExport", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!)
+            .Wait(TimeSpan.FromSeconds(60)), "the submission did not finish");
 
         return _repository.GetActive().SingleOrDefault()!;
     }

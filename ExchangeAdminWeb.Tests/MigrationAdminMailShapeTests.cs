@@ -129,7 +129,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
     public async Task AMailboxAction_NamesTheMailbox()
     {
         var page = Page();
-        Func<Task<PermissionResult>> stop = () => Task.FromResult(PermissionResult.Ok());
+        Func<WriteAuthority, Task<PermissionResult>> stop = _ => Task.FromResult(PermissionResult.Ok());
 
         await Call(page, "ExecuteUserAction", stop, "StopMigrationUser", Address, Ticket);
 
@@ -161,7 +161,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
         Field("batchUsers").SetValue(page, loaded);
         var plan = MigrationUserActionPlanner.Plan(loaded, [Address], MigrationUserAction.Pause);
         Assert.Equal([Address], plan.Eligible);
-        Func<string, Task<PermissionResult>> pause = _ => Task.FromResult(PermissionResult.Ok());
+        Func<string, WriteAuthority, Task<PermissionResult>> pause = (_, _) => Task.FromResult(PermissionResult.Ok());
 
         await Call(page, "ExecuteBulkMailboxAction", plan, pause, "StopMigrationUser", "Migration_PauseMailboxes", "Queued pause of", Ticket);
 

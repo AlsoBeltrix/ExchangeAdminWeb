@@ -1912,6 +1912,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   untouched tab that is sent nothing starts no check (the plan's section 14, item 1). The plan was written
   against app 2.37.42: the slice-1 agent lists every difference from the code now, and one that changes the
   design goes back to the owner.
+  (cg) RE-CHECK BATCH 2: MIGRATION, FIRST TWO GROUPS MERGED d71c4405 (Migration 1.27.20; module code only, app
+  stays 2.37.55). AGENT-GATED at c0a8c122 on the branch merged with master 4980e5f8 (no master code change
+  since): build 19 warnings; 12318 xUnit = 12306 + 12; format; diff-check; ASCII; merged tree identical outside
+  `.agents`. The per-mailbox actions (single and bulk) hand a `CommandRecheck` to the pool as
+  `beforeFirstCommand`, asked on every attempt; a bulk run asks before each mailbox, stops at a refusal of the
+  operator's own permission and does not reload the list; rows and mails name the account the first ask read.
+  The report export submission is queued through `AuthorizationRecheck.SendAsync` with its owner and snapshot
+  from the operator as read at that ask. The harness flagged the agent once ("Security Weaken") during a
+  guard-proof mutation; the supervisor checked before the merge that the committed code sends through the
+  shared re-check and carries no residue. NOT DONE, IN FLIGHT with a fresh Opus agent (branch
+  `fix/recheck-before-write-2c2`, worktree `d2c2`, scratchpad `brief-d2c2.md`): the bulk batch actions; Approve
+  single and bulk (up to seven writes in one pooled run - the ask before each, or stop and hand back); the
+  creates with the `NoteFor` move. The four single batch handlers have no binding in the markup (unreachable
+  from the page) and stay as they are. REVIEW OWED: Migration's ranges, with the next families. OWNER'S DEV
+  CHECKS: a Pause on one mailbox and a bulk Pause still go through; Export reports queues a job that shows the
+  right owner; with `MigrationManage` withdrawn after the page opened, Confirm is refused.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
