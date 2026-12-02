@@ -7,6 +7,7 @@
 @inject EmailService Email
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ILogger<M365GroupManagement> Logger
@@ -30,18 +31,20 @@
     </div>
     <h1 class="mb-4">M365 Group Management<ModuleVersion /></h1>
 
-    @if (!GroupService.IsAvailable)
-    {
-        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>
-        return;
-    }
-
+    @* The result first, so what became of a write - a refusal included - is shown whatever the availability check
+       below finds at this render. *@
     @if (operationResult != null)
     {
         <div class="alert @(operationResult.Success ? "alert-success" : "alert-danger") alert-dismissible">
             @operationResult.Message
             <button type="button" class="btn-close" @onclick="() => operationResult = null" disabled="@(isOperating || isMemberOp)"></button>
         </div>
+    }
+
+    @if (!GroupService.IsAvailable)
+    {
+        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>
+        return;
     }
 
     <div class="row g-3">
@@ -573,24 +576,21 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "M365GroupManagement");
-            if (!authCheck.Succeeded)
+            // What the write is allowed on, stated once. Asked here first, so an operator without it is refused before
+            // the ticket is looked up on their behalf, and again by the service as the last thing it awaits before the
+            // request - with its Graph client and token in hand. A refusal at either ask sent nothing and is recorded the
+            // same way; one that could not be made says so.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an M365 group write")
+                .Requiring("M365GroupManagement", "Authorization denied.", "Authorization denied");
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                operationResult = new M365GroupResult { Success = false, Message = "Authorization denied." };
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket,
-                        "Authorization denied");
-                }
-                catch (Exception auditEx)
-                {
-                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
-                }
+                await RefuseAsync(action, target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target });
                 return;
             }
 
-            // The ticket is checked here, below the authorization re-check and above the write.
+            // The ticket is checked here, below the authorization check and above the write.
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
@@ -602,9 +602,17 @@
             // during an operation, so reading operationResult back after this await would let a
             // dismiss turn a Graph write that SUCCEEDED into a NullReferenceException audited and
             // emailed as a failure.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal(NoGroupProtectionCheck));
             var result = await (existing != null
-                ? GroupService.UpdateGroupAsync(existing.Id, name, description, visibility)
-                : GroupService.CreateGroupAsync(name, nickname, description, visibility));
+                ? GroupService.UpdateGroupAsync(existing.Id, name, description, visibility, authority)
+                : GroupService.CreateGroupAsync(name, nickname, description, visibility, authority));
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                completed = result;
+                await RefuseAsync(action, target, ticket, refusedByTheService, new Dictionary<string, string> { ["Group"] = target });
+                return;
+            }
+
             operationResult = result;
             completed = result;
 
@@ -676,20 +684,15 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "M365GroupManagement");
-            if (!authCheck.Succeeded)
+            // As SaveGroup: stated once, asked before the ticket lookup, and again by the service immediately before the
+            // request.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an M365 group delete")
+                .Requiring("M365GroupManagement", "Authorization denied.", "Authorization denied");
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                operationResult = new M365GroupResult { Success = false, Message = "Authorization denied." };
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false,
-                        ticket, "Authorization denied");
-                }
-                catch (Exception auditEx)
-                {
-                    Logger.LogError(auditEx, "Audit failed for M365GroupManagement_Delete auth denial");
-                }
+                await RefuseAsync("M365GroupManagement_Delete", target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target });
                 return;
             }
 
@@ -704,7 +707,15 @@
             // Published from a local for the same reason as SaveGroup, on the destructive half: a
             // dismiss at 44 landing during the delete would otherwise report a group that really
             // is gone as still there, and skip the confirming refresh.
-            var result = await GroupService.DeleteGroupAsync(group.Id, group.DisplayName);
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal(NoGroupProtectionCheck));
+            var result = await GroupService.DeleteGroupAsync(group.Id, group.DisplayName, authority);
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                completed = result;
+                await RefuseAsync("M365GroupManagement_Delete", target, ticket, refusedByTheService, new Dictionary<string, string> { ["Group"] = target });
+                return;
+            }
+
             operationResult = result;
             completed = result;
 
@@ -762,14 +773,15 @@
         }
     }
 
-    // The op takes the acting principal rather than closing over one: these closures are built
-    // before the pipeline re-authenticates, so the only principal they could capture is a stale
-    // or absent one. The pipeline hands them the freshly authorised user.
+    // The op takes the acting principal and the permission rather than closing over them: these
+    // closures are built before the pipeline asks, so the only principal they could capture is a
+    // stale or absent one. The pipeline hands them the operator as its ask read them, and the
+    // permission the service asks again immediately before the write.
     private Task AddMember()
     {
         var identity = addMemberIdentity.Trim();
         return RunMemberOpAsync("M365GroupManagement_AddMember", identity,
-            (group, user) => GroupService.AddMemberAsync(group.Id, identity, user),
+            (group, user, permission) => GroupService.AddMemberAsync(group.Id, identity, user, permission),
             () => addMemberIdentity = "");
     }
 
@@ -777,28 +789,30 @@
     {
         var identity = addOwnerIdentity.Trim();
         return RunMemberOpAsync("M365GroupManagement_AddOwner", identity,
-            (group, user) => GroupService.AddOwnerAsync(group.Id, identity, user),
+            (group, user, permission) => GroupService.AddOwnerAsync(group.Id, identity, user, permission),
             () => addOwnerIdentity = "");
     }
 
     private Task RemoveMember(M365GroupMember m) =>
         RunMemberOpAsync("M365GroupManagement_RemoveMember",
             string.IsNullOrEmpty(m.Mail) ? m.UserPrincipalName : m.Mail,
-            (group, user) => GroupService.RemoveMemberAsync(group.Id, m.Id,
-                string.IsNullOrEmpty(m.UserPrincipalName) ? m.Mail : m.UserPrincipalName, user),
+            (group, user, permission) => GroupService.RemoveMemberAsync(group.Id, m.Id,
+                string.IsNullOrEmpty(m.UserPrincipalName) ? m.Mail : m.UserPrincipalName, user, permission),
             () => confirmRemoveMember = null);
 
     private Task RemoveOwner(M365GroupMember o) =>
         RunMemberOpAsync("M365GroupManagement_RemoveOwner",
             string.IsNullOrEmpty(o.Mail) ? o.UserPrincipalName : o.Mail,
-            (group, user) => GroupService.RemoveOwnerAsync(group.Id, o.Id,
-                string.IsNullOrEmpty(o.UserPrincipalName) ? o.Mail : o.UserPrincipalName, user),
+            (group, user, permission) => GroupService.RemoveOwnerAsync(group.Id, o.Id,
+                string.IsNullOrEmpty(o.UserPrincipalName) ? o.Mail : o.UserPrincipalName, user, permission),
             () => confirmRemoveOwner = null);
 
-    // Shared member/owner mutation pipeline: server re-auth, invoke the service write,
-    // audit + admin notification (no affected-user notification — owner decision
-    // 2026-06-29, docs/M365MemberOwnerManagement-Plan.md), reload on success.
-    private async Task RunMemberOpAsync(string action, string targetLabel, Func<M365Group, System.Security.Claims.ClaimsPrincipal, Task<M365GroupResult>> op, Action onSuccess)
+    // Shared member/owner mutation pipeline: the operator's permission asked, the ticket, the
+    // service write - which resolves and checks the member and asks the permission again
+    // immediately before the request - audit + admin notification (no affected-user notification
+    // — owner decision 2026-06-29, docs/M365MemberOwnerManagement-Plan.md), reload on success.
+    private async Task RunMemberOpAsync(string action, string targetLabel,
+        Func<M365Group, System.Security.Claims.ClaimsPrincipal, WritePermission, Task<M365GroupResult>> op, Action onSuccess)
     {
         // Captured above the guard and the raise. selectedGroup is replaced by View and nulled by
         // Search, and this handler read it after three awaits - at the Graph write, at the admin
@@ -825,13 +839,17 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "M365GroupManagement");
-            if (!authCheck.Succeeded)
+            // What the write is allowed on, stated once. Asked here first, so an operator without it is refused before the
+            // ticket and the member are looked up on their behalf and they are told whether the member is protected; the
+            // service asks all of it again - with the member's protection accounted for - immediately before the request.
+            var mailDetails = new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel };
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an M365 group membership change")
+                .Requiring("M365GroupManagement", "Authorization denied.", "Authorization denied");
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                operationResult = new M365GroupResult { Success = false, Message = "Authorization denied." };
-                try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, "Authorization denied"); }
-                catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action); }
+                await RefuseAsync(action, target, ticket, firstAsk.Refusal, mailDetails);
                 return;
             }
 
@@ -844,7 +862,14 @@
                 return;
             }
 
-            var result = await op(group, authState.User);
+            var result = await op(group, firstAsk.Operator, permission);
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                completed = result;
+                await RefuseAsync(action, target, ticket, refusedByTheService, mailDetails);
+                return;
+            }
+
             operationResult = result;
             completed = result;
 
@@ -921,6 +946,36 @@
         }
     }
 
+
+    /// <summary>What a write of an M365 group itself states as its target: the module checks no group as a protected principal.</summary>
+    private const string NoGroupProtectionCheck = "an M365 group's own create, update or delete; the module checks no group as a protected principal";
+
+    /// <summary>
+    /// A refusal of the write's authorization, with nothing sent to Graph, by what refused and the same way wherever it
+    /// was found: shown, and one row - <c>refusal.Recorded</c>, with <c>refusal.Extra()</c> saying where it was refused,
+    /// that nothing was attempted and whether it was found at the re-check. It is announced to the administrators only
+    /// when what refused is a protected member the operator may no longer service, as that member's refusal is at the
+    /// first check; a refused permission, or one that could not be checked, is announced to nobody.
+    /// </summary>
+    private async Task RefuseAsync(string action, string target, string ticket, WriteRefusal refusal, Dictionary<string, string> mailDetails)
+    {
+        operationResult = new M365GroupResult { Success = false, Message = refusal.Message };
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket,
+                refusal.Recorded, refusal.Extra());
+        }
+        catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} refusal", action); }
+
+        if (!refusal.OfTheTarget)
+            return;
+
+        try
+        {
+            await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket, mailDetails, refusal.Message);
+        }
+        catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
+    }
 
     /// <summary>
     /// kd-7. A ticket refusal's audit row, in the aud-a28 refusal convention: Failed, the reason the

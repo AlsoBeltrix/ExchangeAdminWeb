@@ -966,6 +966,14 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
 - Each user added or removed as a member or owner is checked for protection by the object id the write names - an
   add resolves it first (see "Entra users" under Security & Compliance); an object Graph holds no user for, such as a
   service principal owner, has no user to protect; a blank entry is refused
+- **Permission:** the `M365GroupManagement` permission is checked when a write starts, before the ticket is looked up
+  (and, for a member or owner change, before the user is looked up and checked for protection), and again as the last
+  step before the write is sent to Graph. Each check reads the app's own access settings afresh (the module enabled,
+  its section access and groups, and for a protected member the servicer entry) and whether the session has been
+  revoked; a removal from a directory group is seen at the next session re-check (Session Revalidation). A check that
+  refuses sends nothing; one that could not be made is told and recorded as "Authorization could not be re-checked",
+  never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted: false`, and `foundAtRecheck:
+  true` when it was found at the last check.
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`

@@ -74,7 +74,34 @@ public class M365GroupManagementService
         return ParseGroup(doc.RootElement);
     }
 
-    public async Task<M365GroupResult> CreateGroupAsync(string displayName, string mailNickname, string? description, string visibility)
+    /// <summary>
+    /// How every write here is sent: with the Graph client in hand, an access token taken from it and the request built
+    /// in full, then the caller's authorization re-check as the last thing awaited before the request is handed over -
+    /// with that token, so nothing is fetched between the ask and the request - and the circuit's revocation mark read
+    /// once more immediately before it (<see cref="AuthorizationRecheck.SendAsync{T}"/>).
+    /// </summary>
+    /// <param name="authority">
+    /// Everything the write was allowed on. REQUIRED: none handed over, or one that throws or does not answer, refuses.
+    /// A refusal sends nothing and comes back as <see cref="M365GroupResult.RecheckRefusal"/>.
+    /// </param>
+    private async Task<M365GroupResult> SendAsync<T>(
+        GraphTokenClient client, WriteAuthority? authority, string write,
+        Func<GraphTokenClient.TokenInHand, GraphTokenClient.PreparedWrite> prepare,
+        Func<GraphTokenClient.PreparedWrite, Task<T>> send,
+        Func<T, M365GroupResult> read)
+    {
+        var token = await client.TakeTokenAsync();
+        var request = prepare(token);
+
+        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(request));
+        return sent.Refusal is { } refusal
+            ? new M365GroupResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
+            : read(sent.Result!);
+    }
+
+    /// <param name="authority">What the create was allowed on; see <see cref="SendAsync{T}"/>. Required: null refuses.</param>
+    public async Task<M365GroupResult> CreateGroupAsync(string displayName, string mailNickname, string? description, string visibility,
+        WriteAuthority? authority)
     {
         var client = await GetGraphClientAsync();
         var body = new Dictionary<string, object>
@@ -88,16 +115,31 @@ public class M365GroupManagementService
             ["securityEnabled"] = false
         };
 
-        using var doc = await client.PostAsync("/groups", body);
-        if (doc == null)
-            return new M365GroupResult { Success = false, Message = "Failed to create M365 group. Check module configuration and Graph app permissions (Group.ReadWrite.All)." };
+        return await SendAsync(client, authority, "an M365 group create",
+            token => client.PreparePostNoContent("/groups", body, token),
+            request => request.SendForDocumentAsync(),
+            answer =>
+            {
+                using (answer.Document)
+                {
+                    // The status decides the create. The id is for the log alone, read only where the answer carries it
+                    // as a string on an object; any other shape leaves it unknown and the create still done.
+                    if (!answer.Ok)
+                        return new M365GroupResult { Success = false, Message = "Failed to create M365 group. Check module configuration and Graph app permissions (Group.ReadWrite.All)." };
 
-        var id = doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
-        _logger.LogInformation("Created M365 group '{Name}' (id={Id})", displayName, id);
-        return new M365GroupResult { Success = true, Message = $"Created M365 group '{displayName}'." };
+                    var id = answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
+                        && root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                            ? idProp.GetString()
+                            : null;
+                    _logger.LogInformation("Created M365 group '{Name}' (id={Id})", displayName, id);
+                    return new M365GroupResult { Success = true, Message = $"Created M365 group '{displayName}'." };
+                }
+            });
     }
 
-    public async Task<M365GroupResult> UpdateGroupAsync(string groupId, string displayName, string? description, string visibility)
+    /// <param name="authority">What the update was allowed on; see <see cref="SendAsync{T}"/>. Required: null refuses.</param>
+    public async Task<M365GroupResult> UpdateGroupAsync(string groupId, string displayName, string? description, string visibility,
+        WriteAuthority? authority)
     {
         var client = await GetGraphClientAsync();
         var body = new Dictionary<string, object>
@@ -107,23 +149,34 @@ public class M365GroupManagementService
             ["visibility"] = visibility
         };
 
-        var success = await client.PatchAsync($"/groups/{Uri.EscapeDataString(groupId)}", body);
-        if (!success)
-            return new M365GroupResult { Success = false, Message = "Failed to update M365 group." };
+        return await SendAsync(client, authority, "an M365 group update",
+            token => client.PreparePatch($"/groups/{Uri.EscapeDataString(groupId)}", body, token),
+            request => request.SendAsync(),
+            answer =>
+            {
+                if (!answer.Ok)
+                    return new M365GroupResult { Success = false, Message = "Failed to update M365 group." };
 
-        _logger.LogInformation("Updated M365 group '{Name}' (id={Id})", displayName, groupId);
-        return new M365GroupResult { Success = true, Message = $"Updated '{displayName}'." };
+                _logger.LogInformation("Updated M365 group '{Name}' (id={Id})", displayName, groupId);
+                return new M365GroupResult { Success = true, Message = $"Updated '{displayName}'." };
+            });
     }
 
-    public async Task<M365GroupResult> DeleteGroupAsync(string groupId, string displayName)
+    /// <param name="authority">What the delete was allowed on; see <see cref="SendAsync{T}"/>. Required: null refuses.</param>
+    public async Task<M365GroupResult> DeleteGroupAsync(string groupId, string displayName, WriteAuthority? authority)
     {
         var client = await GetGraphClientAsync();
-        var success = await client.DeleteAsync($"/groups/{Uri.EscapeDataString(groupId)}");
-        if (!success)
-            return new M365GroupResult { Success = false, Message = "Failed to delete M365 group." };
+        return await SendAsync(client, authority, "an M365 group delete",
+            token => client.PrepareDelete($"/groups/{Uri.EscapeDataString(groupId)}", token),
+            request => request.SendAsync(),
+            answer =>
+            {
+                if (!answer.Ok)
+                    return new M365GroupResult { Success = false, Message = "Failed to delete M365 group." };
 
-        _logger.LogInformation("Deleted M365 group '{Name}' (id={Id})", displayName, groupId);
-        return new M365GroupResult { Success = true, Message = $"Deleted '{displayName}'." };
+                _logger.LogInformation("Deleted M365 group '{Name}' (id={Id})", displayName, groupId);
+                return new M365GroupResult { Success = true, Message = $"Deleted '{displayName}'." };
+            });
     }
 
     public virtual async Task<List<M365GroupMember>> GetMembersAsync(string groupId)
@@ -141,27 +194,39 @@ public class M365GroupManagementService
     /// would silently make every caller that forgot it unable to service - or invite an ambient
     /// lookup, which attributes a bypass to whoever is on the thread. Null refuses.
     /// </param>
-    public Task<M365GroupResult> AddMemberAsync(string groupId, string memberUpnOrId, ClaimsPrincipal? actingUser) =>
-        AddDirectoryObjectAsync(groupId, "members", memberUpnOrId, actingUser);
+    /// <param name="permission">
+    /// What the write needs of the operator, from the page. REQUIRED: the service accounts for the member's protection
+    /// with it (<see cref="WritePermission.ForTarget"/>) and asks all of it as the last thing awaited before the request;
+    /// none handed over refuses, and a refusal sends nothing (<see cref="M365GroupResult.RecheckRefusal"/>).
+    /// </param>
+    public Task<M365GroupResult> AddMemberAsync(string groupId, string memberUpnOrId, ClaimsPrincipal? actingUser, WritePermission? permission) =>
+        AddDirectoryObjectAsync(groupId, "members", memberUpnOrId, actingUser, permission);
 
     /// <param name="actingUser">See <see cref="AddMemberAsync"/>: required, null refuses.</param>
-    public Task<M365GroupResult> AddOwnerAsync(string groupId, string ownerUpnOrId, ClaimsPrincipal? actingUser) =>
-        AddDirectoryObjectAsync(groupId, "owners", ownerUpnOrId, actingUser);
+    /// <param name="permission">See <see cref="AddMemberAsync"/>: required, null refuses.</param>
+    public Task<M365GroupResult> AddOwnerAsync(string groupId, string ownerUpnOrId, ClaimsPrincipal? actingUser, WritePermission? permission) =>
+        AddDirectoryObjectAsync(groupId, "owners", ownerUpnOrId, actingUser, permission);
 
     /// <param name="actingUser">See <see cref="AddMemberAsync"/>: required, null refuses.</param>
-    public Task<M365GroupResult> RemoveMemberAsync(string groupId, string memberObjectId, string memberIdentityForCheck, ClaimsPrincipal? actingUser) =>
-        RemoveDirectoryObjectAsync(groupId, "members", memberObjectId, memberIdentityForCheck, actingUser);
+    /// <param name="permission">See <see cref="AddMemberAsync"/>: required, null refuses.</param>
+    public Task<M365GroupResult> RemoveMemberAsync(string groupId, string memberObjectId, string memberIdentityForCheck, ClaimsPrincipal? actingUser,
+        WritePermission? permission) =>
+        RemoveDirectoryObjectAsync(groupId, "members", memberObjectId, memberIdentityForCheck, actingUser, permission);
 
     /// <param name="actingUser">See <see cref="AddMemberAsync"/>: required, null refuses.</param>
-    public Task<M365GroupResult> RemoveOwnerAsync(string groupId, string ownerObjectId, string ownerIdentityForCheck, ClaimsPrincipal? actingUser) =>
-        RemoveDirectoryObjectAsync(groupId, "owners", ownerObjectId, ownerIdentityForCheck, actingUser);
+    /// <param name="permission">See <see cref="AddMemberAsync"/>: required, null refuses.</param>
+    public Task<M365GroupResult> RemoveOwnerAsync(string groupId, string ownerObjectId, string ownerIdentityForCheck, ClaimsPrincipal? actingUser,
+        WritePermission? permission) =>
+        RemoveDirectoryObjectAsync(groupId, "owners", ownerObjectId, ownerIdentityForCheck, actingUser, permission);
 
     /// <summary>
-    /// Outcome of the gate: a <paramref name="Denial"/> to return to the caller, or null to
-    /// proceed. <paramref name="ServicedNote"/> is set only when the identity was protected and an
-    /// authorised servicer overrode the refusal; it must reach the page's audit call.
+    /// Outcome of the gate: a <paramref name="Denial"/> to return to the caller, or null to proceed with
+    /// <paramref name="Protection"/>, what the check found of the member, for the write's re-check: who may service a
+    /// protected member is decided again there, from the servicer entry as it stands then.
     /// </summary>
-    private readonly record struct ProtectionGate(M365GroupResult? Denial, string? ServicedNote);
+    private readonly record struct ProtectionGate(M365GroupResult? Denial, TargetProtection? Protection);
+
+    private const string ProtectedMemberRefusal = "This member is a protected principal. Operation not permitted.";
 
     private const string ProtectionUnavailable = "Protection check unavailable. Cannot verify if this member is protected.";
 
@@ -189,7 +254,7 @@ public class M365GroupManagementService
                 {
                     _logger.LogInformation(
                         "{Identity} ({ObjectId}) is not a user in the directory - no user to protect; proceeding", identity, objectId);
-                    return new(null, null);
+                    return new(null, TargetProtection.NotAPrincipal("Graph holds no user by this object id: no user to protect"));
                 }
                 if (status != System.Net.HttpStatusCode.OK)
                 {
@@ -200,16 +265,25 @@ public class M365GroupManagementService
 
             var decision = await ProtectedPrincipalServicing.ForCloudUserAsync(
                 _protectedPrincipals, _servicers, objectId, identity, actingUser, ServicerModuleId);
+
+            // The servicer entry could not be read: an authorization check that could not be made, refused in the shared
+            // piece's words and recorded as such - never the protected member's refusal.
+            if (decision.Refusal == ProtectedPrincipalServicing.CloudUserRefusal.ServicerUnreadable)
+            {
+                var notMade = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                return new(new M365GroupResult { Success = false, Message = notMade.Message, RecheckRefusal = notMade }, null);
+            }
+
             var message = decision.Refusal switch
             {
                 ProtectedPrincipalServicing.CloudUserRefusal.None => null,
                 ProtectedPrincipalServicing.CloudUserRefusal.Ambiguous => "Identity is ambiguous - matches multiple AD users.",
                 ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed => $"Protection check failed: {decision.FailReason}",
-                ProtectedPrincipalServicing.CloudUserRefusal.Protected => "This member is a protected principal. Operation not permitted.",
+                ProtectedPrincipalServicing.CloudUserRefusal.Protected => ProtectedMemberRefusal,
                 _ => ProtectionUnavailable,
             };
             return message is null
-                ? new(null, decision.ServicedNote)
+                ? new(null, decision.ForRecheck(_servicers, ServicerModuleId, ProtectedMemberRefusal))
                 : new(new M365GroupResult { Success = false, Message = message }, null);
         }
         catch (Exception ex)
@@ -219,7 +293,8 @@ public class M365GroupManagementService
         }
     }
 
-    private async Task<M365GroupResult> AddDirectoryObjectAsync(string groupId, string relationship, string identity, ClaimsPrincipal? actingUser)
+    private async Task<M365GroupResult> AddDirectoryObjectAsync(string groupId, string relationship, string identity, ClaimsPrincipal? actingUser,
+        WritePermission? permission)
     {
         if (string.IsNullOrWhiteSpace(identity))
             return new M365GroupResult { Success = false, Message = ProtectionUnavailable };
@@ -242,13 +317,22 @@ public class M365GroupManagementService
             ["@odata.id"] = $"https://graph.microsoft.com/v1.0/directoryObjects/{Uri.EscapeDataString(objectId)}"
         };
 
-        var ok = await client.PostNoContentAsync($"/groups/{Uri.EscapeDataString(groupId)}/{relationship}/$ref", body);
-        if (!ok)
-            return new M365GroupResult { Success = false, Message = $"Failed to add {identity}. Verify the Graph app has Group.ReadWrite.All." };
-
+        // Everything the add was allowed on, asked again as the last thing awaited before the request: the lookups and the
+        // protection check above took time, and an operator whose permission - or servicer grant - went meanwhile must not add.
         var noun = relationship == "owners" ? "owner" : "member";
-        _logger.LogInformation("Added {Noun} {Identity} to group {GroupId}", noun, identity, groupId);
-        return new M365GroupResult { Success = true, Message = $"Added {noun} {identity}.", ServicedNote = gate.ServicedNote };
+        var authority = permission?.ForTarget(gate.Protection!);
+        return await SendAsync(client, authority, $"an M365 group {noun} add",
+            token => client.PreparePostNoContent($"/groups/{Uri.EscapeDataString(groupId)}/{relationship}/$ref", body, token),
+            request => request.SendAsync(),
+            answer =>
+            {
+                if (!answer.Ok)
+                    return new M365GroupResult { Success = false, Message = $"Failed to add {identity}. Verify the Graph app has Group.ReadWrite.All." };
+
+                _logger.LogInformation("Added {Noun} {Identity} to group {GroupId}", noun, identity, groupId);
+                // The note of the grant the add went under, as the last ask found it.
+                return new M365GroupResult { Success = true, Message = $"Added {noun} {identity}.", ServicedNote = authority!.ServicedNote };
+            });
     }
 
     /// <summary>
@@ -368,7 +452,8 @@ public class M365GroupManagementService
     private static string NotFoundByAnyAddress(string identity) =>
         $"'{identity}' was not found in the directory as a user principal name, a mail address or a proxy address.";
 
-    private async Task<M365GroupResult> RemoveDirectoryObjectAsync(string groupId, string relationship, string objectId, string identityForCheck, ClaimsPrincipal? actingUser)
+    private async Task<M365GroupResult> RemoveDirectoryObjectAsync(string groupId, string relationship, string objectId, string identityForCheck,
+        ClaimsPrincipal? actingUser, WritePermission? permission)
     {
         if (string.IsNullOrWhiteSpace(objectId))
             return new M365GroupResult { Success = false, Message = ProtectionUnavailable };
@@ -378,13 +463,20 @@ public class M365GroupManagementService
         if (gate.Denial is not null)
             return gate.Denial;
 
-        var ok = await client.DeleteAsync($"/groups/{Uri.EscapeDataString(groupId)}/{relationship}/{Uri.EscapeDataString(objectId)}/$ref");
-        if (!ok)
-            return new M365GroupResult { Success = false, Message = $"Failed to remove {identityForCheck}. Verify the Graph app has Group.ReadWrite.All." };
-
+        // As the add: everything asked again as the last thing awaited before the request.
         var noun = relationship == "owners" ? "owner" : "member";
-        _logger.LogInformation("Removed {Noun} {Identity} from group {GroupId}", noun, identityForCheck, groupId);
-        return new M365GroupResult { Success = true, Message = $"Removed {noun} {identityForCheck}.", ServicedNote = gate.ServicedNote };
+        var authority = permission?.ForTarget(gate.Protection!);
+        return await SendAsync(client, authority, $"an M365 group {noun} removal",
+            token => client.PrepareDelete($"/groups/{Uri.EscapeDataString(groupId)}/{relationship}/{Uri.EscapeDataString(objectId)}/$ref", token),
+            request => request.SendAsync(),
+            answer =>
+            {
+                if (!answer.Ok)
+                    return new M365GroupResult { Success = false, Message = $"Failed to remove {identityForCheck}. Verify the Graph app has Group.ReadWrite.All." };
+
+                _logger.LogInformation("Removed {Noun} {Identity} from group {GroupId}", noun, identityForCheck, groupId);
+                return new M365GroupResult { Success = true, Message = $"Removed {noun} {identityForCheck}.", ServicedNote = authority!.ServicedNote };
+            });
     }
 
     private async Task<List<M365GroupMember>> GetPagedMembersAsync(string initialUrl)
@@ -499,4 +591,10 @@ public class M365GroupResult
     /// null on a successful action and would discard the record of who permitted the override.
     /// </remarks>
     public string? ServicedNote { get; set; }
+
+    /// <summary>
+    /// The operator's authorization refused the write - at the re-check made immediately before the request, or because
+    /// a protected member's servicer entry could not be read: nothing was sent. The page records it as a refusal.
+    /// </summary>
+    public WriteRefusal? RecheckRefusal { get; init; }
 }
