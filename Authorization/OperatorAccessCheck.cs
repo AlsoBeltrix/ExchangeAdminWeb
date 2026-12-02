@@ -350,25 +350,58 @@ public sealed class OperatorAccessCheck
     {
         Lookup lookup;
         var started = false;
-        lock (_sync)
+        while (true)
         {
-            if (!_accounts.TryGetValue(userSid, out var account))
-                _accounts[userSid] = account = new AccountState();
-
-            if (!lookUpEvenIfUsable && account.Answer is { } recorded && IsUsable(recorded))
-                return new AccountAnswerResult(recorded, "The account's recorded answer.");
-
-            if (account.Lookup is { } underWay)
+            Lookup? held = null;
+            lock (_sync)
             {
-                lookup = underWay;
+                if (!_accounts.TryGetValue(userSid, out var account))
+                    _accounts[userSid] = account = new AccountState();
+
+                if (!lookUpEvenIfUsable && account.Answer is { } recorded && IsUsable(recorded))
+                    return new AccountAnswerResult(recorded, "The account's recorded answer.");
+
+                if (account.Lookup is { Ended: true } abandoned)
+                {
+                    held = abandoned;
+                    lookup = abandoned;
+                }
+                else if (account.Lookup is { } underWay)
+                {
+                    lookup = underWay;
+                }
+                else
+                {
+                    var created = new Lookup(Clock.GetTimestamp());
+                    lookup = created;
+                    account.Lookup = created;
+                    // Never run inline: the lookup takes this lock when it ends.
+                    created.Outcome = Task.Run(() => RunLookupAsync(userSid, accountName, created), CancellationToken.None);
+                    started = true;
+                }
             }
-            else
+
+            if (held is null)
+                break;
+
+            // The account's last lookup has ended and its read has not returned: no other read is started until it does.
+            if (progress is not null)
+                progress.Waiting = held;
+
+            try
             {
-                lookup = new Lookup(Clock.GetTimestamp());
-                account.Lookup = lookup;
-                // Never run inline: the lookup takes this lock when it ends.
-                lookup.Outcome = Task.Run(() => RunLookupAsync(userSid, accountName, lookup), CancellationToken.None);
-                started = true;
+                await held.Released.Task.WaitAsync(wait).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                return new AccountAnswerResult(
+                    null,
+                    "The account's last directory lookup has not returned, so no other was started. " + TimedOut(held.Report))
+                { FromLookup = true };
             }
         }
 
@@ -417,20 +450,27 @@ public sealed class OperatorAccessCheck
         token.CancelAfter(_options.LookupTimeout);
 
         LookupOutcome outcome;
+        Task<OperatorDirectoryMembership>? read = null;
         try
         {
             var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
-            var read = Task.Run(
+            read = Task.Run(
                 () => _directory is IReportingOperatorMembershipDirectory reporting
                     ? reporting.GetMembershipAsync(userSid, netBiosDomain, lookup.Report, token.Token)
                     : _directory.GetMembershipAsync(userSid, netBiosDomain, token.Token),
                 CancellationToken.None);
 
-            // The token is released when the read itself ends, which may be after this lookup has ended at its bound.
+            // The token is released when the read itself ends, which may be after this lookup has ended at its bound; the
+            // account's reservation with it.
             _ = read.ContinueWith(task =>
             {
                 _ = task.Exception;
                 token.Dispose();
+                lock (_sync)
+                {
+                    if (lookup.Ended)
+                        ReleaseLocked(userSid, lookup);
+                }
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
             var membership = await read.WaitAsync(_options.LookupTimeout).ConfigureAwait(false);
@@ -459,11 +499,11 @@ public sealed class OperatorAccessCheck
                 recorded = true;
             }
 
-            if (ReferenceEquals(account.Lookup, lookup))
-                account.Lookup = null;
-
-            if (account.Answer is null && account.Lookup is null)
-                _accounts.Remove(userSid);
+            // A read still running keeps its directory slot, and the account keeps this lookup until it returns: a read
+            // that ignores its cancellation is never joined by a second for the same account.
+            lookup.Ended = true;
+            if (read is null || read.IsCompleted)
+                ReleaseLocked(userSid, lookup);
 
             if (outcome.Answer is not null)
                 SweepLocked(userSid);
@@ -507,6 +547,23 @@ public sealed class OperatorAccessCheck
 
             SweepLocked(userSid);
         }
+    }
+
+    // The lookup and its read have both ended: the account is free for another. Once per lookup.
+    private void ReleaseLocked(string userSid, Lookup lookup)
+    {
+        if (lookup.ReadEnded)
+            return;
+
+        lookup.ReadEnded = true;
+        if (_accounts.TryGetValue(userSid, out var account) && ReferenceEquals(account.Lookup, lookup))
+        {
+            account.Lookup = null;
+            if (account.Answer is null)
+                _accounts.Remove(userSid);
+        }
+
+        lookup.Released.TrySetResult();
     }
 
     // Every other account whose answer the rule no longer allows and whose lookup is not under way (aud-a29j's rule).
@@ -701,6 +758,13 @@ public sealed class OperatorAccessCheck
 
         // How far the directory read has got, kept current by a directory that reports it.
         public MembershipReadReport Report { get; } = new();
+
+        // Set under the lock. Ended: the lookup has its outcome. ReadEnded: its directory read has returned too, and with
+        // it the directory's slot; until then the lookup stays the account's, so no other read is started for it.
+        public bool Ended;
+        public bool ReadEnded;
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed record LookupOutcome(AccountAnswer? Answer, string Detail)

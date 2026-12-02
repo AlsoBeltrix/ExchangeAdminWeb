@@ -241,6 +241,25 @@ public class OperatorAccessCheckTests
         Assert.Empty(h.Check.RecordedAccountSids);
     }
 
+    [Fact]
+    public async Task AReadThatIgnoresItsCancellation_KeepsTheAccountReserved_SoFiveMoreReloadsStartNoOtherRead()
+    {
+        // The directory read never returns and ignores its token, so it keeps its directory slot. Every reload is still
+        // answered Unverified at its own bound, and none of them starts a second read for the account.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromSeconds(1));
+        h.Directory.HangsAfterAsking(Dc1);
+
+        var first = await h.Check.CheckPageRequestAsync(Operator(), Ct);
+        var reloads = new List<AccessCheckResult>();
+        for (var i = 0; i < 5; i++)
+            reloads.Add(await h.Check.CheckPageRequestAsync(Operator(), Ct));
+
+        Assert.Equal(AccessCheckOutcome.Unverified, first.Outcome);
+        Assert.All(reloads, reload => Assert.Equal(AccessCheckOutcome.Unverified, reload.Outcome));
+        Assert.Equal(1, h.Directory.Calls);
+        Assert.Empty(h.Check.RecordedAccountSids);
+    }
+
     // ------------------------------------------------------------------ the session comparison
 
     [Fact]
