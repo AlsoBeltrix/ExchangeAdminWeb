@@ -5229,13 +5229,14 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, bool success, List<DisableStepResult> steps,
             string? errorDetail, string? servicedNote, bool lockdownRequested, LockdownOutcome lockdownOutcome,
             LockdownStampOutcome lockdownStampOutcome, SecondSignOutState secondSignOut, RevokeOutcome revoke, AuditResult? filedAs,
-            CloudLookupKind cloud, string operationId, WriteRefusal? refused = null, bool mutationAttempted = true)
+            CloudLookupKind cloud, string operationId, WriteRefusal? refused = null, bool mutationAttempted = true,
+            IReadOnlyList<string>? servicedNotesHeld = null)
         {
             if (rowCannotBeWritten("closing"))
                 throw new IOException("The audit log could not be written.");
             using var held = atTheClosingRow();
             return base.LogAudit(target, performedBy, ip, ticket, success, steps, errorDetail, servicedNote, lockdownRequested, lockdownOutcome,
-                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId, refused, mutationAttempted);
+                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId, refused, mutationAttempted, servicedNotesHeld);
         }
 
         internal override JsonlWriteOutcome LogSecondSignOut(

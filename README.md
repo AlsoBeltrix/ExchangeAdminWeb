@@ -1635,7 +1635,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   again: before its revoke). An ask reads the app's own stores afresh - the module enabled, section access, the
   servicer entry for a protected account - and the circuit's revocation mark; it does not re-read directory group
   membership: a removal from a directory group is detected by the next SUCCESSFUL session re-check (see Session
-  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. A
+  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. For a
+  protected account, the closing row names the servicer grant the last sent write's ask held, and every grant, in order
+  (`protectedPrincipalServicedByEachGrant`), when it changed during the run. A
   refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
   begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
   the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,

@@ -1815,9 +1815,13 @@ public class EmergencyDisableService
         try
         {
             // The writer does not throw for a row it could not write: it says so, and that is read here.
+            // The grant the writes were sent under: as the last ask before a sent write held it, and every one when it changed.
+            if (run.NotesHeld.Count > 0)
+                servicedNote = run.NotesHeld[^1];
             var written = LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
                 moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
-                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId, refused);
+                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId, refused,
+                servicedNotesHeld: run.NotesHeld);
             if (written != JsonlWriteOutcome.Written)
             {
                 _logger.LogError("The closing audit row of the disable of {Upn} could not be written ({Outcome})", target.UserPrincipalName, written);
@@ -1909,8 +1913,19 @@ public class EmergencyDisableService
             return new DisableStepResult(step, NotMadeStatus, NotMadeBecause(refusal));
         }
 
+        /// <summary>
+        /// The servicer notes of the grants that let the run's writes go, in the order they first did: each the note the
+        /// ask before a sent write held. Empty for an account that is not protected, and until a write was sent.
+        /// </summary>
+        public List<string> NotesHeld { get; } = [];
+
         /// <summary>A write's ask let it go, and it was handed to the directory or to Graph.</summary>
-        internal void Went() => Sent = true;
+        internal void Went()
+        {
+            Sent = true;
+            if (Authority?.ServicedNote is { } note && !NotesHeld.Contains(note))
+                NotesHeld.Add(note);
+        }
     }
 
     /// <summary>
@@ -4447,6 +4462,9 @@ public class EmergencyDisableService
     /// <summary>What a Sign out again says, on the page and in its notice, when its own audit row could not be written.</summary>
     public const string SignOutRowNotWritten = "The audit row of this run could NOT be written: record it by hand.";
 
+    /// <summary>The closing row's field naming every servicer grant a run's writes were sent under, when there was more than one.</summary>
+    internal const string ServicedNotesHeldKey = "protectedPrincipalServicedByEachGrant";
+
     /// <returns>What became of the row, as the writer said.</returns>
     internal virtual JsonlWriteOutcome LogAudit(
         ResolvedDirectoryPrincipal target,
@@ -4466,7 +4484,8 @@ public class EmergencyDisableService
         CloudLookupKind cloud,
         string operationId,
         WriteRefusal? refused = null,
-        bool mutationAttempted = true)
+        bool mutationAttempted = true,
+        IReadOnlyList<string>? servicedNotesHeld = null)
     {
         var stepSummary = steps
             .Where(s => IsReportedStep(s.Step))
@@ -4477,6 +4496,9 @@ public class EmergencyDisableService
         // down" - the operator declined the protection, or it did not land - so the durable
         // record carries both the request and the outcome, on success as well as on failure.
         var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? new Dictionary<string, object?>();
+        // A grant that changed during the run: every one its writes were sent under, in order.
+        if (servicedNotesHeld is { Count: > 1 })
+            extra[ServicedNotesHeldKey] = servicedNotesHeld.ToArray();
         extra["lockdownRequested"] = lockdownRequested;
         extra["lockdownOutcome"] = lockdownOutcome.ToString();
         // edl-2: AuditService writes error as null on a successful event, so a stamp failure

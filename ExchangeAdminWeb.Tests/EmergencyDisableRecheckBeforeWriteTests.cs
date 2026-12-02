@@ -497,6 +497,36 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Contains("The previous OU was NOT recorded on the account", notice.Details["Lockdown"], StringComparison.Ordinal);
     }
 
+    // A protected account whose servicer grant moves from one group to another during the run, the operator in both: the
+    // closing row names the grant the last write was sent under, and both, in order - not the one held before the first.
+    [Fact]
+    public void TheServicerGrantMovesDuringTheRun_TheClosingRowNamesTheGrantsTheWritesHeld()
+    {
+        _servicerGroup = RecheckBeforeWriteHarness.ServicerGroup;
+        _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "ResetPassword")
+                new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(_sectionStore!).SaveAll(new Dictionary<string, string[]>
+                {
+                    [ProtectedPrincipalServicerService.SectionKeyFor("EmergencyDisable")] = [RecheckBeforeWriteHarness.OtherServicerGroup],
+                    ["EmergencyDisable"] = ["S-1-5-21-1-2-3-500"],
+                });
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        var closing = ClosingRow();
+        Assert.Contains(RecheckBeforeWriteHarness.OtherServicerGroup, Text(closing, ProtectedPrincipalServicing.AuditKey), StringComparison.Ordinal);
+        var held = closing.GetProperty(EmergencyDisableService.ServicedNotesHeldKey).EnumerateArray().Select(note => note.GetString()!).ToList();
+        Assert.Equal(2, held.Count);
+        Assert.Contains(RecheckBeforeWriteHarness.ServicerGroup, held[0], StringComparison.Ordinal);
+        Assert.Contains(RecheckBeforeWriteHarness.OtherServicerGroup, held[1], StringComparison.Ordinal);
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]
