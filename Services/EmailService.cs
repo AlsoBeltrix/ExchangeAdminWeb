@@ -297,6 +297,14 @@ public class EmailService
         return new NotificationDispatch(addresses.Count, delivered, firstError);
     }
 
+    /// <summary>
+    /// Whether a notice is of a calendar level that was set ("Calendar &lt;level&gt;", a grant): it is told by the level the
+    /// entry was left at, never as access granted, since a level of None or one lower than before takes access away.
+    /// </summary>
+    internal static bool IsCalendarLevelSet(string? permissionType, bool isGrant) =>
+        isGrant && permissionType is { } permission && permission.StartsWith("Calendar ", StringComparison.Ordinal)
+            && !string.Equals(permission, "Calendar Access", StringComparison.Ordinal);
+
     public virtual async Task SendUserNotificationAsync(
         string userEmail,
         string targetMailbox,
@@ -310,10 +318,21 @@ public class EmailService
             return;
         }
 
-        var subject = isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
-        var actionWord = isGrant ? "granted" : "removed";
-        var headerText = isGrant ? "📬 Mailbox Access Granted" : "📪 Mailbox Access Removed";
-        var headerColor = isGrant ? "#0078d4" : "#dc3545";
+        var (subject, body) = UserMail(targetMailbox, performedBy, permissionType, isGrant);
+        await SendEmailAsync(userEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendUserNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) UserMail(string targetMailbox, string performedBy, string permissionType, bool isGrant)
+    {
+        var levelSet = IsCalendarLevelSet(permissionType, isGrant);
+        var subject = levelSet ? "Calendar Access Changed" : isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
+        var intro = levelSet ? "Your access to the following calendar has been set to the level below:"
+            : $"Your access to the following mailbox has been {(isGrant ? "granted" : "removed")}:";
+        var byWord = levelSet ? "Set" : isGrant ? "Granted" : "Removed";
+        var request = levelSet ? "change" : isGrant ? "access" : "removal";
+        var headerText = levelSet ? "Calendar Access Changed" : isGrant ? "📬 Mailbox Access Granted" : "📪 Mailbox Access Removed";
+        var headerColor = levelSet ? "#0078d4" : isGrant ? "#0078d4" : "#dc3545";
 
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
         var body = $@"<!DOCTYPE html>
@@ -336,17 +355,17 @@ public class EmailService
         </div>
         <div class=""content"">
             <p>Hello,</p>
-            <p>Your access to the following mailbox has been {actionWord}:</p>
+            <p>{intro}</p>
             <div class=""details"">
                 <strong>Mailbox:</strong> {h(targetMailbox)}<br>
                 <strong>Permission:</strong> {h(permissionType)}<br>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <strong>{byWord} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             {(isGrant && permissionType.Contains("FullAccess") ? "<p>This mailbox may automatically appear in your Outlook if AutoMapping is enabled.</p>" : "")}
             {(!isGrant && permissionType.Contains("FullAccess") ? "<p>If the mailbox was previously auto-mapped to your Outlook, it may take up to 24 hours to disappear, or you may need to restart Outlook.</p>" : "")}
             <div class=""warning"">
-                <strong>⚠️ Important:</strong> If you were unaware of this change or did not request this {(isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.
+                <strong>⚠️ Important:</strong> If you were unaware of this change or did not request this {request}, please contact the IT Service Desk immediately.
             </div>
         </div>
         <div class=""footer"">
@@ -357,7 +376,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(userEmail, subject, body);
+        return (subject, body);
     }
 
     public virtual async Task SendOwnerNotificationAsync(
@@ -373,20 +392,37 @@ public class EmailService
             return;
         }
 
+        var (subject, body) = OwnerMail(grantedUser, performedBy, permissionType, isGrant);
+        await SendEmailAsync(ownerEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendOwnerNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) OwnerMail(string grantedUser, string performedBy, string permissionType, bool isGrant)
+    {
         var isCalendar = permissionType.Contains("Calendar");
         var resourceType = isCalendar ? "calendar" : "mailbox";
 
-        var subject = isGrant
+        var levelSet = IsCalendarLevelSet(permissionType, isGrant);
+        var subject = levelSet
+            ? "Access to Your Calendar Has Been Changed"
+            : isGrant
             ? $"Access to Your {(isCalendar ? "Calendar" : "Mailbox")} Has Been Granted"
             : $"Access to Your {(isCalendar ? "Calendar" : "Mailbox")} Has Been Removed";
-        var actionWord = isGrant ? "granted access to" : "removed access from";
-        var headerText = isGrant
+        var intro = levelSet
+            ? $"The access of {WebUtility.HtmlEncode(grantedUser ?? "")} to your calendar has been set to the level below:"
+            : $"The following user has been {(isGrant ? "granted access to" : "removed access from")} your {resourceType}:";
+        var byWord = levelSet ? "Set" : isGrant ? "Granted" : "Removed";
+        var headerText = levelSet
+            ? "Calendar Access Changed"
+            : isGrant
             ? (isCalendar ? "📅 Calendar Access Granted" : "🔑 Mailbox Access Granted")
             : (isCalendar ? "🔒 Calendar Access Removed" : "🔒 Mailbox Access Removed");
-        var headerColor = isGrant ? "#ffc107" : "#28a745";
+        var headerColor = levelSet || isGrant ? "#ffc107" : "#28a745";
 
         var permissionDetails = "";
-        if (isGrant)
+        if (levelSet && permissionType.EndsWith(" None", StringComparison.Ordinal))
+            permissionDetails = "<p><strong>None</strong> gives the user no access to the items in your calendar.</p>";
+        else if (isGrant || levelSet)
         {
             if (permissionType.Contains("FullAccess"))
                 permissionDetails = "<p><strong>Full Access</strong> allows the user to read, send, and manage all items in your mailbox.</p>";
@@ -419,11 +455,11 @@ public class EmailService
         </div>
         <div class=""content"">
             <p>Hello,</p>
-            <p>The following user has been {actionWord} your {resourceType}:</p>
+            <p>{intro}</p>
             <div class=""details"">
                 <strong>User:</strong> {h(grantedUser)}<br>
                 <strong>Permission:</strong> {h(permissionType)}<br>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <strong>{byWord} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             {permissionDetails}
@@ -439,7 +475,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(ownerEmail, subject, body);
+        return (subject, body);
     }
 
     /// <summary>
@@ -460,10 +496,18 @@ public class EmailService
             return;
         }
 
-        var subject = isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
-        var headerText = isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
-        var headerColor = isGrant ? "#0078d4" : "#dc3545";
-        var actionWord = isGrant ? "granted" : "removed";
+        var (subject, body) = UserDigestMail(changes, performedBy, isGrant);
+        await SendEmailAsync(userEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendUserDigestNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) UserDigestMail(IReadOnlyList<(string Target, string Permission)> changes, string performedBy, bool isGrant)
+    {
+        var levelSet = changes.Count > 0 && changes.All(change => IsCalendarLevelSet(change.Permission, isGrant));
+        var subject = levelSet ? "Calendar Access Changed" : isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
+        var headerText = subject;
+        var headerColor = levelSet || isGrant ? "#0078d4" : "#dc3545";
+        var actionWord = levelSet ? "set to the level listed beside each" : isGrant ? "granted" : "removed";
         var anyFullAccess = changes.Any(c => c.Permission.Contains("FullAccess", StringComparison.Ordinal));
 
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
@@ -492,14 +536,14 @@ public class EmailService
             <p>Hello,</p>
             <p>Your access to the following {changes.Count} mailboxes and calendars has been {actionWord}:</p>
             <div class=""details"">
-                <table><tr><th>Mailbox</th><th>Permission</th></tr>{rows}</table>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <table><tr><th>Mailbox</th><th>{(levelSet ? "Access set to" : "Permission")}</th></tr>{rows}</table>
+                <strong>{(levelSet ? "Set" : isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             {(isGrant && anyFullAccess ? "<p>A mailbox with Full Access may automatically appear in your Outlook if AutoMapping is enabled.</p>" : "")}
             {(!isGrant && anyFullAccess ? "<p>If a mailbox was previously auto-mapped to your Outlook, it may take up to 24 hours to disappear, or you may need to restart Outlook.</p>" : "")}
             <div class=""warning"">
-                <strong>Important:</strong> If you were unaware of this change or did not request this {(isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.
+                <strong>Important:</strong> If you were unaware of this change or did not request this {(levelSet ? "change" : isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.
             </div>
         </div>
         <div class=""footer"">
@@ -510,7 +554,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(userEmail, subject, body);
+        return (subject, body);
     }
 
     /// <summary>
@@ -531,12 +575,23 @@ public class EmailService
             return;
         }
 
+        var (subject, body) = OwnerDigestMail(changes, performedBy, isGrant);
+        await SendEmailAsync(ownerEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendOwnerDigestNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) OwnerDigestMail(IReadOnlyList<(string User, string Permission)> changes, string performedBy, bool isGrant)
+    {
         var isCalendar = changes.Any(c => c.Permission.Contains("Calendar", StringComparison.Ordinal));
         var resource = isCalendar ? "Calendar" : "Mailbox";
-        var subject = isGrant ? $"Access to Your {resource} Has Been Granted" : $"Access to Your {resource} Has Been Removed";
-        var headerText = isGrant ? $"{resource} Access Granted" : $"{resource} Access Removed";
-        var headerColor = isGrant ? "#ffc107" : "#28a745";
-        var actionWord = isGrant ? "granted access to" : "removed from";
+        var levelSet = changes.Count > 0 && changes.All(change => IsCalendarLevelSet(change.Permission, isGrant));
+        var subject = levelSet ? "Access to Your Calendar Has Been Changed"
+            : isGrant ? $"Access to Your {resource} Has Been Granted" : $"Access to Your {resource} Has Been Removed";
+        var headerText = levelSet ? "Calendar Access Changed" : isGrant ? $"{resource} Access Granted" : $"{resource} Access Removed";
+        var headerColor = levelSet || isGrant ? "#ffc107" : "#28a745";
+        var intro = levelSet
+            ? $"The access of the following {changes.Count} users to your calendar has been set to the level listed beside each:"
+            : $"The following {changes.Count} users have been {(isGrant ? "granted access to" : "removed from")} your {resource.ToLowerInvariant()}:";
 
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
         var rows = string.Concat(changes.Select(c => $"<tr><td>{h(c.User)}</td><td>{h(c.Permission)}</td></tr>"));
@@ -562,10 +617,10 @@ public class EmailService
         </div>
         <div class=""content"">
             <p>Hello,</p>
-            <p>The following {changes.Count} users have been {actionWord} your {resource.ToLowerInvariant()}:</p>
+            <p>{intro}</p>
             <div class=""details"">
-                <table><tr><th>User</th><th>Permission</th></tr>{rows}</table>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <table><tr><th>User</th><th>{(levelSet ? "Access set to" : "Permission")}</th></tr>{rows}</table>
+                <strong>{(levelSet ? "Set" : isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             <div class=""warning"">
@@ -580,7 +635,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(ownerEmail, subject, body);
+        return (subject, body);
     }
 
     /// <summary>

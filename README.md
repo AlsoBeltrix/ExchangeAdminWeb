@@ -27,6 +27,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   Exchange accepted the command and what the read-back showed. A grant of the level the entry already holds, which
   Exchange answers as changing nothing, is "No change" in the banner, the record and the CSV row, and mails neither the
   grantee nor the owner (assumption, unverified: Exchange answers a level set by its name with that name)
+- When user notifications are on, the grantee and the calendar's owner are emailed: a Set is told by the level the
+  entry was left at ("Calendar Access Changed", "set to the level below: Calendar None"), never as access granted,
+  since None or a lower level takes access away; a bulk upload's email lists each row's level; a removal is told as removed
 - Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
