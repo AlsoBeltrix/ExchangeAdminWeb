@@ -1014,14 +1014,21 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   admin email say how many were written and how many were not attempted ("Stopped part-way: ..."). Each change locates
   one writable domain controller of the group's domain at run time and sends every read, the write and the read-back
   to it; when none can be located the change is refused before the membership is read. The group and the member are
-  both bound by objectGUID: the write names the member in Active Directory's `<GUID=...>` form, the nesting-cycle probe
-  and the read-back ask about both by objectGUID, and a batch binds its group once, before its first member - every
-  member and the list read after it go by that group. At the write's preparation the group and the member are read
-  again by objectGUID (a member in another domain on a writable controller of its own domain); if either is no longer
-  where its checks were made - moved, into a protected container or anywhere else, or renamed - the change is refused,
-  recorded as nothing attempted: "The group (member) changed in the directory since it was checked; nothing was
-  written; load the group again." The read-back is one search based at the group itself, so a group that is gone is
-  never read as "not a member": a change whose read-back cannot be made is "could not be confirmed" - "Not confirmed" in
+  both bound by objectGUID. The write names the group by its objectGUID and the member in Active Directory's
+  `<GUID=...>` form - the one place that form is used, as a value in a modify, where Microsoft's specification
+  ([MS-ADTS] 3.1.1.3.1.2.4) states it is accepted. Every check and the read-back instead read the object by its
+  objectGUID on the operation's controller (a member in another domain on a writable controller of its own domain)
+  and then name it by the distinguished name it has now: the membership read is one search based at the group's
+  current name for the member's current name, and the nesting-cycle probe names the group added by its current name.
+  A batch binds its group once, before its first member - every member and the list read after it go by that group.
+  At the write's preparation the group and the member are read again by objectGUID; if either is no longer where its
+  checks were made - moved, into a protected container or anywhere else, or renamed - the change is refused, recorded
+  as nothing attempted: "The group (member) changed in the directory since it was checked; nothing was written; load
+  the group again." The member is read once more after each membership search and the group added after the cycle
+  probe: a name that changed while it was asked about answers nothing. Before the write that refuses the change ("The
+  group's membership could not be read, so nothing was written; load the group again." / "The group being added could
+  not be read, so the nesting check could not be made. Nothing was written."); after it, the change is not confirmed.
+  A group that is gone or renamed is the search's error, never "not a member": a change whose read-back cannot be made is "could not be confirmed" - "Not confirmed" in
   the outcome table, audited Undetermined and mailed NOT CONFIRMED, never failed. A batch stopped by your permission
   counts the member it stopped at apart ("1 refused, K not attempted") and does not read the member list again ("The
   member list was not refreshed.")
@@ -1069,11 +1076,16 @@ module previously had no README entry.)
   writable domain controller of the group's domain at run time and sends the group's access-list check, the membership
   reads, the write and the read-back to it; when none can be located the change is refused before any of them. The
   group and the member are both bound by objectGUID: the group's access list is read by the objectGUID the write goes
-  by, and the write names the member in Active Directory's `<GUID=...>` form, which the read-back asks about too. At the
-  write's preparation the member is read again by objectGUID; if it is no longer where its protection check was made -
-  moved or renamed - the change is refused, recorded as nothing attempted: "The member changed in the directory since it
-  was checked; nothing was written; load the group again." The read-back is one search based at the group itself, so a
-  group that is gone is never read as "not a member": a change whose read-back cannot be made is "could not be
+  by, and the write names the member in Active Directory's `<GUID=...>` form - the one place that form is used, as a
+  value in a modify, where Microsoft's specification ([MS-ADTS] 3.1.1.3.1.2.4) states it is accepted. The membership
+  read and the read-back read the group and the member by objectGUID (a member in another domain on a writable
+  controller of its own domain), then make one search based at the group's current name for the member's current
+  name, and read the member once more after it: a name that changed while it was asked about answers nothing - before
+  the write the change is refused ("The group's membership could not be read, so nothing was written; load the group
+  again."), after it the change is not confirmed. At the write's preparation the member is read again by objectGUID;
+  if it is no longer where its protection check was made - moved or renamed - the change is refused, recorded as
+  nothing attempted: "The member changed in the directory since it was checked; nothing was written; load the group
+  again." A group that is gone or renamed is the search's error, never "not a member": a change whose read-back cannot be made is "could not be
   confirmed" - "Not confirmed" in the outcome table, audited Undetermined and mailed NOT CONFIRMED, never failed. A
   batch stopped by your permission counts the member it stopped at apart ("1 refused, K not attempted") and does not
   read the member list again ("The member list was not refreshed.")
