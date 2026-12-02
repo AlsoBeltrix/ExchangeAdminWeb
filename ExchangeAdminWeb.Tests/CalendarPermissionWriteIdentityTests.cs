@@ -139,6 +139,28 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")); // asked once the reads were done
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesChange_WhosePermissionIsWithdrawnBeforeItsCommand_SendsNothing_AndIsRefusedAtAuthorization(bool set)
+    {
+        TheTrusteeHoldsAnEntry();
+        static Task<string?> Withdrawn() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
+        var service = new OnPremService(_h);
+
+        var result = set
+            ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee, Withdrawn)
+            : await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee, Withdrawn);
+
+        Assert.False(result.Success);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
+        Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Invoke-Command")); // the folder read alone was sent on the session
+        Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")); // asked once the read was done
+    }
+
     [Fact]
     public async Task ASetThatFallsBackToAdd_AddsOnTheValidatedMailboxsCalendar()
     {
