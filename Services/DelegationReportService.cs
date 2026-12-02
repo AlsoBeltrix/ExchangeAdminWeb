@@ -21,7 +21,8 @@ public class DelegationReportService : ExchangeServiceBase
     public DelegationReportService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<DelegationReportService> logger, IConfiguration config,
         ModuleCredentialService moduleCredentials, OperationTraceService operationTrace, PermissionValidator validator)
         : this(exoPool, delineaService, logger, config, moduleCredentials, operationTrace,
-            validator.LookUpGranteeForOnPremAsync, validator.BindSyncedRecipientOnPremAsync) { }
+            validator.LookUpGranteeForOnPremAsync, validator.BindSyncedRecipientOnPremAsync)
+    { }
 
     /// <param name="lookUpMailbox">
     /// Whether the mailbox has an on-premises account at all, as Exchange Online answers it and nothing else is asked
