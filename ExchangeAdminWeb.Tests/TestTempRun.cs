@@ -45,7 +45,11 @@ public sealed class TestTempRun : IDisposable
         {
             var suiteRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), TestTempFolders.SuiteFolderName));
             var hostTemp = Path.GetDirectoryName(suiteRoot);
-            if (hostTemp is null)
+            if (hostTemp is null || !TestTempFolders.IsTrustedLocation(hostTemp))
+                return;
+
+            Directory.CreateDirectory(suiteRoot);
+            if (!TestTempFolders.IsTrustedLocation(hostTemp))
                 return;
             HostTemp = hostTemp;
 

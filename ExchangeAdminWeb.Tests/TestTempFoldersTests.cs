@@ -110,6 +110,77 @@ public sealed class TestTempFoldersTests : IDisposable
         AssertDeleted();
     }
 
+    /// <summary>Makes <paramref name="link"/> a junction to <paramref name="target"/>; a junction that cannot be made fails the test.</summary>
+    private static void Junction(string link, string target)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var made = System.Diagnostics.Process.Start(start)!;
+        made.StandardOutput.ReadToEnd();
+        made.StandardError.ReadToEnd();
+        made.WaitForExit();
+
+        Assert.True(made.ExitCode == 0 && new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint),
+            "The junction could not be made: " + link);
+    }
+
+    [Fact]
+    public void ALocationThatIsNotPlainlyLocal_IsNotTrusted()
+    {
+        Directory.CreateDirectory(SuiteRoot);
+        Assert.True(TestTempFolders.IsTrustedLocation(HostTemp));
+
+        Assert.False(TestTempFolders.IsTrustedLocation("relative-temp"));
+        Assert.False(TestTempFolders.IsTrustedLocation(@"\\server\share\temp"));
+        Assert.False(TestTempFolders.IsTrustedLocation(@"\\?\" + HostTemp));
+        Assert.False(TestTempFolders.IsTrustedLocation(Path.GetPathRoot(HostTemp)!));
+        Assert.False(TestTempFolders.IsTrustedLocation(Path.Combine(HostTemp, "missing")));
+
+        var suiteIsAFile = Folder(Path.Combine(HostTemp, "file-case"), old: false);
+        AFile(Path.Combine(suiteIsAFile, TestTempFolders.SuiteFolderName));
+        Assert.False(TestTempFolders.IsTrustedLocation(suiteIsAFile));
+    }
+
+    [Fact]
+    public void ASuiteFolderThatIsAJunction_IsNeitherSweptNorRemovedFrom()
+    {
+        var target = Folder(Path.Combine(HostTemp, "linked-target"), old: false);
+        var sentinel = Folder(Path.Combine(target, Hex32()));
+        var run = Folder(Path.Combine(target, TestTempFolders.NewRunFolderName()));
+        var temp = Folder(Path.Combine(HostTemp, "host"), old: false);
+        Junction(Path.Combine(temp, TestTempFolders.SuiteFolderName), target);
+
+        TestTempFolders.Sweep(temp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        var removed = TestTempFolders.RemoveRunFolder(
+            temp, Path.Combine(temp, TestTempFolders.SuiteFolderName, Path.GetFileName(run)), Record);
+
+        AssertDeleted();
+        Assert.False(removed);
+        Assert.False(TestTempFolders.IsTrustedLocation(temp));
+        Assert.True(File.Exists(Path.Combine(sentinel, "exchangeadmin.db")));
+        Assert.True(File.Exists(Path.Combine(run, "exchangeadmin.db")));
+    }
+
+    [Fact]
+    public void AHostTempThatIsAJunction_IsNotSwept()
+    {
+        var target = Folder(Path.Combine(HostTemp, "linked-temp"), old: false);
+        var sentinel = Folder(Path.Combine(target, TestTempFolders.LooseFolderPrefix + Hex32()));
+        var temp = Path.Combine(HostTemp, "host-link");
+        Junction(temp, target);
+
+        TestTempFolders.Sweep(temp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+
+        AssertDeleted();
+        Assert.True(File.Exists(Path.Combine(sentinel, "exchangeadmin.db")));
+        Assert.False(TestTempFolders.IsTrustedLocation(temp));
+    }
+
     [Fact]
     public void ARunFolder_IsMadeOnlyUnderANameNothingHasYet()
     {

@@ -37,6 +37,41 @@ internal static class TestTempFolders
         Loose,
     }
 
+    /// <summary>
+    /// Whether <paramref name="hostTemp"/> is a place the suite may redirect to, sweep or delete in: a fully qualified
+    /// path on a fixed local drive, not UNC and not a drive root, an existing directory that is not a link, whose suite
+    /// folder, where there is one, is a directory that is not a link. Anything else: no redirect, no sweep, no delete.
+    /// </summary>
+    internal static bool IsTrustedLocation(string hostTemp)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(hostTemp) || hostTemp.StartsWith(@"\\", StringComparison.Ordinal)
+                || hostTemp.StartsWith("//", StringComparison.Ordinal))
+                return false;
+
+            var full = Full(hostTemp);
+            var root = Path.GetPathRoot(full);
+            if (Path.GetDirectoryName(full) is null || string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType != DriveType.Fixed)
+                return false;
+
+            var temp = new DirectoryInfo(full);
+            if (!temp.Exists || temp.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return false;
+
+            var suite = Path.Combine(full, SuiteFolderName);
+            if (File.Exists(suite))
+                return false;
+
+            var suiteInfo = new DirectoryInfo(suite);
+            return !suiteInfo.Exists || !suiteInfo.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>A new run folder's name.</summary>
     internal static string NewRunFolderName() => RunFolderPrefix + Guid.NewGuid().ToString("N")[..RunFolderHexDigits];
 
@@ -103,6 +138,9 @@ internal static class TestTempFolders
     internal static void Sweep(string hostTemp, DateTime olderThanUtc, string? keep = null, Action<string>? delete = null)
     {
         delete ??= DeleteFolder;
+        if (!IsTrustedLocation(hostTemp))
+            return;
+
         foreach (var entry in Candidates(hostTemp))
         {
             try
@@ -131,7 +169,7 @@ internal static class TestTempFolders
     internal static bool RemoveRunFolder(string hostTemp, string runFolder, Action<string>? delete = null, int attempts = 3)
     {
         delete ??= DeleteFolder;
-        if (ShapeOf(hostTemp, runFolder) != Shape.Run)
+        if (!IsTrustedLocation(hostTemp) || ShapeOf(hostTemp, runFolder) != Shape.Run)
             return false;
 
         for (var attempt = 1; attempt <= attempts; attempt++)
