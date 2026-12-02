@@ -2907,9 +2907,9 @@
         MigrationUserAction.Complete, "Complete", (e, authority) => MigrationSvc.CompleteMigrationUserAsync(e, authority),
         "CompleteMigrationUser", "Migration_CompleteMailboxes", "Queued completion of");
 
-    // The approval's writes are several, in one pooled run after its reads: it is not yet asked before each of them.
+    // The approval's writes are several, in one pooled run after its reads: its service asks before each of them.
     private void StageApproveMailboxes() => StageMailboxAction(
-        MigrationUserAction.Approve, "Approve", (e, _) => MigrationSvc.ApproveMigrationUserAsync(e),
+        MigrationUserAction.Approve, "Approve", (e, authority) => MigrationSvc.ApproveMigrationUserAsync(e, authority),
         "ApproveMigrationUser", "Migration_ApproveMailboxes", "Queued approval of");
 
     private void StagePauseMailboxes() => StageMailboxAction(
@@ -3387,8 +3387,8 @@
     private void ResumeBatch(string name) => StageBatchAction("Resume Batch", name, t => ExecuteBatchAction(authority => MigrationSvc.StartMigrationBatchAsync(name, authority), "StartMigrationBatch", name, t));
     private void DeleteBatch(string name) => StageBatchAction("Delete Batch", name, t => ExecuteBatchAction(authority => MigrationSvc.RemoveMigrationBatchAsync(name, authority), "RemoveMigrationBatch", name, t));
     private void CompleteUser(string email) => StageUserAction("Complete User", email, t => ExecuteUserAction(authority => MigrationSvc.CompleteMigrationUserAsync(email, authority), "CompleteMigrationUser", email, t));
-    // The approval's writes are several, in one pooled run after its reads: it is not yet asked before each of them.
-    private void ApproveUser(string email) => StageUserAction("Approve User", email, t => ExecuteUserAction(_ => MigrationSvc.ApproveMigrationUserAsync(email), "ApproveMigrationUser", email, t));
+    // The approval's writes are several, in one pooled run after its reads: its service asks before each of them.
+    private void ApproveUser(string email) => StageUserAction("Approve User", email, t => ExecuteUserAction(authority => MigrationSvc.ApproveMigrationUserAsync(email, authority), "ApproveMigrationUser", email, t));
     private void PauseUser(string email) => StageUserAction("Pause User", email, t => ExecuteUserAction(authority => MigrationSvc.StopMigrationUserAsync(email, authority), "StopMigrationUser", email, t));
     private void ResumeUser(string email) => StageUserAction("Resume User", email, t => ExecuteUserAction(authority => MigrationSvc.ResumeMigrationUserAsync(email, authority), "ResumeMigrationUser", email, t));
     private void ClearUser(string email) => StageUserAction("Clear User", email, t => ExecuteUserAction(authority => MigrationSvc.RemoveMigrationUserAsync(email, authority), "RemoveMigrationUser", email, t));
@@ -4028,7 +4028,7 @@
             if (skipped.Count > 0) parts.Add($"{skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
-            var summary = MigrationService.StoppedPartWay(stoppedBy, stoppedAt,
+            var summary = MigrationService.StoppedPartWay(stoppedBy, sentNothing: stoppedAt == 0,
                 string.Join(", ", parts) + " of " + (batchNames.Count + skipped.Count) + " batches.");
             var allDone = errors.Count == 0 && stoppedBy is null;
             batchActionResult = allDone
@@ -4149,6 +4149,7 @@
             // run: the mailbox it refused and every one after it are not attempted, and the ones before stand.
             AdoptTheAskedOperator(firstAsk);
             var authority = permission.ForTarget(MigrationService.ActionTarget);
+            var stoppedAfterWriting = false;
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(plan.Eligible, email => email, async email =>
             {
                 var result = await AuditedIfItThrows(() => action(email, authority), auditAction, email, ticket); // the same, for the mailbox in flight
@@ -4182,10 +4183,19 @@
                     actionFailures.Add(email);
                 }
 
+                // An approval the operator's permission stopped after some of its writes: recorded above as the
+                // half-applied approval it is, and it stops the run as a refusal does.
+                if (result is MigrationService.ApprovalStoppedPartWay partWay)
+                {
+                    stoppedAfterWriting = true;
+                    return new BulkRowOutcome(email, false, partWay.Message) { Refusal = partWay.StoppedBy };
+                }
+
                 return new BulkRowOutcome(email, result.Success, result.Message ?? "");
             });
 
-            var notAttempted = stoppedBy is null ? 0 : outcomes.Count - stoppedAt;
+            // The mailbox the run stopped at is not attempted, unless its approval wrote before it was stopped.
+            var notAttempted = stoppedBy is null ? 0 : outcomes.Count - stoppedAt - (stoppedAfterWriting ? 1 : 0);
             foreach (var unattempted in outcomes.Skip(stoppedAt + 1).Where(_ => stoppedBy is not null))
                 actionOutcomes[unattempted.Label] = MigrationService.NotAttemptedAfterRefusal;
 
@@ -4209,7 +4219,8 @@
             if (plan.Skipped.Count > 0) parts.Add($"{plan.Skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
-            var summary = MigrationService.StoppedPartWay(stoppedBy, stoppedAt, string.Join(", ", parts) + " of "
+            var sentNothing = stoppedAt == 0 && !stoppedAfterWriting;
+            var summary = MigrationService.StoppedPartWay(stoppedBy, sentNothing, string.Join(", ", parts) + " of "
                 + (plan.Eligible.Count + plan.Skipped.Count) + " mailboxes.");
             var allDone = errors.Count == 0 && stoppedBy is null;
             batchActionResult = allDone
@@ -4218,7 +4229,7 @@
             bulkFailure = allDone ? null : summary;
 
             // A run refused at its first mailbox sent nothing: the refusal is mailed to no one, as a single one is not.
-            if (stoppedAt != 0)
+            if (!sentNothing)
             {
                 try
                 {

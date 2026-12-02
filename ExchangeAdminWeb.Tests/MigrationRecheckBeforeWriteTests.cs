@@ -56,7 +56,7 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
     }
 
     private static PermissionResult Shown(RenderableMigration page) =>
-        Assert.IsType<PermissionResult>(Field("batchActionResult").GetValue(page));
+        Assert.IsAssignableFrom<PermissionResult>(Field("batchActionResult").GetValue(page));
 
     // What the administrator sees: the result on the rendered page, its render tree one the renderer accepts.
     private static void AssertRendered(RenderableMigration page, string expected)
@@ -341,6 +341,158 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(2, _exchange.AuditEvents().Count);
         Assert.True(Assert.Single(_email.Mails).Success);
         Assert.Contains(_exchange.CallList(), call => call.StartsWith("Get-MigrationBatch", StringComparison.Ordinal)); // the list is refreshed
+    }
+
+    // ---- an approval: up to seven writes in one pooled run, each asked ------------------------------------------------
+
+    private static string[] ApprovalWrites(string address) =>
+    [
+        $"Set-MigrationUser -ApproveSkippedItems {address}",
+        $"Set-MigrationUser -CompleteAfter {address}",
+        $"Set-MigrationBatch -ApproveSkippedItems {address}",
+        $"Set-MigrationBatch -CompleteAfter {address}",
+        $"Set-MoveRequest -SkippedItemApprovalTime {address}",
+        $"Resume-MoveRequest {address}",
+        $"Complete-MigrationBatch {address}",
+    ];
+
+    private string[] Writes() =>
+        _exchange.CallList().Where(call => !call.StartsWith("Get-", StringComparison.Ordinal)).ToArray();
+
+    private Task Approve(RenderableMigration page, MigrationService service) =>
+        Call(page, "ExecuteUserAction", (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.ApproveMigrationUserAsync(Alice, authority)),
+            "ApproveMigrationUser", Alice, Ticket);
+
+    private static string ApprovalStopped(string address, bool unreadable, int applied) =>
+        $"The approval of {address} stopped part-way: your permission to manage migrations could no longer be confirmed "
+        + $"({(unreadable ? "Authorization could not be re-checked" : "MigrationManage authorization denied")}). "
+        + $"Already applied: {string.Join(", ", ApprovalSteps.Take(applied))}. Not attempted: {string.Join(", ", ApprovalSteps.Skip(applied))}.";
+
+    private static readonly string[] ApprovalSteps =
+    [
+        "Set-MigrationUser -ApproveSkippedItems", "Set-MigrationUser -CompleteAfter", "Set-MigrationBatch -ApproveSkippedItems",
+        "Set-MigrationBatch -CompleteAfter", "Set-MoveRequest -SkippedItemApprovalTime", "Resume-MoveRequest", "Complete-MigrationBatch",
+    ];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnApproval_WhosePermissionGoesAfterItsReads_SendsNothing_AndIsRecordedAsTheRefusal(bool unreadable)
+    {
+        _exchange.Batches[Alice] = Batch(Alice);
+        _granted = 1; // the page's ask; the first write's, after the reads, is the second
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Approve(page, service);
+
+        Assert.Empty(Writes());
+        Assert.Equal(2, _asks);
+        var expected = unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied($"ApproveMigrationUser on {Alice}");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("ApproveMigrationUser_Denied", Action(row));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    // Withdrawn between two of the approval's writes: the two made stand and are named, the rest are not sent, and the
+    // row and the mail say both - never the refusal's "Nothing was written".
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnApproval_WhosePermissionGoesBetweenTwoOfItsWrites_KeepsTheFirst_SendsNoMore_AndSaysWhich(bool unreadable)
+    {
+        _exchange.Batches[Alice] = Batch(Alice);
+        _granted = 3; // the page's ask and the first two writes'
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Approve(page, service);
+
+        Assert.Equal(ApprovalWrites(Alice).Take(2), Writes());
+        Assert.Equal(4, _asks);
+        var expected = ApprovalStopped(Alice, unreadable, applied: 2);
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(("ApproveMigrationUser", "Failed", expected), (Action(row), row.GetProperty("result").GetString(), Error(row)));
+        var mail = Assert.Single(_email.Mails);
+        Assert.Equal((false, expected), (mail.Success, mail.Error));
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("Get-MigrationUser", StringComparison.Ordinal)); // nothing more is read
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task AnApproval_WhoseCircuitIsMarkedRevokedWhileItsConnectionIsTaken_SendsNothing()
+    {
+        _exchange.Batches[Alice] = Batch(Alice);
+        _exchange.WhileConnecting = () => _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Approve(page, service);
+
+        Assert.Empty(Writes());
+        var expected = Denied($"ApproveMigrationUser on {Alice}");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        RecheckBeforeWriteHarness.AssertRefusalRow(Assert.Single(_exchange.AuditEvents()), WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task AnApproval_WhosePermissionHolds_SendsEveryWrite_AsBefore()
+    {
+        _exchange.Batches[Alice] = Batch(Alice);
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Approve(page, service);
+
+        Assert.Equal(ApprovalWrites(Alice), Writes());
+        Assert.Equal(8, _asks); // the page's, and one before each of the seven writes
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        Assert.Equal("ApproveMigrationUser", Action(Assert.Single(_exchange.AuditEvents())));
+        Assert.True(Assert.Single(_email.Mails).Success);
+    }
+
+    // A selection's approval stopped inside its first mailbox: what that mailbox's approval wrote is reported and mailed,
+    // the next mailbox is not attempted, and the run is not called a refusal that sent nothing.
+    [Fact]
+    public async Task ABulkApproval_StoppedInsideAMailbox_ReportsWhatItWrote_AndAttemptsNoMore()
+    {
+        _exchange.Batches[Alice] = Batch(Alice);
+        _exchange.Batches[Bob] = Batch(Bob);
+        _granted = 4; // the run's ask and Alice's first three writes'
+        var service = _exchange.Service();
+        var page = Page(service);
+        Field("expandedBatch").SetValue(page, "Wave_12");
+        Field("batchUsers").SetValue(page, new List<MigrationUserInfo>
+        {
+            new() { EmailAddress = Alice, Status = "NeedsApproval" }, new() { EmailAddress = Bob, Status = "NeedsApproval" },
+        });
+
+        await Call(page, "ExecuteBulkMailboxAction", new MigrationUserActionPlan([Alice, Bob], []),
+            (Func<string, WriteAuthority, Task<PermissionResult>>)((email, authority) => service.ApproveMigrationUserAsync(email, authority)),
+            "ApproveMigrationUser", "Migration_ApproveMailboxes", "Queued approval of", Ticket);
+
+        Assert.Equal(ApprovalWrites(Alice).Take(3), Writes());
+        var partWay = ApprovalStopped(Alice, unreadable: false, applied: 3);
+        Assert.Equal(partWay, Outcomes(page)[Alice]);
+        Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Bob]);
+        var expected = "Stopped part-way: your permission to manage migrations could no longer be confirmed (MigrationManage authorization denied). "
+            + "Queued approval of 0, 1 refused, 1 not attempted of 2 mailboxes.";
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(("ApproveMigrationUser", Alice, partWay), (Action(row), row.GetProperty("target").GetString(), Error(row)));
+        var mail = Assert.Single(_email.Mails);
+        Assert.False(mail.Success);
+        Assert.Contains(partWay, mail.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith($"Get-MigrationBatch {Bob}", StringComparison.Ordinal));
+        AssertRendered(page, expected);
     }
 
     // The same rule for a single batch's action (reached by no control of the page today).

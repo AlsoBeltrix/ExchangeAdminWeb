@@ -45,7 +45,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
         "CompleteMigrationBatchAsync" => service.CompleteMigrationBatchAsync(Batch, Granted()),
         "ScheduleMigrationBatchCompletionAsync" => service.ScheduleMigrationBatchCompletionAsync(Batch, DateTime.UtcNow.AddDays(1), Granted()),
         "CompleteMigrationUserAsync" => service.CompleteMigrationUserAsync(Address, Granted()),
-        "ApproveMigrationUserAsync" => service.ApproveMigrationUserAsync(Address),
+        "ApproveMigrationUserAsync" => service.ApproveMigrationUserAsync(Address, Granted()),
         "StopMigrationUserAsync" => service.StopMigrationUserAsync(Address, Granted()),
         "ResumeMigrationUserAsync" => service.ResumeMigrationUserAsync(Address, Granted()),
         "RemoveMigrationUserAsync" => service.RemoveMigrationUserAsync(Address, Granted()),
