@@ -1431,6 +1431,12 @@ public class EmergencyDisableService
         var revokeOutcome = RevokeOutcome.NotAttempted;
         var disableEntraResult = NotReached("DisableEntra");
         bool? cloudEnabledAfterTheDisable = null;
+        var cloudDisableRan = false;
+
+        // What the cloud showed when the revoke was to be made, and whether it was then no longer synced: read before the
+        // revoke's ask, and kept for a run that stops there as for one that goes on.
+        var cloudEnabledAtTheRevoke = preEntraEnabled;
+        var syncStopped = false;
         var secondSignOut = SecondSignOutState.NotNeeded;
         var disabledOnPremises = false;
 
@@ -1518,9 +1524,7 @@ public class EmergencyDisableService
             // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
             // The same read is held to the account again: identifiers that now say the object is not this
             // account's withhold the revoke, and an object no longer synced is a plan that changed.
-            var cloudEnabledAtTheRevoke = preEntraEnabled;
             string? contradicted = null;
-            var syncStopped = false;
             if (cloud is not null && graphClient is not null && isSynced && possiblyDisabledOnPremises)
             {
                 BetweenSteps("CloudStateBeforeTheRevoke");
@@ -1564,6 +1568,10 @@ public class EmergencyDisableService
                     // A synced account: revoke, and no cloud disable. accountEnabled is on-prem mastered and
                     // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
                     // next sync, so the doomed write is skipped and recorded as not-applicable rather than failed.
+                    // No longer synced when it was read again: no sync will disable it, and that is what is owed for it
+                    // whatever the revoke's ask answers.
+                    if (syncStopped)
+                        isSynced = false;
                     BetweenSteps("RevokeEntraSessions");
                     (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient, run);
                     steps.Add(revokeResult);
@@ -1579,8 +1587,6 @@ public class EmergencyDisableService
                         ? new DisableStepResult("DisableEntra", "NOT MADE", CloudLookupText.NoLongerSyncedAtTheRevoke)
                         : new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
                     steps.Add(disableEntraResult);
-                    if (syncStopped)
-                        isSynced = false;
                 }
                 else
                 {
@@ -1590,6 +1596,7 @@ public class EmergencyDisableService
                     // and the account, left enabled, is owed.
                     BetweenSteps("DisableEntra");
                     (disableEntraResult, cloudEnabledAfterTheDisable) = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient, run);
+                    cloudDisableRan = true;
                     steps.Add(disableEntraResult);
                     StopIfRefused(run);
 
@@ -1665,8 +1672,11 @@ public class EmergencyDisableService
 
             if (cloud is not null && graphClient is not null)
             {
+                // A synced account read no longer synced before the revoke needs the direct disable no sync will make.
                 if (!steps.Any(step => step.Step == "DisableEntra"))
-                    steps.Add(disableEntraResult = isSynced
+                    steps.Add(disableEntraResult = syncStopped
+                        ? new DisableStepResult("DisableEntra", NotMadeStatus, CloudLookupText.NoLongerSyncedAtTheRevoke)
+                        : isSynced
                         ? new DisableStepResult("DisableEntra", "SKIPPED", SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName))
                         : new DisableStepResult("DisableEntra", NotMadeStatus, notMade));
                 if (!steps.Any(step => step.Step == "RevokeEntraSessions"))
@@ -1711,11 +1721,18 @@ public class EmergencyDisableService
             // What is owed for a run that stopped is decided on the cautious reading: the cloud account it was
             // to sign out is taken as still enabled unless this run disabled it, and its sign-out as made only
             // if the revoke was answered.
+            // A run a refusal stopped is decided on what it observed, as a run that went on is: the on-premises state as last
+            // read (not known is possibly disabled), and the cloud state as last read - before the revoke for a synced account
+            // or one read no longer synced, after this run's own cloud disable when that ran.
             disabledOnPremises = adEnabledAfterTheDisable == false;
             disableNotConfirmed = disableAdResult.Status == ReadBackText.NotConfirmed;
+            var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed || adEnabledAfterTheDisable is null;
+            var cloudStillEnabled = refused is null
+                ? disableEntraResult.Status != "OK"
+                : !isSynced && cloudDisableRan ? cloudEnabledAfterTheDisable ?? true : cloudEnabledAtTheRevoke;
             secondSignOut = cloud is null
-                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises || disableNotConfirmed)
-                : DecideSecondSignOut(disabledOnPremises || disableNotConfirmed, disableEntraResult.Status != "OK", revokeOutcome == RevokeOutcome.Revoked);
+                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises)
+                : DecideSecondSignOut(possiblyDisabledOnPremises, cloudStillEnabled, revokeOutcome == RevokeOutcome.Revoked);
             if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
                 steps.Add(new DisableStepResult("SecondSignOut", "OWED",
                     (cloud is null

@@ -329,6 +329,75 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Equal(cut == 0 ? 0 : 1, Mails().Count(mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)));
     }
 
+    // Refused at the revoke, for a synced account read no longer synced just before it: what is owed is decided on that
+    // read - the cloud account needs a direct disable no sync will make - never "propagates on the next sync".
+    [Fact]
+    public async Task RefusedAtTheRevoke_AnAccountReadNoLongerSynced_IsOwedAsOneNoSyncWillDisable()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _notSyncedFromRead = 2;
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "RevokeEntraSessions")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(new DisableStepResult("DisableEntra", EmergencyDisableService.NotMadeStatus, CloudLookupText.NoLongerSyncedAtTheRevoke),
+            Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        Assert.False(result.CloudSynced);
+        Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, result.SecondSignOut);
+        Assert.Contains(SecondSignOutText.NotSyncedLeftEnabled, Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("next directory sync", StringComparison.Ordinal));
+
+        Assert.Equal(nameof(SecondSignOutState.OwedNowAndAfterSync), Text(ClosingRow(), "secondSignOut"));
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains(SecondSignOutText.NotSyncedLeftEnabled, string.Join(" ", notice.Details.Values), StringComparison.Ordinal);
+        Assert.DoesNotContain("propagates to Entra on next directory sync", string.Join(" ", notice.Details.Values), StringComparison.Ordinal);
+
+        Assert.True(PageSaysASignOutIsOwed(page));
+        Assert.Matches(SignOutAgainButton, await Drawn(page));
+    }
+
+    // Refused at the revoke, for a synced account the cloud showed already disabled and whose on-premises disable failed:
+    // the account is disabled somewhere and its sessions were never revoked, so a sign-out is owed now - decided on the
+    // cloud state observed, never on "the cloud step is not OK".
+    [Fact]
+    public async Task RefusedAtTheRevoke_ACloudAccountObservedDisabled_IsStillOwedItsSignOutNow()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _cloudEnabled = false;
+        _enabledOnPremises = true;
+        _directoryRefusesTheDisable = true;
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "RevokeEntraSessions")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(SecondSignOutState.OwedNow, result.SecondSignOut);
+        Assert.Equal("OWED", Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Status);
+
+        Assert.Equal(nameof(SecondSignOutState.OwedNow), Text(ClosingRow(), "secondSignOut"));
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains("NOW", notice.Details["SecondSignOut"], StringComparison.Ordinal);
+
+        Assert.True(PageSaysASignOutIsOwed(page));
+        Assert.Matches(SignOutAgainButton, await Drawn(page));
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]
