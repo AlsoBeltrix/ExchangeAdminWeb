@@ -849,6 +849,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     Message = later.Said,
                     Unconfirmed = later.Unconfirmed,
                     AuditRowNotWritten = later.AuditRowNotWritten, // a row that was written, whose own record is not in the audit log
+                    LaterStepFailed = true, // named in the run's administrator mail when it was written
                 });
                 if (written.Success)
                     successCount++;

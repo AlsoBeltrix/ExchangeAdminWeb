@@ -35,7 +35,7 @@ public class BulkOperationResult
     /// </summary>
     /// <remarks>
     /// After the failed rows, and when there are none: the rows that succeeded and whose audit row could not be written,
-    /// each by its number, target, user and right; then the rows that changed a built-in calendar entry, and the
+    /// each by its number, target, user and right; the rows that were written and whose later step failed; then the rows that changed a built-in calendar entry, and the
     /// removal rows that leave the grantee able to send, and the Send As removals made on one side by a SID. A run with none of these rows has nothing to say, and the mail
     /// reports success alone.
     /// Bounded, so one mail stays one mail for a file of any size: at most <see cref="AdminMailRowLimit"/> rows of each
@@ -62,7 +62,8 @@ public class BulkOperationResult
         var noGrantee = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.NoGranteeNotified is not null).ToList();
         var stillAllowed = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.StillAllowed is not null).ToList();
         var oneSide = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.WrittenOnOneSide is not null).ToList();
-        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0 && stillAllowed.Count == 0 && oneSide.Count == 0)
+        var laterFailed = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.LaterStepFailed).ToList();
+        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0 && stillAllowed.Count == 0 && oneSide.Count == 0 && laterFailed.Count == 0)
             return null;
 
         var lines = new List<string>();
@@ -96,6 +97,21 @@ public class BulkOperationResult
                 lines.Add($"NOT RECORDED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission})");
             if (notRecorded.Count > AdminMailRowLimit)
                 lines.Add($"... and {notRecorded.Count - AdminMailRowLimit} more such row(s), not listed here.");
+        }
+
+        // A row that was written and one of whose later steps failed: its change stands, and what it left undone is said.
+        if (laterFailed.Count > 0)
+        {
+            lines.Add($"{laterFailed.Count} row(s) were written and a later step failed: the change was made, and the row says which step failed and what was not sent.");
+            foreach (var (entry, row) in laterFailed.Take(AdminMailRowLimit))
+            {
+                var said = entry.Message.Trim();
+                if (said.Length > AdminMailReasonLimit)
+                    said = said[..AdminMailReasonLimit].TrimEnd() + " ... (cut; the report has it whole)";
+                lines.Add($"LATER STEP FAILED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {said}");
+            }
+            if (laterFailed.Count > AdminMailRowLimit)
+                lines.Add($"... and {laterFailed.Count - AdminMailRowLimit} more such row(s), not listed here.");
         }
 
         // A row that changed a calendar's built-in entry: written, and no grantee told, because there is none.
@@ -196,6 +212,12 @@ public class BulkOperationEntry
     /// that leaves on the other; null for every other row. The run's administrator mail names such a row.
     /// </summary>
     public string? WrittenOnOneSide { get; init; }
+
+    /// <summary>
+    /// True for a row whose write returned and one of whose later steps then failed; its <see cref="Message"/> says which
+    /// step and what was not sent. The run's administrator mail names such a row when it succeeded.
+    /// </summary>
+    public bool LaterStepFailed { get; init; }
 }
 
 public class MailboxPermissionCsvRow

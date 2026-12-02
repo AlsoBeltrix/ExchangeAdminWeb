@@ -96,6 +96,32 @@ public class BulkOperationResultTests
         ], result.AdminMailDetail()!.Split('\n'));
     }
 
+    // A row that was written and one of whose later steps failed is a success, and the run's mail still says it: how many
+    // such rows there are, and each row's own words for which step failed and what was not sent.
+    [Fact]
+    public void AdminMailDetail_NamesTheRowsThatWereWrittenAndWhoseLaterStepFailed()
+    {
+        const string said = "jdoe has been granted FullAccess on box2@co.com. The change was written, but the notification to the grantee failed: relay down.";
+        var result = new BulkOperationResult
+        {
+            TotalRows = 2,
+            SuccessCount = 2,
+            Entries =
+            [
+                Row(1, "SUCCESS", "done"),
+                new BulkOperationEntry { Target = "box2@co.com", User = "user@co.com", Permission = "FullAccess", Status = "SUCCESS", Message = said, LaterStepFailed = true },
+            ],
+        };
+
+        Assert.Equal(
+        [
+            "1 row(s) were written and a later step failed: the change was made, and the row says which step failed and what was not sent.",
+            $"LATER STEP FAILED - data row 2: box2@co.com / user@co.com (FullAccess): {said}",
+            BulkOperationResult.DataRowNumbering,
+            "Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.",
+        ], result.AdminMailDetail()!.Split('\n'));
+    }
+
     [Fact]
     public void AdminMailDetail_OfARunWhoseOnlyTroubleIsAnUnwrittenAuditRow_StillNamesIt_Bounded()
     {
