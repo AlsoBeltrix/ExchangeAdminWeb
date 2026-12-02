@@ -42,6 +42,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     private readonly ExchangeWriteHarness _h = new();
     private readonly PermissionValidator _validator;
+    private readonly IIdentityResolver _resolver;
     private readonly SelfGrantDirectoryStandIn.Entry _trustee;
     private readonly EmailService _email;
     private readonly Rig _rig = new();
@@ -53,7 +54,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         _h.AddOnPremMailbox(OnPremBox, OnPremGuid);
         _h.AddOnPremMailbox(OtherOnPremBox, OtherOnPremGuid);
 
-        var resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudGuid);
+        var resolver = _resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudGuid);
         resolver.ResolveRecipientAsync(OtherCloudBox).Returns(
             new ResolvedRecipient(OtherCloudBox, "ext-" + OtherCloudBox, "UserMailbox", ExistsOnPrem: false, ExchangeGuid: OtherCloudGuid));
         // Exchange Online names a mailbox that lives on-premises as a mail user carrying the mailbox's GUID.
@@ -353,6 +354,27 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var told = PeopleTold();
         Assert.Contains(told, text => text.Contains(CloudBox, StringComparison.Ordinal));
         Assert.Contains(told, text => text.Contains(OnPremBox, StringComparison.Ordinal));
+    }
+
+    // A calendar run that already holds a refusal refuses a later row at its entry, in the run's words, before its target
+    // is validated or anything is looked up or sent for it; the permission is not asked again.
+    [Fact]
+    public async Task ACalendarRowAfterTheRunHoldsARefusal_IsRefusedAtItsEntry_InTheRunsWords_WithNothingLookedUpForIt()
+    {
+        var asked = 0;
+
+        var bulk = await Run(mailbox: false, grant: true, () => { asked++; return NotHeld(); }, CloudBox, OtherCloudBox);
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+        Assert.Equal(1, asked);
+        Assert.DoesNotContain(_resolver.ReceivedCalls(), call => call.GetArguments().Any(argument => argument?.ToString() == OtherCloudBox));
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => call.Values.Cast<object?>().Any(value =>
+            value?.ToString() is { } text && (text.Contains(OtherCloudBox, StringComparison.OrdinalIgnoreCase) || text.Contains(OtherCloudGuid.ToString("D"), StringComparison.OrdinalIgnoreCase))));
+        Assert.Empty(_h.CallsTo("Set-MailboxFolderPermission"));
+        var rows = Rows(Action(mailbox: false, grant: true));
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString()));
     }
 
     // The page's own decision for a single change: a removal typed as an orphaned entry's SID has no grantee to mail; the
