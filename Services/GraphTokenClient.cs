@@ -3,6 +3,33 @@ using System.Text.Json;
 
 namespace ExchangeAdminWeb.Services;
 
+/// <summary>
+/// How far a Graph write got (<see cref="GraphTokenClient.PostNoContentAttemptAsync"/>,
+/// <see cref="GraphTokenClient.PatchAttemptAsync"/>).
+/// </summary>
+public enum GraphWriteStage
+{
+    /// <summary>The request provably never left: nothing can have been written.</summary>
+    NotSent,
+
+    /// <summary>The request may have arrived, and no answer was received.</summary>
+    Unanswered,
+
+    /// <summary>Graph answered; <see cref="GraphWriteAttempt.Status"/> is what it said.</summary>
+    Answered
+}
+
+/// <summary>
+/// One attempt at a Graph write: its stage, the status when it was answered, Graph's own error text when it
+/// gave one (never the token or the raw body), and the failure when it was not answered.
+/// </summary>
+public sealed record GraphWriteAttempt(
+    GraphWriteStage Stage, System.Net.HttpStatusCode? Status, string? SafeError, Exception? Failure)
+{
+    /// <summary>The body of a successful answer, as it came; null when there was none or it could not be read.</summary>
+    public string? Body { get; init; }
+}
+
 public sealed class GraphTokenClient
 {
     private readonly HttpClient _httpClient;
@@ -16,6 +43,9 @@ public sealed class GraphTokenClient
     private const string GraphBaseUrl = "https://graph.microsoft.com/v1.0";
 
     public bool IsConfigured => !string.IsNullOrEmpty(_tenantId) && !string.IsNullOrEmpty(_clientId) && !string.IsNullOrEmpty(_clientSecret);
+
+    /// <summary>The tenant this client reads and writes: an object id is an object's only within it.</summary>
+    public string TenantId => _tenantId;
 
     public GraphTokenClient(string tenantId, string clientId, string clientSecret, HttpClient httpClient)
     {
@@ -236,6 +266,94 @@ public sealed class GraphTokenClient
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             return (false, response.StatusCode, ExtractGraphError(content));
+        }
+    }
+
+    /// <summary>
+    /// POST-for-effect that says how far the write got, for a caller that must say afterwards whether it can
+    /// have taken effect. It does not throw for a failed write: the failure is the attempt's.
+    /// </summary>
+    /// <remarks>
+    /// Three stages, and a caller must not merge them. <see cref="GraphWriteStage.NotSent"/> only when the
+    /// request provably never left: the token for it could not be had - at the first fetch or at a refetch -
+    /// or the connection it needed was never made (<see cref="ProvablyNotSent"/>) to the address it was first sent to - a
+    /// connection that fails after a redirect was followed is a later hop. Any other failure of the
+    /// send is <see cref="GraphWriteStage.Unanswered"/>: the request may have arrived, and nothing came back.
+    /// <see cref="GraphWriteStage.Answered"/> carries the status, whatever it is - what a status means for the
+    /// write is the caller's reading, not this client's.
+    /// </remarks>
+    public Task<GraphWriteAttempt> PostNoContentAttemptAsync(string endpoint, object? body = null, CancellationToken cancellationToken = default) =>
+        WriteAttemptAsync(HttpMethod.Post, endpoint, body, cancellationToken);
+
+    /// <summary>
+    /// PATCH that says how far the write got, as <see cref="PostNoContentAttemptAsync"/> does for a POST: the
+    /// same three stages, read the same way.
+    /// </summary>
+    public Task<GraphWriteAttempt> PatchAttemptAsync(string endpoint, object body, CancellationToken cancellationToken = default) =>
+        WriteAttemptAsync(HttpMethod.Patch, endpoint, body, cancellationToken);
+
+    private async Task<GraphWriteAttempt> WriteAttemptAsync(HttpMethod method, string endpoint, object? body, CancellationToken cancellationToken)
+    {
+        string token;
+        try
+        {
+            token = await GetAccessTokenAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return new GraphWriteAttempt(GraphWriteStage.NotSent, null, null, ex);
+        }
+
+        using var request = new HttpRequestMessage(method, $"{GraphBaseUrl}{endpoint}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body != null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");
+
+        // The answer is taken once its headers arrive, so its status is kept whatever becomes of its body - a body that
+        // fails afterwards does not turn a refusal into no answer. A redirect that was followed moves the request to
+        // another address: a connection that then fails was a later hop, after the first reached a server, so it is
+        // never "not sent".
+        var sentTo = request.RequestUri;
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            var notSent = ProvablyNotSent(ex) && request.RequestUri == sentTo;
+            return new GraphWriteAttempt(notSent ? GraphWriteStage.NotSent : GraphWriteStage.Unanswered, null, null, ex);
+        }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                // What the success answered, for a caller that reads an action's result from it. A body that cannot
+                // be read is none: the caller decides what that means for its write.
+                string? answered = null;
+                try
+                {
+                    answered = await response.Content.ReadAsStringAsync(cancellationToken);
+                }
+                catch (Exception)
+                {
+                }
+
+                return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null) { Body = answered };
+            }
+
+            string? error = null;
+            try
+            {
+                error = ExtractGraphError(await response.Content.ReadAsStringAsync(cancellationToken));
+            }
+            catch (Exception)
+            {
+                // The status was received; a body that cannot be read changes nothing about it.
+            }
+
+            return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, error, null);
         }
     }
 

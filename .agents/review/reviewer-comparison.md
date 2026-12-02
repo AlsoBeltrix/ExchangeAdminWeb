@@ -1471,6 +1471,12 @@ written, none declined; evidence to be confirmed finding by finding by the repai
 supervisor. Direction given: the smallest correct change, and "NOT CONFIRMED with the sign-out owed" in
 preference to new machinery. Repairs: an Opus agent on the branch (scratchpad `brief-h7-codex-2.md`); then the
 trial merge, the gates and Codex again. Not part of the like-for-like tally.
+
+OUTCOME (2026-12-01): every finding of this pair repaired on the branch (three Opus agents, one commit each
+with a guard proof; G8 committed by the supervisor after its filtered tests passed), supervisor-gated at
+055cf50d (11872 xUnit) and MERGED 91f3d488, app 2.37.45. The "Codex again" above was NOT run: the supervisor's
+spend rule of 2026-12-01 (a repair of review findings is verified by gates and guard proofs, no further full
+pass). So the repair range 2af53163..055cf50d is recorded UNREVIEWED, not clean.
 ## Session re-check, seventh round, merge ae05a111 - cross-family (Codex), one pass - AND THE LINE IS STOPPED HERE
 
 Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base f448e540 .. head

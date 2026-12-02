@@ -57,9 +57,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task EmergencyDisable_WithoutItsGraphSecret_RefusesBeforeAnyWrite(bool secretIncomplete)
+    public async Task EmergencyDisable_WithoutItsGraphSecret_SendsNothingToGraph_AndGoesOnToTheDirectory(bool secretIncomplete)
     {
-        // The module's AD secret is in order, so the disable reaches the Graph credential step and stops there.
+        // The module's AD secret is in order, so the disable reaches the Graph credential step - and, without a Graph
+        // client, goes on to the directory, which this test closes off: nothing is ever sent to Graph.
         const int adSecret = 7;
         var settings = new Dictionary<string, string> { ["DelineaSecretId"] = adSecret.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         if (secretIncomplete)
@@ -85,13 +86,20 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             "Test", "First Account", "first.account@contoso.test", "first.account", "first.account@contoso.test",
             "CN=First Account,DC=contoso,DC=test", "11111111-2222-4333-8444-555555555555", null);
 
-        var result = await service.DisableAsync(account, "INC0001", "CONTOSO\\operator", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(account, "INC0001", "CONTOSO\\operator", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
-        const string refusal = "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId.";
+        // The credential step says what is missing and where it is set; the run goes on to the on-premises read, which
+        // the closed-off directory refuses here.
         Assert.False(result.Success);
-        Assert.Equal(refusal, result.Error);
-        Assert.Equal(new DisableStepResult("GetGraphCredentials", "FAILED", refusal), result.Steps[^1]);
-        Assert.Equal(["TicketValidation", "ProtectedPrincipalCheck", "GetADCredentials", "GetGraphCredentials"], result.Steps.Select(step => step.Step));
+        Assert.Equal(
+            new DisableStepResult("GetGraphCredentials", "FAILED",
+                "Graph API credentials unavailable from Delinea. Configure EmergencyDisable module's GraphDelineaSecretId. "
+                + "Without it the cloud account cannot be read: the on-premises steps run and nothing is written in the cloud."),
+            Assert.Single(result.Steps, step => step.Step == "GetGraphCredentials"));
+        Assert.Equal(
+            ["TicketValidation", "ProtectedPrincipalCheck", "GetADCredentials", "GetGraphCredentials", "ReadADPreState"],
+            result.Steps.Select(step => step.Step));
+        Assert.Equal("Failed to read AD pre-state: The disable went on to the directory.", result.Error);
         Assert.Empty(_h.Network.GraphRequests);
     }
 
