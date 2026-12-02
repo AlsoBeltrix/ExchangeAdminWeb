@@ -1245,13 +1245,23 @@ Bulk update Exchange licensing SKU assignments (extensionAttribute11) via CSV up
   the servicer entry; a removal from a directory group is detected by the next successful session re-check (Session
   Revalidation). A check that refuses writes nothing and is recorded; one that could not be made is told and recorded
   as "Authorization could not be re-checked", never as a denial. A refusal of the permission stops the run: the result
-  and the admin email say how many accounts were updated and how many were not attempted ("Stopped part-way: ..."),
-  and each row is recorded, the rows not attempted included. A refusal before any account was written is the
-  refusal itself, recorded and not mailed
-- Each account is written on one writable domain controller of its own domain, located at run time, addressed by
-  the objectGUID the re-read verified, and read back by that objectGUID on the same controller: it counts as updated
-  only when the read-back shows the value, and is otherwise `NotConfirmed`. With no controller located, the row is
-  refused and nothing is written
+  and the admin email say how many accounts were updated, that the account it stopped at was refused and how many
+  after it were not attempted ("Stopped part-way: ... X of N account(s) updated; 1 refused, M not attempted"), and
+  each row is recorded, the rows not attempted included. A refusal before any account was written is the refusal
+  itself, recorded and not mailed. A protected account whose servicer grant is gone at its send is that account's
+  refusal: the run goes on to the next account, but is not a success, and the result and the mail say how many
+  protected accounts were refused before the write
+- Each account is written on one writable domain controller of its own domain, located at run time, addressed by its
+  objectGUID. Before the write the account is read again by that objectGUID on that controller; one that cannot be
+  read there, or whose distinguished name is not the one its protection check was made on (moved - into a protected
+  container among others - or renamed), is refused: "The account changed in the directory since it was checked;
+  nothing was written." With no controller located, the row is refused and nothing is written
+- Every write is read back by the objectGUID on the same controller, a write that reported an error included (a
+  controller can apply the attribute and lose the reply): the read-back shows the value - updated, the write's error
+  kept in the row's detail; it does not - failed when the write reported an error, otherwise not confirmed; it cannot be
+  read - not confirmed. A row not confirmed is recorded `Undetermined`, counted apart ("not confirmed"), shown "Not
+  confirmed" in the results table, and a run whose only unfinished rows are not confirmed is mailed as an outcome not
+  known, never as failed
 - Section access key: `LicensingUpdates`
 
 ### Conference Rooms (`/conference-rooms`)
