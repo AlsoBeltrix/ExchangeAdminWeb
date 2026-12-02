@@ -63,8 +63,14 @@ public sealed record AccountLogoffResult(
 /// servicer grant, as the last thing awaited before the remote logoff is sent. Null for a dry run; an execute request
 /// without one is refused at the send.
 /// </param>
+/// <param name="FirstAsk">
+/// What the page's own ask of <paramref name="Permission"/> answered at the click, before anything was looked up: the
+/// operation's first ask, so the operation is bound to the account it read. An execute request goes on as the operator
+/// it read; one without it, or refused by it, is refused before any lookup. Null for a dry run.
+/// </param>
 public sealed record AccountLockoutOperatorContext(
     ClaimsPrincipal Principal,
     string DisplayName,
     string IpAddress,
-    ExchangeAdminWeb.Services.WritePermission? Permission = null);
+    ExchangeAdminWeb.Services.WritePermission? Permission = null,
+    ExchangeAdminWeb.Services.OperatorRecheck? FirstAsk = null);

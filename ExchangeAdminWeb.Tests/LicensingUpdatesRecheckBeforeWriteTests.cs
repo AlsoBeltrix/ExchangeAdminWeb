@@ -205,6 +205,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         _h.UserIsProtected = true;
         _h.SetServicers(Policy, ServicerGroup);
         var page = PageFor(2);
+        var activities = WatchTheActivity(page);
         AtTheReRead(1, () => _h.SetServicers(Policy));
 
         await Call(page, "RunApply");
@@ -219,7 +220,31 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
             AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck: true);
         }
         Assert.DoesNotContain(rows, row => Text(row, "target")!.Contains(LicensingUpdatesService.NotAttemptedStatus, StringComparison.Ordinal));
-        Assert.Contains(ProtectedRefusal, RenderedText(page), StringComparison.Ordinal);
+        var shown = RenderedText(page);
+        Assert.Contains(ProtectedRefusal, shown, StringComparison.Ordinal);
+        // Every write was refused: the run is no success - not on the page, not in the activity, not in the mail.
+        Assert.Contains("2 protected account(s) refused before the write", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Completed:", shown, StringComparison.Ordinal);
+        Assert.Equal([false], activities);
+        var mail = Assert.Single(_h.AdminNotices());
+        Assert.False(mail.Success);
+        Assert.Contains("refused before the write", mail.Error, StringComparison.Ordinal);
+    }
+
+    // The outcome each activity the page begins is completed with.
+    private static List<bool> WatchTheActivity(Page page)
+    {
+        var outcomes = new List<bool>();
+        var progress = Substitute.For<ExchangeAdminWeb.Services.Progress.IActivityProgress>();
+        progress.Begin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ExchangeAdminWeb.Services.Progress.ActivitySize>())
+            .Returns(_ =>
+            {
+                var handle = Substitute.For<ExchangeAdminWeb.Services.Progress.IActivityHandle>();
+                handle.When(h => h.Complete(Arg.Any<bool>(), Arg.Any<string?>())).Do(call => outcomes.Add(call.ArgAt<bool>(0)));
+                return handle;
+            });
+        SetProperty(page, "Progress", progress);
+        return outcomes;
     }
 
     // The grant holds at the send: the write goes, and its row carries the note of the grant that held there.
@@ -294,13 +319,14 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
 
         var shown = RenderedText(page);
         Assert.Contains("Stopped part-way", shown, StringComparison.Ordinal);
-        Assert.Contains("1 of 3 account(s) updated; 1 not attempted", shown, StringComparison.Ordinal);
+        Assert.Contains("1 of 3 account(s) updated; 1 refused, 1 not attempted", shown, StringComparison.Ordinal);
         Assert.Contains(LicensingUpdatesService.NotAttemptedAfterRefusal, shown, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("directory sync", shown, StringComparison.Ordinal);
         var mail = Assert.Single(_h.AdminNotices());
         Assert.False(mail.Success);
         Assert.StartsWith("Stopped part-way", mail.Error, StringComparison.Ordinal);
+        Assert.Contains("1 refused, 1 not attempted", mail.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", mail.Error, StringComparison.Ordinal);
     }
 
@@ -343,6 +369,35 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
     }
 
+    // An account moved after its protection check - into another container, a protected one among them - is refused when
+    // it is read again by its objectGUID before the write: its earlier clearance is not carried to where it is now. The
+    // refusal says nothing was written, its row records nothing attempted, and the run goes on to the next account.
+    [Fact]
+    public async Task AnAccountMovedSinceItsProtectionCheck_IsRefused_AndTheRunGoesOn()
+    {
+        var page = PageFor(2);
+        var located = 0;
+        _dir.Seen += call =>
+        {
+            if (call == StandInDirectory.LocateCall && ++located == 1)
+                _dir.Accounts[0].Dn = "CN=Alice,OU=Protected,DC=contoso,DC=test";
+        };
+
+        await Call(page, "RunApply");
+
+        Assert.Equal([People[1].Guid.ToString()], _dir.WrittenIdentities);
+        Assert.Equal("E1", _dir.ValueOf(0));
+        Assert.Equal(License, _dir.ValueOf(1));
+        var rows = _h.AuditRows();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("Failed", Text(rows[0], "result"));
+        Assert.Equal(LicensingUpdatesService.ChangedSinceChecked, Text(rows[0], "error"));
+        Assert.Equal(GroupManagementService.ChangedSinceCheckedStep, Text(rows[0], "refusedAt"));
+        Assert.False(rows[0].GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal("Success", Text(rows[1], "result"));
+        Assert.Contains("changed in the directory since it was checked; nothing was written", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // A write that returns cleanly and does not take: the read-back by the objectGUID does not show the value, so the row
     // is not confirmed and the run is no success - no sync sentence.
     [Fact]
@@ -353,13 +408,38 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
 
         await Call(page, "RunApply");
 
+        // Not known is its own outcome: the row Undetermined, the table "Not confirmed", the mail an outcome not known.
         var row = Assert.Single(_h.AuditRows());
-        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Undetermined", Text(row, "result"));
         Assert.Contains($"[{LicensingUpdatesService.NotConfirmedStatus}]", Text(row, "target"), StringComparison.Ordinal);
         var shown = RenderedText(page);
-        Assert.Contains("Not confirmed", shown, StringComparison.Ordinal);
+        Assert.Matches(@"\b1\s+not confirmed", shown);
+        Assert.Matches(@"\b0\s+failed", shown);
+        Assert.Matches(@"Not confirmed\s+E1", shown); // the row's status cell, before its previous value
+        Assert.DoesNotContain(" NotConfirmed ", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("directory sync", shown, StringComparison.Ordinal);
         Assert.False(Assert.Single(_h.AdminNotices()).Success);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), Assert.Single(_h.AdminMails()).Body, StringComparison.Ordinal);
+    }
+
+    // A run with a failed account beside one not confirmed is a failure: the not-confirmed row stays Undetermined, the mail
+    // says failed, never an outcome not known.
+    [Fact]
+    public async Task AFailedAccountBesideOneNotConfirmed_IsMailedAsAFailure()
+    {
+        var page = PageFor(2);
+        _dir.WritesDropped = true;
+        _dir.Accounts.RemoveAt(1);
+        _dir.Accounts.Add(new StandInDirectory.Account { Dn = People[1].Dn, Guid = Guid.Parse("5a5a5a5a-0000-4000-8000-0000000000aa"), Value = "E1" });
+
+        await Call(page, "RunApply");
+
+        var rows = _h.AuditRows();
+        Assert.Equal("Undetermined", Text(rows[0], "result"));
+        Assert.Equal("Failed", Text(rows[1], "result"));
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.DoesNotContain(StatusRow("NOT CONFIRMED"), mail.Body, StringComparison.Ordinal);
+        Assert.Contains("1 row(s) failed and 1 could not be confirmed", RenderedText(page), StringComparison.Ordinal);
     }
 
     // An account that cannot be read back after its write says nothing of the value: not confirmed, never updated.
@@ -376,7 +456,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         await Call(page, "RunApply");
 
         var row = Assert.Single(_h.AuditRows());
-        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Undetermined", Text(row, "result"));
         Assert.Contains("could not be read back", RenderedText(page), StringComparison.Ordinal);
     }
 
@@ -524,28 +604,25 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
             return ControllerLocatable && writable && domain == "contoso.test" ? Controller : null;
         }
 
-        // By objectGUID it is the read-back; by distinguished name, the re-read. Null for no such account.
-        public Hashtable? Read(string identity, string? server)
+        // The re-read asks for the distinguished name; the read-back does not. Both go by objectGUID. Null for no such account.
+        public Hashtable? Read(string identity, string? server, bool reRead)
         {
-            Account? account;
-            if (Guid.TryParse(identity, out var guid))
-            {
-                Record(ReadBackCall);
-                lock (_lock)
-                    ReadBackServers.Add(server);
-                if (ReadBacksFail)
-                    return null;
-                account = Accounts.FirstOrDefault(a => a.Guid == guid);
-            }
-            else
+            Account? account = Guid.TryParse(identity, out var guid)
+                ? Accounts.FirstOrDefault(a => a.Guid == guid)
+                : Accounts.FirstOrDefault(a => string.Equals(a.Dn, identity, StringComparison.OrdinalIgnoreCase));
+            if (reRead)
             {
                 // Announced once it has answered: what a test does at the re-read happens after it, before the ask.
-                account = Accounts.FirstOrDefault(a => string.Equals(a.Dn, identity, StringComparison.OrdinalIgnoreCase));
                 var answered = account is null ? null : Answer(account, server);
                 Record(ReReadCall);
                 return answered;
             }
 
+            Record(ReadBackCall);
+            lock (_lock)
+                ReadBackServers.Add(server);
+            if (ReadBacksFail)
+                return null;
             return account is null ? null : Answer(account, server);
         }
 
@@ -589,7 +666,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
                 """));
             state.Commands.Add(new SessionStateFunctionEntry("Get-ADUser", """
                 [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
-                $found = $global:Dir.Read("$Identity", "$Server")
+                $found = $global:Dir.Read("$Identity", "$Server", [bool]($Properties -contains 'DistinguishedName'))
                 if ($found) { [pscustomobject]$found }
                 else { Write-Error "Cannot find an object with identity: '$Identity' (stand-in)." }
                 """));

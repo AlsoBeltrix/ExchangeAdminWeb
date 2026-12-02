@@ -13,6 +13,7 @@
 @inject ClientInfoService ClientInfo
 @inject ILogger<EmergencyDisable> Logger
 @inject ModuleConfigService ModuleConfig
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 
 <PageTitle>Emergency Disable</PageTitle>
 
@@ -537,9 +538,18 @@
                 // an authorised servicer could never reach the button, and the service-side check
                 // that also honours it would be unreachable. Both gates must agree; only the
                 // service one is authoritative for the write.
+                // A servicer entry that could not be read says nothing of the operator's grant: the check could not be
+                // made, said as that, and the write controls stay hidden.
                 var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                servicedNote = ProtectedPrincipalServicing.NoteFor(
+                (servicedNote, var servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                     Servicers, authState.User, ServicerModuleId, protectionCheck.MatchedRules);
+                if (servicerUnreadable)
+                {
+                    resolvedPrincipal = null;
+                    lookupError = ProtectedPrincipalServicing.ServicerUnreadableRefusal.Message;
+                    completed = (false, lookupError);
+                    return;
+                }
 
                 protectedBlocked = servicedNote is null;
 
@@ -614,15 +624,20 @@
         var handedToTheService = false;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
-            if (!authCheck.Succeeded)
+            // What the disable needs of its operator, asked here before anything is read on their behalf, and handed to
+            // the service, which asks it again - with the account's servicer grant - as the last step before each write.
+            var permission = DisablePermission();
+            var asked = await permission.AskOperatorAsync();
+            if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordDisableRefused(
-                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, "Authorization denied."));
-                operationResult = (false, "Authorization denied.");
+                    principal, ticket, currentUser, clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                operationResult = (false, asked.Refusal.Message);
                 return;
             }
+
+            // The run is recorded under the account the ask read.
+            var performedBy = asked.Operator.Identity?.Name ?? currentUser;
 
             // A multi-step write across AD and the session stores, so the operator needs to see
             // it is still going rather than clicking a second time on an account disable.
@@ -630,7 +645,7 @@
                 "Emergency Disable", $"Disabling {principal.DisplayName}", ActivitySize.Unknown);
 
             handedToTheService = true;
-            disableResult = await DisableService.DisableAsync(principal, ticket, currentUser, clientIpAddress, authState.User, confirmedCloud, moveToLockdown);
+            disableResult = await DisableService.DisableAsync(principal, ticket, performedBy, clientIpAddress, permission, confirmedCloud, moveToLockdown);
 
             // The account as the run left it. A lockdown move gives it a new distinguished name, and what the
             // page holds is what Sign out again is run on - its protection check reads group and OU rules from
@@ -718,6 +733,11 @@
         }
     }
 
+    /// <summary>What a disable or a sign-out needs of its operator, over this circuit: the module's policy, asked afresh at each ask.</summary>
+    private WritePermission DisablePermission() =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an emergency disable")
+            .Requiring("EmergencyDisable", "Authorization denied.");
+
     /// <summary>
     /// Writes the audit row of a refusal the page itself made, through the service that owns the row's shape.
     /// A row that cannot be written is logged and changes nothing the operator is told: the refusal stands.
@@ -767,13 +787,13 @@
         var handedToTheService = false;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
-            if (!authCheck.Succeeded)
+            var permission = DisablePermission();
+            var asked = await permission.AskOperatorAsync();
+            if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, "Authorization denied."));
-                operationResult = (false, "Authorization denied.");
+                    principal, ticket, currentUser, clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                operationResult = (false, asked.Refusal.Message);
                 return;
             }
 
@@ -781,7 +801,7 @@
                 "Emergency Disable", $"Checking {principal.DisplayName} before signing out", ActivitySize.Unknown);
 
             handedToTheService = true;
-            var check = await DisableService.CheckSignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User);
+            var check = await DisableService.CheckSignOutAgainAsync(principal, ticket, asked.Operator.Identity?.Name ?? currentUser, clientIpAddress, permission);
             var confirmable = check.Outcome == SecondSignOutOutcome.AwaitingConfirmation;
             activity.Complete(confirmable, confirmable ? null : check.Message);
 
@@ -851,13 +871,14 @@
         var handedToTheService = false;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "EmergencyDisable");
-            if (!authCheck.Succeeded)
+            // Asked here, and again by the service as the last step before the revoke.
+            var permission = DisablePermission();
+            var asked = await permission.AskOperatorAsync();
+            if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, "Authorization denied."));
-                operationResult = (false, "Authorization denied.");
+                    principal, ticket, currentUser, clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                operationResult = (false, asked.Refusal.Message);
                 return;
             }
 
@@ -869,7 +890,7 @@
             // handed that object, so its row and its notice say which obligation the revoke settled, as the page does.
             var owedFor = disableResult is { } run && SecondSignOutText.OwedHere(run.SecondSignOut) ? run : null;
             handedToTheService = true;
-            var result = await DisableService.SignOutAgainAsync(principal, ticket, currentUser, clientIpAddress, authState.User, confirmedCloud,
+            var result = await DisableService.SignOutAgainAsync(principal, ticket, asked.Operator.Identity?.Name ?? currentUser, clientIpAddress, permission, confirmedCloud,
                 owedFor is { CloudObjectId: { } owedObject } ? (owedObject, owedFor.CloudTenant) : null);
             activity.Complete(result.SessionsRevoked, result.Message);
 

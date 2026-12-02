@@ -113,7 +113,9 @@ public sealed class EmergencyDisableSubmittedDisableTests : IDisposable
 
         Assert.Single(_progress.Handles);
         Assert.Single(AuditRows(_temp.Path));
-        Assert.Single(_authorization.ReceivedCalls());
+
+        // One run's asks: the page's, and the service's at the protection check.
+        Assert.Equal(2, _authorization.ReceivedCalls().Count());
     }
 
     [Fact]
@@ -151,7 +153,9 @@ public sealed class EmergencyDisableSubmittedDisableTests : IDisposable
         var page = new Page();
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "Negotiate"))));
+            new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, EmergencyDisablePermission.OperatorSid)], "Negotiate"))));
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "DisableService", _service);
         Set(page, "ProtectedPrincipalService", _protection);
         Set(page, "Progress", _progress);

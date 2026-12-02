@@ -27,7 +27,7 @@ namespace ExchangeAdminWeb.Tests;
 /// (<see cref="DirectoryModuleImportTests.StandIn"/>), and the mail through a substitute. Nothing reaches a directory,
 /// a vault, Graph or a mail relay.
 /// </remarks>
-public sealed class EmergencyDisableSecondSignOutTests : IDisposable
+public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 {
     private const string SecurityTeam = "soc@example.test";
     private const string Administrators = "admins@example.test";
@@ -1626,7 +1626,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var matchedByName = CloudLookupText.MatchedByName(Account.UserPrincipalName);
 
         // The check shows the cloud account it read and how it is matched, and sends nothing.
-        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", Permission());
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.EndsWith(matchedByName, check.Message, StringComparison.Ordinal);
@@ -1638,7 +1638,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // Confirmed with the account included: it is signed out, and the run says who made the match.
         var signOut = await Service().SignOutAgainAsync(
-            Account, Ticket, Operator, "10.0.0.1", actingUser: null, CloudConfirmation.Of(check.Cloud, nameOnlyMatchIncluded: true));
+            Account, Ticket, Operator, "10.0.0.1", Permission(), CloudConfirmation.Of(check.Cloud, nameOnlyMatchIncluded: true));
 
         Assert.Equal(SecondSignOutOutcome.Done, signOut.Outcome);
         Assert.EndsWith(MatchedAndIncluded, signOut.Message, StringComparison.Ordinal);
@@ -1741,7 +1741,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             _ => CloudConfirmation.Nothing,
         };
 
-        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, confirmed, moveToLockdownOu: false);
+        var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", Permission(), confirmed, moveToLockdownOu: false);
 
         // The on-premises steps ran, nothing was written in the cloud, and the run says the plan changed.
         Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
@@ -1761,7 +1761,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // Sign out again is held to what its check showed in the same way: it sends nothing and says so.
         _cloudEnabled = false;
-        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, confirmed);
+        var signOut = await Service().SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", Permission(), confirmed);
 
         Assert.Equal(SecondSignOutOutcome.CloudPlanChanged, signOut.Outcome);
         Assert.EndsWith("Nothing was sent. Use Sign out again once more to see what Entra ID holds now.", signOut.Message, StringComparison.Ordinal);
@@ -1979,7 +1979,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         _cloudSid = AccountSid;
         _synced = false;
 
-        var result = await service.DisableAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null, confirmed, moveToLockdownOu: false);
+        var result = await service.DisableAsync(Account, Ticket, Operator, "10.0.0.1", Permission(), confirmed, moveToLockdownOu: false);
 
         Assert.Equal(CloudLookupKind.PlanChanged, result.Cloud);
         Assert.Contains("no longer synced from on-premises, so a run would also disable it in the cloud - which was not confirmed", result.CloudDetail, StringComparison.Ordinal);
@@ -3094,7 +3094,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var upn = Account.UserPrincipalName;
         var matched = synced ? "" : $" {CloudLookupText.MatchedByName(upn)}";
 
-        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", Permission());
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.Equal(
@@ -3157,7 +3157,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             $"The cloud shows {upn} disabled, and its on-premises account could not be read ({why}), so where it is now and whether it is "
             + "protected there is not known. Nothing was sent, so no session was ended by this run; the sign-out is still owed.";
 
-        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", Permission());
 
         Assert.Equal(SecondSignOutOutcome.OnPremisesStateUnreadable, check.Outcome);
         Assert.Equal(said, check.Message);
@@ -3495,7 +3495,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         // An operator who is no servicer: an anonymous principal holds no group.
         var result = await Service().SignOutAgainAsync(
-            Account, ticket, Operator, "10.0.0.1", new ClaimsPrincipal(new ClaimsIdentity()), CloudConfirmation.Nothing);
+            Account, ticket, Operator, "10.0.0.1", EmergencyDisablePermission.Granting(new ClaimsPrincipal(new ClaimsIdentity())), CloudConfirmation.Nothing);
 
         Assert.Equal(SecondSignOutOutcome.Refused, result.Outcome);
         Assert.Empty(_graphCalls);
@@ -3822,7 +3822,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         else
             _enabledOnPremises = false;
 
-        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", Permission());
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.False(check.SessionsRevoked);
@@ -3893,7 +3893,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     public async Task TheCheck_OfAnAccountARunWouldRefuse_IsThatRefusal_WithItsRow_AndStagesNothing()
     {
         // Enabled on-premises and in the cloud: there is nothing to confirm.
-        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", actingUser: null);
+        var check = await Service().CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", Permission());
 
         Assert.Equal(SecondSignOutOutcome.AccountNotDisabled, check.Outcome);
         Assert.Equal(SecondSignOutText.NotDisabled(Account.UserPrincipalName), check.Message);
@@ -4076,12 +4076,13 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
 
         RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
 
+        // An ask that could not be made is said as that - never as a denial - and recorded as it is said.
         Assert.Equal(
-            (false, "The authorization service did not answer."), Field<(bool success, string message)?>(page, "operationResult")!.Value);
+            (false, AuthorizationRecheck.UnreadableNothingWritten), Field<(bool success, string message)?>(page, "operationResult")!.Value);
         Assert.Empty(_graphCalls);
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal(action, Text(row, "action"));
-        Assert.Equal("The authorization service did not answer.", Text(row, "error"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
         Assert.Equal("Authorization", Text(row, "refusedAt"));
     }
 
@@ -4279,7 +4280,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         });
 
         Assert.Single(_progress.Handles);
-        Assert.Single(_authorization.ReceivedCalls());
+
+        // One run's asks: the page's, the service's at the protection check, and - for the confirmed run - the revoke's.
+        Assert.Equal(handler == "SignOutAgain" ? 3 : 2, _authorization.ReceivedCalls().Count());
         string[] sent = handler == "SignOutAgain" ? ["GET user", "POST revokeSignInSessions"] : ["GET user"];
         Assert.Equal(sent, _graphCalls);
     }
@@ -4329,7 +4332,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         var service = Service();
 
         // The check passes the same gate, and stages; the run signs out, and its row says who permitted it.
-        var check = await service.CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", servicer);
+        var check = await service.CheckSignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", EmergencyDisablePermission.Granting(servicer));
         var result = await SignOutAsShown(Account, with: service, actingUser: servicer);
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
@@ -4863,6 +4866,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         }
 
         _graphCalls.Add("GET user");
+        _atCloudRead?.Invoke();
         if (_cloudReadAfterTheDisableFails && _cloudDisableWasSent)
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         if (!_cloudExists || _notFoundAt.Contains(Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..])))
@@ -4906,7 +4910,8 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     private EmergencyDisableService Service()
     {
         // With no servicer group the store holds no ProtectedServicer row, so nobody may service a protected account.
-        var sectionRows = new Services.Storage.SectionAccessRepository(TestConfigStore.Create(_h.Root));
+        _sectionStore ??= new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_h.Root));
+        var sectionRows = new Services.Storage.SectionAccessRepository(_sectionStore);
         if (_servicerGroup is not null)
         {
             sectionRows.SaveAll(new Dictionary<string, string[]>
@@ -4976,6 +4981,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
                 {{(_otherControllersShowWhereItWas ? "if (\"$Server\" -ne '" + WriteController + "' -and $moved -and \"$Identity\" -eq '" + Account.ObjectGuid + "') { $dn = '" + Account.DistinguishedName + "' }" : "")}}
                 if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
                 $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
+                {{(_readAnswersAnotherNameAfterTheDisable is { } another ? "if ($disabled) { $dn = '" + another + "' }" : "")}}
                 $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
                 {{(_otherControllersShowEnabled is { } stale ? "if (\"$Server\" -ne '" + WriteController + "') { $enabled = $" + (stale ? "true" : "false") + " }" : "")}}
                 [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $global:StampedInfo
@@ -5006,8 +5012,9 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             () =>
             {
                 // Whether the run was on record, each time it opened a directory session: the read before its writes, then the writes.
-                _begunAtEachDirectorySession.Add(
-                    SubmittedValueHarness.AuditRows(_h.Root).Any(row => Text(row, "action") == "EmergencyDisable_Begun"));
+                var begun = SubmittedValueHarness.AuditRows(_h.Root).Any(row => Text(row, "action") == "EmergencyDisable_Begun");
+                _begunAtEachDirectorySession.Add(begun);
+                _atDirectorySession?.Invoke(begun);
                 return DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory);
             },
             () => _owedRowCannotBeWritten,
@@ -5034,7 +5041,10 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             _graphClientFetchThrows is { } fetchFailure
                 ? new GraphClientFactory(_h.ModuleConfig, _h.Delinea, new NoHttpClients(fetchFailure))
                 : _h.Factory,
-            _h.Config);
+            _h.Config)
+        {
+            AtStep = next => _atStep?.Invoke(next),
+        };
     }
 
     /// <summary>Whether the page holds a sign-out as owed: what decides that the result card offers its button.</summary>
@@ -5082,8 +5092,15 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     {
         var service = with ?? Service();
         var confirmed = await ConfirmedAsShown(service, account);
-        return await service.DisableAsync(account, Ticket, Operator, "10.0.0.1", actingUser: null, confirmed, lockdown);
+        return await service.DisableAsync(account, Ticket, Operator, "10.0.0.1", Permission(), confirmed, lockdown);
     }
+
+    /// <summary>The permission a page hands a run: one whose every ask passes for <paramref name="asOperator"/>.</summary>
+    private static WritePermission Permission(ClaimsPrincipal? asOperator = null) => EmergencyDisablePermission.Granting(asOperator);
+
+    // The operator the page's circuit holds, when a test replaces the signed-in one, and the circuit's revocation mark.
+    private ClaimsPrincipal? _pageOperator;
+    private readonly ExchangeAdminWeb.Authorization.CircuitRevocation _pageRevocation = new();
 
     /// <summary>Sign out again as the page sends its confirmed run: what the check showed is what is confirmed.</summary>
     private async Task<SecondSignOutResult> SignOutAsShown(
@@ -5091,15 +5108,16 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     {
         var service = with ?? Service();
         var confirmed = await ConfirmedAsShown(service, account);
-        return await service.SignOutAgainAsync(account, ticket, Operator, "10.0.0.1", actingUser, confirmed);
+        return await service.SignOutAgainAsync(account, ticket, Operator, "10.0.0.1", Permission(actingUser), confirmed);
     }
 
     private Page PageFor(bool authorized = true, Exception? authorizationThrows = null)
     {
         var page = new DrawnPage();
-        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"));
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.PrimarySid, EmergencyDisablePermission.OperatorSid)], "Negotiate"));
         var auth = Substitute.For<AuthenticationStateProvider>();
-        auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(user));
+        auth.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_pageOperator ?? user)));
         _authorization = Substitute.For<IAuthorizationService>();
         _authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(_ => authorizationThrows is null
@@ -5113,6 +5131,7 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
         Set(page, "AuthorizationService", _authorization);
         Set(page, "Logger", NullLogger<Page>.Instance);
         Set(page, "ModuleConfig", _h.ModuleConfig);
+        Set(page, "Revocation", _pageRevocation);
         SetField(page, "authChecked", true);
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", "10.0.0.5");
@@ -5176,8 +5195,12 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
     {
         internal override System.Management.Automation.Runspaces.Runspace CreateDirectoryRunspace() => open();
 
+        /// <summary>Run at each step boundary, with the step about to run: where a test withdraws the operator's permission.</summary>
+        public Action<string>? AtStep { get; init; }
+
         internal override void BetweenSteps(string next)
         {
+            AtStep?.Invoke(next);
             if (next == stopBefore())
                 throw new InvalidOperationException($"Stopped before {next}.");
         }
@@ -5186,23 +5209,25 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, bool success, List<DisableStepResult> steps,
             string? errorDetail, string? servicedNote, bool lockdownRequested, LockdownOutcome lockdownOutcome,
             LockdownStampOutcome lockdownStampOutcome, SecondSignOutState secondSignOut, RevokeOutcome revoke, AuditResult? filedAs,
-            CloudLookupKind cloud, string operationId)
+            CloudLookupKind cloud, string operationId, WriteRefusal? refused = null, bool mutationAttempted = true)
         {
             if (rowCannotBeWritten("closing"))
                 throw new IOException("The audit log could not be written.");
             using var held = atTheClosingRow();
             return base.LogAudit(target, performedBy, ip, ticket, success, steps, errorDetail, servicedNote, lockdownRequested, lockdownOutcome,
-                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId);
+                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId, refused, mutationAttempted);
         }
 
         internal override JsonlWriteOutcome LogSecondSignOut(
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, SecondSignOutOutcome outcome, string message,
-            string? servicedNote, string? refusedAt, AuditResult? filedAs = null, bool matchedByName = false, CloudAccount? sentTo = null)
+            string? servicedNote, string? refusedAt, AuditResult? filedAs = null, bool matchedByName = false, CloudAccount? sentTo = null,
+            bool foundAtRecheck = false)
         {
             if (rowCannotBeWritten("signOut"))
                 throw new IOException("The audit log could not be written.");
             using var held = rowCannotBeWritten("signOutFileHeld") ? atTheClosingRow() : null;
-            return base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName, sentTo);
+            return base.LogSecondSignOut(target, performedBy, ip, ticket, outcome, message, servicedNote, refusedAt, filedAs, matchedByName, sentTo,
+                foundAtRecheck);
         }
 
         internal override void LogNotificationGap(

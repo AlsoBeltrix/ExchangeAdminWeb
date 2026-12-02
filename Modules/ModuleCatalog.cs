@@ -531,7 +531,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.11",
+            Version = "1.3.12",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
@@ -612,7 +612,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.0",
+            Version = "1.9.1",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
@@ -876,7 +876,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.1.20",
+            Version = "1.1.21",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
