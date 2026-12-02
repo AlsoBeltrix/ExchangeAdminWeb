@@ -44,9 +44,9 @@ public class OperatorAccessCheckTests
 
         h.Clock.Advance(h.Options.Interval - TimeSpan.FromSeconds(1));
         var answer = h.Check.AnswerAsync(OperatorSid, OperatorName, "Test", Ct);
+        Assert.True(answer.IsCompletedSuccessfully, "A usable answer was not given at once.");
         var check = await h.Check.CheckAsync(Operator(), NothingCaptured, "Test", Ct);
 
-        Assert.True(answer.IsCompletedSuccessfully, "A usable answer was not given at once.");
         Assert.False((await answer).IsUnverified);
         Assert.True(check.IsConfirmed);
         Assert.Same(h.Check.RecordedAnswerFor(OperatorSid), check.Answer);
@@ -194,13 +194,18 @@ public class OperatorAccessCheckTests
     [Fact]
     public async Task WithAThirtySecondInterval_ALookupThatReturnsAfterThirtySeconds_IsRecorded_AndItsWaitersAreUnverified()
     {
-        using var h = new Harness(interval: TimeSpan.FromSeconds(30));
+        var secondJoined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var h = new Harness(interval: TimeSpan.FromSeconds(30), joined: askedBy =>
+        {
+            if (askedBy == "Second")
+                secondJoined.TrySetResult();
+        });
         var held = h.Directory.Holds();
 
         var first = h.Check.AnswerAsync(OperatorSid, OperatorName, "First", Ct);
-        var second = h.Check.CheckAsync(Operator(), NothingCaptured, "Second", Ct);
         await h.Directory.WaitForCallsAsync(1);
-        await Task.Delay(100, Ct);
+        var second = h.Check.CheckAsync(Operator(), NothingCaptured, "Second", Ct);
+        await secondJoined.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
         h.Clock.Advance(TimeSpan.FromSeconds(45));
         held.SetResult(Member());
 
@@ -241,7 +246,127 @@ public class OperatorAccessCheckTests
         Assert.Empty(h.Check.RecordedAccountSids);
     }
 
+    [Fact]
+    public async Task AReadThatIgnoresItsCancellation_KeepsTheAccountReserved_SoFiveMoreReloadsStartNoOtherRead()
+    {
+        // The directory read never returns and ignores its token, so it keeps its directory slot. Every reload is still
+        // answered Unverified at its own bound, and none of them starts a second read for the account.
+        using var h = new Harness(lookupTimeout: TimeSpan.FromSeconds(1));
+        h.Directory.HangsAfterAsking(Dc1);
+
+        var first = await h.Check.CheckPageRequestAsync(Operator(), Ct);
+        var reloads = new List<AccessCheckResult>();
+        for (var i = 0; i < 5; i++)
+            reloads.Add(await h.Check.CheckPageRequestAsync(Operator(), Ct));
+
+        Assert.Equal(AccessCheckOutcome.Unverified, first.Outcome);
+        Assert.All(reloads, reload => Assert.Equal(AccessCheckOutcome.Unverified, reload.Outcome));
+        Assert.Equal(1, h.Directory.Calls);
+        Assert.Empty(h.Check.RecordedAccountSids);
+    }
+
+    [Fact]
+    public async Task ALookupHeldPastItsBoundBeforeItsReadStarts_AsksNothing_AndRecordsNothing()
+    {
+        // The lookup's one bound runs from its creation: a worker that starts late has nothing left, and an answer it
+        // could still get would be published after the bound.
+        var worker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var h = new Harness(lookupTimeout: TimeSpan.FromSeconds(1), beforeRead: () => worker.Task);
+        h.Directory.AnswersAlways(Member());
+
+        var waited = await h.Check.CheckAsync(Operator(), NothingCaptured, "Test", Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+        worker.SetResult();
+        await WaitUntilAsync(() => h.Log.Warnings.Any(line => line.Contains("lookup for " + OperatorName + " failed", StringComparison.Ordinal)));
+
+        Assert.Equal(AccessCheckOutcome.Unverified, waited.Outcome);
+        Assert.Equal(0, h.Directory.Calls);
+        Assert.Null(h.Check.RecordedAnswerFor(OperatorSid));
+
+        // The next decision looks up, under a bound of its own.
+        Assert.True((await h.Check.CheckAsync(Operator(), NothingCaptured, "Test", Ct)).IsConfirmed);
+        Assert.Equal(1, h.Directory.Calls);
+    }
+
+    [Theory]
+    [InlineData("its bound runs out")]
+    [InlineData("the caller goes")]
+    public async Task APreparationThatOutlastsTheCaller_StartsNoLookup(string how)
+    {
+        // The configured group name's translation blocks, the way a stalled name lookup does.
+        using var translating = new ManualResetEventSlim();
+        using var released = new ManualResetEventSlim();
+        var translated = 0;
+        using var h = new Harness(lookupTimeout: TimeSpan.FromSeconds(1), adminGroups: [@"CONTOSO\Exchange Admins"]);
+        h.Directory.AnswersAlways(Member());
+        h.Directory.Translate = _ =>
+        {
+            translating.Set();
+            released.Wait(TimeSpan.FromSeconds(15));
+            Interlocked.Increment(ref translated);
+            return null;
+        };
+        using var caller = new CancellationTokenSource();
+
+        var check = h.Check.CheckAsync(Operator(), NothingCaptured, "Test", caller.Token);
+        Assert.True(translating.Wait(TimeSpan.FromSeconds(15), Ct), "The translation was never reached.");
+        if (how == "the caller goes")
+        {
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check);
+        }
+        else
+        {
+            var result = await check;
+            Assert.Equal(AccessCheckOutcome.Unverified, result.Outcome);
+            Assert.Contains("preparation", result.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("did not answer", result.Detail, StringComparison.Ordinal);
+        }
+
+        released.Set();
+        await WaitUntilAsync(() => Volatile.Read(ref translated) == 1);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+
+        Assert.Equal(0, h.Directory.Calls);
+        Assert.DoesNotContain(h.Log.Informations, line => line.Contains("Directory lookup started", StringComparison.Ordinal));
+    }
+
     // ------------------------------------------------------------------ the session comparison
+
+    [Fact]
+    public async Task TwoOverlappingReloadsOnARecordedRefusal_ShareOneReread_AndBothGetItsOutcome()
+    {
+        // B takes the recorded refusal while A's re-read runs, and reaches its own re-read only after A's has failed: it
+        // takes that lookup's outcome, and starts no other.
+        var bAtItsReread = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var letBGoOn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rereads = 0;
+        using var h = new Harness(beforeReread: () =>
+        {
+            if (Interlocked.Increment(ref rereads) == 1)
+                return Task.CompletedTask;
+            bAtItsReread.TrySetResult();
+            return letBGoOn.Task;
+        });
+        h.Directory.Answers(Membership(enabled: true, DomainUsersSid));
+        Assert.Equal(AccessCheckOutcome.Refused, (await h.Check.CheckAsync(Operator(), NothingCaptured, "Tab", Ct)).Outcome);
+        var held = h.Directory.Holds();
+        h.Directory.Answers(Member());
+
+        var a = h.Check.CheckPageRequestAsync(Operator(), Ct);
+        await h.Directory.WaitForCallsAsync(2);
+        var b = h.Check.CheckPageRequestAsync(Operator(), Ct);
+        await bAtItsReread.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        held.SetException(new DirectoryUnavailableException("no domain controller answered (stand-in)"));
+        var first = await a;
+        letBGoOn.SetResult();
+        var second = await b;
+
+        Assert.Equal(AccessCheckOutcome.Unverified, first.Outcome);
+        Assert.Equal(AccessCheckOutcome.Unverified, second.Outcome);
+        Assert.Equal(first.Detail, second.Detail);
+        Assert.Equal(2, h.Directory.Calls);
+    }
 
     [Fact]
     public async Task ARecordedRefusal_RefusesATabsCheckWithoutALookup_AndAPageRequestLooksUpAgain()
@@ -394,19 +519,23 @@ public class OperatorAccessCheckTests
     [Fact]
     public async Task AnExpiredAnswer_IsSweptOutWhenAnotherAccountsAnswerIsRecorded_AndOneInsideTheIntervalSurvives()
     {
+        // Each account has its own answer, so a lookup sent with the wrong account's SID would show in the decisions.
         using var h = new Harness();
-        h.Directory.AnswersAlways(Member());
+        h.Directory.AnswersFor[OperatorSid] = Member();
+        h.Directory.AnswersFor[ColleagueSid] = Membership(enabled: false, SectionGroupSid, DomainUsersSid);
 
         Assert.True((await h.Check.CheckAsync(Operator(), NothingCaptured, "Test", Ct)).IsConfirmed);
         h.Clock.Advance(h.Options.Interval - TimeSpan.FromSeconds(1));
-        Assert.True((await h.Check.CheckAsync(Colleague(), NothingCaptured, "Test", Ct)).IsConfirmed);
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, (await h.Check.CheckAsync(Colleague(), NothingCaptured, "Test", Ct)).RefusalReason);
         Assert.Equal(new[] { OperatorSid, ColleagueSid }, h.Check.RecordedAccountSids.Order(StringComparer.Ordinal));
+        Assert.True(h.Check.RecordedAnswerFor(OperatorSid)!.Membership.AccountEnabled);
 
         // The operator's answer is now one interval old; the colleague's next lookup is recorded and sweeps it out.
         h.Clock.Advance(h.Options.Interval);
-        Assert.True((await h.Check.CheckAsync(Colleague(), NothingCaptured, "Test", Ct)).IsConfirmed);
+        Assert.Equal(CircuitRevocationReason.AccountDisabled, (await h.Check.CheckAsync(Colleague(), NothingCaptured, "Test", Ct)).RefusalReason);
 
         Assert.Equal(new[] { ColleagueSid }, h.Check.RecordedAccountSids);
+        Assert.Equal(new[] { OperatorSid, ColleagueSid, ColleagueSid }, h.Directory.Sids);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -477,6 +606,12 @@ public class OperatorAccessCheckTests
 
         public ConcurrentQueue<CancellationToken> Tokens { get; } = new();
 
+        /// <summary>The account SID each call was sent, in order.</summary>
+        public ConcurrentQueue<string> Sids { get; } = new();
+
+        /// <summary>A standing answer per account SID, taken before anything scripted.</summary>
+        public ConcurrentDictionary<string, OperatorDirectoryMembership> AnswersFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public Func<string, string?> Translate { get; set; } = _ => null;
 
         public void Reset()
@@ -534,6 +669,10 @@ public class OperatorAccessCheckTests
         {
             Interlocked.Increment(ref _calls);
             Tokens.Enqueue(cancellationToken);
+            Sids.Enqueue(userSid);
+            if (AnswersFor.TryGetValue(userSid, out var forAccount))
+                return Task.FromResult(forAccount);
+
             var behaviour = _next.TryDequeue(out var next) ? next : _always;
             if (behaviour is null)
                 throw new InvalidOperationException("The directory stand-in was asked more often than the test scripted.");
@@ -576,7 +715,9 @@ public class OperatorAccessCheckTests
         private readonly SqliteConfigStore _store;
         private readonly SectionAccessService _sectionAccess;
 
-        public Harness(TimeSpan? interval = null, TimeSpan? lookupTimeout = null, string[]? adminGroups = null)
+        public Harness(
+            TimeSpan? interval = null, TimeSpan? lookupTimeout = null, string[]? adminGroups = null, Func<Task>? beforeRead = null,
+            Func<Task>? beforeReread = null, Action<string>? joined = null)
         {
             var settings = new Dictionary<string, string?>();
             for (var i = 0; i < (adminGroups?.Length ?? 0); i++)
@@ -595,6 +736,9 @@ public class OperatorAccessCheckTests
             Check = new OperatorAccessCheck(Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory), Options, Log)
             {
                 Clock = Clock,
+                BeforeRead = beforeRead,
+                BeforeReread = beforeReread,
+                JoinedALookup = joined,
             };
         }
 

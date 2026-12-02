@@ -2027,6 +2027,38 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   ALSO IN FLIGHT: RC, the Graph modules' review repairs (branch `fix/recheck-2bg-repairs-graph`, worktree `rc`,
   scratchpad `brief-d2bg-rc.md`); the session-check slice 1 repairs (`sca1r`). NOT STARTED: RB (Licensing,
   Account Lockout - after RA merges, for the shared locator).
+  (co) CODEX REVIEW OF MIGRATION AND FAMILY F (4980e5f8..455a465c): no CRITICAL; general 3 HIGH / 8 MEDIUM / 2
+  LOW, narrow 3 HIGH / 5 MEDIUM (`.agents/review/recheck-2cf-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). All ADMITTED except the one-hop gap at the issue (declined a fourth time). The
+  ones that matter: Migration's create sends `Start-` and auto-complete by the typed batch NAME after a wait
+  (a batch deleted and its name reused is acted on); a completion time checked before the ask can be past when
+  sent, which Exchange takes as "complete at once"; a Send As whose cloud command is the change's first write
+  checks cancellation before the new ask, not after; both permission CSV loops nest one 30-second bound in
+  another, so a time-out of the operator's check does not stop the run. REPAIRS IN FLIGHT, two Opus agents,
+  verified by gates and guard proofs, no further Codex pass: RD Migration (branch
+  `fix/recheck-2cf-repairs-migration`, worktree `rd`, scratchpad `brief-d2cf-rd.md`, nine items); RE Calendar
+  and Mailbox Permissions (branch `fix/recheck-2cf-repairs-permissions`, worktree `re`, `brief-d2cf-re.md`,
+  seven items, the seventh the operator named on rows and mails from the first ask, Out of Office included).
+  The lessons are item 13 of `brief-d2-common.md`. QUEUED, not built: refusing a mailbox that changed between
+  its protection check and the write. RC was told to leave Migration alone (RD takes the export's holes).
+  AGENTS RUNNING NOW: sca1r (session-check slice 1 repairs), ra (the group repairs' correction), rc, rd, re.
+  NOT STARTED: RB (Licensing, Account Lockout); re-check families D Conference Rooms, E Emergency Disable, H
+  the admin pages; session-check slices 2 and 3.
+  (cp) SESSION CHECK, SLICE 1 REPAIRS MERGED 22d4b924 (app 2.37.58 at 91cd63a3). All seven items of the
+  slice-1 review, none disputed. SUPERVISOR-GATED at f3c100f6 (the agent's own gate was green too; the
+  supervisor ran its own because the agent reported committing guard-proof mutations twice - d12a9f84 and
+  b60b33ef - and repairing them in a9cf3b64 and bf1efcd1; a36e31c6 alone does not build): build 19 warnings;
+  12445 xUnit = 12437 + 8; format; diff-check; ASCII; no residue; merged tree identical outside `.agents`. THE
+  TWO BROKEN INTERMEDIATE COMMITS STAY IN HISTORY (rewriting needs the owner's authority): a bisect must skip
+  a36e31c6 and b60b33ef. What it does: `OperatorAccessCheck` is the one record of the newest answer per SID -
+  the old revalidator records into it, loads from it when created and subscribes to its `AnswerRecorded` - so a
+  refusal read by either path is what both decide on, and the plan's interim "one extra lookup" is gone; an
+  account's lookup stays reserved until its read returns; one deadline per lookup from creation; no lookup for
+  an abandoned caller; overlapping reloads share a re-read. Repair range NOT re-reviewed (spend rule). A
+  BEHAVIOUR THE PLAN IMPLIES, said to the owner: after two failed tab reads end a tab (the old count, deleted
+  in slice 4), a reload inside the interval of the last good answer is confirmed from that answer. SLICE 2 IN
+  FLIGHT (branch `feat/session-check-on-action-2`, worktree `sca2`, scratchpad `brief-sca2.md`): every policy
+  decision asks the rule (`GroupAuthorizationHandler`), the second wording in `AuthorizationRecheck`.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2093,7 +2125,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.57). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.58). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
