@@ -1132,8 +1132,11 @@ https://admin.exchange.microsoft.com/#/migration";
         // and the option the refusal left unsent (StoppedBefore) - never "nothing was written".
         if (!threwOnceSent && recheck.Refusal is { } refused)
         {
+            // Refused before anything was sent: the exclusions already decided are kept on the refusal, to be recorded beside it.
             if (!progress.Done.Contains(BatchCreateStep.Created))
-                return PermissionResult.Refused(refused);
+                return excludedTargets.Count > 0
+                    ? WithProtectionOutcome(PermissionResult.Refused(refused), excludedTargets, null, unverifiedTargets)
+                    : PermissionResult.Refused(refused);
             result = CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, nameWasFree: nameCheck.Free)!;
         }
         else if (!threwOnceSent && !result.Success && nameCheck.Stopped(batchName) is { } notSent)

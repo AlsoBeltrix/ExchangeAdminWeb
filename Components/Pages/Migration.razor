@@ -2138,15 +2138,7 @@
                     MigrationService.CreateAuditExtra(singleCreateResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
-                foreach (var excluded in singleExcluded)
-                {
-                    Audit.LogMigrationAction(currentUser, ipAddress,
-                        $"CreateMigrationBatch_{direction}_ProtectedExclusion", excluded,
-                        false, ticket,
-                        singleCreateResult.UnverifiedTargets?.Contains(excluded) == true
-                            ? "Excluded - could not be verified as unprotected, not migrated"
-                            : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
-                }
+                RecordProtectedExclusions(direction, ipAddress, singleExcluded, singleCreateResult.UnverifiedTargets, ticket);
             }
             catch (Exception ex)
             {
@@ -2404,10 +2396,27 @@
                 direction, finalBatchName, "Mailboxes", $"{eligibleEmails.Count} users", eligibleEmails.Count, autoStart, autoComplete, ticket); // a throw is recorded and mailed too
 
             // As in CreateSingleMigrationBatch: refused immediately before New-MigrationBatch, nothing was sent.
+            // The exclusions the partition had already decided are kept on what is shown and recorded beside the refusal.
             if (createResult.RecheckRefusal is { } refusedAtTheWrite)
             {
-                createResult = PermissionResult.Fail(createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
-                    clientIpAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails));
+                var excludedBefore = createResult.ExcludedTargets ?? Array.Empty<string>();
+                var unverifiedBefore = createResult.UnverifiedTargets;
+                createResult = new PermissionResult
+                {
+                    Success = false,
+                    Message = createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
+                        clientIpAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails),
+                    ExcludedTargets = excludedBefore.Count > 0 ? excludedBefore : null,
+                    UnverifiedTargets = unverifiedBefore,
+                };
+                try
+                {
+                    RecordProtectedExclusions(direction, clientIpAddress, excludedBefore, unverifiedBefore, ticket);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Audit failed for the exclusions of the refused create of {Batch}", finalBatchName);
+                }
                 return;
             }
 
@@ -2426,15 +2435,7 @@
                     MigrationService.CreateAuditExtra(createResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
-                foreach (var excluded in bulkExcluded)
-                {
-                    Audit.LogMigrationAction(currentUser, ipAddress,
-                        $"CreateMigrationBatch_{direction}_ProtectedExclusion", excluded,
-                        false, ticket,
-                        createResult.UnverifiedTargets?.Contains(excluded) == true
-                            ? "Excluded - could not be verified as unprotected, not migrated"
-                            : "Excluded — protected principal, not migrated"); // an entry whose protection check did not answer is filed as such, not as a protected principal
-                }
+                RecordProtectedExclusions(direction, ipAddress, bulkExcluded, createResult.UnverifiedTargets, ticket);
             }
             catch (Exception ex)
             {
@@ -3767,6 +3768,23 @@
         {
             actionInProgress = null;
             activity.Complete(actionFailure is null, actionFailure);
+        }
+    }
+
+    // Every protected-principal exclusion of a create as its own denial row, never silent - for a create made, and for one
+    // refused before it was sent alike. An entry whose protection check did not answer is filed as such, not as a protected
+    // principal. Throws what the audit write throws; the caller decides what that means for its result.
+    private void RecordProtectedExclusions(MigrationDirection direction, string ipAddress, IReadOnlyList<string> excluded,
+        IReadOnlyList<string>? unverified, string ticket)
+    {
+        foreach (var entry in excluded)
+        {
+            Audit.LogMigrationAction(currentUser, ipAddress,
+                $"CreateMigrationBatch_{direction}_ProtectedExclusion", entry,
+                false, ticket,
+                unverified?.Contains(entry) == true
+                    ? "Excluded - could not be verified as unprotected, not migrated"
+                    : "Excluded — protected principal, not migrated");
         }
     }
 

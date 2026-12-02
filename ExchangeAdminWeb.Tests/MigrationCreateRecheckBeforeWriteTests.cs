@@ -154,6 +154,30 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
         AssertRendered(page, expected);
     }
 
+    // A create of an excluded and an allowed mailbox refused at its ask: nothing is sent, and the exclusion the partition
+    // had already decided is kept - on the result shown and as its own row beside the refusal's.
+    [Fact]
+    public async Task ACreateRefusedBeforeItIsSent_KeepsTheExclusionsAlreadyFound()
+    {
+        _exchange.Protection = new Hashtable { [Alice] = "protected", ["*"] = "clear" };
+        _granted = 1; // the page's ask; the one before New-MigrationBatch is refused
+        var page = Page(_exchange.Service(), BulkCreate, autoStart: false, autoComplete: false, Alice, Bob);
+
+        await Call(page, BulkCreate);
+
+        Assert.Empty(CreateWrites());
+        var shown = Created(page, BulkCreate);
+        var entry = $"{Alice} - {MigrationService.ProtectedMailboxRefusal}";
+        Assert.Equal((false, CreateDenied), (shown.Success, shown.Message));
+        Assert.Equal([entry], shown.ExcludedTargets);
+        var rows = _exchange.AuditEvents();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("CreateMigrationBatch_ToCloud_Denied", Action(rows[0]));
+        Assert.Equal(("CreateMigrationBatch_ToCloud_ProtectedExclusion", entry), (Action(rows[1]), rows[1].GetProperty("target").GetString()));
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, CreateDenied);
+    }
+
     // The circuit's revocation mark, set while the create's connection is taken and the principal and policy still pass: a
     // page wired to another CircuitRevocation than the one its asks read would send the write.
     [Theory]
