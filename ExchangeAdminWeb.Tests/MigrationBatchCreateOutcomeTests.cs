@@ -465,19 +465,17 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     }
 
     // The read failed in a way that shows its session failed or its answer never came back - a timeout, a request
-    // dropped in transit, the module's own word that the session is not connected, an error that names the session:
-    // a create is not sent on that session. Nothing was sent, and it is said, and marked on the result, as that.
+    // dropped in transit, the module's own word that the session is not connected: a create is not sent on that
+    // session. Nothing was sent, and it is said, and marked on the result, as that.
     [Theory]
     [InlineData("a timeout", "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing")]
     [InlineData("a dropped request", "An error occurred while sending the request")]
     [InlineData("a session not connected", "You must call the Connect-ExchangeOnline cmdlet before calling any other cmdlets")]
-    [InlineData("an error that names the session", Dropped)]
     public async Task ABatchNameReadThatShowsTheSessionFailed_StopsTheCreate_WithNothingSent(string how, string why)
     {
         _exchange.Failures[NameCheck] = how switch
         {
             "a session not connected" => "You must call the Connect-ExchangeOnline cmdlet before calling any other cmdlets.",
-            "an error that names the session" => Dropped,
             _ => LostAnswer(how),
         };
 
@@ -488,6 +486,22 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(MigrationService.BatchNameCheckStep, result.RefusedBeforeWrite);
         Assert.Equal($"Exchange could not be reached to check the batch name, so nothing was sent: {why}. Try again.", result.Message);
         Assert.Equal([NameCheck], _exchange.CallList());
+    }
+
+    // An error that came back is a read not made, whatever words it carries: a batch named after an address holding
+    // "connection" or "session", or an error that says a session closed, does not stop the create on every retry.
+    [Theory]
+    [InlineData("connection.desk@contoso.test could not be read: the stand-in failed")]
+    [InlineData(Dropped)]
+    public async Task ABatchNameReadAnsweredInWordsThatNameASession_LetsTheCreateGoOn_AndItsResultSaysTheNameWasNotChecked(string error)
+    {
+        _exchange.Failures[NameCheck] = error;
+
+        var result = await Create(autoStart: false);
+
+        Assert.True(result.Success, result.Message);
+        Assert.EndsWith($"Whether a batch named '{BatchName}' already existed could not be checked before the create was sent: {error.TrimEnd('.')}.", result.Message);
+        Assert.Equal([NameCheck, "New-MigrationBatch"], _exchange.CallList());
     }
 
     // At the page, as a taken name is: the red refusal, the record of a refusal before any write, the mail's "nothing

@@ -98,8 +98,8 @@ Check migration eligibility and create move batches between Exchange Online and 
     nothing of the name, which is then not checked. A create that went on after a "no such batch" and whose own
     outcome is then unknown says no batch of that name existed when it was checked. A read whose
     failure shows that its session failed or that its answer never came back - a timeout, a request dropped in
-    transit, the module's own word that the session is not connected, an error the shared reading marks as the
-    session's - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
+    transit, the module's own word that the session is not connected; read from the failure's structure, never from
+    words such as "connection" or "session" in an error that came back - stops the create too, because a create is not sent on such a session: "Exchange could not be reached
     to check the batch name, so nothing was sent: ... Try again.", recorded, mailed and shown as the taken name is
     (`refusedAt` `BatchNameCheck`). Only a read that came back with an error that is neither of these nor Exchange's
     "no such batch" lets the create go on: whatever that create comes to, a success included, says "Whether a batch
@@ -376,7 +376,9 @@ What a run does, row by row:
   <the step>: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
   left it so. The entry names the step and, when the failure left any out, ends "Not sent: ..." with them - the
   row's place in the run's mails to the grantee and to the mailbox owner, the follow-up for a Send As written on one
-  side only. The later step has its own record (`Bulk..._Error`), filed Failed, or Undetermined when the write left
+  side only. The run's administrator email counts the rows that were written and whose later step failed, and names
+  each in its own words. The later step has its own record, the row's own action with `_Error`
+  (`BulkAdd_FullAccess_Error`, `BulkSetCalendar_OnPrem_Error`), filed Failed, or Undetermined when the write left
   the outcome unknown. Two records can be missing, and each is named: "The audit row could not be written." is the
   row's own record, "The record of the step that failed could not be written." the later step's.
 - **A single change is shown and recorded the same way** when a step after its write fails: the banner is the
@@ -438,7 +440,8 @@ is refused with nothing written.
 - **Removing an entry whose holder cannot be found** - a deleted account, an account of another forest: type the
   entry's SID in the User box, as the mailbox shows it (`S-1-5-21-...`). A removal typed that way names that entry
   exactly: no lookup is made, and it is written on the side the mailbox lives on alone - a Send As removal on a
-  synced mailbox does not go to the other side. Only a removal reads a SID, and only a SID a domain issues to its
+  synced mailbox does not go to the other side, and the banner, the CSV row and the administrators' mail say so and how
+  an entry there is removed. Only a removal reads a SID, and only a SID a domain issues to its
   accounts. A removal refused for a grantee that was not found says this. On Calendar Permissions the entry may
   also be typed as its folder shows it, `NT User:S-1-5-21-...` or `NT:S-1-5-21-...`: the removal sends it exactly as
   typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not

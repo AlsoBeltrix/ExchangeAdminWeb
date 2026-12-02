@@ -524,6 +524,8 @@
                     : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync);
                 step = PermissionChangeFailure.AfterTheWrite;
                 written = opResult;
+                // A Send As removal typed as a SID on a synced mailbox is made here alone, and every place it is told says so.
+                var oneSide = MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, validation.Mailbox, livesOnPrem: false);
                 var perms = new List<string>();
                 if (fullAccess) perms.Add("FullAccess");
                 if (sendAs) perms.Add("SendAs");
@@ -552,7 +554,7 @@
                 step = PermissionChangeFailure.TellingTheAdministrators;
                 try { await Email.SendAdminNotificationAsync(
                     currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd),
+                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide),
                     opResult.Success, ticket, opResult.Success ? null : opResult.Message);
                 }
                 catch (Exception notifyEx)
@@ -598,7 +600,7 @@
                 await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);
 
                 step = PermissionChangeFailure.Finishing;
-                result = SelfGrantRefusalRecord.Said(opResult, rowWritten);
+                result = SelfGrantRefusalRecord.Said(MailboxPermissionService.SayingAlso(MailboxPermissionService.SaidAsChanged(opResult, user, target, isAdd), oneSide), rowWritten); // a right Exchange answered as changing nothing is said as no change
                 activity.Complete(opResult.Success, opResult.Success ? null : opResult.Message);
             }
             catch (Exception ex) when (PermissionChangeFailure.CancelledBeforeItWasSent(ex, step, activity.CancellationToken))
@@ -631,8 +633,8 @@
                 // recorded so: the result stands, saying the step that failed after it and the notices that were not sent.
                 var laterAction = $"{(isAdd ? "Add" : "Remove")}{changePermType}";
                 var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
-                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled
-                        && MailboxPermissionService.RightsToTellPeopleOf(written.AppliedRights ?? [], written, isAdd).Count > 0),
+                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.AppliedRights is { Count: > 0 }
+                        && MailboxPermissionService.PeopleToTellOf(written, changePermType, isAdd).Length > 0), // the send's own answer
                     followUp: PermissionChangeFailure.Owed(() => MailboxPermissionService.HalfOwed(written) is not null),
                     (said, filedAs) => Audit.LogMailboxPermission(currentUser, clientIpAddress, laterAction + PermissionChangeFailure.LaterStepRecordSuffix,
                         target, user, changePermType, false, ticket, errorDetail: said,
@@ -908,6 +910,8 @@
                 : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee, ReauthorizeAsync);
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
+            // A Send As removal typed as a SID on a synced mailbox is made here alone, and every place it is told says so.
+            var oneSide = MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, onPremValidation.Mailbox, livesOnPrem: true);
             // Whether every row of the change was written. One row per right, each with that right's own result
             // and in its own guard - a throw is logged and the change's result stands - and a Send As on a synced mailbox one
             // row per side: the rows a CSV row for an on-premises mailbox is recorded with, written by the one piece both use.
@@ -925,7 +929,7 @@
             step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action, target, user,
-                MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd),
+                MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide),
                 opResult.Success, ticket, opResult.Success ? null : opResult.Message);
             }
             catch (Exception notifyEx)
@@ -965,7 +969,7 @@
             await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);
 
             step = PermissionChangeFailure.Finishing;
-            result = outcome = SelfGrantRefusalRecord.Said(MailboxPermissionService.SaidAsChanged(opResult, user, target, isAdd), rowsWritten); // a right Exchange answered as changing nothing is said as no change
+            result = outcome = SelfGrantRefusalRecord.Said(MailboxPermissionService.SayingAlso(MailboxPermissionService.SaidAsChanged(opResult, user, target, isAdd), oneSide), rowsWritten); // a right Exchange answered as changing nothing is said as no change
         }
         catch (Exception ex) when (PermissionChangeFailure.CancelledBeforeItWasSent(ex, onPremActivity.CancellationToken))
         {

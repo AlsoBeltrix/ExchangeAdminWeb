@@ -1305,6 +1305,28 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             MailboxPermissionService.RightsToTellPeopleOf(["SendAs"], result, grant));
     }
 
+    // The Exchange Online half found in place after an error, and the on-premises half already as asked: nothing shows
+    // that this change granted or removed anything, so the message leads with what was found, as on a cloud-only mailbox.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineSideFoundInPlaceAfterAnError_WithTheOnPremisesSideAlreadyAsAsked_LeadsWithWhatWasFound_NeverGrantedOrRemoved(bool grant)
+    {
+        _h.SendAsEntries[grant ? OnPremEntry : ExoEntry] = true; // a grant already in place on-premises; a removal with nothing there
+        var command = grant ? "Add-RecipientPermission" : "Remove-RecipientPermission";
+        _h.FailsAfterApplying[command] = NamesNoRefusal;
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.True(Side(result, SendAsSide.ExchangeOnline).FoundAfterError);
+        var note = MailboxPermissionService.InPlaceAfterError(grant, NamesNoRefusal.TrimEnd('.'));
+        Assert.StartsWith($"SendAs for {Trustee} on {Typed}: {note}.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(grant ? "has been granted" : "rights removed", result.Message, StringComparison.Ordinal);
+        Assert.Equal(result.Message, MailboxPermissionService.BulkRowMessage(result, Trustee, Typed, grant));
+    }
+
     // The Exchange Online half found in place after an error, and the on-premises half then refused: the follow-up
     // says the first half as found - not as written, not as already there - and why the people were not told.
     [Theory]
@@ -2689,6 +2711,52 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name is "SendUserNotificationAsync" or "SendOwnerNotificationAsync");
     }
 
+    // A Send As removal typed as a SID on a synced mailbox is made on the side the mailbox lives on alone: the row and the
+    // run's administrators' mail say so, and how an entry on the other side is removed.
+    [Fact]
+    public async Task TheBulkLoop_ASendAsRemovalTypedAsASidOnASyncedMailbox_SaysItWasMadeOnOneSideAlone_InTheRowAndTheRunsMail()
+    {
+        const string sid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        var validator = HybridValidator();
+        _h.SendAsEntries[$"EXO|{SyncedBoxGuid:D}|{sid}"] = true;
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{sid},False,True,False\n")),
+            isAdd: false, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        var note = $"A Send As removal typed as a SID is made in Exchange Online alone: an entry for {sid} on-premises is not touched - remove one there with Remove-ADPermission on the mailbox's account, or here by the holder's name if a directory still finds it.";
+        Assert.EndsWith(note, entry.Message, StringComparison.Ordinal);
+        Assert.Equal(note, entry.WrittenOnOneSide);
+        Assert.Contains($"ONE SIDE ONLY - data row 1: {SyncedBox} / {sid} (SendAs): {note}", bulk.AdminMailDetail(), StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Invoke-Command"));
+    }
+
+    [Theory]
+    [InlineData(false, true, true, "S-1-5-21-1-2-3-500", true)]   // the one case: a Send As removal by SID on a synced mailbox
+    [InlineData(true, true, true, "S-1-5-21-1-2-3-500", false)]   // a grant reads no SID
+    [InlineData(false, false, true, "S-1-5-21-1-2-3-500", false)] // Full Access alone has one side
+    [InlineData(false, true, false, "S-1-5-21-1-2-3-500", false)] // a mailbox that is not synced has one side
+    [InlineData(false, true, true, "jdoe@contoso.test", false)]    // a name is bound on both sides
+    [InlineData(false, true, true, "S-1-5-11", false)]             // a well-known principal has no Exchange Online entry
+    public void WrittenOnOneSideBySid_IsSaidOnlyForASendAsRemovalTypedAsASidOnASyncedMailbox(bool grant, bool sendAs, bool synced, string user, bool said)
+    {
+        var mailbox = ExchangeWriteHarness.Validated(SyncedBoxGuid, "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb", synced: synced);
+
+        var note = MailboxPermissionService.WrittenOnOneSideBySid(user, removal: !grant, sendAs, mailbox, livesOnPrem: true);
+
+        Assert.Equal(said, note is not null);
+        if (said)
+        {
+            Assert.StartsWith($"A Send As removal typed as a SID is made on-premises alone: an entry for {user} in Exchange Online is not touched", note, StringComparison.Ordinal);
+            var result = PermissionResult.Ok("SendAs rights removed.");
+            Assert.Equal($"SendAs rights removed. {note}", MailboxPermissionService.SayingAlso(result, note).Message);
+            Assert.Equal($"SendAs ({note})", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant: false, note));
+        }
+    }
+
     [Fact]
     public async Task TheBulkLoop_HoldsEachRowToBothSides_CountsARowMissingASideAsFailed_AndSendsItsOwnMails()
     {
@@ -2938,7 +3006,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains("sendAs && validation.Mailbox?.Synced == true", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
-        Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", page, StringComparison.Ordinal);
+        Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
         Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
