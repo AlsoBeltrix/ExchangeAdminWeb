@@ -16,7 +16,8 @@ namespace ExchangeAdminWeb.Tests;
 /// names it; and no test source names that directory except as the first segment of a <c>Path.Combine</c> - a directory
 /// of its own under it - nor puts the config database directly in it, nor sets <c>Audit:LogRoot</c> from it.
 /// <c>TestConfigStore.cs</c> and this class name it on purpose and are not scanned for it. Beside those, no test source
-/// names <c>ClearAllPools</c>; that scan skips only this class, whose pattern names it.
+/// names <c>ClearAllPools</c>; that scan skips this class, whose pattern names it, and <c>TestTempRun.cs</c>, which clears
+/// the pools once the last test has run.
 /// </remarks>
 public sealed class SharedTempDatabaseTripwireTests
 {
@@ -78,10 +79,11 @@ public sealed class SharedTempDatabaseTripwireTests
         // class's call reached a connection another class was opening, whose PRAGMA then failed with ObjectDisposedException.
         // A test clears the pool of each database it made - ClearPool over a connection to that file, the
         // AttributeEditorHarness shape. Any mention in code counts: a call, a call through using static, a method group, a
-        // name handed to reflection. Only this class, whose pattern names it, is not scanned.
+        // name handed to reflection. Not scanned: this class, whose pattern names it, and TestTempRun.cs, whose one call is
+        // made at the end of the run, when no test is running, so the run's temp folder can be removed.
         var clearsEveryPool = new Regex(@"\bClearAllPools\b");
 
-        var hits = ScannedSources("SharedTempDatabaseTripwireTests.cs")
+        var hits = ScannedSources("SharedTempDatabaseTripwireTests.cs", "TestTempRun.cs")
             .SelectMany(source => clearsEveryPool.Matches(source.Code)
                 .Select(m => $"{source.Path}:{RazorSyntax.LineOf(source.Code, m.Index)} clears every connection pool in the process"))
             .ToList();

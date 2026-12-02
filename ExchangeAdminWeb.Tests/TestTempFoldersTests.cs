@@ -53,6 +53,19 @@ public sealed class TestTempFoldersTests : IDisposable
     private static DateTime Cutoff => DateTime.UtcNow - TestTempFolders.LeftoverAge;
 
     [Fact]
+    public void TheProcessTemp_IsThisRunsOwnFolder_DirectlyUnderTheSuiteFolder()
+    {
+        var hostTemp = TestTempRun.HostTemp;
+        var run = TestTempRun.RunFolder;
+        Assert.NotNull(hostTemp);
+        Assert.NotNull(run);
+
+        Assert.Equal(run, Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "probe")), ignoreCase: true);
+        Assert.True(TestTempFolders.IsSuiteEntry(hostTemp, run));
+        Assert.StartsWith(run + Path.DirectorySeparatorChar, _dir.Path, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void ASweep_RemovesOldEntriesOfBothShapes_AndKeepsRecentOnes()
     {
         var oldUnderRoot = Folder(Path.Combine(SuiteRoot, Guid.NewGuid().ToString("N")), old: true);
