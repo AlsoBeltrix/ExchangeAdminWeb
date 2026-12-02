@@ -1971,6 +1971,34 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and one account's hung reads could take all four directory slots. REPAIRS IN FLIGHT (branch
   `fix/session-check-slice1-repairs`, worktree `sca1r`, scratchpad `brief-sca1r.md`). SLICE 2 starts after
   they merge.
+  (ck) RE-CHECK BATCH 2: FAMILY F MERGED ad5d00f9 (app 2.37.57 at 36c91746; Calendar Permissions 1.5.6, Mailbox
+  Permissions 1.9.6, Out of Office 1.2.4). SUPERVISOR-GATED at 008feda7 (the branch merged with master be8cfb4b
+  by the supervisor; one conflict in the guide's list, both sides kept, no marker left): build 19 warnings; 12417
+  xUnit = 12356 + 61; format; diff-check; ASCII; merged tree identical outside `.agents`. The takeover agent
+  verified and guard-proved the cut-off agent's four commits and repaired nothing in them. THE VALIDATOR:
+  `PermissionValidator.ValidateTargetMailboxAsync` uses the tri-state servicer answer in all three branches and
+  hands callers the matched rules (`ForRecheck`); Out of Office builds its target from them (note parse
+  deleted). CALENDAR PERMISSIONS: every cloud and on-premises Set / Add / Remove asks at the command. MAILBOX
+  PERMISSIONS: before this no write fully met the rule (the page's delegate read no circuit mark, re-decided no
+  servicer grant, said an unreadable store as "denied"; Send As after Full Access and the second side were not
+  asked again; a null delegate meant no re-check at all); now every write asks a `WriteAuthority` through
+  `CommandRecheck` at its own command, a refusal after an earlier write of the same change is partial or
+  half-applied and never "Nothing was written", and a CSV run stops at a refusal of the operator. Argument lists
+  unchanged (`MailboxGuidIdentityTests` green). NOT DONE, QUEUED (item 12 of the common brief): both pages and
+  Out of Office still name the account captured at page load on rows and mails; nothing refuses a mailbox that
+  changed between its check and the write; no page-level tests for `ExecuteOnPrem` / `ProcessBulk` refusals;
+  Calendar's refusal before the Add that follows a Set "no entry" records `mutationAttempted` false though a
+  Set was sent. REVIEW OWED: family F's range be8cfb4b..ad5d00f9, general + narrow, with Migration's. OWNER'S DEV
+  CHECKS: a Full Access + Send As grant on a synced mailbox, single and CSV, still lands with the same result
+  and mails; Calendar Set, Set-then-Add and Remove on both sides; Out of Office on a serviced protected mailbox.
+  (cl) MIGRATION'S CREATES HANDED BACK at 8cc09803 (Migration 1.27.22; agent-gated 12376 = 12356 + 20): the ask
+  before `New-MigrationBatch`, before `Start-` and before `Set- -CompleteAfter`; a refusal after `New-` is the
+  existing Partial ("created ... NOT started"); `NoteFor` moved to the tri-state answer; each serviced mailbox's
+  grant re-decided with `.Also`. The CSV create sends ONE `New-MigrationBatch` for the whole file. The harness
+  flagged the agent once during a guard-proof mutation; the supervisor checked the committed code (asks in
+  place, no residue). The supervisor merged master into it (69882db8) and its gate is running; then MIGRATION
+  IS COMPLETE and its review (general + narrow) runs with family F's. Seen outside: `EmergencyDisable.razor`
+  still calls `NoteFor` (family E).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2037,7 +2065,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.56). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.57). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

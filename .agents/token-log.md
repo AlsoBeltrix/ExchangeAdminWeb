@@ -649,3 +649,5 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-02 session check on action, slice 1: Opus 319K tokens; merged 17591c90, app 2.37.56; agent-gated (12341); one Codex review running.
 - 2026-12-02 re-check batch 2, Migration second part (bulk batch actions, Approve): Opus 282K tokens; merged, app stays 2.37.56; supervisor-gated at 01d8b47d (12356); Codex review owed with the creates.
 - 2026-12-02 session check on action, slice 1: one Codex review (2 HIGH, 5 MEDIUM, 4 LOW), triaged; repair agent in flight before slice 2.
+- 2026-12-02 re-check batch 2, family F (Calendar Permissions, Mailbox Permissions, the shared validator; one agent cut off, a takeover agent 569K tokens): merged ad5d00f9, app 2.37.57; supervisor-gated at 008feda7 (12417); Codex review owed with Migration's.
+- 2026-12-02 re-check batch 2, Migration's creates: Opus 351K tokens; on its branch, supervisor's gate on the merge with master running.
