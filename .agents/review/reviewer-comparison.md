@@ -1530,3 +1530,36 @@ already decides access (the policy handler, the shared ask, the page-request mid
 of every browser call - and state the limits truthfully. By the supervisor's spend rule the revision is
 verified by the supervisor against the fourteen findings and is NOT reviewed again; then its exec summary goes
 to the owner.
+## Test temp cleanup, branch at 51cad915 (NOT merged) - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 7382b6e9 .. head
+51cad915; 2026-12-01; capability proof passed. Verbatim: `.agents/review/test-temp-cleanup-codex-2026-12-01.md`.
+
+Result: BLOCK. 1 CRITICAL, 2 HIGH, 4 MEDIUM, 3 LOW, on a test-project-only change that deletes folders on a
+host that also serves production. Triage by the supervisor (2026-12-01), each checked against the finding's
+quoted lines:
+
+- 1 CRITICAL (a suite root that is itself a junction sends the sweep into its target): ADMITTED IN PART. The
+  precondition is a junction somebody made at `%TEMP%\ExchangeAdminWebTests` under the same account - the old
+  code would already write test files into its target - so the severity is the reviewer's, not mine; the check
+  costs three lines and is made. DECLINED: holding the directory identity against replacement during the
+  sweep (an actor who can swap a folder in this account's temp can already do anything as this account).
+- 2 HIGH (a matching name is taken for ownership; an untrusted temp location becomes the search root):
+  ADMITTED. Exact shapes only, and a temp location that is not a plain local folder means no redirect, no
+  sweep, no delete.
+- 3 HIGH (a second run can delete a first run that is paused or old): ADMITTED. Each run holds an open lease
+  file for the life of its process; a run folder is swept only when it is old AND the lease can be opened
+  exclusively. Legacy `<guid>` folders (made by the old code, whose runs last under half an hour) stay on age.
+- 4 MEDIUM (a failed environment update leaves a partial redirect): ADMITTED, as cheap hardening.
+- 5 MEDIUM (teardown removes storage a child or exit handler still uses; the exit handler runs after a normal
+  disposal): ADMITTED the run-once teardown. DECLINED a lease for child processes: no test starts a process
+  that outlives the run.
+- 6 MEDIUM (the redirect test fails on the fallback the fixture supports): ADMITTED.
+- 7 MEDIUM (the boundary test can swallow its own assertion; two mutations it misses; no link case): ADMITTED.
+- 8 LOW (the sweep can go on after disposal): ADMITTED - it stops between entries.
+- 9 LOW (removal counts can be wrong under concurrency): DECLINED - nothing reads them.
+- 10 LOW (the tripwire exempts the whole fixture file): ADMITTED - one call, in the teardown.
+
+Repairs: the same Opus agent, resumed (scratchpad `brief-tmpfix-2.md`). By the spend rule the repair is
+verified by gates and guard proofs, with no further Codex pass; the supervisor reads the delete guard and its
+tests before the merge. Not part of the like-for-like tally.
