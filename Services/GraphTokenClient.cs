@@ -317,6 +317,57 @@ public sealed class GraphTokenClient
             CancellationToken cancellationToken = default) =>
             SendForDocumentAsync(OptionalBodyDeadline, cancellationToken);
 
+        /// <summary>
+        /// Hands the request to the transport and says how far it got, as <see cref="PostNoContentAttemptAsync"/> and
+        /// <see cref="PatchAttemptAsync"/> do once their token is in hand: <see cref="GraphWriteStage.NotSent"/> only when
+        /// the request provably never left (<see cref="ProvablyNotSent(Exception)"/>), <see cref="GraphWriteStage.Unanswered"/>
+        /// for any other failure of the send, and <see cref="GraphWriteStage.Answered"/> with the status, the body of a
+        /// success and Graph's own error text for a failure. It does not throw for a failed write: the failure is the
+        /// attempt's.
+        /// </summary>
+        public async Task<GraphWriteAttempt> AttemptAsync(CancellationToken cancellationToken = default)
+        {
+            using var request = _request;
+            HttpResponseMessage response;
+            try
+            {
+                response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                return new GraphWriteAttempt(ProvablyNotSent(ex) ? GraphWriteStage.NotSent : GraphWriteStage.Unanswered, null, null, ex);
+            }
+
+            using (response)
+            {
+                if (response.IsSuccessStatusCode)
+                {
+                    string? answered = null;
+                    try
+                    {
+                        answered = await response.Content.ReadAsStringAsync(cancellationToken);
+                    }
+                    catch (Exception)
+                    {
+                    }
+
+                    return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null) { Body = answered };
+                }
+
+                string? error = null;
+                try
+                {
+                    error = ExtractGraphError(await response.Content.ReadAsStringAsync(cancellationToken));
+                }
+                catch (Exception)
+                {
+                    // The status was received; a body that cannot be read changes nothing about it.
+                }
+
+                return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, error, null);
+            }
+        }
+
         /// <summary><see cref="SendForDocumentAsync(CancellationToken)"/> with the body's deadline given: a test seam.</summary>
         internal async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, JsonDocument? Document)> SendForDocumentAsync(
             TimeSpan bodyDeadline, CancellationToken cancellationToken = default)

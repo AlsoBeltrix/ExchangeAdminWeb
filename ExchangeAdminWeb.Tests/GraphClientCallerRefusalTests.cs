@@ -86,7 +86,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             "Test", "First Account", "first.account@contoso.test", "first.account", "first.account@contoso.test",
             "CN=First Account,DC=contoso,DC=test", "11111111-2222-4333-8444-555555555555", null);
 
-        var result = await service.DisableAsync(account, "INC0001", "CONTOSO\\operator", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
+        var result = await service.DisableAsync(account, "INC0001", "CONTOSO\\operator", "10.0.0.1", EmergencyDisablePermission.Granting(), confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         // The credential step says what is missing and where it is set; the run goes on to the on-premises read, which
         // the closed-off directory refuses here.

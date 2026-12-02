@@ -261,6 +261,59 @@ public class GraphTokenClientTests
         Assert.Equal(GraphWriteStage.Unanswered, attempt.Stage);
     }
 
+    private static async Task<GraphWriteAttempt> PreparedAttemptAsync(Func<HttpRequestMessage, HttpResponseMessage> write)
+    {
+        var client = new GraphTokenClient("tenant", "client", "secret", new HttpClient(new WriteHandler(write)));
+        var token = await client.TakeTokenAsync(TestContext.Current.CancellationToken);
+        return await client.PreparePostNoContent("/users/x/revokeSignInSessions", null, token)
+            .AttemptAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task APreparedAttempt_Answered_CarriesTheStatusAndTheBodyOfTheSuccess()
+    {
+        var attempt = await PreparedAttemptAsync(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"value":true}""") });
+
+        Assert.Equal(GraphWriteStage.Answered, attempt.Stage);
+        Assert.Equal(HttpStatusCode.OK, attempt.Status);
+        Assert.Equal("""{"value":true}""", attempt.Body);
+        Assert.Null(attempt.Failure);
+    }
+
+    [Fact]
+    public async Task APreparedAttempt_RefusedWithA4xx_CarriesTheStatusAndGraphsOwnError()
+    {
+        var attempt = await PreparedAttemptAsync(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = new StringContent("""{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges."}}""")
+        });
+
+        Assert.Equal(GraphWriteStage.Answered, attempt.Stage);
+        Assert.Equal(HttpStatusCode.Forbidden, attempt.Status);
+        Assert.Equal("Authorization_RequestDenied: Insufficient privileges.", attempt.SafeError);
+        Assert.Null(attempt.Body);
+    }
+
+    [Fact]
+    public async Task APreparedAttempt_WhoseConnectionWasNeverMade_IsNotSent()
+    {
+        var attempt = await PreparedAttemptAsync(_ =>
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made."));
+
+        Assert.Equal(GraphWriteStage.NotSent, attempt.Stage);
+        Assert.IsType<HttpRequestException>(attempt.Failure);
+    }
+
+    [Fact]
+    public async Task APreparedAttempt_WithNoAnswer_IsUnanswered()
+    {
+        var attempt = await PreparedAttemptAsync(_ =>
+            throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
+
+        Assert.Equal(GraphWriteStage.Unanswered, attempt.Stage);
+        Assert.Null(attempt.Status);
+    }
+
     [Fact]
     public async Task DeleteWithStatusAsync_Success_ReturnsOk()
     {
