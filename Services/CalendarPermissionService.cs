@@ -450,13 +450,8 @@ public class CalendarPermissionService : ExchangeServiceBase
             var entry = Invoke(ps).FirstOrDefault();
             if (entry is null)
                 return (null, "found no entry for them");
-            var value = entry.Properties["AccessRights"]?.Value;
-            if (value is PSObject wrapped)
-                value = wrapped.BaseObject;
-            var rights = value is System.Collections.IEnumerable many and not string
-                ? string.Join(",", many.Cast<object?>().Select(right => (right is PSObject inner ? inner.BaseObject : right)?.ToString()))
-                : value?.ToString();
-            return string.IsNullOrWhiteSpace(rights) ? (null, "showed no access rights on their entry") : (rights.Trim(), null);
+            var rights = string.Join(",", AccessRightsOf(entry));
+            return rights.Length == 0 ? (null, "showed no access rights on their entry") : (rights, null);
         }
         catch (Exception ex)
         {
@@ -467,6 +462,25 @@ public class CalendarPermissionService : ExchangeServiceBase
         {
             ps.Commands.Clear();
         }
+    }
+
+    /// <summary>
+    /// The access rights a folder permission row holds, each by its own text, trimmed, empty ones dropped, a comma-joined
+    /// text taken as its parts. A right of a row deserialized through remoting is a deserialized object: its text is what
+    /// the <see cref="PSObject"/> itself gives, never its base object's, which is empty.
+    /// </summary>
+    internal static List<string> AccessRightsOf(PSObject entry)
+    {
+        var value = entry.Properties["AccessRights"]?.Value;
+        IEnumerable<object?> rights = value switch
+        {
+            null => [],
+            string or PSObject { BaseObject: string } => [value],
+            PSObject { BaseObject: System.Collections.IEnumerable many } => many.Cast<object?>(),
+            System.Collections.IEnumerable many => many.Cast<object?>(),
+            _ => [value],
+        };
+        return [.. rights.SelectMany(right => (right?.ToString() ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
     }
 
     /// <summary>

@@ -271,6 +271,44 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.EndsWith(" (Exchange reported nothing to set).", result.Message);
     }
 
+    // The entry a Set left is read by each right's own text, however the row comes back: deserialized, as an on-premises
+    // read through remoting hands it back, or live, with its rights as strings, wrapped strings or one text.
+    [Theory]
+    [InlineData(false, "deserialized")]
+    [InlineData(true, "deserialized")]
+    [InlineData(false, "strings")]
+    [InlineData(true, "strings")]
+    [InlineData(false, "wrapped")]
+    [InlineData(true, "wrapped")]
+    [InlineData(false, "text")]
+    [InlineData(true, "text")]
+    public async Task ACalendarSetReadBackAtTheLevelAsked_IsConfirmed_WhateverShapeTheRowComesBackIn(bool onPrem, string shape)
+    {
+        TheTrusteeHoldsAnEntry();
+        _h.FolderPermissionReadBackRow.Add(CalendarAccessRightsReadingTests.Row(shape, "Reviewer"));
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Unconfirmed);
+    }
+
+    // A row whose rights are an empty collection shows none: the Set is not confirmed, on either side.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACalendarSetReadBackWithNoRights_IsNotConfirmed(bool onPrem)
+    {
+        TheTrusteeHoldsAnEntry();
+        _h.FolderPermissionReadBackRow.Add(CalendarAccessRightsReadingTests.Row("deserialized"));
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed);
+        Assert.EndsWith(", but the read-back showed no access rights on their entry. The change is not confirmed. Check the permissions before trying again.", result.Message);
+    }
+
     // ---- no write names the grantee as typed -----------------------------------------------------------------------
 
     private const string TrusteeAccount = "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb";
