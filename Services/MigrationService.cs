@@ -1007,7 +1007,20 @@ public class MigrationService : ExchangeServiceBase
 
             submission.Submitting(); // the first write command is invoked next
             progress.SentAtUtc = UtcNow(); // read before the send: the time a batch this attempt creates is created at or after
-            CreateStep(ps, tracker, BatchCreateStep.Created, progress);
+            var made = CreateStep(ps, tracker, BatchCreateStep.Created, progress);
+            if (!autoStart && !autoComplete)
+                return;
+
+            // The options go to the batch this create made, by the GUID its answer gave it (CreatedBatchGuid). An answer
+            // that gives none leaves them unsent, the create partial: made, its options not applied.
+            if (CreatedBatchGuid(made, batchName) is not { } madeGuid)
+            {
+                progress.FailedAt = autoStart ? BatchCreateStep.Started : BatchCreateStep.AutoCompleteSet;
+                progress.Reason = NoCreatedBatchIdentity;
+                return;
+            }
+
+            var madeIdentity = madeGuid.ToString();
 
             // Auto-start if requested
             if (autoStart)
@@ -1016,7 +1029,7 @@ public class MigrationService : ExchangeServiceBase
                     return;
 
                 ps.AddCommand("Start-MigrationBatch")
-                  .AddParameter("Identity", batchName)
+                  .AddParameter("Identity", madeIdentity)
                   .AddParameter("ErrorAction", "Stop");
                 CreateStep(ps, tracker, BatchCreateStep.Started, progress);
             }
@@ -1028,7 +1041,7 @@ public class MigrationService : ExchangeServiceBase
                     return;
 
                 ps.AddCommand("Set-MigrationBatch")
-                  .AddParameter("Identity", batchName)
+                  .AddParameter("Identity", madeIdentity)
                   // A PAST time is the Exchange idiom for "finalise at the first opportunity".
                   // Deliberate here: this is the auto-complete the operator ticked at creation.
                   // S8 separated this from a real schedule - see
@@ -1110,6 +1123,9 @@ https://admin.exchange.microsoft.com/#/migration";
         else if (!threwOnceSent && !result.Success
             && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
             result = shortfall;
+        else if (!threwOnceSent && result.Success && progress.FailedAt is not null
+            && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, nameWasFree: nameCheck.Free) is { } withheld)
+            result = withheld; // made, and its options withheld: the answer gave no GUID to send them by
 
         // A name that could not be checked did not stop the create, and whatever the create came to says so: without the
         // check, a batch found under that name cannot be told from one that was already there.
@@ -1300,13 +1316,14 @@ https://admin.exchange.microsoft.com/#/migration";
     // One write of a create. Invoke, as every Migration write: it fails on HadErrors too. A failure is recorded with its
     // step before it goes on to RunAsync - the cmdlet's own words, and whether it was the session's (OutcomeUnknown, the
     // rule every other write here is read by) - and what its own invoke classified is carried to the operation's
-    // tracker, so the pool still discards a dead session.
-    private static void CreateStep(PowerShell ps, ConnectionErrorTracker operation, BatchCreateStep step, BatchCreateProgress progress)
+    // tracker, so the pool still discards a dead session. Returns what the write answered: the create's is the batch it made.
+    private static Collection<PSObject> CreateStep(PowerShell ps, ConnectionErrorTracker operation, BatchCreateStep step, BatchCreateProgress progress)
     {
         var own = new ConnectionErrorTracker();
+        Collection<PSObject> answer;
         try
         {
-            Invoke(ps, own);
+            answer = Invoke(ps, own);
         }
         catch (Exception ex)
         {
@@ -1323,7 +1340,30 @@ https://admin.exchange.microsoft.com/#/migration";
         }
 
         progress.Done.Add(step);
+        return answer;
     }
+
+    /// <summary>
+    /// The GUID of the batch a create made, read from what <c>New-MigrationBatch</c> answered: its <c>BatchGuid</c> property,
+    /// on the answer's object that carries the create's name - one GUID, not empty - or null when the answer gives none.
+    /// The create's follow-ups are sent by it: Set-MigrationBatch's documentation names "GUID (the BatchGuid property
+    /// value)" among the values its Identity takes, and Start-MigrationBatch's Identity is of the same type. A name the
+    /// operator typed is never used for them: another batch can be made under it between the create and its follow-up.
+    /// </summary>
+    internal static Guid? CreatedBatchGuid(IEnumerable<PSObject> answer, string batchName)
+    {
+        var guids = answer
+            .Where(batch => batch is not null && CarriesTheName(batch, batchName))
+            .Select(batch => batch.Properties["BatchGuid"]?.Value is { } value
+                && Guid.TryParse((value is PSObject wrapped ? wrapped.BaseObject : value).ToString(), out var guid)
+                && guid != Guid.Empty ? guid : (Guid?)null)
+            .ToList();
+        return guids.Count > 0 && guids.All(guid => guid is not null) && guids.Distinct().Count() == 1 ? guids[0] : null;
+    }
+
+    /// <summary>Why a create's options were not sent when its answer gave no batch GUID to send them by.</summary>
+    internal const string NoCreatedBatchIdentity =
+        "Exchange's answer to the create did not give the batch's GUID, so it was not sent: sent by the batch's name it could reach another batch made under that name since";
 
     /// <summary>
     /// The result of a create that failed at a write and may have left a batch behind, or null when it left none: the

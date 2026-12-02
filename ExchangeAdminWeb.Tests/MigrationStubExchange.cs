@@ -727,6 +727,7 @@ internal sealed class MigrationStubExchange : IDisposable
         state.Commands.Add(new SessionStateFunctionEntry("Disconnect-ExchangeOnline",
             "[CmdletBinding()] param($ConnectionId, [switch] $Confirm)"));
         state.Commands.Add(new SessionStateFunctionEntry("Write-StandInRecord", WriteStandInRecord));
+        state.Commands.Add(new SessionStateFunctionEntry("Resolve-StandInBatch", ResolveStandInBatch));
 
         foreach (var (name, parameters, answer) in Stubs)
         {
@@ -750,6 +751,16 @@ internal sealed class MigrationStubExchange : IDisposable
 
     // kd-89. The nested writer Lookup rethrows from.
     private const string WriteStandInRecord = "[CmdletBinding()] param($Record) $PSCmdlet.WriteError($Record)";
+
+    // The name a batch is held under, for an identity that is its name or its BatchGuid; the identity itself otherwise.
+    private const string ResolveStandInBatch = """
+        param([string] $Identity)
+        foreach ($name in @($Batches.Keys)) { $guid = $Batches[$name].BatchGuid; if ($null -ne $guid -and [string]$guid -ieq $Identity) { return $name } }
+        $Identity
+        """;
+
+    /// <summary>The BatchGuid of the batch held under <paramref name="name"/>, as a create made it and its follow-ups name it.</summary>
+    public string BatchGuidOf(string name) => ((PSObject)Batches[name]!).Properties["BatchGuid"].Value.ToString()!;
 
     private static readonly (string Name, string Parameters, string Answer)[] Stubs =
     [
@@ -776,9 +787,10 @@ internal sealed class MigrationStubExchange : IDisposable
             {{Lookup}}
             """),
         ("Set-MigrationBatch", "[string] $Identity, [object] $ApproveSkippedItems, [object] $CompleteAfter", $$"""
-            if (-not $Batches.ContainsKey($Identity)) { {{Lookup}}; return }
+            $held = Resolve-StandInBatch $Identity
+            if (-not $Batches.ContainsKey($held)) { {{Lookup}}; return }
             if ($PSBoundParameters.ContainsKey('CompleteAfter') -and -not $Behaviour['SetBatchChangesNothing']) {
-                $Batches[$Identity].CompleteAfter = $CompleteAfter
+                $Batches[$held].CompleteAfter = $CompleteAfter
             }
             """),
         ("Set-MigrationUser", "[string] $Identity, [object] $ApproveSkippedItems, [object] $CompleteAfter, [switch] $Confirm", ""),
@@ -789,16 +801,22 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($Behaviour['CompleteClearsSchedule']) { $Batches[$Identity].PSObject.Properties.Remove('CompleteAfter') }
             if ($Behaviour['CompletionStatus']) { $Batches[$Identity].Status = [string]$Behaviour['CompletionStatus'] }
             """),
-        ("Start-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
+        // A batch addressed by a GUID no batch held carries is Exchange's not-found; by a name, it answers as before.
+        ("Start-MigrationBatch", "[string] $Identity, [switch] $Confirm", $$"""
+            $parsed = [guid]::Empty
+            if ([guid]::TryParse($Identity, [ref] $parsed) -and -not $Batches.ContainsKey((Resolve-StandInBatch $Identity))) { {{Lookup}}; return }
+            """),
         // A read of a mailbox's Send As entries in Exchange Online. Nothing here makes one: it answers nothing, and is
         // here so that a read that was sent shows in the call list.
         ("Get-RecipientPermission", "[string] $Identity, [string] $AccessRights, [string] $Trustee, [string] $ResultSize", ""),
         ("Stop-MigrationUser", "[string] $Identity, [switch] $Confirm", ""),
         ("Stop-MigrationBatch", "[string] $Identity, [switch] $Confirm", ""),
         // A batch that is created is held from then on, as Exchange holds it: Get-MigrationBatch finds it and
-        // Set-MigrationBatch writes it. One already held under the name is left as it is.
+        // Set-MigrationBatch writes it, by its name or its BatchGuid. One already held under the name is left as it is. The
+        // create answers the batch, as Exchange's does; Behaviour["CreateAnswersNothing"]: it answers nothing.
         ("New-MigrationBatch", "[string] $Name, [object] $CSVData, [object] $SourceEndpoint, [object] $TargetEndpoint, [object] $TargetDeliveryDomain, [object] $TargetDatabases, [object] $NotificationEmails, [object] $AutoStart, [object] $AutoComplete", """
-            if (-not $Batches.ContainsKey($Name)) { $Batches[$Name] = [pscustomobject]@{ Identity = $Name; TotalCount = 1; CompleteAfter = $null; Status = 'Created' } }
+            if (-not $Batches.ContainsKey($Name)) { $Batches[$Name] = [pscustomobject]@{ Identity = $Name; BatchGuid = [guid]::NewGuid(); TotalCount = 1; CompleteAfter = $null; Status = 'Created' } }
+            if (-not $Behaviour['CreateAnswersNothing']) { $Batches[$Name] }
             """),
         // aud-a23k. MailboxSize / ArchiveSize: the TotalItemSize reported instead (null: no row); NoArchive: the archive read
         // is Exchange's not-found; StatisticsCancelled: a cancellation, which neither read's own catch takes.

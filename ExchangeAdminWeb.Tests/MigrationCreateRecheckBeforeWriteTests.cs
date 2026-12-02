@@ -46,6 +46,15 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
     public void Dispose() => _exchange.Dispose();
 
+    // Runs at each ask, with its number: where a test changes Exchange while the create waits for an answer.
+    private Action<int>? _whileAsking;
+
+    private int Asked(int ask)
+    {
+        _whileAsking?.Invoke(ask);
+        return ask;
+    }
+
     // The page with the mailboxes checked eligible, on the tab the handler belongs to, its options set. Its authorization
     // grants the first _granted asks; every later one is refused, or cannot be read.
     private RenderableMigration Page(MigrationService service, string handler, bool autoStart, bool autoComplete, params string[] mailboxes)
@@ -53,7 +62,7 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
         var page = _exchange.Page(service);
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(_ => Task.FromResult(Interlocked.Increment(ref _asks) <= _granted
+            .Returns(_ => Task.FromResult(Asked(Interlocked.Increment(ref _asks)) <= _granted
                 ? AuthorizationResult.Success()
                 : _unreadable
                     ? AuthorizationResult.Failed(AuthorizationFailure.Failed([new AuthorizationStoreUnreadable(Substitute.For<IAuthorizationHandler>(), Unreadable)]))
@@ -207,7 +216,7 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
         await Call(page, SingleCreate);
 
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {Wave}"], CreateWrites());
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(Wave)}"], CreateWrites());
         var expected = $"Partial: migration batch '{Wave}' was created with 1 mailbox(es) and told to start, but auto-complete was NOT set: "
             + "your permission to create migration batches could no longer be confirmed (MigrationCreate authorization denied), so it was not sent. "
             + "The batch exists and will not complete by itself. Complete it from Migration Status once it has synced. Do not create it again.";
@@ -225,12 +234,66 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
         await Call(page, handler);
 
-        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {Wave}", $"Set-MigrationBatch -CompleteAfter {Wave}"], CreateWrites());
+        var made = _exchange.BatchGuidOf(Wave);
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {made}", $"Set-MigrationBatch -CompleteAfter {made}"], CreateWrites());
         Assert.Equal(4, _asks);
         Assert.True(Created(page, handler).Success, Created(page, handler).Message);
         var row = Assert.Single(_exchange.AuditEvents());
         Assert.Equal(("CreateMigrationBatch_ToCloud", "Success"), (Action(row), row.GetProperty("result").GetString()));
         Assert.True(Assert.Single(_email.Mails).Success);
+    }
+
+    // The batch the create made deleted and another made under its name while the start waits for its ask: the start goes
+    // to the batch the create made, by the GUID its answer gave, and the replacement is neither started nor set to complete.
+    [Theory]
+    [InlineData(SingleCreate)]
+    [InlineData(BulkCreate)]
+    public async Task ACreate_WhoseBatchIsReplacedUnderItsNameBeforeTheStart_DoesNotStartTheReplacement(string handler)
+    {
+        string? made = null;
+        var replacement = Guid.NewGuid().ToString();
+        _whileAsking = ask =>
+        {
+            if (ask != 3) // the start's ask: the page's, then New-MigrationBatch's
+                return;
+            made = _exchange.BatchGuidOf(Wave);
+            _exchange.Batches[Wave] = Row(("Identity", Wave), ("BatchGuid", Guid.Parse(replacement)), ("TotalCount", 1), ("CompleteAfter", null), ("Status", "Created"));
+        };
+        var page = Page(_exchange.Service(), handler, autoStart: true, autoComplete: true, Mailboxes(handler));
+
+        await Call(page, handler);
+
+        Assert.NotNull(made);
+        Assert.Equal(["New-MigrationBatch", $"Start-MigrationBatch {made}"], CreateWrites());
+        Assert.DoesNotContain(_exchange.CallList(), call => call.Contains(replacement, StringComparison.OrdinalIgnoreCase) || call == $"Start-MigrationBatch {Wave}");
+        Assert.Null(((System.Management.Automation.PSObject)_exchange.Batches[Wave]!).Properties["CompleteAfter"].Value);
+        var shown = Created(page, handler);
+        Assert.False(shown.Success, shown.Message);
+        Assert.StartsWith($"Partial: migration batch '{Wave}' was created with {Mailboxes(handler).Length} mailbox(es) but NOT started: ", shown.Message, StringComparison.Ordinal);
+        AssertRendered(page, shown.Message);
+    }
+
+    // An answer to the create that gives no batch GUID: the batch is made, and its options are not sent by its name - the
+    // create is partial, made and its options not applied.
+    [Fact]
+    public async Task ACreate_WhoseAnswerGivesNoBatchGuid_IsMade_AndItsOptionsAreNotSent()
+    {
+        _exchange.Behaviour["CreateAnswersNothing"] = true;
+        var page = Page(_exchange.Service(), SingleCreate, autoStart: true, autoComplete: true, Alice);
+
+        await Call(page, SingleCreate);
+
+        Assert.Equal(["New-MigrationBatch"], CreateWrites());
+        Assert.Equal(2, _asks); // the page's and New-MigrationBatch's: nothing more was to be sent
+        var expected = $"Partial: migration batch '{Wave}' was created with 1 mailbox(es) but NOT started: {MigrationService.NoCreatedBatchIdentity}. "
+            + "The batch exists and has not started. Auto-complete was not set, so it will not complete by itself. "
+            + "Start it from Migration Status with Resume, or delete it there. Do not create it again.";
+        Assert.Equal((false, expected), (Created(page, SingleCreate).Success, Created(page, SingleCreate).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(("Partial", "created", "requested, NOT applied", "requested, NOT applied"),
+            (row.GetProperty("outcome").GetString(), row.GetProperty("batchCreated").GetString(),
+                row.GetProperty("autoStartOutcome").GetString(), row.GetProperty("autoCompleteOutcome").GetString()));
+        AssertRendered(page, expected);
     }
 
     // A protected mailbox the operator services: its grant is asked again before the create, from the servicer entry as it
