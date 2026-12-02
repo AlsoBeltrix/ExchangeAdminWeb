@@ -215,6 +215,18 @@
         isLoading = true;
         result = null;
 
+        // The page being open is not the permission: the module may since have been disabled, or the operator's
+        // section access removed. Asked afresh here, before anything is read and before an activity is opened for a
+        // read; an answer that could not be had refuses. The ask never throws.
+        if (await ReportRefusalAsync() is { } refusal)
+        {
+            result = new DelegationReportResult { EmailAddress = target, Error = refusal };
+            isLoading = false;
+            Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, false, refusal,
+                extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+            return;
+        }
+
         // Three nested permission loops per recipient, so this is one of the slowest reads in
         // the app. Indeterminate: the recipient count is not known until it is walked.
         using var activity = Progress.Begin(
@@ -223,18 +235,6 @@
         var audited = false;
         try
         {
-            // The page being open is not the permission: the module may since have been disabled, or the operator's
-            // section access removed. Asked afresh here, before anything is read; an answer that could not be had refuses.
-            if (await ReportRefusalAsync() is { } refusal)
-            {
-                activity.Complete(false, refusal);
-                result = new DelegationReportResult { EmailAddress = target, Error = refusal };
-                audited = true;
-                Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, false, refusal,
-                    extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
-                return;
-            }
-
             result = await DelegationService.GetMailboxDelegationAsync(target);
 
             // A18: a report missing a section it could not read is not a successful report.
