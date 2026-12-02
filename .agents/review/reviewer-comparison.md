@@ -1658,3 +1658,42 @@ Older defects the review found beside the slice, NOT the slice's - ADMITTED and 
 
 Repairs to the slice: a fresh Opus agent on the branch (scratchpad `brief-h8-repairs.md`); verified by gates
 and guard proofs, no further Codex pass (spend rule). Not part of the like-for-like tally.
+
+## Re-check batch 2: Cloud Password Reset, Out of Office, the family A repairs (008f7a53..ebc5faa0) - cross-family (Codex), general pass and narrow write pass
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; 2026-12-02; capability proof
+passed in both. Verbatim: `.agents/review/recheck-2a23-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 2 HIGH, 5 MEDIUM, 3 LOW. Narrow: 1 HIGH, 3 MEDIUM, 1 LOW. Found sound by both:
+each password-reset PATCH has its own ask after the token and the request are ready; a refusal before the save
+stops both writes, one after it keeps the save and skips the password; Out of Office's retry asks again on the
+new connection, its on-premises ask sits after the session and the command, and a refused write's cleanup
+cannot run the queued command; the new revocation tests drive the real mark. Triage by the supervisor
+(2026-12-02), quoted lines read in the code:
+
+- G1 (reviewer HIGH; supervisor LOW; ADMITTED, ROUTED): the ask reads the circuit's current principal, and
+  nothing compares it with the account that began the operation, so a circuit that reconnected under another
+  account could finish the first operator's reset and reveal under its own grants, audited under the first.
+  A property of the shared piece (every module's ask), not of this range; it needs a circuit taken over by a
+  second authenticated account that itself holds the grants. Repair: `WritePermission` binds to the account of
+  its first ask and refuses a later ask by another - its own small shared-piece slice.
+- G2 / W4 (HIGH/MEDIUM): ADMITTED - the last repair made any success status a "Created"; only 201 confirms.
+- G3 (MEDIUM): ADMITTED - a 201 whose body breaks in transfer throws and is audited as failed.
+- G4 / W1 (MEDIUM/HIGH): ADMITTED - both pages `return;` inside an open element when unavailable (older than
+  the range; the real renderer rejects the tree), the new tests read frames and so pass on it, and after a
+  reveal-mode reset the page says the password "is shown below" without showing it. A sweep of every page for
+  the same shape is asked for, report only.
+- G5 / W2 (MEDIUM): ADMITTED - an unreadable check is recorded as `PermissionDenied` in the row and the mail,
+  and a refusal after the employee-ID save stores "Nothing was written".
+- W3 (MEDIUM): ADMITTED - a 504 on the save is "not saved" (older; the shared rule calls it outcome-unknown).
+- G6 (MEDIUM): ADMITTED in part - the Named Locations guard decides from two reads; one snapshot. The Graph
+  client factory's wording of an unreadable configuration is the owner's go item 6 (name the cause), not here.
+- G7 (MEDIUM): ADMITTED - "is seen at the next session re-check" overstates (a failed directory read keeps the
+  last answer; revalidation can be off): "detected by the next successful session re-check".
+- G8 (LOW), G9 (LOW), G10 (LOW), W5 (LOW): ADMITTED - the first ordinary Out of Office denial lacks the refusal
+  fields; a token failure is worded as "not configured"; the guide's list omits Out of Office; a logger that
+  throws inside the classifying `try` turns a refusal into "sent".
+
+Repairs: a fresh Opus agent, branch `fix/recheck-before-write-2-repairs` (scratchpad
+`brief-d2a-repairs-2.md`), ten commits and the sweep; verified by gates and guard proofs, no further Codex pass
+(spend rule). The lessons are item 11 of `brief-d2-common.md` and were sent to the family B agent in flight.
