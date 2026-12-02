@@ -3,6 +3,7 @@ using System.Management.Automation.Runspaces;
 using ExchangeAdminWeb.Models.AccountLockoutRemediation;
 using ExchangeAdminWeb.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 
 namespace ExchangeAdminWeb.Tests;
@@ -47,10 +48,12 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         {
             CredentialLookup = _ => Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO")),
             RemoteShell = StandInRemoteShell,
-            SidReader = (_, _, _) =>
+            // jdoe's SID is Sid; any other user's is its own, its objectGUID read from its distinguished name.
+            SidReader = (dn, _, _) =>
             {
                 DuringTheSidRead?.Invoke();
-                return (Sid, "guid-jdoe");
+                var name = dn[3..dn.IndexOf(',')];
+                return (name == "jdoe" ? Sid : $"S-1-5-21-1000-2000-3000-{2000 + name.Length}", $"guid-{name}");
             },
         };
         _remote.Sent += () => _h.Sequence.Add(RemoteLogoff);
@@ -223,6 +226,29 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         Assert.DoesNotContain(_h.AuditRows(), row => Text(row, "error") == "protected for the test");
     }
 
+    // ---- a run of several users ------------------------------------------------------------------------------------
+
+    // One user blocked by the guard - a protected user whose servicer entry cannot be read - and another logged off: the
+    // blocked user's row is kept in the result, and the counts, the summary audit row and the mail count it.
+    [Fact]
+    public async Task AMixedRun_KeepsTheBlockedUsersRow_AndCountsIt()
+    {
+        _protection.ProtectedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "jdoe" };
+        _h.SectionStore.ReadsFail = true;
+        var result = await Sweep(new SwitchableCircuit(_h.CurrentOperator), displayName: Operator, users: ["jdoe", "asmith"]);
+
+        Assert.Equal(1, _remote.Count);
+        Assert.Equal(1, result.SessionHitCount);
+        var blocked = Assert.Single(result.Rows, row => row.Action == "servicer-unreadable");
+        Assert.Equal("jdoe", blocked.User);
+        Assert.Equal(1, result.FailureCount);
+        var summary = _h.AuditRows().Single(row => Text(row, "target") == "(multiple)" && row.TryGetProperty("failureRows", out _));
+        Assert.Equal(1, summary.GetProperty("failureRows").GetInt32());
+        var mailed = (IReadOnlyDictionary<string, string>)_h.Email.ReceivedCalls()
+            .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        Assert.Equal("1", mailed["Failures"]);
+    }
+
     // ---- the first ask, through the shared permission --------------------------------------------------------------
 
     // The operation's first ask goes through the shared permission, so the operation is bound to the account it read: a
@@ -280,13 +306,13 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
     }
 
     // An execute sweep of one named computer: no directory search, the users' checks and SID reads stood in.
-    private Task<AccountLogoffResult> Sweep(SwitchableCircuit circuit, string displayName)
+    private Task<AccountLogoffResult> Sweep(SwitchableCircuit circuit, string displayName, string[]? users = null)
     {
         var permission = new WritePermission(circuit.State(), _h.Authorization, _h.Revocation, NullLogger.Instance, "a remote logoff")
             .Requiring(AccessPolicy, AccessDenied)
             .Requiring(LogoffPolicy, "You are not authorized to log users off.", "Authorization denied before remote logoff.");
         return _service.SweepScopedComputersAsync(
-            new AccountScopedLogoffRequest(["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
+            new AccountScopedLogoffRequest(users ?? ["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
             new AccountLockoutOperatorContext(_h.CurrentOperator, displayName, "10.0.0.5", permission));
     }
 
@@ -366,13 +392,16 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
     {
         public bool Protects { get; set; }
 
+        /// <summary>When set, only these users are protected (by account name), whatever <see cref="Protects"/> says.</summary>
+        public HashSet<string>? ProtectedUsers { get; set; }
+
         public override Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> ResolveWithExchangeFallbackAsync(string identity) =>
             Task.FromResult<(ResolvedDirectoryPrincipal?, ResolutionStatus)>((new ResolvedDirectoryPrincipal(
                 "AD", identity, $"{identity}@contoso.test", identity, $"{identity}@contoso.test",
                 $"CN={identity},OU=Users,DC=contoso,DC=test", $"guid-{identity}", null), ResolutionStatus.Resolved));
 
         public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) =>
-            Task.FromResult(Protects
+            Task.FromResult((ProtectedUsers?.Contains(target.SamAccountName ?? "") ?? Protects)
                 ? ProtectedPrincipalResult.Protected("protected for the test", ProtectionRule)
                 : ProtectedPrincipalResult.NotProtected());
     }

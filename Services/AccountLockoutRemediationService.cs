@@ -379,6 +379,10 @@ public sealed class AccountLockoutRemediationService
         // Set once the remote step is reached on an execute request: what the result's Executed reports.
         var logoffAttempted = false;
 
+        // The rows of the users the guard blocked: carried into every result after it, so a user blocked beside one
+        // logged off is reported, counted and mailed with the rest.
+        var guardRows = new List<ComputerSessionActionRow>();
+
         try
         {
             var realMachines = machineMap.Where(kvp => kvp.Key != "(unknown)").ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
@@ -433,12 +437,13 @@ public sealed class AccountLockoutRemediationService
                 var guard = await GuardTargetUsersAsync(realMachines, context, ticketNumber, action, servicedProtection);
                 realMachines = guard.machineMap;
                 approvedPrincipals = guard.approved;
-                if (guard.rows.Count > 0 && realMachines.Count == 0)
+                guardRows = guard.rows;
+                if (guardRows.Count > 0 && realMachines.Count == 0)
                 {
-                    var blocked = guard.rows.Count(r => !r.Success);
+                    var blocked = guardRows.Count(r => !r.Success);
                     var message = $"All target users were blocked before logoff. {blocked} blocked row(s).";
                     scope.Complete(false, message);
-                    return new AccountLogoffResult(false, message, false, 0, 0, blocked, guard.rows);
+                    return new AccountLogoffResult(false, message, false, 0, 0, blocked, guardRows);
                 }
             }
 
@@ -453,7 +458,8 @@ public sealed class AccountLockoutRemediationService
             {
                 // The rows are assembled the way the main path assembles them, so a run that found only
                 // events with no caller computer still explains itself with its blank-source rows.
-                var earlyRows = sidMapping.rows.ToList();
+                var earlyRows = guardRows.ToList();
+                earlyRows.AddRange(sidMapping.rows);
                 earlyRows.AddRange(includeBlankSourceRows.Select(BlankSourceRow));
                 var blocked = earlyRows.Count(r => !r.Success);
                 var message = $"No target user could be matched to a directory SID. {blocked} blocked row(s).";
@@ -483,7 +489,9 @@ public sealed class AccountLockoutRemediationService
                     AuditLogoff(context, action, "(multiple)", false, ticketNumber, refusal.Recorded, extra);
                     _operationTrace.Step("AuthorizeBeforeRemoteLogoff", "Failed", details: new Dictionary<string, object?> { ["policy"] = LogoffPolicy });
                     scope.Complete(false, refusal.Message);
-                    return EmptyLogoffResult(refusal.Message);
+                    // Nothing was sent; the users blocked before the send are still reported.
+                    var notSentRows = guardRows.Concat(sidMapping.rows).ToList();
+                    return new AccountLogoffResult(false, refusal.Message, false, 0, 0, notSentRows.Count(r => !r.Success), notSentRows);
                 }
 
                 rows = sent.Result!;
@@ -498,6 +506,7 @@ public sealed class AccountLockoutRemediationService
             }
 
             var allRows = rows.ToList();
+            allRows.AddRange(guardRows);
             allRows.AddRange(sidMapping.rows);
 
             allRows.AddRange(includeBlankSourceRows.Select(BlankSourceRow));
@@ -527,9 +536,9 @@ public sealed class AccountLockoutRemediationService
             _operationTrace.Step(action, "Failed", backend: "WinRM", exception: ex);
             AuditLogoff(context, action, "(multiple)", false, ticketNumber, SafeError(ex), new Dictionary<string, object?> { ["execute"] = execute });
             scope.Complete(false, message, ex);
-            return new AccountLogoffResult(false, message, logoffAttempted, machineMap.Count, 0, 1, [
-                new ComputerSessionActionRow("", "", "", "", "failed", false, SafeError(ex))
-            ]);
+            var failedRows = guardRows.ToList();
+            failedRows.Add(new ComputerSessionActionRow("", "", "", "", "failed", false, SafeError(ex)));
+            return new AccountLogoffResult(false, message, logoffAttempted, machineMap.Count, 0, failedRows.Count(r => !r.Success), failedRows);
         }
     }
 
