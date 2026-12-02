@@ -263,9 +263,11 @@ written to the audit log.
 - **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
   directory-synced, then this module's on-premises configuration is read; only when it is configured is a synced
   mailbox bound to its on-premises account by the on-premises SID Microsoft Graph reports for it, as Mailbox
-  Permissions binds a grantee, and only then is the on-premises session opened. The Send As section then lists "Exchange Online" and
-  "On-premises" apart, so a holder on one side only - such as a grant whose other half is missing - shows as such.
-  Names are listed as each side reports them (an address in Exchange Online, `DOMAIN\name` on-premises); the page does
+  Permissions binds a grantee, and only then is the on-premises session opened. The Send As section then lists the
+  entries of "Exchange Online" and "On-premises" apart, so an entry on one side only - such as a grant whose other half
+  is missing - shows as such. Each entry is marked Allow or Deny on both sides (in Exchange Online as
+  `Get-RecipientPermission` reports its `AccessControlType`, "(not reported)" when it does not), so a Deny is never
+  read as a holder. Names are listed as each side reports them (an address in Exchange Online, `DOMAIN\name` on-premises); the page does
   not match them for you.
 - **The on-premises list** is the account's entries that name Send As, read by the account's objectGUID with the same
   read Mailbox Permissions uses after an on-premises Send As change (`Get-User | Get-ADPermission`): each is marked Allow

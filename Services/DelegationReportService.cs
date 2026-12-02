@@ -272,7 +272,12 @@ public class DelegationReportService : ExchangeServiceBase
                     var trustee = perm.Properties["Trustee"]?.Value?.ToString();
                     if (trustee != null && !trustee.Equals("NT AUTHORITY\\SELF", StringComparison.OrdinalIgnoreCase))
                     {
-                        result.SendAs.Add(new DelegationEntry { User = trustee });
+                        // Allow and Deny kept: an explicit Deny is listed as one, never as a holder.
+                        result.SendAs.Add(new DelegationEntry
+                        {
+                            User = trustee,
+                            AccessControlType = perm.Properties["AccessControlType"]?.Value?.ToString(),
+                        });
                     }
                 }
 

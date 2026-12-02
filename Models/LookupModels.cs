@@ -54,6 +54,12 @@ public enum OnPremSendAsState
 public class DelegationEntry
 {
     public required string User { get; set; }
+
+    /// <summary>Allow or Deny, as Exchange Online reports a Send As entry; null when the row does not say, and for Full Access.</summary>
+    public string? AccessControlType { get; set; }
+
+    /// <summary>A Send As entry as the page names it beside the on-premises column: Allow or Deny, or that the row did not say.</summary>
+    public string Kind => AccessControlType is { Length: > 0 } type ? type : "(not reported)";
 }
 
 public class OnPremSendAsEntry

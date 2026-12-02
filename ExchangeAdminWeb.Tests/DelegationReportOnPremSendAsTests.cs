@@ -110,6 +110,24 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     }
 
     [Fact]
+    public async Task TheExchangeOnlineColumn_KeepsAllowAndDeny_SoADeniedTrusteeIsNotListedAsAHolder()
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test", "denied.online@contoso.test"], cloudDenied: ["denied.online@contoso.test"]);
+        service.AdRows.Add(Row(@"CONTOSO\denied.online"));
+
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
+
+        Assert.Equal([("both.sides@contoso.test", "Allow"), ("denied.online@contoso.test", "Deny")],
+            result.SendAs.Select(entry => (entry.User, entry.Kind)).ToArray());
+        Assert.Equal("(not reported)", new DelegationEntry { User = "someone@contoso.test" }.Kind);
+
+        // The page shows the mark in both columns, as the on-premises one always has.
+        var markup = RazorSyntax.CommentsBlanked(File.ReadAllText(Path.Combine(ProgressScan.RepoRoot(), "Components", "Pages", "DelegationReport.razor")));
+        const string MarkedRow = "<tr><td>@entry.User</td><td>@entry.Kind</td></tr>";
+        Assert.Equal(2, markup.Split(MarkedRow).Length - 1);
+    }
+
+    [Fact]
     public async Task NoSecretSetForThisModule_SaysTheEntriesAreNotShown_OpensNoSession_AndTheCloudPartIsAsBefore()
     {
         // Mailbox Permissions has its secret; this module has none. It never borrows that one.
@@ -398,7 +416,8 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     /// </param>
     /// <param name="configReadsAnswered">When set, the reads of this module's configuration after the first so many fail.</param>
     private StandInService Build(string[] cloudTrustees, int? ownSecret = OwnSecret,
-        string? serverUri = "https://exchange.contoso.test/PowerShell/", string mailbox = "synced", int? configReadsAnswered = null)
+        string? serverUri = "https://exchange.contoso.test/PowerShell/", string mailbox = "synced", int? configReadsAnswered = null,
+        string[]? cloudDenied = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -435,6 +454,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
             var state = InitialSessionState.CreateDefault2();
             state.Variables.Add(new SessionStateVariableEntry("CloudTrustees", cloudTrustees, null));
             state.Variables.Add(new SessionStateVariableEntry("CloudReads", CloudReads, null));
+            state.Variables.Add(new SessionStateVariableEntry("CloudDenied", cloudDenied ?? [], null));
             state.Commands.Add(new SessionStateFunctionEntry("Disconnect-ExchangeOnline",
                 "[CmdletBinding()] param([string] $ConnectionId, [switch] $Confirm)"));
             state.Commands.Add(new SessionStateFunctionEntry("Get-MailboxPermission", """
@@ -445,7 +465,9 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
             state.Commands.Add(new SessionStateFunctionEntry("Get-RecipientPermission", """
                 [CmdletBinding()] param([string] $Identity)
                 $CloudReads.Enqueue("$Identity")
-                foreach ($trustee in $CloudTrustees) { [pscustomobject]@{ Trustee = $trustee; AccessRights = 'SendAs' } }
+                foreach ($trustee in $CloudTrustees) {
+                    [pscustomobject]@{ Trustee = $trustee; AccessRights = 'SendAs'; AccessControlType = $(if ($CloudDenied -contains $trustee) { 'Deny' } else { 'Allow' }) }
+                }
                 [pscustomobject]@{ Trustee = 'NT AUTHORITY\SELF'; AccessRights = 'SendAs' }
                 """));
             state.Commands.Add(new SessionStateFunctionEntry("Get-MailboxFolderStatistics", """
