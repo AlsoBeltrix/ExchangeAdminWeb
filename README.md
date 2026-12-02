@@ -1720,6 +1720,14 @@ Authorize or deauthorize DHCP servers in Active Directory.
 - Authorize a server by IP/hostname to allow DHCP service in the domain
 - Deauthorize a server to revoke DHCP serving rights
 - Confirmation dialog (high-privilege operation)
+- The permission is checked after the ticket, before the Enterprise Admin credential is read,
+  and a last time once the session is open and a domain controller has been found, as the
+  final step before the change is sent; an operator who lost it meanwhile is refused, nothing
+  is sent and the refusal is recorded. A check that could not be made - the access settings
+  could not be read, or it did not answer in time - refuses the same way and is told and
+  recorded as "Authorization could not be re-checked", never as a denial. The audit record of
+  a refusal says what refused (`refusedAt`), that nothing was attempted
+  (`mutationAttempted: false`) and, when the last check found it, `foundAtRecheck: true`
 - Results can be downloaded as CSV (`DnsName,IpAddress`)
 - **Requires:** Module-specific Delinea secret (Enterprise Admin credentials)
 - Section access key: `DhcpAuthorization`

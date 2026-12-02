@@ -1,0 +1,177 @@
+using System.Management.Automation.Runspaces;
+using System.Reflection;
+using ExchangeAdminWeb.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
+using Page = ExchangeAdminWeb.Components.Pages.DhcpAuthorization;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// A DHCP server's authorization and deauthorization ask the operator's permission again as the last thing awaited
+/// before the change is issued - after the Enterprise Admin credential, the session and the domain controller's
+/// discovery: an operator whose permission goes while the domain controller is being found issues nothing and is
+/// refused as an operator without it is; one whose permission cannot be read then is refused in the shared piece's words.
+/// </summary>
+/// <remarks>
+/// The compiled page's handlers, driven by reflection over the real <see cref="DhcpAuthorizationService"/>, a stand-in
+/// vault, and a local runspace whose Import-Module, Get-ADDomainController, Invoke-Command and Get-DhcpServerInDC are
+/// stand-in functions. No directory, no vault, no remote command.
+/// </remarks>
+public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
+{
+    private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+    private const string Policy = "DhcpAuthorization";
+    private const string Server = "dhcp01.example.test";
+    private const string Address = "10.0.0.67";
+    private const string Discovery = "discover";
+
+    private readonly RecheckBeforeWriteHarness _h = new();
+    private readonly CancellableVaultCredentials _vault = new("DhcpAuthorization") { WaitsAtSecretRequest = int.MaxValue };
+
+    public void Dispose()
+    {
+        _vault.Dispose();
+        _h.Dispose();
+    }
+
+    /// <summary>Run while the domain controller is being discovered: where a test withdraws the permission.</summary>
+    private Action? _duringDiscovery;
+
+    public static TheoryData<string, bool> ChangesAndWithdrawals()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var change in new[] { "Authorize", "Deauthorize" })
+        {
+            data.Add(change, false);
+            data.Add(change, true);
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string> Changes() => new() { "Authorize", "Deauthorize" };
+
+    [Theory]
+    [MemberData(nameof(ChangesAndWithdrawals))]
+    public async Task PermissionWithdrawnWhileTheDomainControllerWasFound_IssuesNothing_AndRecordsTheRefusal(string change, bool byRevokingTheCircuit)
+    {
+        var page = PageFor();
+        _duringDiscovery = () => _h.Withdraw(byRevokingTheCircuit);
+
+        await Run(page, change);
+
+        Assert.Equal([$"ask {Policy}", Discovery, $"ask {Policy}"], _h.Sequence);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"DHCP_{change}", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal($"{Server} ({Address})", Text(row, "target"));
+        Assert.Equal(Ticket, Text(row, "ticket"));
+        Assert.Equal("Authorization denied", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.Equal("Authorization denied.", shown.Message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangesAndWithdrawals))]
+    public async Task APermissionThatCannotBeRead_IsRefused_IssuesNothing_AndSaysSo(string change, bool atTheServicesAsk)
+    {
+        var page = PageFor();
+        if (atTheServicesAsk)
+            _duringDiscovery = () => _h.PermissionStoreUnreadable = true;
+        else
+            _h.PermissionStoreUnreadable = true;
+
+        await Run(page, change);
+
+        Assert.DoesNotContain(_h.Sequence, step => step.StartsWith("Invoke-Command", StringComparison.Ordinal));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"DHCP_{change}", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: atTheServicesAsk);
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown.Message);
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
+    // The order is the rule: the domain controller is found before the service's ask, and only the change follows it.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task PermissionHeldThroughout_IsAskedLastBeforeTheChange_AndTheChangeIsIssued(string change)
+    {
+        var page = PageFor();
+
+        await Run(page, change);
+
+        var cmdlet = change == "Authorize" ? "Add" : "Remove";
+        Assert.Equal(
+            [$"ask {Policy}", Discovery, $"ask {Policy}", $"Invoke-Command {cmdlet} {Server},{Address}", "Get-DhcpServerInDC"],
+            _h.Sequence);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"DHCP_{change}", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        Assert.Equal(1, _h.AdminNotifications());
+    }
+
+    private static DhcpOperationResult Shown(Page page) =>
+        (DhcpOperationResult?)typeof(Page).GetField("operationResult", PrivateInstance)!.GetValue(page)
+        ?? throw new InvalidOperationException("the page showed no result");
+
+    private Page PageFor()
+    {
+        var page = new Page();
+        _h.Inject(page, checksPrincipals: false);
+        SetProperty(page, "DhcpService", new DhcpAuthorizationService(
+            NullLogger<DhcpAuthorizationService>.Instance, _vault.Service, _vault.ModuleConfig) { NewRunspace = StandInRunspace });
+        SetField(page, "ticketNumber", Ticket);
+        SetField(page, "newDnsName", Server);
+        SetField(page, "newIpAddress", Address);
+        return page;
+    }
+
+    private static Task Run(Page page, string change) => change == "Authorize"
+        ? Call(page, "AuthorizeServer")
+        : Call(page, "RemoveServer", new DhcpServerEntry { DnsName = Server, IpAddress = Address });
+
+    // A local runspace whose directory and remoting commands are stand-ins that say, in the harness's ordered record,
+    // that they ran. Plain functions: nothing is imported and nothing leaves the process.
+    private Runspace StandInRunspace()
+    {
+        var state = InitialSessionState.CreateDefault();
+        state.Variables.Add(new SessionStateVariableEntry("note", (Action<string>)Note, "the test's ordered record"));
+        state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "nothing is loaded by a command's name"));
+        state.Commands.Add(new SessionStateFunctionEntry("Import-Module", "param($Name, $ErrorAction)"));
+        state.Commands.Add(new SessionStateFunctionEntry("Get-ADDomainController", """
+            param($Discover, $Service, $Filter, $Credential, $ErrorAction)
+            $note.Invoke('discover')
+            [pscustomobject]@{ HostName = 'dc01.example.test' }
+            """));
+        state.Commands.Add(new SessionStateFunctionEntry("Invoke-Command", """
+            param($ComputerName, $Credential, $ScriptBlock, $ArgumentList)
+            $cmdlet = if ("$ScriptBlock" -match 'Add-DhcpServerInDC') { 'Add' } elseif ("$ScriptBlock" -match 'Remove-DhcpServerInDC') { 'Remove' } else { '?' }
+            $note.Invoke("Invoke-Command $cmdlet $($ArgumentList -join ',')")
+            """));
+        state.Commands.Add(new SessionStateFunctionEntry("Get-DhcpServerInDC", """
+            param($ErrorAction)
+            $note.Invoke('Get-DhcpServerInDC')
+            """));
+        return RunspaceFactory.CreateRunspace(state);
+    }
+
+    private void Note(string step)
+    {
+        _h.Sequence.Add(step);
+        if (step == Discovery)
+            _duringDiscovery?.Invoke();
+    }
+}

@@ -10,6 +10,7 @@
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject EmailService Email
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject ILogger<DhcpAuthorization> Logger
 @inject IJSRuntime JS
 
@@ -316,20 +317,31 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "DhcpAuthorization");
-            if (!authCheck.Succeeded)
+            // What the write is allowed on, stated once. Asked here, so an operator without it is refused before the
+            // Enterprise Admin credential is read and a directory session opened on their behalf, and again by the
+            // service as the last thing it awaits before the change is issued. A refusal at either ask sent nothing
+            // and is recorded the same way; one that could not be made says so.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a DHCP server authorization")
+                .Requiring("DhcpAuthorization", "Authorization denied.", "Authorization denied");
+
+            void RefuseAs(WriteRefusal refusal)
             {
-                operationResult = new DhcpOperationResult { Success = false, Message = "Authorization denied." };
+                operationResult = new DhcpOperationResult { Success = false, Message = refusal.Message };
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
-                        ticket, "Authorization denied");
+                        ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
                 {
                     Logger.LogError(auditEx, "Audit failed for DHCP authorize auth denial");
                 }
+            }
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+            {
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -341,7 +353,15 @@
             using var activity = Progress.Begin(
                 "DHCP Authorization", $"Authorizing {dns}", ActivitySize.Unknown);
 
-            var result = await DhcpService.AuthorizeServerAsync(dns, ip);
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("a DHCP server's authorization is not a directory principal"));
+            var result = await DhcpService.AuthorizeServerAsync(dns, ip, authority);
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                activity.Complete(false, refusedByTheService.Message);
+                RefuseAs(refusedByTheService);
+                return;
+            }
+
             operationResult = result;
             activity.Complete(result.Success, result.Success ? null : result.Message);
 
@@ -437,20 +457,29 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "DhcpAuthorization");
-            if (!authCheck.Succeeded)
+            // As AuthorizeServer: stated once, asked before the credential is read, and again by the service
+            // immediately before the change is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a DHCP server deauthorization")
+                .Requiring("DhcpAuthorization", "Authorization denied.", "Authorization denied");
+
+            void RefuseAs(WriteRefusal refusal)
             {
-                operationResult = new DhcpOperationResult { Success = false, Message = "Authorization denied." };
+                operationResult = new DhcpOperationResult { Success = false, Message = refusal.Message };
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
-                        $"{server.DnsName} ({server.IpAddress})", false, ticket, "Authorization denied");
+                        $"{server.DnsName} ({server.IpAddress})", false, ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
                 {
                     Logger.LogError(auditEx, "Audit failed for DHCP deauthorize auth denial");
                 }
+            }
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+            {
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -460,7 +489,15 @@
             using var activity = Progress.Begin(
                 "DHCP Authorization", $"Deauthorizing {server.DnsName}", ActivitySize.Unknown);
 
-            var result = await DhcpService.DeauthorizeServerAsync(server.DnsName, server.IpAddress);
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("a DHCP server's authorization is not a directory principal"));
+            var result = await DhcpService.DeauthorizeServerAsync(server.DnsName, server.IpAddress, authority);
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                activity.Complete(false, refusedByTheService.Message);
+                RefuseAs(refusedByTheService);
+                return;
+            }
+
             operationResult = result;
             activity.Complete(result.Success, result.Success ? null : result.Message);
 

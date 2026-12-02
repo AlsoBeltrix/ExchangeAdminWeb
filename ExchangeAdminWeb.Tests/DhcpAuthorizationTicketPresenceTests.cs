@@ -126,7 +126,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         await Authorize(page);
 
         Assert.Single(_authorization.ReceivedCalls());
-        Assert.DoesNotContain(AuditRows(), row => row.TryGetProperty("refusedAt", out _));
+        Assert.Equal("Authorization", Assert.Single(AuditRows()).GetProperty("refusedAt").GetString());
         var shown = Shown(page);
         Assert.False(shown.Success);
         Assert.Equal("Authorization denied.", shown.Message);
@@ -185,14 +185,14 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
     public async Task ADeauthorizeWithATicket_GoesOnToTheAuthorizationCheck()
     {
         // The control for both: past both ticket gates, so the rows above are those gates refusing and
-        // not a fixture that never gets that far. This row is the authorization denial, which carries
-        // no refusal fields - the distinction the two above are for.
+        // not a fixture that never gets that far. This row is the authorization denial, which says the
+        // permission refused it, not the ticket - the distinction the two above are for.
         var page = PageFor(Ticket, DormantServiceNow());
 
         await Deauthorize(page);
 
         Assert.Single(_authorization.ReceivedCalls());
-        Assert.DoesNotContain(AuditRows(), row => row.TryGetProperty("refusedAt", out _));
+        Assert.Equal("Authorization", Assert.Single(AuditRows()).GetProperty("refusedAt").GetString());
     }
 
     private static Task Deauthorize(Page page) =>
@@ -240,6 +240,7 @@ public sealed class DhcpAuthorizationTicketPresenceTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", "CONTOSO\\operator");

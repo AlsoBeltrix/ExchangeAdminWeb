@@ -183,8 +183,8 @@ public sealed class ModuleSecretIdResolverTests : IDisposable
         var credentials = new ModuleCredentialService(_h.ModuleConfig, _h.Delinea, NullLogger<ModuleCredentialService>.Instance);
         var service = new DhcpAuthorizationService(NullLogger<DhcpAuthorizationService>.Instance, credentials, _h.ModuleConfig);
 
-        var authorize = await service.AuthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10");
-        var deauthorize = await service.DeauthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10");
+        var authorize = await service.AuthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10", authority: null);
+        var deauthorize = await service.DeauthorizeServerAsync("dhcp1.contoso.test", "192.0.2.10", authority: null);
 
         // The vault holds no secret 42, so nothing is written either way.
         var expected = usable

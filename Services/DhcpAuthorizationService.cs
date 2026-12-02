@@ -1,4 +1,5 @@
 using System.Management.Automation;
+using System.Management.Automation.Runspaces;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -24,7 +25,7 @@ public class DhcpAuthorizationService
     {
         return await Task.Run(() =>
         {
-            using var runspace = DirectorySessionPool.DefaultRunspace();
+            using var runspace = NewRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
@@ -54,7 +55,19 @@ public class DhcpAuthorizationService
         });
     }
 
-    public async Task<DhcpOperationResult> AuthorizeServerAsync(string dnsName, string ipAddress)
+    /// <summary>
+    /// The runspace a change is made on. A TEST SEAM: a test hands a runspace whose commands are stand-ins, so the
+    /// whole change - credential, session, discovery, the authorization re-check and the command - runs without a domain.
+    /// </summary>
+    internal Func<Runspace> NewRunspace { get; init; } = DirectorySessionPool.DefaultRunspace;
+
+    /// <param name="authority">
+    /// Everything the change was allowed on, from the page that holds the operator. Asked as the last thing awaited before
+    /// the change is issued, after the credential, the session and the domain controller's discovery. REQUIRED: none
+    /// handed over, or one that throws or does not answer, refuses. A refusal issues nothing and comes back as
+    /// <see cref="DhcpOperationResult.RecheckRefusal"/>.
+    /// </param>
+    public async Task<DhcpOperationResult> AuthorizeServerAsync(string dnsName, string ipAddress, WriteAuthority? authority)
     {
         var secretId = GetSecretId();
         if (secretId is null)
@@ -63,14 +76,14 @@ public class DhcpAuthorizationService
         if (creds is null)
             return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };
 
-        return await Task.Run(() =>
+        return await Task.Run(async () =>
         {
-            using var runspace = DirectorySessionPool.DefaultRunspace();
+            using var runspace = NewRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
-            return AuthorizeServer(ps, creds.Value, dnsName, ipAddress);
+            return await AuthorizeServer(ps, creds.Value, dnsName, ipAddress, authority);
         });
     }
 
@@ -78,13 +91,19 @@ public class DhcpAuthorizationService
     /// Internal as a TEST SEAM (psl-3): import, discovery and the change on a caller-supplied
     /// PowerShell, so the sequence runs against local stand-in functions without a domain. The
     /// async method above keeps the configuration and credential gates and owns the runspace.
+    /// The import and the discovery block on the directory and run on the pool; the command is then built, the
+    /// authorization re-check asked, and the command issued on the pool by the thread that claims it
+    /// (<see cref="AuthorizationRecheck.SendOnPoolAsync{T}"/>), with nothing built between the claim and the command.
     /// </remarks>
-    internal DhcpOperationResult AuthorizeServer(PowerShell ps, (string username, string password, string domain) creds, string dnsName, string ipAddress)
+    internal async Task<DhcpOperationResult> AuthorizeServer(
+        PowerShell ps, (string username, string password, string domain) creds, string dnsName, string ipAddress, WriteAuthority? authority)
     {
-        ActiveDirectoryModuleImport.Import(ps);
-
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-        var dc = DiscoverDomainController(ps, credential);
+        var dc = await Task.Run(() =>
+        {
+            ActiveDirectoryModuleImport.Import(ps);
+            return DiscoverDomainController(ps, credential);
+        });
         if (dc == null)
             return new DhcpOperationResult { Success = false, Message = "Could not discover a domain controller." };
 
@@ -100,6 +119,15 @@ public class DhcpAuthorizationService
           .AddParameter("ScriptBlock", script)
           .AddParameter("ArgumentList", new object[] { dnsName, ipAddress });
 
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a DHCP server authorization",
+            () => IssueAuthorize(ps, dnsName, ipAddress, dc));
+        return sent.Refusal is { } refusal
+            ? new DhcpOperationResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
+            : sent.Result!;
+    }
+
+    private DhcpOperationResult IssueAuthorize(PowerShell ps, string dnsName, string ipAddress, string dc)
+    {
         try
         {
             ps.Invoke();
@@ -119,7 +147,8 @@ public class DhcpAuthorizationService
         }
     }
 
-    public async Task<DhcpOperationResult> DeauthorizeServerAsync(string dnsName, string ipAddress)
+    /// <param name="authority">As <see cref="AuthorizeServerAsync(string, string, WriteAuthority?)"/>'s.</param>
+    public async Task<DhcpOperationResult> DeauthorizeServerAsync(string dnsName, string ipAddress, WriteAuthority? authority)
     {
         var secretId = GetSecretId();
         if (secretId is null)
@@ -128,26 +157,29 @@ public class DhcpAuthorizationService
         if (creds is null)
             return new DhcpOperationResult { Success = false, Message = "Enterprise Admin credentials unavailable from Delinea." };
 
-        return await Task.Run(() =>
+        return await Task.Run(async () =>
         {
-            using var runspace = DirectorySessionPool.DefaultRunspace();
+            using var runspace = NewRunspace();
             runspace.Open();
             using var ps = PowerShell.Create();
             ps.Runspace = runspace;
 
-            return DeauthorizeServer(ps, creds.Value, dnsName, ipAddress);
+            return await DeauthorizeServer(ps, creds.Value, dnsName, ipAddress, authority);
         });
     }
 
     /// <remarks>
     /// Internal as a TEST SEAM (psl-3); see <see cref="AuthorizeServer"/>.
     /// </remarks>
-    internal DhcpOperationResult DeauthorizeServer(PowerShell ps, (string username, string password, string domain) creds, string dnsName, string ipAddress)
+    internal async Task<DhcpOperationResult> DeauthorizeServer(
+        PowerShell ps, (string username, string password, string domain) creds, string dnsName, string ipAddress, WriteAuthority? authority)
     {
-        ActiveDirectoryModuleImport.Import(ps);
-
         var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-        var dc = DiscoverDomainController(ps, credential);
+        var dc = await Task.Run(() =>
+        {
+            ActiveDirectoryModuleImport.Import(ps);
+            return DiscoverDomainController(ps, credential);
+        });
         if (dc == null)
             return new DhcpOperationResult { Success = false, Message = "Could not discover a domain controller." };
 
@@ -159,6 +191,15 @@ public class DhcpAuthorizationService
           .AddParameter("ScriptBlock", script)
           .AddParameter("ArgumentList", new object[] { dnsName, ipAddress });
 
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a DHCP server deauthorization",
+            () => IssueDeauthorize(ps, dnsName, ipAddress, dc));
+        return sent.Refusal is { } refusal
+            ? new DhcpOperationResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
+            : sent.Result!;
+    }
+
+    private DhcpOperationResult IssueDeauthorize(PowerShell ps, string dnsName, string ipAddress, string dc)
+    {
         try
         {
             ps.Invoke();
@@ -251,4 +292,7 @@ public class DhcpOperationResult
 {
     public bool Success { get; set; }
     public string Message { get; set; } = "";
+
+    /// <summary>The authorization re-check made immediately before the change refused it: nothing was issued.</summary>
+    public WriteRefusal? RecheckRefusal { get; init; }
 }
