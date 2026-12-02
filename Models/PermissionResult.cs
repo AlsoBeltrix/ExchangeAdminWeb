@@ -125,12 +125,6 @@ public class PermissionResult
     /// </summary>
     public ExchangeAdminWeb.Services.WriteRefusal? RecheckRefusal { get; init; }
 
-    /// <summary>
-    /// A command of the operation was sent before its <see cref="RecheckRefusal"/> stopped the rest: the refusal still
-    /// stops what a refusal stops, and the record says a mutation was attempted. False for every other result.
-    /// </summary>
-    public bool SentBeforeTheRefusal { get; init; }
-
     /// <summary>The result of an operation an authorization refusal stopped before anything was sent: failed, in the refusal's words.</summary>
     public static PermissionResult Refused(ExchangeAdminWeb.Services.WriteRefusal refusal) =>
         new() { Success = false, Message = refusal.Message, RecheckRefusal = refusal };
@@ -185,7 +179,6 @@ public class PermissionResult
                 WrittenGrantee = WrittenGrantee,
                 RefusedBeforeWrite = RefusedBeforeWrite,
                 RecheckRefusal = RecheckRefusal,
-                SentBeforeTheRefusal = SentBeforeTheRefusal,
             };
 
     /// <summary>
@@ -208,7 +201,6 @@ public class PermissionResult
         WrittenGrantee = WrittenGrantee,
         RefusedBeforeWrite = RefusedBeforeWrite,
         RecheckRefusal = RecheckRefusal,
-        SentBeforeTheRefusal = SentBeforeTheRefusal,
     };
 
     /// <summary>
@@ -231,7 +223,6 @@ public class PermissionResult
         WrittenGrantee = WrittenGrantee,
         RefusedBeforeWrite = RefusedBeforeWrite,
         RecheckRefusal = RecheckRefusal,
-        SentBeforeTheRefusal = SentBeforeTheRefusal,
     };
 
     /// <summary>
@@ -256,7 +247,6 @@ public class PermissionResult
             WrittenGrantee = WrittenGrantee,
             RefusedBeforeWrite = RefusedBeforeWrite,
             RecheckRefusal = RecheckRefusal,
-            SentBeforeTheRefusal = SentBeforeTheRefusal,
         };
 
     /// <summary>
@@ -281,6 +271,5 @@ public class PermissionResult
             WrittenGrantee = identity,
             RefusedBeforeWrite = RefusedBeforeWrite,
             RecheckRefusal = RecheckRefusal,
-            SentBeforeTheRefusal = SentBeforeTheRefusal,
         };
 }

@@ -340,8 +340,8 @@ public class CalendarPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// A Set that was sent and answered "no entry", whose Add the re-check then refused: failed, carrying the refusal -
-    /// which stops a CSV run as any refusal of the operator does - and recorded as a change that attempted a mutation
-    /// (<see cref="PermissionResult.SentBeforeTheRefusal"/>), with the note of the grant that held at the Set's ask.
+    /// which stops a CSV run as any refusal of the operator does - with no step refused before a write, since the Set was
+    /// sent (<see cref="SentBeforeTheRefusal"/>), and the note of the grant that held at the Set's ask.
     /// </summary>
     internal static PermissionResult SetSentAddRefused(WriteRefusal refusal, string user, string where, string? setNote) => new()
     {
@@ -350,16 +350,21 @@ public class CalendarPermissionService : ExchangeServiceBase
             + $"the Add-MailboxFolderPermission that follows was not sent: {MailboxPermissionService.RefusedBefore(refusal, "the Add")}. "
             + "No permission on the calendar was changed.",
         RecheckRefusal = refusal,
-        SentBeforeTheRefusal = true,
         ServicedNote = setNote,
     };
+
+    /// <summary>
+    /// Whether a calendar change's re-check refused once a command of it had been sent (<see cref="SetSentAddRefused"/>):
+    /// a refusal with no step refused before a write. Every refusal that sent nothing names that step.
+    /// </summary>
+    internal static bool SentBeforeTheRefusal(PermissionResult result) => result.RecheckRefusal is not null && result.RefusedBeforeWrite is null;
 
     /// <summary>
     /// The servicer note a change's record carries: the grant that held at the last ask that let a write go; for a Set
     /// sent before its Add was refused, the grant that held at the Set's ask; none for a refusal that sent nothing.
     /// </summary>
     internal static string? NoteOfTheWritten(PermissionResult result, WriteAuthority? authority) =>
-        result.RecheckRefusal is null ? authority?.ServicedNote : result.SentBeforeTheRefusal ? result.ServicedNote : null;
+        result.RecheckRefusal is null ? authority?.ServicedNote : SentBeforeTheRefusal(result) ? result.ServicedNote : null;
 
     /// <summary>
     /// What a removal Exchange answered "no existing permission entry" says beside Exchange's words, on either side: the
@@ -610,11 +615,18 @@ public class CalendarPermissionService : ExchangeServiceBase
     internal static string NoChangeRow(string user, string level, string target) =>
         $"No change: {user} already had {level} on the calendar of {target} (Exchange reported nothing to set).";
 
-    /// <summary>A calendar change's record, marked as changing nothing (<see cref="MailboxPermissionService.NothingChangedAuditKey"/>) where it did.</summary>
-    internal static Dictionary<string, object?>? WithNothingChanged(Dictionary<string, object?>? extra, PermissionResult result) =>
-        ChangedNothing(result)
+    /// <summary>
+    /// A calendar change's record, marked as changing nothing (<see cref="MailboxPermissionService.NothingChangedAuditKey"/>)
+    /// where it did, and - where its re-check refused once a command had been sent - as a change that attempted a mutation.
+    /// </summary>
+    internal static Dictionary<string, object?>? WithNothingChanged(Dictionary<string, object?>? extra, PermissionResult result)
+    {
+        if (SentBeforeTheRefusal(result))
+            extra = new Dictionary<string, object?>(extra ?? new Dictionary<string, object?>()) { ["mutationAttempted"] = true };
+        return ChangedNothing(result)
             ? new Dictionary<string, object?>(extra ?? new Dictionary<string, object?>()) { [MailboxPermissionService.NothingChangedAuditKey] = true }
             : extra;
+    }
 
     /// <summary>
     /// A cloud write's result as its outcome reads. Once its command was sent (the mark), a failure of that command whose

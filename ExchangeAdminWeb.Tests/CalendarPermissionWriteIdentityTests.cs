@@ -1015,11 +1015,11 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.EndsWith("No permission on the calendar was changed.", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", result.Message, StringComparison.Ordinal);
         Assert.NotNull(result.RecheckRefusal); // a refusal of the operator: it stops a CSV run
-        Assert.True(result.SentBeforeTheRefusal);
+        Assert.True(CalendarPermissionService.SentBeforeTheRefusal(result));
         Assert.Null(result.RefusedBeforeWrite);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
-        var extra = ExchangeServiceBase.WithRefusal(null, result)!;
+        var extra = CalendarPermissionService.WithNothingChanged(ExchangeServiceBase.WithRefusal(null, result), result)!; // as the pages and the CSV loop build the record
         Assert.Equal(true, extra["mutationAttempted"]);
         Assert.Equal(WriteRefusal.AuthorizationStep, extra["refusedAt"]);
     }
