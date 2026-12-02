@@ -41,7 +41,7 @@ public sealed class MigrationBulkRunFailureTests : IDisposable
         if (handler == "ExecuteBulkBatchAction")
         {
             Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-            Func<string, Task<PermissionResult>> stop = name => service.StopMigrationBatchAsync(name);
+            Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
             await Call(page, handler, (IReadOnlyList<string>)[Batch], (IReadOnlyList<MigrationBatchSkip>)[], stop,
                 "StopMigrationBatch", "Migration_StopSelected", "Queued stop of", Ticket);
         }
