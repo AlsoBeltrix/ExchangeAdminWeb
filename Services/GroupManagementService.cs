@@ -911,9 +911,14 @@ public class GroupManagementService
     internal static PermissionResult NoWritableControllerRefusal(string? notLocated) =>
         RefusedBeforeWrite(NoWritableController(notLocated), ControllerLocationStep);
 
-    /// <summary>The refusal of a group or member read again by its objectGUID that is not where its checks were made.</summary>
-    internal static string ChangedSinceChecked(string what) =>
-        $"The {what} changed in the directory since it was checked; nothing was written; load the group again.";
+    /// <summary>
+    /// The refusal of an object read again by its objectGUID that is not where its checks were made: the group modules'
+    /// group or member, which the administrator loads again (<paramref name="then"/>), or another module's target.
+    /// </summary>
+    internal static string ChangedSinceChecked(string what, string? then = "load the group again") =>
+        then is null
+            ? $"The {what} changed in the directory since it was checked; nothing was written."
+            : $"The {what} changed in the directory since it was checked; nothing was written; {then}.";
 
     /// <summary>
     /// The refusal of a membership write whose group or member, read again by its objectGUID at the write's preparation,
@@ -974,7 +979,8 @@ public class GroupManagementService
     internal static PermissionResult MembershipUnreadRefusal() =>
         RefusedBeforeWrite("The group's membership could not be read, so nothing was written; load the group again.", MembershipUnreadStep);
 
-    private static bool SameName(string? now, string? checkedDn) =>
+    /// <summary>An object's distinguished name read now is the one its checks were made on; false when either is unknown.</summary>
+    internal static bool SameName(string? now, string? checkedDn) =>
         now is not null && checkedDn is not null && string.Equals(now, checkedDn, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The distinguished name an object has now, read by its objectGUID on <paramref name="server"/>; null when it cannot be read.</summary>

@@ -3,6 +3,7 @@ using System.Management.Automation.Runspaces;
 using ExchangeAdminWeb.Models.AccountLockoutRemediation;
 using ExchangeAdminWeb.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 
 namespace ExchangeAdminWeb.Tests;
@@ -47,10 +48,14 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         {
             CredentialLookup = _ => Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO")),
             RemoteShell = StandInRemoteShell,
-            SidReader = (_, _, _) =>
+            // jdoe's SID is Sid; any other user's is its own, its objectGUID read from its distinguished name.
+            SidReader = (dn, _, _) =>
             {
                 DuringTheSidRead?.Invoke();
-                return (Sid, "guid-jdoe");
+                var name = dn[3..dn.IndexOf(',')];
+                if (SidReadFailsFor.Contains(name))
+                    throw new InvalidOperationException("The SID read failed for the stand-in.");
+                return (name == "jdoe" ? Sid : $"S-1-5-21-1000-2000-3000-{2000 + name.Length}", $"guid-{name}");
             },
         };
         _remote.Sent += () => _h.Sequence.Add(RemoteLogoff);
@@ -176,6 +181,8 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         Assert.Equal(0, _remote.Count);
         Assert.StartsWith("jdoe:", result.Message, StringComparison.Ordinal);
         AssertRefusalRow(RefusalRow(), "ProtectedPrincipalCheck", foundAtRecheck: true);
+        // No row says the user was logged off: the first check's grant is not recorded as a logoff before the send.
+        Assert.DoesNotContain(_h.AuditRows(), row => Text(row, "target") == "jdoe" && Text(row, "result") == "Success");
     }
 
     // The grant holds at the send: the logoff goes.
@@ -189,6 +196,10 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
 
         Assert.Equal(1, _remote.Count);
         Assert.True(result.Executed);
+        // The user's row is its outcome after the command, carrying the note of the grant that held at the send.
+        var row = Assert.Single(_h.AuditRows(), row => Text(row, "target") == "jdoe");
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Contains(ServicerGroup, row.GetProperty(ProtectedPrincipalServicing.AuditKey).GetString(), StringComparison.Ordinal);
     }
 
     // A servicer entry that cannot be read says nothing of the operator's grant: a check that could not be made, at the
@@ -221,6 +232,140 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
             Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, row.Detail);
         }
         Assert.DoesNotContain(_h.AuditRows(), row => Text(row, "error") == "protected for the test");
+    }
+
+    // ---- a run of several users ------------------------------------------------------------------------------------
+
+    // One user blocked by the guard - a protected user whose servicer entry cannot be read - and another logged off: the
+    // blocked user's row is kept in the result, and the counts, the summary audit row and the mail count it.
+    [Fact]
+    public async Task AMixedRun_KeepsTheBlockedUsersRow_AndCountsIt()
+    {
+        _protection.ProtectedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "jdoe" };
+        _h.SectionStore.ReadsFail = true;
+        var result = await Sweep(new SwitchableCircuit(_h.CurrentOperator), displayName: Operator, users: ["jdoe", "asmith"]);
+
+        Assert.Equal(1, _remote.Count);
+        Assert.Equal(1, result.SessionHitCount);
+        var blocked = Assert.Single(result.Rows, row => row.Action == "servicer-unreadable");
+        Assert.Equal("jdoe", blocked.User);
+        Assert.Equal(1, result.FailureCount);
+        var summary = _h.AuditRows().Single(row => Text(row, "target") == "(multiple)" && row.TryGetProperty("failureRows", out _));
+        Assert.Equal(1, summary.GetProperty("failureRows").GetInt32());
+        var mailed = (IReadOnlyDictionary<string, string>)_h.Email.ReceivedCalls()
+            .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        Assert.Equal("1", mailed["Failures"]);
+    }
+
+    /// <summary>The users whose SID read fails.</summary>
+    private HashSet<string> SidReadFailsFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // A protected user the SID step removes from the command is not logged off, so its servicer grant - withdrawn before
+    // the send - decides nothing: the other user is logged off, and the removed user's row is kept.
+    [Fact]
+    public async Task AProtectedUserTheSidStepRemoved_ItsWithdrawnGrant_DoesNotCancelTheOthersLogoff()
+    {
+        _protection.ProtectedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "jdoe" };
+        _h.SetServicers(ModuleId, ServicerGroup);
+        SidReadFailsFor.Add("jdoe");
+        DuringTheSidRead = () => _h.SetServicers(ModuleId);
+
+        var result = await Sweep(new SwitchableCircuit(_h.CurrentOperator), displayName: Operator, users: ["jdoe", "asmith"]);
+
+        Assert.Equal(1, _remote.Count);
+        Assert.True(result.Executed);
+        var removed = Assert.Single(result.Rows, row => row.Action == "sid-lookup-failed");
+        Assert.Equal("jdoe", removed.User);
+    }
+
+    // ---- the first ask, through the shared permission --------------------------------------------------------------
+
+    // The operation's first ask goes through the shared permission, so the operation is bound to the account it read: a
+    // circuit that comes to carry another authorised account before the send sends nothing, and the refusal is recorded
+    // under the account the first ask read - never the name the page captured when it loaded.
+    [Fact]
+    public async Task ACircuitThatCarriesAnotherAccountBeforeTheSend_SendsNothing_AndIsRecordedUnderTheFirstAsksAccount()
+    {
+        var circuit = new SwitchableCircuit(_h.CurrentOperator);
+        DuringTheSidRead = () => circuit.Now = SignedIn("CONTOSO\\other", "S-1-5-21-1000-2000-3000-1777");
+
+        var result = await Sweep(circuit, displayName: "page-load-name");
+
+        Assert.Equal(0, _remote.Count);
+        Assert.False(result.Executed);
+        AssertRefusalRow(RefusalRow(), WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        Assert.All(_h.AuditRows(), row => Assert.Equal("operator", Text(row, "user")));
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.DoesNotContain("page-load-name", mail.Body, StringComparison.Ordinal);
+    }
+
+    // An operator without the permission at the first ask is refused before any lookup is made on their behalf, the
+    // refusal recorded as nothing attempted.
+    [Fact]
+    public async Task AnOperatorWithoutThePermissionAtTheFirstAsk_IsRefusedBeforeAnyLookup()
+    {
+        var circuit = new SwitchableCircuit(_h.CurrentOperator);
+        _h.Permitted = false;
+        var credentialsFetched = false;
+        _service.CredentialLookup = _ =>
+        {
+            credentialsFetched = true;
+            return Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO"));
+        };
+
+        var result = await Sweep(circuit, displayName: Operator);
+
+        Assert.False(credentialsFetched);
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal(AccessDenied, result.Message);
+        AssertRefusalRow(RefusalRow(), "Authorization", foundAtRecheck: false);
+    }
+
+    private sealed class SwitchableCircuit(System.Security.Claims.ClaimsPrincipal initial)
+    {
+        public System.Security.Claims.ClaimsPrincipal Now { get; set; } = initial;
+
+        public Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider State()
+        {
+            var state = NSubstitute.Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+            NSubstitute.SubstituteExtensions.Returns(state.GetAuthenticationStateAsync(),
+                _ => Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(Now)));
+            return state;
+        }
+    }
+
+    // An execute sweep of one named computer: no directory search, the users' checks and SID reads stood in.
+    // The page's own first ask is made at the click, as the page makes it, and its answer handed on with the permission.
+    private async Task<AccountLogoffResult> Sweep(SwitchableCircuit circuit, string displayName, string[]? users = null)
+    {
+        var permission = new WritePermission(circuit.State(), _h.Authorization, _h.Revocation, NullLogger.Instance, "a remote logoff")
+            .Requiring(AccessPolicy, AccessDenied)
+            .Requiring(LogoffPolicy, "You are not authorized to log users off.", "Authorization denied before remote logoff.");
+        var firstAsk = await permission.AskOperatorAsync();
+        return await _service.SweepScopedComputersAsync(
+            new AccountScopedLogoffRequest(users ?? ["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
+            new AccountLockoutOperatorContext(_h.CurrentOperator, displayName, "10.0.0.5", permission, firstAsk));
+    }
+
+    // An execute request whose permission is handed on without the page's first ask is refused before any lookup: the
+    // operation is never bound on the service's own say.
+    [Fact]
+    public async Task AnExecuteRequestWithoutThePagesFirstAsk_IsRefusedBeforeAnyLookup()
+    {
+        var credentialsFetched = false;
+        _service.CredentialLookup = _ =>
+        {
+            credentialsFetched = true;
+            return Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO"));
+        };
+
+        var result = await _service.SweepScopedComputersAsync(
+            new AccountScopedLogoffRequest(["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
+            new AccountLockoutOperatorContext(_h.CurrentOperator, Operator, "10.0.0.5", Permission()));
+
+        Assert.False(credentialsFetched);
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Message);
     }
 
     // ---- driving it ------------------------------------------------------------------------------------------------
@@ -299,13 +444,16 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
     {
         public bool Protects { get; set; }
 
+        /// <summary>When set, only these users are protected (by account name), whatever <see cref="Protects"/> says.</summary>
+        public HashSet<string>? ProtectedUsers { get; set; }
+
         public override Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> ResolveWithExchangeFallbackAsync(string identity) =>
             Task.FromResult<(ResolvedDirectoryPrincipal?, ResolutionStatus)>((new ResolvedDirectoryPrincipal(
                 "AD", identity, $"{identity}@contoso.test", identity, $"{identity}@contoso.test",
                 $"CN={identity},OU=Users,DC=contoso,DC=test", $"guid-{identity}", null), ResolutionStatus.Resolved));
 
         public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) =>
-            Task.FromResult(Protects
+            Task.FromResult((ProtectedUsers?.Contains(target.SamAccountName ?? "") ?? Protects)
                 ? ProtectedPrincipalResult.Protected("protected for the test", ProtectionRule)
                 : ProtectedPrincipalResult.NotProtected());
     }

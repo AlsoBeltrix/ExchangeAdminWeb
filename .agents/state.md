@@ -2179,6 +2179,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   failure branch. NOT repaired: review 8 (the plan states it; slice 3's notice); review 10 routed to Mailbox
   Permissions as its own small repair (QUEUED); the servicer grant on the directory's answer (QUEUED). No
   further Codex pass on these repairs (spend rule): they will be recorded UNREVIEWED, not clean.
+  (cy) LICENSING UPDATES AND ACCOUNT LOCKOUT REMEDIATION, THE 2bg REVIEW'S REPAIRS (RB) MERGED 50a08f00
+  (Licensing Updates 1.1.21, Account Lockout Remediation 1.3.12; no base bump - no app-wide code changed).
+  SUPERVISOR-GATED at 3ee6d7b5 (master 2.37.62 merged in): build 17 warnings; 12653 xUnit = 12645 + 8; format;
+  diff-check; ASCII; merged tree identical outside `.agents`. All ten items, none disputed. Licensing: its
+  private controller locate replaced by the shared one (Emergency Disable's copy left - not behaviour-identical);
+  a write that ended in an error is read back by objectGUID on the same controller before it is called anything
+  (shows the value - updated, the error kept in the row detail and the audit `writeDiagnostic`; does not - the
+  error; unreadable - not confirmed); protected rows refused at the send fail the run, which goes on; an account
+  re-read by objectGUID whose name is not where its protection check was made is refused (`ChangedSinceChecked`,
+  `mutationAttempted` false); a stopped run counts "X of N updated; 1 refused, M not attempted"; "Not confirmed"
+  is its own count, audit filing (`Undetermined`) and mail (outcome unknown when nothing else failed). Account
+  Lockout: the execute request's first ask is the PAGE's, through the shared permission (module access and the
+  logoff permission), its answer handed to the service in `AccountLockoutOperatorContext.FirstAsk` - the
+  operation is audited and mailed as the account that ask read, an execute request without one is refused before
+  any lookup; the guard's blocked rows are carried into every later result; the servicer grants asked at the
+  send are those of the users still in the command; a serviced protected user's row is written AFTER the send
+  with its own outcome. VISIBLE CHANGE: a logoff denial is now told before "configuration corrupt" and "ticket
+  required". HISTORY NOTE: 169c4cb8 was committed with a guard-proof mutation in place (restored by 9566c5dc)
+  and d75b3c43 fails the tripwire `NoServiceAsksAPermissionOnItsOwn` (repaired by 684a3b92) - bisect must skip
+  them. No review pass (repair): UNREVIEWED, not clean. OWNER'S DEV CHECKS: Licensing - a real `Set-ADUser`
+  that errors but commits shows updated with the error in its detail; the objectGUID re-read returns the
+  distinguished name in the form the preview stored (if not, EVERY row is refused as changed - safe, visible);
+  Account Lockout (module disabled today) - the operator named in audit and mail is the first ask's
+  `Identity.Name`; a serviced protected user's row is matched to the session rows by SamAccountName as the
+  remote script labels them (if the labels differ the row reads failed, "see the session rows").
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
