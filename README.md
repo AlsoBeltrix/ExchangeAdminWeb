@@ -2030,9 +2030,12 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
 - Scoped sweep: log accounts off every machine in an OU/computer list (with a
   `MaxSweepTargets` cap and a WinRM fan-out throttle)
 - Dry-run by default; execution requires a ticket number and typed "LOG OFF" confirmation
-- An execute request is checked for its ticket and for the `Logoff` permission before any credential is
-  fetched or directory read. Administrators are mailed for every execute request - one refused for the
-  permission included - except one refused for a missing ticket; a dry run mails nobody
+- An execute request asks the operator's `Access` and `Logoff` permission first, through the same shared permission
+  the send asks again, then is checked for its ticket - all before any credential is fetched or directory read. The
+  operation is bound to the signed-in account that first ask read: it is audited and mailed under that account, and
+  a circuit that comes to carry another account before the send sends nothing. Administrators are mailed for every
+  execute request - one refused for the permission included - except one refused for a missing ticket; a dry run
+  mails nobody
 - Targets are re-resolved through Protected Principals with an immutable-GUID re-check
   immediately before logoff; all paths audited and traced
 - The remote logoff - one command over every machine - asks the operator's permission again as the last step before
@@ -2041,7 +2044,11 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
   protected user being serviced, the servicer entry; a removal from a directory group is detected by the next
   successful session re-check (Session Revalidation). A refusal sends nothing and is recorded; one that could not be
   made is told and recorded as "Authorization could not be re-checked", never as a denial, and a servicer entry that
-  cannot be read blocks that user in those words
+  cannot be read blocks that user in those words. The servicer grants asked again are those of the protected users
+  the command is sent for; a user the SID step removed is not logged off and its grant decides nothing
+- Every user blocked before the send keeps its row in the result, beside the users logged off, and is counted in the
+  failures the summary audit row and the mail report. A serviced protected user's own audit row is written after the
+  command was sent - its outcome, with the note of the grant that held at the send - never before it
 - Granular `Logoff` permission gates execution separately from `Access`
 - **Requires:** module-scoped AD credential (`DelineaSecretId`) with rights to read lockout
   events, query sessions, and log off sessions; WinRM to target machines
