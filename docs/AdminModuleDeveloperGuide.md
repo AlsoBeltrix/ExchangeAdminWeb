@@ -1024,9 +1024,9 @@ command through `CommandRecheck`; its target from `PermissionValidator.Protectio
 row, each asked at its own command through `CommandRecheck`; a refusal after a write of the same change leaves that
 write standing and said, never "nothing was written"; its target as Calendar Permissions') and, in part, Conference
 Rooms (the page's first ask of every click; the single-room Room Finder apply's Set-Place, City/State/Country,
-time zone and working hours, and the single-room Room Type apply's every write - each Exchange Online write of its
+time zone, working hours and its room list's create and add (cloud or on-premises), and the single-room Room Type apply's every write - each Exchange Online write of its
 pooled run, a synced room's mail tip on-premises and its tag - each asked at its own command through `CommandRecheck`,
-its target `TargetProtection.NotAPrincipal`; its room list and its job submission not yet). Every other
+its target `TargetProtection.NotAPrincipal`; its job submission not yet). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

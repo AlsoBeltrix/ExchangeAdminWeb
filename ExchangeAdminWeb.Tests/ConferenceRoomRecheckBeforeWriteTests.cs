@@ -156,6 +156,97 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("denied", banner.Message);
     }
 
+    // ---- Room Finder: the room list ----
+
+    private static readonly string List = ConferenceRoomService.BuildRoomListName("Building 1");
+
+    [Theory]
+    [InlineData("cloud list", "Add-DistributionGroupMember")]
+    [InlineData("no list yet", "New-DistributionGroup")]
+    [InlineData("synced list", "Set-ADGroup")]
+    public async Task APermissionWithdrawnAfterTheWorkingHours_SendsNoRoomListWrite(string list, string withheld)
+    {
+        WithTheRoomList(list);
+        _h.AtCall = command => { if (command == "Set-MailboxCalendarConfiguration") _r.Permitted = false; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Contains("Set-MailboxCalendarConfiguration", Sent());
+        Assert.DoesNotContain(withheld, Sent());
+        Assert.DoesNotContain("Add-DistributionGroupMember", Sent());
+        Assert.DoesNotContain("Set-ADGroup", Sent());
+        Assert.True(banner.Partial);
+        AssertThePartial(banner, $"Partial: room metadata was set, but the room was not added to room list '{List}': "
+            + "Not attempted: the re-check of your permission refused it (Authorization denied).");
+    }
+
+    [Fact]
+    public async Task APermissionWithdrawnAfterTheListIsCreated_SendsNotTheAdd_AndSaysTheListWasCreated()
+    {
+        WithTheRoomList("no list yet");
+        _h.AtCall = command => { if (command == "New-DistributionGroup") _r.Permitted = false; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Contains("New-DistributionGroup", Sent());
+        Assert.DoesNotContain("Add-DistributionGroupMember", Sent());
+        AssertThePartial(banner, $"Partial: room metadata was set and room list '{List}' was created, but the room was not added to it: "
+            + "Not attempted: the re-check of your permission refused it (Authorization denied).");
+    }
+
+    [Fact]
+    public async Task AStoreThatCannotBeReadAtTheRoomListAdd_IsSaidAsThat()
+    {
+        WithTheRoomList("cloud list");
+        _h.AtCall = command => { if (command == "Set-MailboxCalendarConfiguration") _r.PermissionStoreUnreadable = true; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Add-DistributionGroupMember", Sent());
+        Assert.EndsWith($"Not attempted: {AuthorizationRecheck.Unreadable}", banner.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("denied", banner.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("cloud list", "Add-DistributionGroupMember")]
+    [InlineData("synced list", "Set-ADGroup")]
+    public async Task APermissionThatHolds_AddsTheRoomToItsList(string list, string add)
+    {
+        WithTheRoomList(list);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.Contains(add, Sent());
+    }
+
+    private void WithTheRoomList(string list)
+    {
+        RecheckBeforeWriteHarness.SetField(_page.Value, "building", "Building 1");
+        if (list == "no list yet")
+        {
+            _h.MissingLists.Add(List);
+            _h.MissingLists.Add(ConferenceRoomService.BuildLegacyRoomListName("Building 1"));
+        }
+        else if (list == "synced list")
+        {
+            _h.ListSyncState[List] = true;
+        }
+    }
+
+    private void AssertThePartial(RoomOperationResult banner, string said)
+    {
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.Equal(said, banner.Message);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(row, "error"));
+        Assert.Null(RecheckBeforeWriteHarness.Text(row, "refusedAt"));
+        var notice = Assert.Single(_r.AdminNotices());
+        Assert.Equal(said, notice.Error);
+        Assert.Contains(said, RenderedText());
+    }
+
     // ---- the harness ----
 
     private Lazy<Page> _page => _built ??= new Lazy<Page>(BuildPage);

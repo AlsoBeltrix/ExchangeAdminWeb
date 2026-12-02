@@ -874,12 +874,25 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // resolved and proven before the writes (aud-a2f), not looked up again.
         if (roomList is not null)
         {
-            var listResult = await AddToRoomListAsync(room, roomInfo.Email, roomEmail, roomList, directory);
+            var listResult = await AddToRoomListAsync(room, roomInfo.Email, roomEmail, roomList, directory, recheck);
             result.WrittenDirectoryObject ??= listResult.WrittenDirectoryObject; // the on-prem add's (aud-a2g)
             // aud-a2n. Why, if the list add confirmed a membership it is not known to have written, no
             // object is named for it: the audit records this in its place.
             result.DirectoryMembershipConfirmed = listResult.DirectoryMembershipConfirmed;
             result.Steps.AddRange(listResult.Steps);
+            if (listResult.RecheckRefusal is { } listWithheld)
+            {
+                // The operator's permission refused the room list's create or add at its ask: what was written before it
+                // stands and is said, and nothing after the refusal was sent.
+                var createdList = listResult.Steps.Any(s => s.Success && s.Stage.StartsWith("Create room list", StringComparison.Ordinal));
+                result.Success = false;
+                result.Partial = true;
+                result.RecheckRefusal = listWithheld;
+                result.Message = createdList
+                    ? $"Partial: room metadata was set and room list '{roomList.Name}' was created, but the room was not added to it: {listResult.Message}"
+                    : $"Partial: room metadata was set, but the room was not added to room list '{roomList.Name}': {listResult.Message}";
+                return result;
+            }
             if (!listResult.Success)
             {
                 if (listResult.AdAttributeFixRequired)
@@ -952,7 +965,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// replaces a success's - so only a direct call can pin it.
     /// </remarks>
     internal async Task<RoomOperationResult> AddToRoomListAsync(
-        ValidatedMailbox room, string roomPrimary, string roomEmail, RoomListTarget list, ConferenceRoomDirectorySession? directory = null)
+        ValidatedMailbox room, string roomPrimary, string roomEmail, RoomListTarget list, ConferenceRoomDirectorySession? directory = null,
+        CommandRecheck? recheck = null)
     {
         // Sweep item 28: the row's directory session; a call made outside a row (the tests) has one of its own.
         using var own = directory is null ? new ConferenceRoomDirectorySession() : null;
@@ -968,6 +982,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // write on a synced group: the membership is written on-premises. The add of such a list never rests on that
         // refusal being sent, or on how it reads.
         var addOnPrem = false;
+        // The step the operator's permission refused at its ask, when it refused one: nothing from it on was sent.
+        string? withheldStage = null;
 
         var opResult = await RunAsync((ps, tracker) =>
         {
@@ -987,6 +1003,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Name", roomListName)
                   .AddParameter("RoomList")
                   .AddParameter("ErrorAction", "Stop");
+                // The operator's permission, asked again on this thread once the create is built, immediately before it
+                // is sent: refused, neither it nor the add is sent.
+                if (RefusalAtTheCommand(recheck) is not null)
+                {
+                    ps.Commands.Clear();
+                    withheldStage = $"Create room list '{roomListName}'";
+                    return;
+                }
                 var created = Invoke(ps, tracker);
                 result.Steps.Add(new RoomOperationStep { Stage = $"Create room list '{roomListName}'", Success = true });
                 listGuid = created.Count == 1 ? ReadListGuid(created[0]) : null;
@@ -1020,6 +1044,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", listGuid)
                   .AddParameter("Member", room.Identity)
                   .AddParameter("ErrorAction", "Stop");
+                // The same ask before the add, after the membership read: refused, the add is not sent.
+                if (RefusalAtTheCommand(recheck) is not null)
+                {
+                    ps.Commands.Clear();
+                    withheldStage = $"Add to '{roomListName}'";
+                    return;
+                }
                 try
                 {
                     Invoke(ps, tracker);
@@ -1054,6 +1085,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Steps.Add(new RoomOperationStep { Stage = $"Already in '{roomListName}'", Success = true });
             }
         });
+
+        if (withheldStage is not null && recheck?.Refusal is { } withheld)
+            return RoomListWithheld(result, withheldStage, withheld);
 
         if (!opResult.Success)
         {
@@ -1100,7 +1134,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             // The membership of a synced list, written on-prem exactly as City/State/Country are, and synced up.
             _operationTrace?.Step("AddToRoomListOnPrem", backend: "AD", command: "Set-ADGroup", target: room.DirectoryObjectGuid ?? roomEmail);
-            var (adError, adWritten, adConfirmed) = await AddToRoomListViaAdAsync(room, roomEmail, roomListName, list.PrimarySmtpAddress, directory);
+            var (adError, adWritten, adConfirmed) = await AddToRoomListViaAdAsync(room, roomEmail, roomListName, list.PrimarySmtpAddress, directory, recheck);
+            if (recheck?.Refusal is { } withheldOnPrem)
+                return RoomListWithheld(result, $"Add to '{roomListName}' (on-prem)", withheldOnPrem);
             if (adError == null)
             {
                 result.Success = true;
@@ -1135,6 +1171,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Message = alreadyInList
             ? BuildRoomListAlreadyInMessage(roomListName)
             : BuildRoomListAddedMessage(roomListName, viaOnPrem: false);
+        return result;
+    }
+
+    // A room-list step the operator's permission refused at its ask: it and every step after it were not sent, and the
+    // result carries the refusal for the row to say.
+    private static RoomOperationResult RoomListWithheld(RoomOperationResult result, string stage, WriteRefusal refusal)
+    {
+        result.Success = false;
+        result.RecheckRefusal = refusal;
+        result.Message = WithheldBecause(refusal);
+        result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = result.Message });
         return result;
     }
 
@@ -3956,7 +4003,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // mailbox to, by objectGUID - not a userPrincipalName match of the typed string. aud-a2k. The group
     // is found by listAddress, the primary SMTP address Exchange reported for the list before any
     // write - the address the preflight found it by.
-    private async Task<(string? error, string? written, string? confirmed)> AddToRoomListViaAdAsync(ValidatedMailbox room, string roomEmail, string roomListName, string? listAddress, ConferenceRoomDirectorySession directory)
+    private async Task<(string? error, string? written, string? confirmed)> AddToRoomListViaAdAsync(ValidatedMailbox room, string roomEmail, string roomListName, string? listAddress, ConferenceRoomDirectorySession directory,
+        CommandRecheck? recheck = null)
     {
         if (room.DirectoryObjectGuid is not { } roomGuid)
         {
@@ -4073,6 +4121,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // stream - HadErrors is true while any record remains (psl-2) - for this write's error, telling a
                 // clean write as a failing one. That makes -ErrorAction Stop load-bearing: without it a refusal would
                 // be a record, cleared below unread, and a raced add reported as written.
+                //
+                // The operator's permission, asked again on this thread once the write is built, immediately before it is
+                // sent - after the credential, the room's and the group's reads and the membership read: refused, nothing
+                // is sent, and the caller reads the refusal from the re-check.
+                if (RefusalAtTheCommand(recheck) is not null)
+                {
+                    ps.Commands.Clear();
+                    return (WithheldBecause(recheck!.Refusal!), null, null);
+                }
                 Exception? writeError = null;
                 try
                 {

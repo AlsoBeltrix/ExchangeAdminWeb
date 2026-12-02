@@ -1313,7 +1313,8 @@ Room mailbox metadata configuration and booking policy management.
   - **Executive** — Exec VP/admin groups, 1080-day window
 - **Permission, asked again before each write.** Every click asks the module's permission first, before the room is
   read; a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
-  on the room's AD account, the time zone and the working hours; a single-room Room Type apply asks it again immediately
+  on the room's AD account, the time zone, the working hours, and the room list's create and add (in Exchange Online, or
+  on-premises for a synced list); a single-room Room Type apply asks it again immediately
   before each write it sends - each removal of an existing calendar permission, the booking policy, the tag and mail tip
   (or their clearing), each calendar permission, the time zone, the working hours and, for a synced room, the mail tip
   on-premises and the tag on the room's AD account. Each ask reads the app's own permission stores (module
