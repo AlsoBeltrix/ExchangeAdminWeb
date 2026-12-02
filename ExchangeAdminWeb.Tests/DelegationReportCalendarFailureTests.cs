@@ -97,7 +97,8 @@ public sealed class DelegationReportCalendarFailureTests : IDisposable
             Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
 
         return new DelegationReportService(pool, delinea,
-            Substitute.For<ILogger<DelegationReportService>>(), config);
+            Substitute.For<ILogger<DelegationReportService>>(), config, moduleCredentials: null, operationTrace: null,
+            bindMailboxAccount: _ => Task.FromResult(OnPremGrantee.NoOnPremAccount));
     }
 
     [Fact]

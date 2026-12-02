@@ -21,12 +21,52 @@ public class DelegationReportResult
     /// </remarks>
     public string? CalendarError { get; set; }
 
+    /// <summary>
+    /// What became of the on-premises half of the Send As section: nothing to show for a mailbox with no on-premises
+    /// account, or the entries read, or why none are shown (<see cref="OnPremSendAsNote"/>).
+    /// </summary>
+    public OnPremSendAsState OnPremSendAs { get; set; }
+
+    /// <summary>The Send As entries on the mailbox's on-premises account, when <see cref="OnPremSendAs"/> is Read.</summary>
+    public List<OnPremSendAsEntry> OnPremSendAsEntries { get; set; } = new();
+
+    /// <summary>The sentence shown where the on-premises entries would be, when they are not shown; null otherwise.</summary>
+    public string? OnPremSendAsNote { get; set; }
+
     public string? Error { get; set; }
+}
+
+public enum OnPremSendAsState
+{
+    /// <summary>The mailbox has no on-premises account, or the report was not read: nothing is said about on-premises.</summary>
+    NotApplicable,
+
+    /// <summary>The module's on-premises connection is not configured: no session was opened.</summary>
+    NotConfigured,
+
+    /// <summary>The entries could not be read; the note says why. Never an empty list.</summary>
+    Unreadable,
+
+    /// <summary>The entries were read.</summary>
+    Read,
 }
 
 public class DelegationEntry
 {
     public required string User { get; set; }
+}
+
+public class OnPremSendAsEntry
+{
+    public required string User { get; set; }
+
+    public bool Deny { get; set; }
+
+    /// <summary>Whether the entry is inherited, as the row reports it; null when it does not say.</summary>
+    public bool? Inherited { get; set; }
+
+    /// <summary>The entry as the page names it: Allow or Deny, and inherited when the row says so.</summary>
+    public string Kind => (Deny ? "Deny" : "Allow") + (Inherited == true ? " (inherited)" : "");
 }
 
 public class CalendarDelegationEntry

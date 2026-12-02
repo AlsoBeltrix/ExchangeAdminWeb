@@ -251,6 +251,34 @@ retention holds are left out.
   determined", saying why.
 - Section access key: `RecipientLookup`
 
+### Delegation Report (`/delegation-report`)
+
+Read who holds Full Access, Send As and calendar rights on a mailbox in Exchange Online. Read-only; every report is
+written to the audit log.
+
+- **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
+  directory-synced, and a synced mailbox is bound to its on-premises account by the on-premises SID Microsoft Graph
+  reports for it, as Mailbox Permissions binds a grantee. The Send As section then lists "Exchange Online" and
+  "On-premises" apart, so a holder on one side only - such as a grant whose other half is missing - shows as such.
+  Names are listed as each side reports them (an address in Exchange Online, `DOMAIN\name` on-premises); the page does
+  not match them for you.
+- **The on-premises list** is the account's entries that name Send As, read by the account's objectGUID with the same
+  read Mailbox Permissions uses after an on-premises Send As change (`Get-User | Get-ADPermission`): each is marked Allow
+  or Deny, and "(inherited)" when on-premises Exchange reports it inherited. The account's own `NT AUTHORITY\SELF` entry
+  is left out, as in Exchange Online, and so is an entry that applies only to objects below the account. An entry giving
+  full control or every extended right, which also lets its holder send as the mailbox, is not listed.
+- **When it is not shown.** With no on-premises connection for this module (`OnPremExchange:ServerUri` unset, or no
+  `DelineaSecretId` in its Module Config) the page says "On-premises Send As entries are not shown because this
+  module's on-premises Exchange connection is not configured." and opens no on-premises session; Exchange Online's part
+  is as before. When the account cannot be bound, the credential cannot be retrieved or the read fails, it says
+  "On-premises Send As entries could not be read: <why>." - never an empty list - and the audit row is not a success,
+  with that sentence as its reason. A cloud-only mailbox opens nothing on-premises and the page says nothing about it.
+- **Requires:** the Exchange Online connection; for the on-premises Send As list, `OnPremExchange:ServerUri` and the
+  module's own on-premises Exchange credential ("On-Prem Exchange Delinea Secret ID", `DelineaSecretId`: an account that
+  may read permissions on-premises). It never uses Mailbox Permissions' secret; to use the same account, give the same
+  secret ID.
+- Section access key: `DelegationReport`
+
 ### Out of Office (`/out-of-office`)
 
 Check a mailbox's automatic reply, or set, schedule or disable it, whether the mailbox lives in Exchange Online or on

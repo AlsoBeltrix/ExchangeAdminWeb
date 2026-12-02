@@ -287,7 +287,10 @@ public sealed class ModuleCatalog
             MainPermission = new(
                 "Access",
                 "DelegationReport",
-                "Open the module and read who holds Full Access, Send As and calendar rights on any mailbox; read-only, nothing is changed.")
+                "Open the module and read who holds Full Access, Send As and calendar rights on any mailbox; read-only, nothing is changed."),
+            ConfigFields = [
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used to read the on-premises Send As entries of a mailbox that has an on-premises account", Required: false)
+            ]
         },
         new()
         {

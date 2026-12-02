@@ -5,10 +5,147 @@ namespace ExchangeAdminWeb.Services;
 
 public class DelegationReportService : ExchangeServiceBase
 {
-    public DelegationReportService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<DelegationReportService> logger, IConfiguration config)
-        : base(exoPool, delineaService, logger, config["OnPremExchange:ServerUri"] ?? "") { }
+    internal const string ModuleId = "DelegationReport";
+
+    /// <summary>What the page says, where the on-premises Send As entries would be, when the module has no on-premises connection.</summary>
+    internal const string OnPremNotConfiguredNote =
+        "On-premises Send As entries are not shown because this module's on-premises Exchange connection is not configured.";
+
+    /// <summary>What the page says when the on-premises Send As entries could not be read, and why.</summary>
+    internal static string OnPremUnreadableNote(string why) =>
+        $"On-premises Send As entries could not be read: {why.Trim().TrimEnd('.')}.";
+
+    private readonly Func<string, Task<OnPremGrantee>> _bindMailboxAccount;
+
+    public DelegationReportService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<DelegationReportService> logger, IConfiguration config,
+        ModuleCredentialService moduleCredentials, OperationTraceService operationTrace, PermissionValidator validator)
+        : this(exoPool, delineaService, logger, config, moduleCredentials, operationTrace, validator.BindGranteeOnPremAsync) { }
+
+    /// <param name="bindMailboxAccount">
+    /// The mailbox's on-premises account, bound as Mailbox Permissions binds the account of a person a right names: asked
+    /// of Exchange Online, and a directory-synced recipient bound to the one object holding the on-premises SID Microsoft
+    /// Graph reports for it (<see cref="PermissionValidator.BindGranteeOnPremAsync"/>). A test passes its own.
+    /// </param>
+    internal DelegationReportService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<DelegationReportService> logger, IConfiguration config,
+        ModuleCredentialService? moduleCredentials, OperationTraceService? operationTrace, Func<string, Task<OnPremGrantee>> bindMailboxAccount)
+        : base(exoPool, delineaService, logger, config["OnPremExchange:ServerUri"] ?? "", moduleCredentials, ModuleId, operationTrace)
+    {
+        _bindMailboxAccount = bindMailboxAccount;
+    }
 
     public async Task<DelegationReportResult> GetMailboxDelegationAsync(string emailAddress)
+    {
+        var result = await ReadExchangeOnlineAsync(emailAddress);
+        if (result.Error is null)
+            await ReadOnPremSendAsAsync(result, emailAddress);
+        return result;
+    }
+
+    /// <summary>
+    /// The on-premises half of the Send As section, for a mailbox that has an on-premises account: its entries, read under
+    /// this module's own on-premises credential and bound to the account's objectGUID - or why they are not shown. A
+    /// mailbox Exchange Online reports as having no on-premises account opens nothing and says nothing. Never throws.
+    /// </summary>
+    private async Task ReadOnPremSendAsAsync(DelegationReportResult result, string emailAddress)
+    {
+        void Unreadable(string why)
+        {
+            result.OnPremSendAs = OnPremSendAsState.Unreadable;
+            result.OnPremSendAsNote = OnPremUnreadableNote(why);
+            _logger.LogWarning("Could not read the on-premises Send As entries of {Email}: {Why}", emailAddress, why);
+        }
+
+        OnPremGrantee account;
+        try
+        {
+            account = await _bindMailboxAccount(emailAddress);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises account of {Email} could not be bound", emailAddress);
+            Unreadable($"the mailbox's on-premises account could not be identified ({ex.Message.Split(Environment.NewLine)[0].Trim().TrimEnd('.')})");
+            return;
+        }
+
+        if (account.CloudOnly)
+            return;
+
+        if (string.IsNullOrWhiteSpace(_onPremServerUri))
+        {
+            result.OnPremSendAs = OnPremSendAsState.NotConfigured;
+            result.OnPremSendAsNote = OnPremNotConfiguredNote;
+            return;
+        }
+
+        ModuleCredentialLookup lookup;
+        try
+        {
+            lookup = _moduleCredentials is null
+                ? new ModuleCredentialLookup(null, ModuleCredentialFailure.ConfigUnreadable)
+                : await _moduleCredentials.LookupCredentialsAsync(_moduleId, "Delegation Report on-premises Send As read");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises credential of {Module} could not be retrieved", _moduleId);
+            Unreadable(OnPremCredentialsUnavailable);
+            return;
+        }
+
+        if (lookup.Failure == ModuleCredentialFailure.SecretIdNotSet)
+        {
+            result.OnPremSendAs = OnPremSendAsState.NotConfigured;
+            result.OnPremSendAsNote = OnPremNotConfiguredNote;
+            return;
+        }
+
+        if (lookup.Credentials is not { } creds)
+        {
+            Unreadable(lookup.Failure == ModuleCredentialFailure.ConfigUnreadable
+                ? "the module's configuration could not be read"
+                : OnPremCredentialsUnavailable);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(account.DirectoryObjectGuid))
+        {
+            Unreadable(account.Problem ?? "the mailbox's on-premises account could not be identified");
+            return;
+        }
+
+        var mailboxAccount = account.DirectoryObjectGuid;
+        try
+        {
+            var holders = await ThrottledAsync(() => Task.Run(() =>
+            {
+                using var runspace = OpenOnPremRunspace(CancellationToken.None);
+                using var ps = PowerShell.Create();
+                ps.Runspace = runspace;
+
+                try
+                {
+                    ConnectOnPrem(ps, creds.username, creds.password, creds.domain);
+                    var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
+                    return MailboxPermissionService.ReadOnPremSendAsHolders(ps, session, mailboxAccount);
+                }
+                finally
+                {
+                    RemoveOnPremSession(ps);
+                }
+            }), _onPremThrottle);
+
+            result.OnPremSendAsEntries = holders
+                .Select(holder => new OnPremSendAsEntry { User = holder.User, Deny = holder.Deny, Inherited = holder.Inherited })
+                .ToList();
+            result.OnPremSendAs = OnPremSendAsState.Read;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises Send As read of {Email} failed", emailAddress);
+            Unreadable(ResolveFailure(ex).primary.Split(Environment.NewLine)[0]);
+        }
+    }
+
+    private async Task<DelegationReportResult> ReadExchangeOnlineAsync(string emailAddress)
     {
         // Read-only: safe to retry on a dead pooled session.
         return await RunPooledQueryAsync((ps, tracker) =>

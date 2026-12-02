@@ -17,7 +17,7 @@
 <div class="container-fluid mt-4">
     <div class="alert alert-info py-2 mb-3"><small>All lookups are logged for audit purposes.</small></div>
     <h2>Mailbox Delegation Report<ModuleVersion /></h2>
-    <p class="text-muted">View Full Access, Send As, and Calendar permissions for a mailbox</p>
+    <p class="text-muted">View Full Access, Send As and Calendar permissions for a mailbox. For a mailbox with an on-premises account, Send As is listed for Exchange Online and on-premises apart, so a holder on one side only shows.</p>
 
     <div class="card">
         <div class="card-body">
@@ -62,21 +62,77 @@
                 }
 
                 <h5 class="mt-3">Send As</h5>
-                @if (result.SendAs.Any())
+                @if (result.OnPremSendAs == OnPremSendAsState.NotApplicable)
                 {
-                    <table class="table table-sm table-striped">
-                        <thead><tr><th>User</th></tr></thead>
-                        <tbody>
-                            @foreach (var entry in result.SendAs)
-                            {
-                                <tr><td>@entry.User</td></tr>
-                            }
-                        </tbody>
-                    </table>
+                    @if (result.SendAs.Any())
+                    {
+                        <table class="table table-sm table-striped">
+                            <thead><tr><th>User</th></tr></thead>
+                            <tbody>
+                                @foreach (var entry in result.SendAs)
+                                {
+                                    <tr><td>@entry.User</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                    else
+                    {
+                        <p class="text-muted">No Send As delegates.</p>
+                    }
                 }
                 else
                 {
-                    <p class="text-muted">No Send As delegates.</p>
+                    @* The mailbox has an on-premises account: each side's entries under its own heading, so a holder
+                       on one side only shows as such. A side not read says why, never "none". *@
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h6>Exchange Online</h6>
+                            @if (result.SendAs.Any())
+                            {
+                                <table class="table table-sm table-striped">
+                                    <thead><tr><th>User</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var entry in result.SendAs)
+                                        {
+                                            <tr><td>@entry.User</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <p class="text-muted">No Send As delegates in Exchange Online.</p>
+                            }
+                        </div>
+                        <div class="col-md-6">
+                            <h6>On-premises</h6>
+                            @if (result.OnPremSendAs == OnPremSendAsState.NotConfigured)
+                            {
+                                <div class="alert alert-secondary py-2">@result.OnPremSendAsNote</div>
+                            }
+                            else if (result.OnPremSendAs == OnPremSendAsState.Unreadable)
+                            {
+                                <div class="alert alert-warning py-2">@result.OnPremSendAsNote</div>
+                            }
+                            else if (result.OnPremSendAsEntries.Any())
+                            {
+                                <table class="table table-sm table-striped">
+                                    <thead><tr><th>User</th><th>Entry</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var entry in result.OnPremSendAsEntries)
+                                        {
+                                            <tr><td>@entry.User</td><td>@entry.Kind</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <p class="text-muted">No Send As entries on-premises.</p>
+                            }
+                        </div>
+                    </div>
                 }
 
                 <h5 class="mt-3">Calendar</h5>
@@ -171,7 +227,9 @@
             // A18: a report missing a section it could not read is not a successful report.
             // It used to audit as a clean success, so a read that silently returned nothing
             // looked identical to a mailbox that genuinely has no delegates.
-            var problem = result.Error ?? result.CalendarError;
+            // And the on-premises Send As entries, when they could not be read: their note is the reason, as the calendar's is.
+            var problem = result.Error ?? JoinedOrNull(result.CalendarError,
+                result.OnPremSendAs == OnPremSendAsState.Unreadable ? result.OnPremSendAsNote : null);
             activity.Complete(problem == null, problem);
             Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, problem == null, problem);
         }
@@ -185,4 +243,7 @@
             isLoading = false;
         }
     }
+
+    private static string? JoinedOrNull(params string?[] problems) =>
+        problems.Where(problem => problem != null).ToList() is { Count: > 0 } some ? string.Join(" ", some) : null;
 }

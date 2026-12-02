@@ -216,6 +216,7 @@ public sealed class DelegationReportSubmittedMailboxTests : IDisposable
         var delinea = new DelineaService(httpClientFactory, _config,
             Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
 
-        return (pool, new DelegationReportService(pool, delinea, Substitute.For<ILogger<DelegationReportService>>(), _config));
+        return (pool, new DelegationReportService(pool, delinea, Substitute.For<ILogger<DelegationReportService>>(), _config,
+            moduleCredentials: null, operationTrace: null, bindMailboxAccount: _ => Task.FromResult(OnPremGrantee.NoOnPremAccount)));
     }
 }
