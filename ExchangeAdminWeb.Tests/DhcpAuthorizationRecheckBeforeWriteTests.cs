@@ -131,8 +131,11 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
     {
         var page = new Page();
         _h.Inject(page, checksPrincipals: false);
-        SetProperty(page, "DhcpService", new DhcpAuthorizationService(
-            NullLogger<DhcpAuthorizationService>.Instance, _vault.Service, _vault.ModuleConfig) { NewRunspace = StandInRunspace });
+        var service = new DhcpAuthorizationService(NullLogger<DhcpAuthorizationService>.Instance, _vault.Service, _vault.ModuleConfig)
+        {
+            NewRunspace = StandInRunspace,
+        };
+        SetProperty(page, "DhcpService", service);
         SetField(page, "ticketNumber", Ticket);
         SetField(page, "newDnsName", Server);
         SetField(page, "newIpAddress", Address);
