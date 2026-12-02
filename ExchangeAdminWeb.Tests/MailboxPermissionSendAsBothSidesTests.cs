@@ -1305,6 +1305,28 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             MailboxPermissionService.RightsToTellPeopleOf(["SendAs"], result, grant));
     }
 
+    // The Exchange Online half found in place after an error, and the on-premises half already as asked: nothing shows
+    // that this change granted or removed anything, so the message leads with what was found, as on a cloud-only mailbox.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExchangeOnlineSideFoundInPlaceAfterAnError_WithTheOnPremisesSideAlreadyAsAsked_LeadsWithWhatWasFound_NeverGrantedOrRemoved(bool grant)
+    {
+        _h.SendAsEntries[grant ? OnPremEntry : ExoEntry] = true; // a grant already in place on-premises; a removal with nothing there
+        var command = grant ? "Add-RecipientPermission" : "Remove-RecipientPermission";
+        _h.FailsAfterApplying[command] = NamesNoRefusal;
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(SendAsSideState.Unchanged, Side(result, SendAsSide.OnPremises).State);
+        Assert.True(Side(result, SendAsSide.ExchangeOnline).FoundAfterError);
+        var note = MailboxPermissionService.InPlaceAfterError(grant, NamesNoRefusal.TrimEnd('.'));
+        Assert.StartsWith($"SendAs for {Trustee} on {Typed}: {note}.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(grant ? "has been granted" : "rights removed", result.Message, StringComparison.Ordinal);
+        Assert.Equal(result.Message, MailboxPermissionService.BulkRowMessage(result, Trustee, Typed, grant));
+    }
+
     // The Exchange Online half found in place after an error, and the on-premises half then refused: the follow-up
     // says the first half as found - not as written, not as already there - and why the people were not told.
     [Theory]
