@@ -279,17 +279,29 @@ public sealed class GraphTokenClient
         }
 
         /// <summary>
-        /// Hands the request to the transport as <see cref="SendAsync"/> does, and reads what a success answered, as
-        /// <see cref="PostAsync"/> reads it: null for a failure and for a success that answered nothing.
+        /// Hands the request to the transport as <see cref="SendAsync"/> does, and reads what a success answered. The
+        /// status decides the write, as <see cref="SendAsync"/>'s does; the document is optional data beside it - null
+        /// for a failure, for a success that answered nothing and for one whose answer is not JSON - and never turns
+        /// a success into a failure.
         /// </summary>
-        public async Task<JsonDocument?> SendForDocumentAsync(CancellationToken cancellationToken = default)
+        public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, JsonDocument? Document)> SendForDocumentAsync(
+            CancellationToken cancellationToken = default)
         {
             using var request = _request;
             var response = await _httpClient.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode) return (false, response.StatusCode, null);
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
-            return string.IsNullOrWhiteSpace(content) ? null : JsonDocument.Parse(content);
+            if (string.IsNullOrWhiteSpace(content)) return (true, response.StatusCode, null);
+
+            try
+            {
+                return (true, response.StatusCode, JsonDocument.Parse(content));
+            }
+            catch (JsonException)
+            {
+                return (true, response.StatusCode, null);
+            }
         }
     }
 

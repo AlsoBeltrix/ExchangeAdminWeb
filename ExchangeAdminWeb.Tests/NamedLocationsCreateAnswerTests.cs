@@ -1,0 +1,111 @@
+using System.Net;
+using System.Reflection;
+using ExchangeAdminWeb.Services;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.Extensions.Logging.Abstractions;
+using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
+using Page = ExchangeAdminWeb.Components.Pages.NamedLocations;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// A create Graph answered with a success status is a create done, whatever its answer's body: the location's id is
+/// read for the log only where the answer carries it as a string on an object, and any other shape - a number, a root
+/// that is not an object, a body that is not JSON, none at all - leaves the banner, the audit row and the mail saying
+/// it was created, and the list is read again.
+/// </summary>
+/// <remarks>
+/// The compiled page's handler, driven by reflection over the real <see cref="NamedLocationsService"/>, the real Graph
+/// client factory with a stand-in vault, and a stand-in Graph.
+/// </remarks>
+public sealed class NamedLocationsCreateAnswerTests : IDisposable
+{
+    private const string Endpoint = "/identity/conditionalAccess/namedLocations";
+
+    private readonly RecheckBeforeWriteHarness _h = new();
+
+    public NamedLocationsCreateAnswerTests() =>
+        _h.Graph[$"GET {Endpoint}"] = (HttpStatusCode.OK, """{"value":[]}""");
+
+    public void Dispose() => _h.Dispose();
+
+    public static TheoryData<string, string> FormsAndAnswers()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var form in new[] { "ip", "country" })
+        {
+            foreach (var body in new[] { """{"id":42}""", "[1,2]", "not json", "" })
+                data.Add(form, body);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(FormsAndAnswers))]
+    public async Task A_create_answered_201_is_reported_audited_and_mailed_as_created_whatever_its_body(string form, string body)
+    {
+        _h.Graph[$"POST {Endpoint}"] = (HttpStatusCode.Created, body);
+        var page = PageFor(form);
+
+        await Call(page, "SaveLocation");
+
+        var shown = RenderedText(page);
+        Assert.Contains("Created", shown, StringComparison.Ordinal);
+        Assert.Contains("location 'Head office'.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed", shown, StringComparison.Ordinal);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("NamedLocations_Create", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+
+        var notice = Assert.Single(_h.AdminNotices());
+        Assert.True(notice.Success);
+
+        // The list is read again once the create is done.
+        Assert.Equal($"GET {Endpoint}", _h.Sequence.Last());
+    }
+
+    [Theory]
+    [InlineData("ip")]
+    [InlineData("country")]
+    public async Task A_create_Graph_refused_is_still_reported_as_failed(string form)
+    {
+        _h.Graph[$"POST {Endpoint}"] = (HttpStatusCode.BadRequest, """{"error":{"code":"BadRequest","message":"no"}}""");
+        var page = PageFor(form);
+
+        await Call(page, "SaveLocation");
+
+        Assert.Contains("Failed to create named location.", RenderedText(page), StringComparison.Ordinal);
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+    }
+
+    private Page PageFor(string form)
+    {
+        var page = new Page();
+        _h.Inject(page, checksPrincipals: false);
+        SetProperty(page, "LocationService", new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, _h.GraphClientsFor("NamedLocations")));
+        SetField(page, "authChecked", true);
+        SetField(page, "formTicketNumber", Ticket);
+        SetField(page, "editingLocation", null);
+        SetField(page, "formType", form);
+        SetField(page, "formDisplayName", "Head office");
+        SetField(page, form == "ip" ? "formIpRanges" : "formCountryCodes", form == "ip" ? "10.0.0.0/8" : "GB");
+        return page;
+    }
+
+#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
+    private static string RenderedText(Page page)
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+}
