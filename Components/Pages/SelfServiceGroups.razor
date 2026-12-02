@@ -315,9 +315,9 @@
                             <tbody>
                                 @foreach (var o in bulkOutcome)
                                 {
-                                    <tr class="@(o.Done ? "" : "table-danger")">
+                                    <tr class="@(o.Done ? "" : o.Unconfirmed ? "table-warning" : "table-danger")">
                                         <td>@o.Label</td>
-                                        <td>@(o.Done ? "Done" : "Not done")</td>
+                                        <td>@o.OutcomeLabel</td>
                                         <td><small>@o.Message</small></td>
                                     </tr>
                                 }
@@ -766,12 +766,17 @@
             // as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(outcome.Result.ServicedNote))
                 changeExtra[ProtectedPrincipalServicing.AuditKey] = outcome.Result.ServicedNote;
+            // Refused before anything was sent - no controller located, or the member not where it was checked.
+            if (outcome.Result.RefusedBeforeWrite is { } refusedAt)
+                foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
+                    changeExtra[key] = value;
 
             // Audit-first, best-effort notify (owner decision B, 2026-07-27), as on the typed path.
             try
             {
                 Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
-                    outcome.Result.Success ? null : outcome.Result.Message, changeExtra);
+                    outcome.Result.Success ? null : outcome.Result.Message, changeExtra,
+                    filedAs: outcome.Result.Unconfirmed ? AuditResult.Undetermined : null);
             }
             catch (Exception auditEx)
             {
@@ -785,7 +790,7 @@
                 {
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
                         new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = memberDetail },
-                        outcome.Result.Success ? null : outcome.Result.Message);
+                        outcome.Result.Success ? null : outcome.Result.Message, outcomeUnknown: outcome.Result.Unconfirmed);
                 }
                 catch (Exception emailEx)
                 {
@@ -808,7 +813,7 @@
                 }
             }
 
-            return new BulkRowOutcome(member.DisplayName, outcome.Result.Success, outcome.Result.Message) { Changed = outcome.MembershipChanged };
+            return new BulkRowOutcome(member.DisplayName, outcome.Result.Success, outcome.Result.Message) { Changed = outcome.MembershipChanged, Unconfirmed = outcome.Result.Unconfirmed };
         }
         catch (Exception ex)
         {
@@ -877,7 +882,7 @@
     }
 
     private void AuditBatch(string action, ManageableGroup group, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines,
-        WriteRefusal? refusal = null)
+        WriteRefusal? refusal = null, AuditResult? filedAs = null)
     {
         var extra = new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone, ["members"] = memberLines };
 
@@ -890,7 +895,7 @@
 
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail, extra);
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail, extra, filedAs);
         }
         catch (Exception auditEx)
         {
@@ -969,6 +974,8 @@
         await Task.Yield();
 
         PermissionResult? completed = null;
+        // Set when the operator's own permission stopped the batch part-way: the list is then not read again for them.
+        var stoppedByThePermission = false;
         using var activity = Progress.Begin(
             "Self-Service Groups", $"Removing {rows.Count} member(s) from {group.Name}", ActivitySize.Items(rows.Count));
 
@@ -996,6 +1003,7 @@
 
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.DisplayName,
                 row => RemoveOneAsync(group, row, sendAdminEmail: false, permission));
+            stoppedByThePermission = stoppedBy is not null;
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
@@ -1009,14 +1017,16 @@
             var errorDetail = stoppedBy is null
                 ? summary.ErrorDetail
                 : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "removed", "already absent", outcomes.Count - stoppedAt - 1);
-            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
+            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
+                filedAs: summary.OutcomeUnknown ? AuditResult.Undetermined : null);
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
-                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDoneKnown.ToString(),
+                        ["Not confirmed"] = summary.UnconfirmedCount.ToString(),
                         ["Members"] = string.Join("; ", summary.MemberLines) },
-                    errorDetail);
+                    errorDetail, outcomeUnknown: summary.OutcomeUnknown);
             }
             catch (Exception emailEx)
             {
@@ -1027,7 +1037,7 @@
             completed = ShowFor(group,
                 summary.Success
                     ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
-                    : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
+                    : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : summary.NotDoneNote("removed")),
                 outcomes, $"Remove selected: {summary.ChangedCount} of {summary.Requested} removed{summary.AlreadyNote("already absent")}");
         }
         finally
@@ -1038,8 +1048,9 @@
         }
 
         // One reload for the whole batch, only if the operator is still looking at this group
-        // (LoadMembers keeps the outcome table).
-        if (ReferenceEquals(selected, group))
+        // (LoadMembers keeps the outcome table), and never after the operator's own permission refused:
+        // nothing more is read or shown on that operator's authority.
+        if (!stoppedByThePermission && ReferenceEquals(selected, group))
             await LoadMembers();
     }
 
@@ -1126,6 +1137,10 @@
             // as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(outcome.Result.ServicedNote))
                 changeExtra[ProtectedPrincipalServicing.AuditKey] = outcome.Result.ServicedNote;
+            // Refused before anything was sent - no controller located, or the member not where it was checked.
+            if (outcome.Result.RefusedBeforeWrite is { } refusedAt)
+                foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
+                    changeExtra[key] = value;
 
             // Audit-first, best-effort notify (owner decision B, 2026-07-27): the audit record is
             // written FIRST and its own failure is logged, never allowed to mask the operation; the
@@ -1134,7 +1149,8 @@
             try
             {
                 Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
-                    outcome.Result.Success ? null : outcome.Result.Message, changeExtra);
+                    outcome.Result.Success ? null : outcome.Result.Message, changeExtra,
+                    filedAs: outcome.Result.Unconfirmed ? AuditResult.Undetermined : null);
             }
             catch (Exception auditEx)
             {
@@ -1148,7 +1164,7 @@
                 {
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
                         new Dictionary<string, string> { ["Group"] = group.Name, [mailField] = memberDetail },
-                        outcome.Result.Success ? null : outcome.Result.Message);
+                        outcome.Result.Success ? null : outcome.Result.Message, outcomeUnknown: outcome.Result.Unconfirmed);
                 }
                 catch (Exception emailEx)
                 {
@@ -1172,7 +1188,7 @@
                 }
             }
 
-            return new BulkRowOutcome(member, outcome.Result.Success, outcome.Result.Message) { Changed = outcome.MembershipChanged };
+            return new BulkRowOutcome(member, outcome.Result.Success, outcome.Result.Message) { Changed = outcome.MembershipChanged, Unconfirmed = outcome.Result.Unconfirmed };
         }
         catch (Exception ex)
         {
@@ -1189,6 +1205,9 @@
             return new BulkRowOutcome(member, false, "The change could not be completed right now. Please try again; if the problem persists, contact the IT Support Desk.");
         }
     }
+
+    // What a batch stopped by a refusal of the operator's own permission adds: the list is not read again for them.
+    private const string ListNotRefreshed = "The member list was not refreshed.";
 
     // ----- Bulk add via paste list (docs/GroupBulkActions-Plan.md S5) -----
 
@@ -1279,6 +1298,8 @@
         await Task.Yield();
 
         PermissionResult? completed = null;
+        // Set when the operator's own permission stopped the batch part-way: the list is then not read again for them.
+        var stoppedByThePermission = false;
         using var activity = Progress.Begin(
             "Self-Service Groups", $"Adding {rows.Count} member(s) to {group.Name}", ActivitySize.Items(rows.Count));
 
@@ -1306,6 +1327,7 @@
 
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.Line.Text,
                 row => ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission));
+            stoppedByThePermission = stoppedBy is not null;
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
@@ -1319,14 +1341,16 @@
             var errorDetail = stoppedBy is null
                 ? summary.ErrorDetail
                 : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "added", "already member(s)", outcomes.Count - stoppedAt - 1);
-            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
+            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
+                filedAs: summary.OutcomeUnknown ? AuditResult.Undetermined : null);
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
-                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDoneKnown.ToString(),
+                        ["Not confirmed"] = summary.UnconfirmedCount.ToString(),
                         ["Members"] = string.Join("; ", summary.MemberLines) },
-                    errorDetail);
+                    errorDetail, outcomeUnknown: summary.OutcomeUnknown);
             }
             catch (Exception emailEx)
             {
@@ -1336,7 +1360,7 @@
             completed = ShowFor(group,
                 summary.Success
                     ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
-                    : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
+                    : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : summary.NotDoneNote("added")),
                 outcomes, $"Add resolved: {summary.ChangedCount} of {summary.Requested} added{summary.AlreadyNote("already member(s)")}");
             if (summary.Success)
             {
@@ -1352,8 +1376,9 @@
         }
 
         // One reload for the whole batch, only if the operator is still looking at this group
-        // (LoadMembers keeps the outcome table).
-        if (ReferenceEquals(selected, group))
+        // (LoadMembers keeps the outcome table), and never after the operator's own permission refused:
+        // nothing more is read or shown on that operator's authority.
+        if (!stoppedByThePermission && ReferenceEquals(selected, group))
             await LoadMembers();
     }
 

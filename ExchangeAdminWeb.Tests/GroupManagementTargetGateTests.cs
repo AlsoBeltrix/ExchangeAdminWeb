@@ -237,10 +237,10 @@ public sealed class GroupManagementTargetGateTests : IDisposable
             // themselves could not reach a cross-domain member.
             ("public virtual async Task<PermissionResult> AddMemberAsync(",
              "public virtual async Task<PermissionResult> RemoveMemberAsync(",
-             "AddParameter(\"Add\", BuildMemberAttributeWrite(candidateDn))"),
+             "AddParameter(\"Add\", BuildMemberAttributeWrite(candidateGuid))"),
             ("public virtual async Task<PermissionResult> RemoveMemberAsync(",
              "// --- Helpers ---",
-             "AddParameter(\"Remove\", BuildMemberAttributeWrite(memberDnResolved))"),
+             "AddParameter(\"Remove\", BuildMemberAttributeWrite(memberGuid))"),
         })
         {
             var start = text.IndexOf(sig, StringComparison.Ordinal);
