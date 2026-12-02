@@ -201,7 +201,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
         {
             Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
             Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
-            await Call(page, handler, (IReadOnlyList<string>)[],(IReadOnlyList<MigrationBatchSkip>)[new(BatchName, "Completed")],
+            await Call(page, handler, (IReadOnlyList<string>)[], (IReadOnlyList<MigrationBatchSkip>)[new(BatchName, "Completed")],
                 stop, "StopMigrationBatch", "Migration_StopSelected", "Queued to stop", "INC0001");
             label = "StopMigrationBatch on 0 batch(es)"; // aud-a68: the run's own name; it was "Removing completed batches" whatever ran
         }
