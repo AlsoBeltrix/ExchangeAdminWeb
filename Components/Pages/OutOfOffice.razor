@@ -20,6 +20,13 @@
 
 <PageTitle>Out of Office</PageTitle>
 
+@if (!authChecked)
+{
+    @* Nothing until the page's own check has succeeded: that check can wait for the directory, and a control drawn
+       before it answers could read Exchange for an operator it is about to refuse. *@
+    return;
+}
+
 <div class="container-fluid mt-4">
     <div class="alert alert-info py-2 mb-3"><small>Works for mailboxes in Exchange Online and on-premises: the page finds where the mailbox lives first. All changes are logged, and the mailbox owner may be notified. Details are in the README, "Out of Office".</small></div>
     <h2>Out of Office / Auto-Reply<ModuleVersion /></h2>
@@ -193,6 +200,9 @@
 
 @code {
     private int tabIndex = 0;
+    // The page's own check SUCCEEDED. Raised last in OnInitializedAsync, never on a refusal; the read and the write return
+    // at once while it is false.
+    private bool authChecked;
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
 
@@ -264,6 +274,7 @@
         clientIpAddress = ClientInfo.IpAddress != "Unknown"
             ? ClientInfo.IpAddress
             : ClientInfo.GetIpForUser(currentUser);
+        authChecked = true;
     }
 
     // aud-a7e. After the first interactive render, because JS interop does not exist before it
@@ -337,6 +348,7 @@
 
     private async Task CheckStatus()
     {
+        if (!authChecked) return;
         if (string.IsNullOrWhiteSpace(checkEmail)) return;
         isChecking = true;
         checkResult = null;
@@ -400,6 +412,7 @@
         // something else re-opens it, this run acts on the address it validated. Same shape as
         // the Comms-10k C7 fix, and the first statement rather than a later one so no reset or
         // await can sit in front of it.
+        if (!authChecked) return;
         if (isSetting) return;
         isSetting = true;
 
