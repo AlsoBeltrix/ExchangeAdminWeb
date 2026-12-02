@@ -2834,6 +2834,19 @@ public sealed class EmergencyDisableSecondSignOutTests : IDisposable
             Text(begun, "aboutTo"));
         Assert.Equal("Bound", Text(begun, "cloudAccount"));
 
+        // And which cloud object, in which tenant, is to be written, and how: a run cut off among its writes is
+        // reconciled against these, in the row and in the snapshot alike.
+        Assert.Equal(CloudId, Text(begun, "cloudObjectId"));
+        Assert.Equal(Account.UserPrincipalName, Text(begun, "cloudUserPrincipalName"));
+        Assert.False(string.IsNullOrEmpty(Text(begun, "cloudTenant")));
+        Assert.Equal("revoke", Text(begun, "cloudWrites"));
+        var onDisk = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(_h.Root, "ExchangeAdminWeb", "snapshots", $"{result.Snapshot!.OperationId}.json"))).RootElement;
+        Assert.Equal(CloudId, onDisk.GetProperty("cloudObjectId").GetString());
+        Assert.Equal(Text(begun, "cloudTenant"), onDisk.GetProperty("cloudTenant").GetString());
+        Assert.Equal("revoke", onDisk.GetProperty("cloudWrites").GetString());
+        Assert.Equal("disable, revoke", EmergencyDisableService.CloudWritesFor(new CloudAccount(CloudId, true, IsSynced: false)));
+
         // The closing row carries the same operation, so a begun row with no closing one is a run that was cut off.
         var closing = Assert.Single(rows, row => Text(row, "action") == "EmergencyDisable");
         Assert.Equal(result.Snapshot!.OperationId, Text(begun, "operationId"));

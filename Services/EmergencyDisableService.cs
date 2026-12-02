@@ -27,6 +27,18 @@ public sealed record DisableSnapshot
 
     /// <summary>How the cloud lookup came out, before the run held it to what was confirmed (a <see cref="CloudLookupKind"/>).</summary>
     public string PreState_EntraLookup { get; init; } = "";
+
+    /// <summary>
+    /// The cloud account the run is about to write, as it was confirmed - its tenant, object id and user principal
+    /// name - and the cloud writes intended for it (<see cref="CloudWrites"/>), recorded before the first write so a
+    /// run cut off among its writes can be reconciled; null, and no writes, for a run that writes nothing in the cloud.
+    /// </summary>
+    public string? CloudTenant { get; init; }
+    public string? CloudObjectId { get; init; }
+    public string? CloudUserPrincipalName { get; init; }
+
+    /// <summary>The cloud writes intended, in order: "disable, revoke" for an account the run disables itself, "revoke" for a synced one.</summary>
+    public string CloudWrites { get; init; } = "";
     public List<DisableStepResult> Steps { get; init; } = new();
 }
 
@@ -1356,6 +1368,10 @@ public class EmergencyDisableService
             PreState_AdEnabled = preAdEnabled,
             PreState_EntraEnabled = observedCloud.Account?.Enabled,
             PreState_EntraLookup = observedCloud.Kind.ToString(),
+            CloudTenant = cloud is null ? null : graphClient?.TenantId,
+            CloudObjectId = cloud?.ObjectId,
+            CloudUserPrincipalName = cloud?.UserPrincipalName,
+            CloudWrites = CloudWritesFor(cloud),
             Steps = steps
         };
 
@@ -1378,7 +1394,7 @@ public class EmergencyDisableService
         // The run is on record before its first write. Its closing row is written after every write, so a run
         // the process ends in the middle of would otherwise leave nothing in the audit log at all: a begun row
         // with no closing row for the same operation is how that is seen.
-        LogBegun(target, performedBy, ip, ticket, opScope.OperationId, moveToLockdownOu, lookup);
+        LogBegun(target, performedBy, ip, ticket, opScope.OperationId, moveToLockdownOu, lookup, snapshot);
 
         // 6. Execute disable steps. From here on the run writes, and nothing may end it without its closing
         // row, its owed decision and its notice. Every step reports its own failure; an error that no step
@@ -3941,9 +3957,17 @@ public class EmergencyDisableService
     /// was before. Nothing recovers such a run; running the disable again is safe. A row that cannot be written
     /// is logged and does not stop a disable that every check has passed.
     /// </remarks>
+    /// <summary>The cloud writes a run intends for the account it holds, in order, as the write order decides them. Pure.</summary>
+    internal static string CloudWritesFor(CloudAccount? cloud) => cloud switch
+    {
+        null => "",
+        { IsSynced: true } => "revoke",
+        _ => "disable, revoke",
+    };
+
     private void LogBegun(
         ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, string operationId,
-        bool lockdownRequested, CloudLookup cloud)
+        bool lockdownRequested, CloudLookup cloud, DisableSnapshot snapshot)
     {
         try
         {
@@ -3961,8 +3985,16 @@ public class EmergencyDisableService
                     ["operationId"] = operationId,
                     ["aboutTo"] = "Disable the on-premises account and reset its password"
                         + (lockdownRequested ? ", move it to the lockdown OU" : "")
-                        + (cloud.Account is null ? "; write nothing in the cloud" : "; revoke the sign-in sessions of its cloud account"),
+                        + (cloud.Account is null ? "; write nothing in the cloud"
+                            : cloud.Account.IsSynced ? "; revoke the sign-in sessions of its cloud account"
+                            : "; disable its cloud account and revoke its sign-in sessions"),
                     ["cloudAccount"] = cloud.Kind.ToString(),
+                    // The cloud object the writes go to, as the snapshot holds it: a run cut off between them is
+                    // reconciled against this object, not against what a later lookup finds.
+                    ["cloudTenant"] = snapshot.CloudTenant,
+                    ["cloudObjectId"] = snapshot.CloudObjectId,
+                    ["cloudUserPrincipalName"] = snapshot.CloudUserPrincipalName,
+                    ["cloudWrites"] = snapshot.CloudWrites,
                 });
         }
         catch (Exception ex)

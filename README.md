@@ -1412,7 +1412,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. The cloud
   state is what the lookup read, written or not (`preState_EntraEnabled`), and null when none was read, beside how
   the lookup came out (`preState_EntraLookup`: Unreadable, None, MatchedByName and so on) - never "disabled" for an
-  account that was not read. Nothing
+  account that was not read. The Begun row and the snapshot also hold the cloud account about to be written - its
+  `cloudTenant`, `cloudObjectId` and `cloudUserPrincipalName` - and the cloud writes intended (`cloudWrites`:
+  `disable, revoke` for an account the run disables itself, `revoke` for a synced one), so a run cut off between
+  them is reconciled against that object, not a later lookup. Nothing
   recovers such a run; running the disable again is safe
 - **A disable that has written always closes.** Every step reports its own failure, and an error that no step
   caught among the writes is itself a step (`UnexpectedError`): the run still writes its closing row, decides what
