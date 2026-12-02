@@ -1419,12 +1419,50 @@
         try
         {
             // What the submission is allowed on: the module's permission and Trace Search beside it, the two the job's
-            // snapshot carries. Asked once, afresh, as the last step before the job is queued - the job built in full
-            // first - with the circuit's revocation mark read once more immediately before the enqueue. A refusal queues
+            // snapshot carries. Asked first, and again, afresh, as the last step before the job is queued - the job built
+            // in full first - with the circuit's revocation mark read once more immediately before the enqueue. A refusal queues
             // nothing; one that could not be made says so. The snapshot is taken in the ask, of the operator as read there.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a detail export job submission")
                 .Requiring("MessageTrace", "Authorization denied.", "Authorization denied")
                 .Requiring("MessageTraceSearch", SearchDenied);
+
+            // The submission's first ask, through the same permission: it holds the whole submission to the account it
+            // reads, and that account - not the one read when the page opened - owns the job, is the record's actor and is
+            // the default recipient. An address the operator typed is kept as typed. Asked here, before that account's
+            // address is looked up on its behalf.
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+            {
+                detailActionError = firstAsk.Refusal.Message;
+                Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
+                    ticket, firstAsk.Refusal.Extra());
+                return;
+            }
+
+            var submitter = firstAsk.Operator.Identity?.Name is { Length: > 0 } askedName ? askedName : currentUser;
+            var submitterSid = firstAsk.Operator.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
+            var submitterEmail = userEmail;
+            if (!string.Equals(submitterSid, operatorSid, StringComparison.OrdinalIgnoreCase))
+            {
+                // Another account than the one the page was opened with, and so the address resolved for that one is not
+                // this account's: this account's own is looked up.
+                submitterEmail = await OperatorEmail.ResolveAsync(submitterSid) ?? "";
+                if (!recipientTouched)
+                {
+                    if (string.IsNullOrEmpty(submitterEmail))
+                    {
+                        recipientInput = "";
+                        recipientInputError =
+                            "Your email address could not be looked up, so the notify box is empty. "
+                            + "Enter an address to be notified, or clear this message and submit again to produce the export without a notification.";
+                        recipientTouched = true; // a second submit is now an explicit choice
+                        return;
+                    }
+
+                    recipientInput = submitterEmail;
+                    recipients = [submitterEmail];
+                }
+            }
 
             // Off-circuit bulk job (decision 5). The processor mails a LINK to the reports page to
             // whatever the operator left in the box - an empty set means notify nobody, and the
@@ -1432,7 +1470,7 @@
             var payload = new ExchangeAdminWeb.Services.Jobs.MessageTraceDetailJobPayload
             {
                 Messages = messages,
-                UserEmail = userEmail?.Trim(),
+                UserEmail = submitterEmail?.Trim(),
                 Recipients = recipients.ToList(),
             };
             var jobId = Guid.NewGuid().ToString("N");
@@ -1444,8 +1482,8 @@
                 ModuleId = ExchangeAdminWeb.Services.Jobs.MessageTraceDetailJobProcessor.ModuleName,
                 JobType = ExchangeAdminWeb.Services.Jobs.MessageTraceDetailJobPayload.JobType,
                 Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
-                SubmittedBy = currentUser,
-                SubmittedByDisplay = currentUser,
+                SubmittedBy = submitter,
+                SubmittedByDisplay = submitter,
                 SubmittedIp = clientIpAddress,
                 Ticket = ticket,
                 AuthSnapshotJson = authSnapshotJson,
@@ -1472,7 +1510,7 @@
             if (sent.Refusal is { } refusal)
             {
                 detailActionError = refusal.Message;
-                Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, refusal.Recorded, ticket,
+                Audit.LogLookupAction(submitter, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, refusal.Recorded, ticket,
                     refusal.Extra());
                 return;
             }
@@ -1481,7 +1519,7 @@
             exportActivity.Complete(true, $"Queued as job {jobId}.");
             submittedRecipientsDisplay = string.Join(", ", recipients);
             var notified = recipients.Count == 0 ? "no notification" : string.Join(", ", recipients);
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {jobId}; notify: {notified}", ticket);
+            Audit.LogLookupAction(submitter, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {jobId}; notify: {notified}", ticket);
         }
         catch (Exception ex)
         {

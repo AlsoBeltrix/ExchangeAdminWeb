@@ -139,6 +139,48 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         Assert.Equal("Success", Text(row, "result"));
     }
 
+    // The circuit carries another authorized account at the click than the page was opened with: the job is owned by,
+    // recorded under and - with the notify box left as the page filled it - notified to the account the submission's ask
+    // read, never the page's.
+    [Fact]
+    public async Task AnotherAccountAtTheClick_OwnsTheJob_IsTheRecordsActor_AndIsTheDefaultRecipient()
+    {
+        var page = OpenedPage();
+        SetField(page, "recipientTouched", false);
+        _current = Operator(JobAuthorizationStores.GroupSid, "EXAMPLE\\asmith", OtherAccountSid);
+
+        await Submit(page);
+
+        var job = Assert.Single(_repository.GetActive());
+        Assert.Equal("EXAMPLE\\asmith", job.SubmittedBy);
+        Assert.Equal("EXAMPLE\\asmith", job.SubmittedByDisplay);
+        var payload = JsonSerializer.Deserialize<MessageTraceDetailJobPayload>(job.PayloadJson)!;
+        Assert.Equal(["asmith@contoso.test"], payload.Recipients);
+        Assert.Equal("asmith@contoso.test", payload.UserEmail);
+
+        var row = Assert.Single(AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Contains("asmith", Text(row, "user"), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("jdoe", Text(row, "user"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // An address the operator typed is kept as typed, whoever the account at the click is.
+    [Fact]
+    public async Task AnotherAccountAtTheClick_KeepsTheAddressTheOperatorTyped()
+    {
+        var page = OpenedPage();
+        _current = Operator(JobAuthorizationStores.GroupSid, "EXAMPLE\\asmith", OtherAccountSid);
+
+        await Submit(page);
+
+        var job = Assert.Single(_repository.GetActive());
+        Assert.Equal("EXAMPLE\\asmith", job.SubmittedBy);
+        var payload = JsonSerializer.Deserialize<MessageTraceDetailJobPayload>(job.PayloadJson)!;
+        Assert.Equal(["jdoe@contoso.test"], payload.Recipients);
+    }
+
+    private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1999";
+
     private void AssertRefused(TracePage page, string shown, string recorded)
     {
         Assert.False(Field<bool>(page, "emailJobSubmitted"));
@@ -154,8 +196,9 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         Assert.Equal(Ticket, Text(row, "ticket"));
     }
 
-    private static ClaimsPrincipal Operator(string groupSid) => new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
+    private static ClaimsPrincipal Operator(string groupSid, string name = "EXAMPLE\\jdoe", string sid = RecheckBeforeWriteHarness.OperatorSid) =>
+        new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.PrimarySid, sid), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
 
     /// <summary>
     /// The page as it stands once opened by <paramref name="pageLoad"/> (the signed-in operator when not given), one found
@@ -178,6 +221,11 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         SetField(page, "canTrace", true);
         SetField(page, "activeTab", "trace");
         SetField(page, "currentUser", "EXAMPLE\\jdoe");
+        SetField(page, "operatorSid", RecheckBeforeWriteHarness.OperatorSid);
+        SetField(page, "userEmail", "jdoe@contoso.test");
+        var addresses = Substitute.For<OperatorEmailResolver>(Substitute.For<IOperatorDirectory>(), NullLogger<OperatorEmailResolver>.Instance);
+        addresses.ResolveAsync(OtherAccountSid).Returns(Task.FromResult<string?>("asmith@contoso.test"));
+        Set(page, "OperatorEmail", addresses);
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", Ticket);
         SetField(page, "recipientInput", "jdoe@contoso.test");
