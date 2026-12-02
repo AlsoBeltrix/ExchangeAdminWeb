@@ -188,6 +188,43 @@ public class GraphTokenClientTests
         }
     }
 
+    /// <summary>A body that never ends and does not honour its token: the headers arrived, and nothing more ever does.</summary>
+    private sealed class NeverEndingBody : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => new TaskCompletionSource().Task;
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    // A confirmed create whose optional body never ends completes from its status within the body's own deadline: the
+    // client's time-out has ended with the headers, and the caller - its record and its page - is not held.
+    [Fact]
+    public async Task AConfirmedWriteWhoseBodyNeverEnds_CompletesFromItsStatus_AtTheBodysDeadline()
+    {
+        var client = new GraphTokenClient("tenant", "client", "secret",
+            new HttpClient(new WriteHandler(_ => new HttpResponseMessage(HttpStatusCode.Created) { Content = new NeverEndingBody() })));
+        var token = await client.TakeTokenAsync(TestContext.Current.CancellationToken);
+
+        var answer = await client.PreparePostNoContent("/groups", new { displayName = "x" }, token)
+            .SendForDocumentAsync(TimeSpan.FromMilliseconds(200))
+            .WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+        Assert.True(answer.Ok);
+        Assert.Equal(HttpStatusCode.Created, answer.StatusCode);
+        Assert.Null(answer.Document);
+    }
+
+    // The public send - the one both creating modules call - has a short deadline of its own.
+    [Fact]
+    public void TheOptionalBodysDeadline_IsShort()
+    {
+        Assert.InRange(GraphTokenClient.PreparedWrite.OptionalBodyDeadline, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(10));
+    }
+
     /// <summary>The token, then for the write what a test says - handed the request, as a redirect handler is.</summary>
     private sealed class WriteHandler(Func<HttpRequestMessage, HttpResponseMessage> write) : HttpMessageHandler
     {

@@ -89,6 +89,22 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
         Assert.True(Assert.Single(_h.AdminNotices()).Success);
     }
 
+    // The body of a 201 never ends: the create completes from its status at the body's own deadline - the page is not
+    // left busy and the row and the mail are written.
+    [Fact]
+    public async Task A_create_answered_201_whose_body_never_ends_is_completed_from_its_status()
+    {
+        _h.Graph[$"POST {Endpoint}"] = (HttpStatusCode.Created, """{"id":"7c1d2e3f"}""");
+        _h.Graph.StalledBodies.Add($"POST {Endpoint}");
+        var page = PageFor("ip");
+
+        await Call(page, "SaveLocation").WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Created", RenderedText(page), StringComparison.Ordinal);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.True(Assert.Single(_h.AdminNotices()).Success);
+    }
+
     [Theory]
     [InlineData("ip", HttpStatusCode.Accepted)]
     [InlineData("country", HttpStatusCode.Accepted)]
