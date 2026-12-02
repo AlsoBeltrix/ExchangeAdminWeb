@@ -126,6 +126,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested();
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // nothing was sent
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the first write command is invoked below
 
                 if (fullAccess)
@@ -257,6 +258,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested(); // kd-81: a cancel made during the reads above (kd-58 A6: one during the wait ended it there)
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // as the grant's: nothing was sent
+                cancellationToken.ThrowIfCancellationRequested(); // as the grant's: a cancel made during the ask
                 submission.Submitting(); // aud-a76: the first write command is invoked below
 
                 if (fullAccess)
@@ -2555,6 +2557,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 firstWrite.ThrowIfCancellationRequested(); // a cancel made during the reads above, when nothing has been sent yet
                 if (RefusedAtTheWrite(recheck, write) is { } refused)
                     return NotAttempted(refused);
+                firstWrite.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission?.Submitting();
                 (sent, sentTo, sentFor) = (true, identity, trustee);
                 var written = ConfirmSendAsInExchangeOnline(ps, tracker, identity, trustee, pause, notes, "", granted: grant, TryRight(ps, tracker, "SendAs", own =>
@@ -2821,6 +2824,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the first Invoke-Command is sent below
 
                 var outcomes = new List<RightOutcome>();
@@ -2963,6 +2967,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
                 if (RefusalAtTheCommand(recheck) is not null)
                     return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the first Invoke-Command is sent below
 
                 var outcomes = new List<RightOutcome>();

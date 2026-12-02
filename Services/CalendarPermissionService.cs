@@ -102,6 +102,11 @@ public class CalendarPermissionService : ExchangeServiceBase
                     refusedAtTheCommand = withdrawn; // nothing was sent
                     return;
                 }
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    cancelledBeforeTheSet = true; // a cancel made while the ask above was answered: still nothing sent
+                    return;
+                }
 
                 ps.AddCommand("Set-MailboxFolderPermission")
                   .AddParameter("Identity", calendarPath)
@@ -1073,6 +1078,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     ps.Commands.Clear();
                     return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
                 }
+                cancellationToken.ThrowIfCancellationRequested(); // a cancel made while the ask above was answered: still nothing sent
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
                 sent = true;
                 var set = new ConnectionErrorTracker();
@@ -1301,6 +1307,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     ps.Commands.Clear();
                     return RefusedAtTheRecheck(recheck.Refusal!); // as the Set's: nothing sent
                 }
+                cancellationToken.ThrowIfCancellationRequested(); // as the Set's: a cancel made during the ask
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
                 sent = true;
                 var removal = new ConnectionErrorTracker();
