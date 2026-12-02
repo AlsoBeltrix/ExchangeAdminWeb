@@ -547,12 +547,9 @@
             // What the protected-principal check found of the mailbox joins what the write is allowed on: a protected
             // mailbox is written only while the operator may service it, decided again at every later ask from the
             // servicer entry as it stands then.
-            if (ProtectionForRecheck(target, protectedValidation) is not { } targetProtection)
-            {
-                RefusePermission(ProtectedPrincipalServicing.ServicerUnreadableRefusal);
-                return;
-            }
-            var authority = permission.ForTarget(targetProtection);
+            var authority = permission.ForTarget(protectedValidation.ForRecheck(Servicers, ServicerModuleId,
+                new WriteRefusal($"Access denied: {target} is protected and cannot be modified through this interface.",
+                    WriteRefusal.ProtectedPrincipalStep)));
 
             // Where the mailbox lives, read before its settings are read or written, by the read the permission
             // pages route by. A location that could not be read refuses here, with nothing read or written: it is
@@ -749,30 +746,6 @@
             // post-await live-read trap ClickGateRegistry records against NamedLocations.
             activity.Complete(setResult?.Success ?? false, setResult?.Message);
         }
-    }
-
-    // What the protected-principal check found of the mailbox, for every later ask of the write's authority. The
-    // validator allows a protected mailbox only for an operator it may be serviced by, and says so by the servicer note
-    // alone: no note, not protected; a note, protected, with the rules it matched named in it, which are read back from
-    // it here. A note that does not name them states nothing the re-check can decide by: null, and the write refuses.
-    private TargetProtection? ProtectionForRecheck(string target, PermissionValidator.TargetValidation validation)
-    {
-        if (validation.ServicedNote is not { } note)
-            return TargetProtection.NotProtected;
-
-        const string rulesFrom = "matched rules: ";
-        const string rulesTo = "; authorised by ";
-        var from = note.IndexOf(rulesFrom, StringComparison.Ordinal);
-        var to = note.LastIndexOf(rulesTo, StringComparison.Ordinal);
-        if (from < 0 || to < from + rulesFrom.Length || note[(from + rulesFrom.Length)..to] is not { Length: > 0 } rules)
-        {
-            Logger.LogWarning("The servicer note for {Target} names no matched rules - the auto-reply write is refused", target);
-            return null;
-        }
-
-        var refused = $"Access denied: {target} is protected and cannot be modified through this interface.";
-        return TargetProtection.Protected(Servicers, ServicerModuleId, [rules], qualifier: null,
-            new WriteRefusal(refused, WriteRefusal.ProtectedPrincipalStep));
     }
 
     private static string GetStateBadge(string state) => state switch

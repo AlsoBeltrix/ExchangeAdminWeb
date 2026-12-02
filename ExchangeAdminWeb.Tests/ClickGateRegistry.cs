@@ -1263,13 +1263,6 @@ public static class ClickGateRegistry
                 + "retries. Guarding neither instead leaves Continue open to a second dispatch in "
                 + "the round trip before its disabled attribute lands, which executes the "
                 + "destructive on-prem write twice."),
-
-            new ForbiddenGuardSite("ReauthorizeAsync", ["SubmitSingle", "ProcessBulk"],
-                "The shared pre-write authorization re-check, called by both write handlers AFTER "
-                + "they raise isLoading, so IsBusy is true at every call. A guard here makes the "
-                + "re-check return false on every single submission and every bulk run: the page "
-                + "would report 'Authorization denied.' for work the operator is entitled to do, "
-                + "and no mailbox permission could be changed at all."),
         ],
 
         // The positive half of the exactly-one-guard constraint the remarks above state as a rule.
@@ -1654,13 +1647,6 @@ public static class ClickGateRegistry
                 + "and retries. Guarding neither instead leaves Continue open to a second dispatch "
                 + "in the round trip before its disabled attribute lands, which executes the "
                 + "destructive on-prem write twice."),
-
-            new ForbiddenGuardSite("ReauthorizeAsync", ["SubmitSingle", "ProcessBulk"],
-                "The shared pre-write authorization re-check, called by both write handlers AFTER "
-                + "they raise isLoading, so IsBusy is true at every call. A guard here makes the "
-                + "re-check return false on every single submission and every bulk run: the page "
-                + "would report 'Authorization denied.' for work the operator is entitled to do, "
-                + "and no calendar permission could be changed at all."),
         ],
 
         // The positive half of the exactly-one-guard constraint, inherited from the twin along with

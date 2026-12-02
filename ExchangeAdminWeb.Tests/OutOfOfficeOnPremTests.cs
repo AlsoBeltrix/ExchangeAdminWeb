@@ -1741,6 +1741,28 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal(firstNote[..^ServicerGroup.Length] + OtherServicerGroup, row.GetProperty(ProtectedPrincipalServicing.AuditKey).GetString());
     }
 
+    // The servicer entry cannot be read when the protected-principal check asks it: nothing is known of the operator's
+    // grant, so the change is refused as a check that could not be made - never as the protected mailbox's refusal - and
+    // nothing is read or written.
+    [Fact]
+    public async Task TheServicerEntryUnreadableAtTheTargetCheck_IsRefusedAsUnreadable_NotAsTheProtectedMailbox()
+    {
+        var (page, email, service) = ProtectedMailboxPage();
+        SetServicers(_h, ServicerGroup);
+        _h.ValidatorSectionStore.ReadsFail = true;
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown.Message);
+        Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, Rendered(page), StringComparison.Ordinal);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal(shown.Message, SingleRow("OutOfOffice_Denied").GetProperty("error").GetString());
+        Assert.Empty(email.ReceivedCalls());
+    }
+
     [Fact]
     public async Task AChangeToACloudMailbox_OpensNoOnPremSession_AndIsRecordedAsBefore()
     {

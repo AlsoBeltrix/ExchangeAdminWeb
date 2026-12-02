@@ -15,14 +15,16 @@ namespace ExchangeAdminWeb.Tests;
 public class PageAuthorizationRecheckTests
 {
     [Theory]
-    [InlineData("MailboxPermissions.razor", "SubmitSingle")]
-    [InlineData("MailboxPermissions.razor", "ProcessBulk")]
-    [InlineData("CalendarPermissions.razor", "SubmitSingle")]
-    [InlineData("CalendarPermissions.razor", "ProcessBulk")]
-    public void MutatingHandler_RechecksAuthorizationBeforeWrite(string page, string handler)
+    [InlineData("MailboxPermissions.razor", "SubmitSingle", "await permission.AskOperatorAsync()")]
+    [InlineData("MailboxPermissions.razor", "ProcessBulk", "await permission.AskOperatorAsync()")]
+    [InlineData("MailboxPermissions.razor", "ExecuteOnPrem", "await permission.AskOperatorAsync()")]
+    [InlineData("CalendarPermissions.razor", "SubmitSingle", "await permission.AskOperatorAsync()")]
+    [InlineData("CalendarPermissions.razor", "ProcessBulk", "await permission.AskOperatorAsync()")]
+    [InlineData("CalendarPermissions.razor", "ExecuteOnPrem", "await permission.AskOperatorAsync()")]
+    public void MutatingHandler_RechecksAuthorizationBeforeWrite(string page, string handler, string ask)
     {
         var body = GetMethodBody(page, handler);
-        Assert.Contains("await ReauthorizeAsync()", body);
+        Assert.Contains(ask, body);
     }
 
     [Fact]
@@ -127,7 +129,7 @@ public class PageAuthorizationRecheckTests
         "primaryUser = protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused);",
         "PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId, authority);")]
     [InlineData("OutOfOffice.razor", "SetOof", "\"an auto-reply write\"", "\"OutOfOffice\"",
-        "var authority = permission.ForTarget(targetProtection);",
+        "var authority = permission.ForTarget(protectedValidation.ForRecheck(Servicers, ServicerModuleId,",
         "OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location, authority);")]
     public void WriteHandler_StatesWhatItsWriteIsAllowedOnOnce_AsksAllOfIt_AndHandsThatAuthorityToItsService(
         string page, string handler, string write, string policy, string target, string handedOn)

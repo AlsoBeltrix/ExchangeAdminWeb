@@ -1139,6 +1139,14 @@ internal sealed class ExchangeWriteHarness : IDisposable
         => Validator(resolver, protectedPrincipalsConfig, protection: null, bindsInTheForest: bindsInTheForest);
 
     /// <summary>
+    /// The section-access store every validator made here reads its servicer entries from - the same database a page's own
+    /// servicer service reads - whose reads can be made to fail for the validator alone.
+    /// </summary>
+    public AttributeEditorHarness.SwitchableStore ValidatorSectionStore => _validatorSectionStore ??= new(TestConfigStore.Create(Dir));
+
+    private AttributeEditorHarness.SwitchableStore? _validatorSectionStore;
+
+    /// <summary>
     /// Exchange's GUID, as the stand-in <c>Get-Recipient</c> gives it, for a recipient a test did not describe: made from
     /// the address asked. What a write names such a grantee by, in place of the string typed.
     /// </summary>
@@ -1316,7 +1324,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         }
         var servicers = new ProtectedPrincipalServicerService(
             new SectionAccessService(Config, NullLogger<SectionAccessService>.Instance, env, new ModuleCatalog(),
-                new SectionAccessRepository(TestConfigStore.Create(Dir))),
+                new SectionAccessRepository(ValidatorSectionStore)),
             NullLogger<ProtectedPrincipalServicerService>.Instance);
         return new PermissionValidator(Config, ModuleConfig, Pool, protectedPrincipals, servicers,
             validatorLogger ?? NullLogger<PermissionValidator>.Instance, scopeFactory)
