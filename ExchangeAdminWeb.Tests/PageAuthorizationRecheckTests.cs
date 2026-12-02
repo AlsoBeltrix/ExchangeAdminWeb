@@ -127,7 +127,7 @@ public class PageAuthorizationRecheckTests
         "primaryUser = protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused);",
         "PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId, authority);")]
     [InlineData("OutOfOffice.razor", "SetOof", "\"an auto-reply write\"", "\"OutOfOffice\"",
-        "var authority = permission.ForTarget(targetProtection);",
+        "var authority = permission.ForTarget(protectedValidation.ForRecheck(Servicers, ServicerModuleId,",
         "OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location, authority);")]
     public void WriteHandler_StatesWhatItsWriteIsAllowedOnOnce_AsksAllOfIt_AndHandsThatAuthorityToItsService(
         string page, string handler, string write, string policy, string target, string handedOn)
