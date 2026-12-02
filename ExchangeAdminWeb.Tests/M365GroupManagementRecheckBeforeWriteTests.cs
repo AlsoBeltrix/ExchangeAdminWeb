@@ -270,6 +270,35 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
     }
 
+    // An answer that does not show whether Graph applied the write - a gateway time-out - is never said as not done.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AGatewayTimeOut_IsSaidAsAnOutcomeNotKnown_NeverAsNotDone(string write)
+    {
+        _h.Graph[RequestOf(write)] = (HttpStatusCode.GatewayTimeout, "");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var shown = RenderedText(page);
+        Assert.Contains("does not show whether", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+    }
+
+    // A create is confirmed by Graph's 201 Created, not by any other success.
+    [Fact]
+    public async Task ACreateAnsweredWithoutCreated_IsNotReportedAsCreated()
+    {
+        _h.Graph["POST /groups"] = (HttpStatusCode.OK, "{}");
+        var page = PageFor();
+
+        await Run(page, "Create");
+
+        Assert.DoesNotContain("Created M365 group", RenderedText(page), StringComparison.Ordinal);
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+    }
+
     /// <summary>A config store that cannot be read.</summary>
     private sealed class UnreadableConfigStore : ExchangeAdminWeb.Services.Storage.IConfigStore
     {
@@ -373,6 +402,10 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
     {
         using var builder = new RenderTreeBuilder();
         typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
+        // The check the renderer itself makes of a component's output: a tree left with an element open is refused.
+        (typeof(RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [page]);
         var frames = builder.GetFrames();
         return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
         {

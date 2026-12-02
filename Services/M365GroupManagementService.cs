@@ -90,7 +90,19 @@ public class M365GroupManagementService
         Func<GraphTokenClient.PreparedWrite, Task<T>> send,
         Func<T, M365GroupResult> read)
     {
-        var token = await client.TakeTokenAsync();
+        // The token is taken before the ask, so nothing is fetched between the ask and the request. A sign-in that fails
+        // fails here, before anything was sent, and is said as that.
+        GraphTokenClient.TokenInHand token;
+        try
+        {
+            token = await client.TakeTokenAsync();
+        }
+        catch (Exception ex)
+        {
+            AuthorizationRecheck.Report(() => _logger.LogError(ex, "The Graph sign-in for {Write} failed; nothing was sent", write));
+            return new M365GroupResult { Success = false, Message = GraphSignInFailed };
+        }
+
         var request = prepare(token);
 
         var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(request));
@@ -98,6 +110,21 @@ public class M365GroupManagementService
             ? new M365GroupResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
             : read(sent.Result!);
     }
+
+    internal const string GraphSignInFailed = "Graph sign-in failed; nothing was sent.";
+
+    /// <summary>
+    /// A write whose answer does not show whether Graph applied it (<see cref="GraphTokenClient.LeavesTheOutcomeUnknown"/>):
+    /// never said as not done.
+    /// </summary>
+    private static M365GroupResult OutcomeUnknown(string what, System.Net.HttpStatusCode status) => new()
+    {
+        Success = false,
+        Message = $"Graph's answer ({(int)status} {status}) does not show whether {what} was applied. Check the group before trying again.",
+    };
+
+    // A success's log line decides nothing: one that throws must not turn a write Graph confirmed into a failure.
+    private void LogDone(Action<ILogger> log) => AuthorizationRecheck.Report(() => log(_logger));
 
     /// <param name="authority">What the create was allowed on; see <see cref="SendAsync{T}"/>. Required: null refuses.</param>
     public async Task<M365GroupResult> CreateGroupAsync(string displayName, string mailNickname, string? description, string visibility,
@@ -122,16 +149,19 @@ public class M365GroupManagementService
             {
                 using (answer.Document)
                 {
-                    // The status decides the create. The id is for the log alone, read only where the answer carries it
-                    // as a string on an object; any other shape leaves it unknown and the create still done.
-                    if (!answer.Ok)
+                    // The status decides the create: Graph confirms one with 201 Created. The id is for the log alone, read
+                    // only where the answer carries it as a string on an object; any other shape leaves it unknown and
+                    // the create still done.
+                    if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+                        return OutcomeUnknown($"the group '{displayName}' was created", answer.StatusCode);
+                    if (answer.StatusCode != System.Net.HttpStatusCode.Created)
                         return new M365GroupResult { Success = false, Message = "Failed to create M365 group. Check module configuration and Graph app permissions (Group.ReadWrite.All)." };
 
                     var id = answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
                         && root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
                             ? idProp.GetString()
                             : null;
-                    _logger.LogInformation("Created M365 group '{Name}' (id={Id})", displayName, id);
+                    LogDone(log => log.LogInformation("Created M365 group '{Name}' (id={Id})", displayName, id));
                     return new M365GroupResult { Success = true, Message = $"Created M365 group '{displayName}'." };
                 }
             });
@@ -154,10 +184,12 @@ public class M365GroupManagementService
             request => request.SendAsync(),
             answer =>
             {
+                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+                    return OutcomeUnknown($"the update of '{displayName}'", answer.StatusCode);
                 if (!answer.Ok)
                     return new M365GroupResult { Success = false, Message = "Failed to update M365 group." };
 
-                _logger.LogInformation("Updated M365 group '{Name}' (id={Id})", displayName, groupId);
+                LogDone(log => log.LogInformation("Updated M365 group '{Name}' (id={Id})", displayName, groupId));
                 return new M365GroupResult { Success = true, Message = $"Updated '{displayName}'." };
             });
     }
@@ -171,10 +203,12 @@ public class M365GroupManagementService
             request => request.SendAsync(),
             answer =>
             {
+                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+                    return OutcomeUnknown($"the delete of '{displayName}'", answer.StatusCode);
                 if (!answer.Ok)
                     return new M365GroupResult { Success = false, Message = "Failed to delete M365 group." };
 
-                _logger.LogInformation("Deleted M365 group '{Name}' (id={Id})", displayName, groupId);
+                LogDone(log => log.LogInformation("Deleted M365 group '{Name}' (id={Id})", displayName, groupId));
                 return new M365GroupResult { Success = true, Message = $"Deleted '{displayName}'." };
             });
     }
@@ -326,10 +360,12 @@ public class M365GroupManagementService
             request => request.SendAsync(),
             answer =>
             {
+                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+                    return OutcomeUnknown($"{identity} was added as {noun}", answer.StatusCode);
                 if (!answer.Ok)
                     return new M365GroupResult { Success = false, Message = $"Failed to add {identity}. Verify the Graph app has Group.ReadWrite.All." };
 
-                _logger.LogInformation("Added {Noun} {Identity} to group {GroupId}", noun, identity, groupId);
+                LogDone(log => log.LogInformation("Added {Noun} {Identity} to group {GroupId}", noun, identity, groupId));
                 // The note of the grant the add went under, as the last ask found it.
                 return new M365GroupResult { Success = true, Message = $"Added {noun} {identity}.", ServicedNote = authority!.ServicedNote };
             });
@@ -471,10 +507,12 @@ public class M365GroupManagementService
             request => request.SendAsync(),
             answer =>
             {
+                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+                    return OutcomeUnknown($"the removal of {noun} {identityForCheck}", answer.StatusCode);
                 if (!answer.Ok)
                     return new M365GroupResult { Success = false, Message = $"Failed to remove {identityForCheck}. Verify the Graph app has Group.ReadWrite.All." };
 
-                _logger.LogInformation("Removed {Noun} {Identity} from group {GroupId}", noun, identityForCheck, groupId);
+                LogDone(log => log.LogInformation("Removed {Noun} {Identity} from group {GroupId}", noun, identityForCheck, groupId));
                 return new M365GroupResult { Success = true, Message = $"Removed {noun} {identityForCheck}.", ServicedNote = authority!.ServicedNote };
             });
     }

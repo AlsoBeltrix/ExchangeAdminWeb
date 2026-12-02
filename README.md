@@ -970,10 +970,12 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
   (and, for a member or owner change, before the user is looked up and checked for protection), and again as the last
   step before the write is sent to Graph. Each check reads the app's own access settings afresh (the module enabled,
   its section access and groups, and for a protected member the servicer entry) and whether the session has been
-  revoked; a removal from a directory group is seen at the next session re-check (Session Revalidation). A check that
-  refuses sends nothing; one that could not be made is told and recorded as "Authorization could not be re-checked",
-  never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted: false`, and `foundAtRecheck:
-  true` when it was found at the last check.
+  revoked; a removal from a directory group is detected by the next successful session re-check (Session
+  Revalidation). A check that refuses sends nothing; one that could not be made is told and recorded as "Authorization
+  could not be re-checked", never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted:
+  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph answer that does not show whether a
+  write was applied (a gateway time-out, say) is reported as that, never as not done; a group create counts as done
+  only on Graph's 201 Created; a Graph sign-in that fails is said as "Graph sign-in failed; nothing was sent."
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`

@@ -43,10 +43,10 @@
 
     @if (!GroupService.IsAvailable)
     {
-        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>
-        return;
-    }
-
+        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>    }
+    else
+    {
+    @* An else, not a return: a return here would leave the container above open, and the renderer refuses the page. *@
     <div class="row g-3">
         <div class="col-lg-8">
             <div class="card mb-3">
@@ -310,6 +310,7 @@
             </div>
         </div>
     </div>
+    }
 </div>
 
 @code {
