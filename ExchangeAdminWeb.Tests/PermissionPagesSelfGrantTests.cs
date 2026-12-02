@@ -2471,7 +2471,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         Assert.False(byName.Success);
         Assert.Equal($"Refused: '{Target}' lives on-premises, where {(page == MailboxPage ? "Full Access" : "a calendar permission")} can be written only for a grantee's on-premises account, and "
-            + $"the on-premises account of '{Other}' could not be read. Nothing was written. {ExchangeServiceBase.RemovalBySidHint}", byName.Message);
+            + $"the on-premises account of '{Other}' could not be read{(shape == "absent" ? $": {PermissionValidator.DirectoryReadCredentialNotConfigured}" : "")}. " // a credential not configured is named, and where it is set
+            + $"Nothing was written. {ExchangeServiceBase.RemovalBySidHint}", byName.Message);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Empty(_h.Writes);
         var refused = Assert.Single(_h.AuditRows());

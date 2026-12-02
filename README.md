@@ -503,8 +503,10 @@ is refused with nothing written.
   `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
   `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and
   folder permission commands and as `-Trustee` on `Add-RecipientPermission` / `Remove-RecipientPermission`; and that
-  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form). What
-  Exchange refuses is reported as failed in Exchange's words; nothing is written under another name.
+  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form). A
+  refusal that names what the command sent, or names nothing, is reported as failed in Exchange's words; one that
+  names another object, or an error that names no refusal, is reported as could not be confirmed. Nothing is
+  written under another name.
 
 ### Send As on a synced mailbox
 
@@ -1902,8 +1904,10 @@ sign-in logs, and the answer says how far it can be trusted.
     protected-principal check reads with. While the check is on (Prevent Self-Grant, the default), every grant needs
     it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever
     directory holds the grantee - and nothing is written. A removal is not checked, so the check never needs it for
-    one; a removal whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As
-    on a synced one - needs it for that binding (see "The grantee a permission write names"). With it
+    one; a change whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As
+    on a synced one, but not one for a well-known principal, a calendar's Default or Anonymous entry, or a removal
+    typed as a SID - needs it for that binding, and without it is refused naming the setting (see "The grantee a
+    permission write names"). With it
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
     Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app

@@ -154,7 +154,8 @@
         <div class="row mt-3">
             <div class="col-md-8">
                 <div class="alert alert-warning" role="alert">
-                    <strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. Each right is written only for the one on-premises account or group the User box names. On a synced mailbox Send As is instead written on each side that holds the grantee.
+                    <div class="fw-semibold text-break">@onPremTarget</div>
+                    This mailbox is on-premises: the change runs on the on-prem Exchange server. Each right is written only for what the User box names: one on-premises account or group, a well-known principal, or, to remove an entry, its SID. On a synced mailbox Send As goes to each side that holds the grantee, a removal by SID to this side alone.
                     <div class="mt-2">
                         <button class="btn btn-warning btn-sm me-2" @onclick="ConfirmOnPrem" disabled="@IsBusy">
                             @* No spinner: the on-prem write reports to the status bar. *@
