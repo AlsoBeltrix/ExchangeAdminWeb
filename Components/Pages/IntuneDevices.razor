@@ -42,11 +42,13 @@
     </div>
     <h1 class="mb-4">Intune Devices<ModuleVersion /></h1>
 
+    @* An if/else, never a return, so the container always closes. *@
     @if (!IntuneDeviceService.IsAvailable)
     {
         <div class="alert alert-danger">Intune Devices module is not configured. Set @IntuneDeviceService.SecretIdFieldLabel in Module Config.</div>
-        return;
     }
+    else
+    {
 
     <div class="card mb-3">
         <div class="card-body">
@@ -547,6 +549,7 @@
                 </div>
             </div>
         }
+    }
     }
 </div>
 

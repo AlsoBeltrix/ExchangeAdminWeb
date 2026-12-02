@@ -39,11 +39,13 @@
     </div>
     <h1 class="mb-4">Risky Users<ModuleVersion /></h1>
 
+    @* An if/else, never a return, so the container always closes. *@
     @if (!RiskyUsersService.IsAvailable)
     {
         <div class="alert alert-danger">Risky Users module is not configured. Set @RiskyUsersService.SecretIdFieldLabel in Module Config.</div>
-        return;
     }
+    else
+    {
 
     @* Deliberately separate from "UPN contains" below, and deliberately not merged with it.
        They answer different questions - "show me matching rows in this list" versus "tell me
@@ -445,6 +447,7 @@
             </div>
             }
         }
+    }
     }
 </div>
 
