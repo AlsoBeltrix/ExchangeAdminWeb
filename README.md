@@ -438,7 +438,8 @@ is refused with nothing written.
 - **Removing an entry whose holder cannot be found** - a deleted account, an account of another forest: type the
   entry's SID in the User box, as the mailbox shows it (`S-1-5-21-...`). A removal typed that way names that entry
   exactly: no lookup is made, and it is written on the side the mailbox lives on alone - a Send As removal on a
-  synced mailbox does not go to the other side. Only a removal reads a SID, and only a SID a domain issues to its
+  synced mailbox does not go to the other side, and the banner, the CSV row and the administrators' mail say so and how
+  an entry there is removed. Only a removal reads a SID, and only a SID a domain issues to its
   accounts. A removal refused for a grantee that was not found says this. On Calendar Permissions the entry may
   also be typed as its folder shows it, `NT User:S-1-5-21-...` or `NT:S-1-5-21-...`: the removal sends it exactly as
   typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not

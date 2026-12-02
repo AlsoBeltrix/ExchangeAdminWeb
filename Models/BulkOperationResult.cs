@@ -36,7 +36,7 @@ public class BulkOperationResult
     /// <remarks>
     /// After the failed rows, and when there are none: the rows that succeeded and whose audit row could not be written,
     /// each by its number, target, user and right; then the rows that changed a built-in calendar entry, and the
-    /// removal rows that leave the grantee able to send. A run with none of these rows has nothing to say, and the mail
+    /// removal rows that leave the grantee able to send, and the Send As removals made on one side by a SID. A run with none of these rows has nothing to say, and the mail
     /// reports success alone.
     /// Bounded, so one mail stays one mail for a file of any size: at most <see cref="AdminMailRowLimit"/> rows of each
     /// kind are named and each reason is cut at <see cref="AdminMailReasonLimit"/> characters. What is left out is counted, and
@@ -61,7 +61,8 @@ public class BulkOperationResult
         var notRecorded = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.AuditRowNotWritten).ToList();
         var noGrantee = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.NoGranteeNotified is not null).ToList();
         var stillAllowed = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.StillAllowed is not null).ToList();
-        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0 && stillAllowed.Count == 0)
+        var oneSide = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.WrittenOnOneSide is not null).ToList();
+        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0 && stillAllowed.Count == 0 && oneSide.Count == 0)
             return null;
 
         var lines = new List<string>();
@@ -109,6 +110,12 @@ public class BulkOperationResult
             lines.Add($"STILL ALLOWED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {entry.StillAllowed}");
         if (stillAllowed.Count > AdminMailRowLimit)
             lines.Add($"... and {stillAllowed.Count - AdminMailRowLimit} more such row(s), not listed here.");
+
+        // A Send As removal typed as a SID on a synced mailbox: made on one side alone, the other side's entry untouched.
+        foreach (var (entry, row) in oneSide.Take(AdminMailRowLimit))
+            lines.Add($"ONE SIDE ONLY - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {entry.WrittenOnOneSide}");
+        if (oneSide.Count > AdminMailRowLimit)
+            lines.Add($"... and {oneSide.Count - AdminMailRowLimit} more such row(s), not listed here.");
 
         lines.Add(DataRowNumbering);
         lines.Add(notRecorded.Count > 0
@@ -183,6 +190,12 @@ public class BulkOperationEntry
     /// right - what still grants it; null for every other row. The run's administrator mail names such a row.
     /// </summary>
     public string? StillAllowed { get; init; }
+
+    /// <summary>
+    /// For a Send As removal row typed as a SID on a directory-synced mailbox, that it was made on one side alone and what
+    /// that leaves on the other; null for every other row. The run's administrator mail names such a row.
+    /// </summary>
+    public string? WrittenOnOneSide { get; init; }
 }
 
 public class MailboxPermissionCsvRow

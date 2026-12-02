@@ -3195,7 +3195,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         // Each side's row is written by the piece a CSV row's are written by, handed the single change's action names.
         Assert.Contains("MailboxPermissionService.RecordOnPremChange(Audit, Logger, SelfGrantRefusalRecord.OnPremChangeRecord,", onPrem, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.OnPremChangeActions.Single(isAdd), currentUser, clientIpAddress, target, user, ticket, isAdd, fullAccess, sendAs,", onPrem, StringComparison.Ordinal);
-        Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", onPrem, StringComparison.Ordinal);
+        Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)", onPrem, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, clientIpAddress, target, user, isAdd, ticket, Logger);", onPrem, StringComparison.Ordinal);
 
         // The person mails still go only for the rights the result names as applied.

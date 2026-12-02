@@ -1130,11 +1130,13 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>
     /// The rights line of the administrator mail: <paramref name="rights"/>, and for a Send As on a synced mailbox what
-    /// became of each side.
+    /// became of each side; or, for a Send As removal written on one side by a SID, <paramref name="oneSide"/>
+    /// (<see cref="WrittenOnOneSideBySid"/>).
     /// </summary>
-    internal static string RightsWithSendAsSides(string rights, PermissionResult result, bool grant) =>
+    internal static string RightsWithSendAsSides(string rights, PermissionResult result, bool grant, string? oneSide = null) =>
         result.SendAsSides is { Count: > 0 } sides
             ? $"{rights} ({SendAsSide.Summary(sides, grant)}{(sides.Any(side => side.FoundAfterError) ? $" {PeopleNotToldOfAFoundSide}" : "")})"
+            : oneSide is not null && result.RefusedBeforeWrite is null ? $"{rights} ({oneSide})"
             : rights;
 
     /// <summary>
@@ -2037,6 +2039,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
                 }
                 var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
+                var oneSide = result.RefusedBeforeWrite is null ? WrittenOnOneSideBySid(row.User, !isAdd, sendAs, targetValidation.Mailbox, route.OnPrem) : null; // a Send As removal by SID on a synced mailbox: one side
 
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
@@ -2061,9 +2064,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "SUCCESS",
-                        Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded,
+                        Message = SayingAlso(result.WithMessage(BulkRowMessage(result, row.User, row.Target, isAdd)), oneSide).Message + notRecorded,
                         AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                         StillAllowed = isAdd ? null : StillSendsAfterRemoval(result, row.User), // and so is a removal that leaves the grantee able to send
+                        WrittenOnOneSide = oneSide, // and one made on one side by a SID
                     });
                     successCount++;
                 }
@@ -2075,14 +2079,14 @@ public class MailboxPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = result.Message + notRecorded,
+                        Message = SayingAlso(result, oneSide).Message + notRecorded,
                         // For the run's administrator mail: a row whose outcome is unknown, and each side of its Send As.
                         Unconfirmed = result.Unconfirmed,
                         SendAsSides = result.SendAsSides is { Count: > 0 } sides
                             ? string.Join("; ", sides.Select(side => (side with { Reason = null, Note = null }).Describe(isAdd)))
                             : null,
                     });
-                    errors.Add($"{row.Target}/{row.User}: {result.Message}{notRecorded}");
+                    errors.Add($"{row.Target}/{row.User}: {SayingAlso(result, oneSide).Message}{notRecorded}");
                 }
             }
             catch (Exception ex) when (written is not null)
@@ -2457,6 +2461,22 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal static bool NamesNoAccount(string? user, bool removal) =>
         WellKnown(user) is not null || (removal && TypedSid(user) is not null);
+
+    /// <summary>
+    /// What a Send As removal typed as an entry's SID on a directory-synced mailbox says beside its outcome, in its banner,
+    /// its CSV row and the administrators' mail: it is made on the side the mailbox lives on alone, an entry for that SID
+    /// on the other side is not touched, and how one there is removed. Null for every other change.
+    /// </summary>
+    internal static string? WrittenOnOneSideBySid(string? user, bool removal, bool sendAs, ValidatedMailbox? mailbox, bool livesOnPrem) =>
+        removal && sendAs && mailbox?.Synced == true && WellKnown(user) is null && TypedSid(user) is { } sid
+            ? livesOnPrem
+                ? $"A Send As removal typed as a SID is made on-premises alone: an entry for {sid} in Exchange Online is not touched - remove one there with Remove-RecipientPermission, or here by the holder's name if a directory still finds it."
+                : $"A Send As removal typed as a SID is made in Exchange Online alone: an entry for {sid} on-premises is not touched - remove one there with Remove-ADPermission on the mailbox's account, or here by the holder's name if a directory still finds it."
+            : null;
+
+    /// <summary><paramref name="result"/> saying <paramref name="note"/> after its own message, when there is one and something was sent.</summary>
+    internal static PermissionResult SayingAlso(PermissionResult result, string? note) =>
+        note is null || result.RefusedBeforeWrite is not null ? result : result.WithMessage($"{result.Message.TrimEnd().TrimEnd('.')}. {note}");
 
     /// <summary>
     /// The refusal of a Send As grant to a well-known principal on a mailbox Exchange Online reports as directory-synced,
