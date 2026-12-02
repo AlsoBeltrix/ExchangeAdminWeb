@@ -312,15 +312,17 @@
         try
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            // An execute request carries what its logoff needs of the operator: the service asks it first, before any
-            // lookup, and goes on as the operator that ask read; it asks it again, with each protected user's servicer
-            // grant, as the last thing it awaits before the remote logoff is sent.
+            // An execute request carries what its logoff needs of the operator, asked here first - the operation's first
+            // ask, before any lookup - and its answer: the service goes on as the operator that ask read, records and
+            // mails a refusal, and asks the same permission again, with each protected user's servicer grant, as the
+            // last thing it awaits before the remote logoff is sent.
             var permission = action.EndsWith("-execute", StringComparison.Ordinal)
                 ? new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a remote logoff")
                     .Requiring("AccountLockoutRemediation", "You are not authorized to access account lockout remediation.")
                     .Requiring("AccountLockoutRemediationLogoff", "You are not authorized to log users off.", "Authorization denied before remote logoff.")
                 : null;
-            var context = new AccountLockoutOperatorContext(authState.User, currentUser, clientIpAddress, permission);
+            var firstAsk = permission is null ? (OperatorRecheck?)null : await permission.AskOperatorAsync();
+            var context = new AccountLockoutOperatorContext(authState.User, currentUser, clientIpAddress, permission, firstAsk);
             var result = await work(context);
             lastSucceeded = result.success;
             statusMessage = result.message;

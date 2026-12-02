@@ -335,14 +335,37 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
     }
 
     // An execute sweep of one named computer: no directory search, the users' checks and SID reads stood in.
-    private Task<AccountLogoffResult> Sweep(SwitchableCircuit circuit, string displayName, string[]? users = null)
+    // The page's own first ask is made at the click, as the page makes it, and its answer handed on with the permission.
+    private async Task<AccountLogoffResult> Sweep(SwitchableCircuit circuit, string displayName, string[]? users = null)
     {
         var permission = new WritePermission(circuit.State(), _h.Authorization, _h.Revocation, NullLogger.Instance, "a remote logoff")
             .Requiring(AccessPolicy, AccessDenied)
             .Requiring(LogoffPolicy, "You are not authorized to log users off.", "Authorization denied before remote logoff.");
-        return _service.SweepScopedComputersAsync(
+        var firstAsk = await permission.AskOperatorAsync();
+        return await _service.SweepScopedComputersAsync(
             new AccountScopedLogoffRequest(users ?? ["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
-            new AccountLockoutOperatorContext(_h.CurrentOperator, displayName, "10.0.0.5", permission));
+            new AccountLockoutOperatorContext(_h.CurrentOperator, displayName, "10.0.0.5", permission, firstAsk));
+    }
+
+    // An execute request whose permission is handed on without the page's first ask is refused before any lookup: the
+    // operation is never bound on the service's own say.
+    [Fact]
+    public async Task AnExecuteRequestWithoutThePagesFirstAsk_IsRefusedBeforeAnyLookup()
+    {
+        var credentialsFetched = false;
+        _service.CredentialLookup = _ =>
+        {
+            credentialsFetched = true;
+            return Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO"));
+        };
+
+        var result = await _service.SweepScopedComputersAsync(
+            new AccountScopedLogoffRequest(["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
+            new AccountLockoutOperatorContext(_h.CurrentOperator, Operator, "10.0.0.5", Permission()));
+
+        Assert.False(credentialsFetched);
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Message);
     }
 
     // ---- driving it ------------------------------------------------------------------------------------------------

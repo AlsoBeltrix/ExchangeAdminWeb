@@ -143,15 +143,21 @@ public sealed class AccountLockoutRemediationService
         request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
         // The operation's operator: replaced, for an execute request, by the operator its first ask read - the account
         // the notification names too.
-        var operation = new System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext>(context);
+        var operation = new OperationOperator(context);
         var result = await LogoffLockoutSourcesCoreAsync(request, operation);
         await NotifyLogoffAdminAsync("AccountLockout_LogoffSources", request, null, result, operation.Value);
         return result;
     }
 
+    /// <summary>An operation's operator, as its first ask read it: what its audit rows and its notification name.</summary>
+    private sealed class OperationOperator(AccountLockoutOperatorContext context)
+    {
+        public AccountLockoutOperatorContext Value { get; set; } = context;
+    }
+
     private async Task<AccountLogoffResult> LogoffLockoutSourcesCoreAsync(
         AccountLockoutLogoffRequest request,
-        System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext> operation)
+        OperationOperator operation)
     {
         var context = operation.Value;
         const string action = "LogoffFromLockoutSources";
@@ -206,7 +212,7 @@ public sealed class AccountLockoutRemediationService
     {
         // Sanitized once, before the trace scope opens; see LogoffLockoutSourcesAsync.
         request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
-        var operation = new System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext>(context);
+        var operation = new OperationOperator(context);
         var result = await SweepScopedComputersCoreAsync(request, operation);
         await NotifyLogoffAdminAsync("AccountLockout_SweepScoped", null, request, result, operation.Value);
         return result;
@@ -214,7 +220,7 @@ public sealed class AccountLockoutRemediationService
 
     private async Task<AccountLogoffResult> SweepScopedComputersCoreAsync(
         AccountScopedLogoffRequest request,
-        System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext> operation)
+        OperationOperator operation)
     {
         var context = operation.Value;
         using var scope = _operationTrace.BeginOperation(
@@ -302,8 +308,9 @@ public sealed class AccountLockoutRemediationService
 
     /// <summary>
     /// The refusals that need no directory, in the order an operator is told them: for an execute request the
-    /// operation's first ask of its permission (module access and the permission to log users off, through the shared
-    /// permission the send asks again, so the operation is bound to the account this ask read), otherwise module access;
+    /// operation's first ask of its permission, made by the page (<see cref="AccountLockoutOperatorContext.FirstAsk"/>:
+    /// module access and the permission to log users off, through the shared permission the send asks again, so the
+    /// operation is bound to the account that ask read), otherwise module access;
     /// then a readable configuration and, for an execute request, the ticket. Both logoff paths ask this before they fetch
     /// a credential. Returns the refusal, or null to go on, and the context to go on with: for an execute request, the
     /// operator this ask read, by whose name the operation is audited and mailed.
@@ -318,8 +325,9 @@ public sealed class AccountLockoutRemediationService
         {
             // An execute request without a permission stated is refused, as the send refuses it: nothing is looked up on
             // an authority not stated.
-            var ask = context.Permission is { } permission
-                ? await permission.AskOperatorAsync()
+            // The page made the operation's first ask, through the permission the send asks again, at the click.
+            var ask = context.Permission is not null && context.FirstAsk is { } firstAsk
+                ? firstAsk
                 : new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck: false));
             if (!ask.Granted)
             {
