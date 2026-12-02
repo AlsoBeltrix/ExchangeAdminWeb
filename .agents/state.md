@@ -1903,6 +1903,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   note parse, a6b5c077 Calendar Permissions 1.5.6). A fresh Opus agent took the branch over (scratchpad
   `brief-d2f2.md`): gate the tip as found, verify and guard-prove each predecessor commit, rebuild the lost
   table for both modules, then Mailbox Permissions.
+  (cf) THE SESSION-CHECK-ON-ACTION PLAN IS APPROVED (owner, 2026-12-02, "yes" to the exec summary put to him
+  whole; `.agents/decisions.md`). `docs/SessionCheckOnAction-Plan.md` is on master, Status Approved. Four
+  slices, each a NEW change (an Opus coder, one blind Codex review after its merge). SLICE 1 IN FLIGHT (branch
+  `feat/session-check-on-action-1`, worktree `sca1`, scratchpad `brief-sca1.md`): `OperatorAccessCheck` and its
+  three-way result; page requests use it; the timer and the old revalidator untouched. Slices 2 and 3 follow in
+  order. SLICE 4 (the timer deleted) DOES NOT START before the owner's dev deployment has shown that an
+  untouched tab that is sent nothing starts no check (the plan's section 14, item 1). The plan was written
+  against app 2.37.42: the slice-1 agent lists every difference from the code now, and one that changes the
+  design goes back to the owner.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

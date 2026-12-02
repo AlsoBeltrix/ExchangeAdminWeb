@@ -1,6 +1,6 @@
 # The session check is made when something needs the answer, not on a five-minute timer
 
-Status: Draft - awaiting owner approval
+Status: Approved - by the owner 2026-12-02 ("yes" to the exec summary put to him whole, `.agents/decisions.md`); slice 1 in progress
 Owner: Michael
 Revision: 2 (2026-12-01), rewritten after the plan's one review - Codex, not ready, 1 critical, 8 high, 5 medium
 (`.agents/review/session-check-on-action-plan-codex-2026-12-01.md`). Section 13 answers each finding.
@@ -12,9 +12,10 @@ Evidence: `Authorization/GroupAuthorizationHandler.cs`, `Authorization/Membershi
 (`CsvRunPermission`), `Services/OperatorMembershipDirectory.cs`, `Services/Jobs/BulkJobService.cs`, `Program.cs`,
 `Components/Shared/GlobalProgress.razor`, `Components/Shared/SessionEndedNotice.razor`, the pages the review cites,
 `.agents/review/recheck-survey-2026-11-17.md`, `.agents/review/findings/aud-a29c.md` (the circuit pipeline, traced).
-Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: none yet. The owner's "yes" of
-2026-12-01 (`.agents/decisions.md`, "plan a session check made when the operator does something") authorises this
-document only; no code until he approves the exec summary below.
+Authority: subordinate to `docs/ProjectConstitution.md` and `AGENTS.md`. Approval: the owner approved the
+exec summary below on 2026-12-02 (`.agents/decisions.md`): the four slices and their tests, no more. Written against
+master at app 2.37.42; master has moved (the re-check batch, the account binding in `AuthorizationRecheck`), so each
+slice starts from the code as it is, and a difference from this plan that changes the design goes back to the owner.
 
 ## Exec summary
 
