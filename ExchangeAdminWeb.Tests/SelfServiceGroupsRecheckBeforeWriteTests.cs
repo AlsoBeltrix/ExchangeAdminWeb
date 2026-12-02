@@ -34,7 +34,12 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     private const string RenamedGroupDn = "CN=Finance Team Renamed,OU=Groups,DC=contoso,DC=test";
     private const string ProtectedMemberRefusal = "That user is a protected account and cannot be changed here. Contact the IT Support Desk.";
 
+    private const string RenamedMemberDn = "CN=Jo Doe Renamed,OU=Users,DC=contoso,DC=test";
+
     private static readonly Guid GroupGuid = Guid.Parse("7a6b5c4d-3e2f-4a0b-9c8d-7e6f5a4b3c2d");
+
+    // A principal that takes another's name once that one is renamed.
+    private static readonly Guid NameTaker = Guid.Parse("0a1b2c3d-0000-4000-8000-0000000000bb");
 
     private static readonly ManageableGroup Finance = new()
     {
@@ -393,6 +398,49 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
         Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
         Assert.Contains("You are no longer permitted to manage this group's membership.", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // ---- the member bound by its objectGUID --------------------------------------------------------------------------
+
+    // The member is renamed while the write waits for the operator's permission: the link written and the one read back
+    // name the member checked by its objectGUID, and the result is what the directory shows - never a removal reported
+    // done while the member is still there.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AMemberRenamedBeforeTheWrite_IsWrittenAndReadBackByItsObjectGuid(string write)
+    {
+        var page = PageFor(write);
+        AtTheMembershipRead(1, () => _dir.Move(Id(0), RenamedMemberDn));
+
+        await Run(page, write);
+
+        Assert.Equal($"<GUID={Id(0)}>", _dir.WrittenMembers.Single());
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains(write == "Add" ? "The user was added to the group." : "The user was removed from the group.",
+            RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // Another principal takes the member's name while the write waits: the member checked is the one changed, and the
+    // principal that took its name is neither written nor read back in its place.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AMembersNameTakenByAnotherBeforeTheWrite_TheMemberCheckedIsTheOneChanged(string write)
+    {
+        var page = PageFor(write);
+        AtTheMembershipRead(1, () =>
+        {
+            _dir.Move(Id(0), RenamedMemberDn);
+            _dir.Add(NameTaker, People[0].Dn);
+        });
+
+        await Run(page, write);
+
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.False(_dir.HasMember(GroupGuid, NameTaker));
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains(write == "Add" ? "The user was added to the group." : "The user was removed from the group.",
+            RenderedText(page), StringComparison.Ordinal);
     }
 
     // ---- one located controller -----------------------------------------------------------------------------------

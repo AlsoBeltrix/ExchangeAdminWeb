@@ -577,7 +577,7 @@ public class GroupMemberNestingProtectionTests
             Assert.True(end > start, $"{label}: could not bound the membership probe - update the tripwire.");
             var body = text[start..end];
 
-            Assert.Contains(label == "admin" ? "BuildDirectMembershipFilter(groupGuid, memberDn)" : "BuildDirectMembershipFilter(groupDn, memberDn)",
+            Assert.Contains(label == "admin" ? "BuildDirectMembershipFilter(groupGuid, memberGuid)" : "BuildDirectMembershipFilter(groupDn, memberDn)",
                 body, StringComparison.Ordinal);
             // The probe asks the operation's one located controller of the group's domain, which its caller names.
             Assert.Contains(", string server)", body, StringComparison.Ordinal);
@@ -599,8 +599,8 @@ public class GroupMemberNestingProtectionTests
         Assert.True(end > start, "Could not bound ApplyMembershipChangeAsync - update the tripwire.");
         var body = text[start..end];
 
-        var iAdd = body.IndexOf("AddParameter(\"Add\", GroupManagementService.BuildMemberAttributeWrite(memberDn))", StringComparison.Ordinal);
-        var iRemove = body.IndexOf("AddParameter(\"Remove\", GroupManagementService.BuildMemberAttributeWrite(memberDn))", StringComparison.Ordinal);
+        var iAdd = body.IndexOf("AddParameter(\"Add\", GroupManagementService.BuildMemberAttributeWrite(memberGuid))", StringComparison.Ordinal);
+        var iRemove = body.IndexOf("AddParameter(\"Remove\", GroupManagementService.BuildMemberAttributeWrite(memberGuid))", StringComparison.Ordinal);
         var iServer = body.IndexOf("GroupManagementService.LocateWritableControllerOf(", StringComparison.Ordinal);
         var iApply = body.IndexOf("ps.AddParameter(\"Server\", controller)", StringComparison.Ordinal);
 
@@ -613,10 +613,10 @@ public class GroupMemberNestingProtectionTests
         Assert.DoesNotContain("AddCommand(\"Remove-ADGroupMember\")", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AddParameter(\"Members\"", body, StringComparison.Ordinal);
         // The write, the pre-check and the read-back must speak about the SAME group - by its objectGUID - and the same
-        // member DN string, or a successful remove cannot be confirmed (Known Failure Class #2).
+        // member - by its objectGUID too - or a successful remove cannot be confirmed (Known Failure Class #2).
         Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddParameter(\"Identity\", groupGuid.ToString())")).Count);
-        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberDn, controller)", body, StringComparison.Ordinal);
-        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberDn, controller)", body, StringComparison.Ordinal);
+        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberGuid, controller)", body, StringComparison.Ordinal);
+        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller)", body, StringComparison.Ordinal);
         Assert.Contains("prepared.Write.ReadBack(", body, StringComparison.Ordinal);
         // The write acts on the GROUP object, so it goes to the controller located for the GROUP's domain before any
         // other read - the member may well live elsewhere. Same rule as the admin module's writes.
@@ -648,7 +648,7 @@ public class GroupMemberNestingProtectionTests
         var iSelf = body.IndexOf("IsSelfNest(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
         var iCycle = body.IndexOf("BuildCycleProbeFilter(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
         var iFailClosed = body.IndexOf("The nesting check could not be completed.", StringComparison.Ordinal);
-        var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateDn))", StringComparison.Ordinal);
+        var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateGuid))", StringComparison.Ordinal);
         // The read-back is the issued write's own (ConfirmAdd), by the group's objectGUID.
         var iReadback = body.IndexOf("prepared.ReadBack(_logger, \"Post-add\", member)", StringComparison.Ordinal);
 
@@ -686,7 +686,7 @@ public class GroupMemberNestingProtectionTests
         var iResolve = body.IndexOf("ResolveMemberForWrite(creds.Value, member, memberDn: memberDnHint, memberObjectGuid)", StringComparison.Ordinal);
         var iGate = body.IndexOf("CheckResolvedMemberAsync(resolvedMember.Principal!, actingUser)", StringComparison.Ordinal);
         var iDenial = body.IndexOf("return resolvedGate.Denial;", StringComparison.Ordinal);
-        var iWrite = body.IndexOf("AddParameter(\"Remove\", BuildMemberAttributeWrite(memberDnResolved))", StringComparison.Ordinal);
+        var iWrite = body.IndexOf("AddParameter(\"Remove\", BuildMemberAttributeWrite(memberGuid))", StringComparison.Ordinal);
         // The read-back is the issued write's own (ConfirmRemove), by the group's objectGUID.
         var iReadback = body.IndexOf("prepared.ReadBack(_logger, \"Post-remove\", member)", StringComparison.Ordinal);
 

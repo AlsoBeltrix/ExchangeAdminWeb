@@ -576,7 +576,10 @@ public class SelfServiceGroupService
         ResolvedDirectoryPrincipal member, MembershipOperation operation, string? combinedNote,
         IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids)
     {
-        var memberDn = member.DistinguishedName!;
+        // The member is bound by its objectGUID in the write and the read-back, as the group is: the link written is to
+        // the member checked, whatever its name is when the write lands.
+        if (!Guid.TryParse(member.ObjectGuid, out var memberGuid))
+            return (MembershipChangeResult.From(PermissionResult.Fail(GroupManagementService.MemberGuidUnread)), null);
         Runspace? runspace = CreateDirectoryRunspace();
         PowerShell? ps = null;
         try
@@ -635,7 +638,7 @@ public class SelfServiceGroupService
             // Idempotent desired-state (slice 5a): only write if the current membership requires it.
             // Uses the member DN resolved once above - no second resolution. A membership that cannot
             // be read throws, as before.
-            var present = GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberDn, controller);
+            var present = GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberGuid, controller);
             var plan = MembershipChangeReconciler.PlanWrite(operation, present);
             if (plan == MembershipWriteAction.AlreadySatisfied)
             {
@@ -654,13 +657,13 @@ public class SelfServiceGroupService
             // the cross-domain nested `Organization Management` (WINROOT) from an ANALOG
             // group failed with "Cannot find an object with identity ... under:
             // 'DC=ad,DC=analog,DC=com'". See GroupManagementService.BuildMemberAttributeWrite:
-            // the attribute carries a foreign-domain DN verbatim, and it is the same
-            // attribute the read-back matches, from the same DN string. Built in full before the ask.
+            // the attribute takes the member with no member-side resolution, and it is the same
+            // attribute the read-back matches, by the same objectGUID. Built in full before the ask.
             if (operation == MembershipOperation.Add)
             {
                 ps.AddCommand("Set-ADGroup")
                   .AddParameter("Identity", groupGuid.ToString())
-                  .AddParameter("Add", GroupManagementService.BuildMemberAttributeWrite(memberDn))
+                  .AddParameter("Add", GroupManagementService.BuildMemberAttributeWrite(memberGuid))
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop");
             }
@@ -668,7 +671,7 @@ public class SelfServiceGroupService
             {
                 ps.AddCommand("Set-ADGroup")
                   .AddParameter("Identity", groupGuid.ToString())
-                  .AddParameter("Remove", GroupManagementService.BuildMemberAttributeWrite(memberDn))
+                  .AddParameter("Remove", GroupManagementService.BuildMemberAttributeWrite(memberGuid))
                   .AddParameter("Credential", credential)
                   .AddParameter("Confirm", false)
                   .AddParameter("ErrorAction", "Stop");
@@ -678,7 +681,7 @@ public class SelfServiceGroupService
             // that is the group's stored link, not this cmdlet's binding.
             ps.AddParameter("Server", controller);
 
-            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberDn, controller);
+            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller);
             runspace = null;
             ps = null;
             return (null, new PreparedMembershipChange(prepared, isSecurityGroup));
