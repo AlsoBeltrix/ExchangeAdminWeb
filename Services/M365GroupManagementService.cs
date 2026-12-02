@@ -84,8 +84,9 @@ public class M365GroupManagementService
     /// Everything the write was allowed on. REQUIRED: none handed over, or one that throws or does not answer, refuses.
     /// A refusal sends nothing and comes back as <see cref="M365GroupResult.RecheckRefusal"/>.
     /// </param>
+    /// <param name="what">The write as the operator is told of it when its outcome is not known: "the delete of 'Finance'".</param>
     private async Task<M365GroupResult> SendAsync<T>(
-        GraphTokenClient client, WriteAuthority? authority, string write,
+        GraphTokenClient client, WriteAuthority? authority, string write, string what,
         Func<GraphTokenClient.TokenInHand, GraphTokenClient.PreparedWrite> prepare,
         Func<GraphTokenClient.PreparedWrite, Task<T>> send,
         Func<T, M365GroupResult> read)
@@ -105,13 +106,48 @@ public class M365GroupManagementService
 
         var request = prepare(token);
 
-        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(request));
-        return sent.Refusal is { } refusal
-            ? new M365GroupResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
-            : read(sent.Result!);
+        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => AttemptAsync(send, request));
+        if (sent.Refusal is { } refusal)
+            return new M365GroupResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal };
+
+        var (answer, lost) = sent.Result;
+        if (lost is null)
+            return read(answer!);
+
+        // The send threw. Only a request that provably never left is a failure; any other throw - a time-out, a
+        // connection dropped after the request went - may have followed Graph acting on it.
+        if (request.ProvablyNotSent(lost))
+        {
+            AuthorizationRecheck.Report(() => _logger.LogError(lost, "Graph could not be reached for {Write}; nothing was sent", write));
+            return new M365GroupResult { Success = false, Message = GraphNotReached };
+        }
+
+        AuthorizationRecheck.Report(() => _logger.LogError(lost, "{Write} was sent and Graph's answer was not received; its outcome is not known", write));
+        return new M365GroupResult
+        {
+            Success = false,
+            OutcomeUnknown = true,
+            Message = $"Graph's answer to {what} was not received, so whether it was applied is not known. Check the group before trying again.",
+        };
+    }
+
+    // Nothing here but the send: what it threw is the request's own, and is read by the caller, outside the ask.
+    private static async Task<(T? Answer, Exception? Lost)> AttemptAsync<T>(
+        Func<GraphTokenClient.PreparedWrite, Task<T>> send, GraphTokenClient.PreparedWrite request)
+    {
+        try
+        {
+            return (await send(request), null);
+        }
+        catch (Exception ex)
+        {
+            return (default, ex);
+        }
     }
 
     internal const string GraphSignInFailed = "Graph sign-in failed; nothing was sent.";
+
+    internal const string GraphNotReached = "Graph could not be reached; nothing was sent.";
 
     /// <summary>
     /// A write whose answer does not show whether Graph applied it (<see cref="GraphTokenClient.LeavesTheOutcomeUnknown"/>):
@@ -120,8 +156,36 @@ public class M365GroupManagementService
     private static M365GroupResult OutcomeUnknown(string what, System.Net.HttpStatusCode status) => new()
     {
         Success = false,
+        OutcomeUnknown = true,
         Message = $"Graph's answer ({(int)status} {status}) does not show whether {what} was applied. Check the group before trying again.",
     };
+
+    /// <summary>
+    /// A write Graph answered with a success that is not its completion status - 202 Accepted among them: taken, not
+    /// confirmed, and never said as done or as not done.
+    /// </summary>
+    private static M365GroupResult NotConfirmed(string what, System.Net.HttpStatusCode status) => new()
+    {
+        Success = false,
+        OutcomeUnknown = true,
+        Message = $"Graph accepted {what} ({(int)status} {status}) but did not confirm it was applied. Check the group before trying again.",
+    };
+
+    /// <summary>
+    /// How an answer to a write that changes or removes something is read: an answer that leaves the outcome unknown, a
+    /// refusal, a success that is not the completion status, or done.
+    /// </summary>
+    private static M365GroupResult ReadChange(
+        (bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError) answer, string what, string failed, Func<M365GroupResult> done)
+    {
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
+            return OutcomeUnknown(what, answer.StatusCode);
+        if (!answer.Ok)
+            return new M365GroupResult { Success = false, Message = failed };
+        if (!GraphTokenClient.ConfirmsTheChange(answer.StatusCode))
+            return NotConfirmed(what, answer.StatusCode);
+        return done();
+    }
 
     // A success's log line decides nothing: one that throws must not turn a write Graph confirmed into a failure.
     private void LogDone(Action<ILogger> log) => AuthorizationRecheck.Report(() => log(_logger));
@@ -142,20 +206,23 @@ public class M365GroupManagementService
             ["securityEnabled"] = false
         };
 
-        return await SendAsync(client, authority, "an M365 group create",
+        var what = $"the create of the group '{displayName}'";
+        return await SendAsync(client, authority, "an M365 group create", what,
             token => client.PreparePostNoContent("/groups", body, token),
             request => request.SendForDocumentAsync(),
             answer =>
             {
                 using (answer.Document)
                 {
-                    // The status decides the create: Graph confirms one with 201 Created. The id is for the log alone, read
-                    // only where the answer carries it as a string on an object; any other shape leaves it unknown and
-                    // the create still done.
+                    // The status decides the create: Graph confirms one with 201 Created; another success - 202 Accepted -
+                    // is taken and not confirmed. The id is for the log alone, read only where the answer carries it as a
+                    // string on an object; any other shape leaves it unknown and the create still done.
                     if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
-                        return OutcomeUnknown($"the group '{displayName}' was created", answer.StatusCode);
-                    if (answer.StatusCode != System.Net.HttpStatusCode.Created)
+                        return OutcomeUnknown(what, answer.StatusCode);
+                    if (!answer.Ok)
                         return new M365GroupResult { Success = false, Message = "Failed to create M365 group. Check module configuration and Graph app permissions (Group.ReadWrite.All)." };
+                    if (answer.StatusCode != System.Net.HttpStatusCode.Created)
+                        return NotConfirmed(what, answer.StatusCode);
 
                     var id = answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
                         && root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
@@ -179,38 +246,30 @@ public class M365GroupManagementService
             ["visibility"] = visibility
         };
 
-        return await SendAsync(client, authority, "an M365 group update",
+        var what = $"the update of '{displayName}'";
+        return await SendAsync(client, authority, "an M365 group update", what,
             token => client.PreparePatch($"/groups/{Uri.EscapeDataString(groupId)}", body, token),
             request => request.SendAsync(),
-            answer =>
+            answer => ReadChange(answer, what, "Failed to update M365 group.", () =>
             {
-                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
-                    return OutcomeUnknown($"the update of '{displayName}'", answer.StatusCode);
-                if (!answer.Ok)
-                    return new M365GroupResult { Success = false, Message = "Failed to update M365 group." };
-
                 LogDone(log => log.LogInformation("Updated M365 group '{Name}' (id={Id})", displayName, groupId));
                 return new M365GroupResult { Success = true, Message = $"Updated '{displayName}'." };
-            });
+            }));
     }
 
     /// <param name="authority">What the delete was allowed on; see <see cref="SendAsync{T}"/>. Required: null refuses.</param>
     public async Task<M365GroupResult> DeleteGroupAsync(string groupId, string displayName, WriteAuthority? authority)
     {
         var client = await GetGraphClientAsync();
-        return await SendAsync(client, authority, "an M365 group delete",
+        var what = $"the delete of '{displayName}'";
+        return await SendAsync(client, authority, "an M365 group delete", what,
             token => client.PrepareDelete($"/groups/{Uri.EscapeDataString(groupId)}", token),
             request => request.SendAsync(),
-            answer =>
+            answer => ReadChange(answer, what, "Failed to delete M365 group.", () =>
             {
-                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
-                    return OutcomeUnknown($"the delete of '{displayName}'", answer.StatusCode);
-                if (!answer.Ok)
-                    return new M365GroupResult { Success = false, Message = "Failed to delete M365 group." };
-
                 LogDone(log => log.LogInformation("Deleted M365 group '{Name}' (id={Id})", displayName, groupId));
                 return new M365GroupResult { Success = true, Message = $"Deleted '{displayName}'." };
-            });
+            }));
     }
 
     public virtual async Task<List<M365GroupMember>> GetMembersAsync(string groupId)
@@ -355,20 +414,16 @@ public class M365GroupManagementService
         // protection check above took time, and an operator whose permission - or servicer grant - went meanwhile must not add.
         var noun = relationship == "owners" ? "owner" : "member";
         var authority = permission?.ForTarget(gate.Protection!);
-        return await SendAsync(client, authority, $"an M365 group {noun} add",
+        var what = $"the add of {identity} as {noun}";
+        return await SendAsync(client, authority, $"an M365 group {noun} add", what,
             token => client.PreparePostNoContent($"/groups/{Uri.EscapeDataString(groupId)}/{relationship}/$ref", body, token),
             request => request.SendAsync(),
-            answer =>
+            answer => ReadChange(answer, what, $"Failed to add {identity}. Verify the Graph app has Group.ReadWrite.All.", () =>
             {
-                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
-                    return OutcomeUnknown($"{identity} was added as {noun}", answer.StatusCode);
-                if (!answer.Ok)
-                    return new M365GroupResult { Success = false, Message = $"Failed to add {identity}. Verify the Graph app has Group.ReadWrite.All." };
-
                 LogDone(log => log.LogInformation("Added {Noun} {Identity} to group {GroupId}", noun, identity, groupId));
                 // The note of the grant the add went under, as the last ask found it.
                 return new M365GroupResult { Success = true, Message = $"Added {noun} {identity}.", ServicedNote = authority!.ServicedNote };
-            });
+            }));
     }
 
     /// <summary>
@@ -502,19 +557,15 @@ public class M365GroupManagementService
         // As the add: everything asked again as the last thing awaited before the request.
         var noun = relationship == "owners" ? "owner" : "member";
         var authority = permission?.ForTarget(gate.Protection!);
-        return await SendAsync(client, authority, $"an M365 group {noun} removal",
+        var what = $"the removal of {noun} {identityForCheck}";
+        return await SendAsync(client, authority, $"an M365 group {noun} removal", what,
             token => client.PrepareDelete($"/groups/{Uri.EscapeDataString(groupId)}/{relationship}/{Uri.EscapeDataString(objectId)}/$ref", token),
             request => request.SendAsync(),
-            answer =>
+            answer => ReadChange(answer, what, $"Failed to remove {identityForCheck}. Verify the Graph app has Group.ReadWrite.All.", () =>
             {
-                if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
-                    return OutcomeUnknown($"the removal of {noun} {identityForCheck}", answer.StatusCode);
-                if (!answer.Ok)
-                    return new M365GroupResult { Success = false, Message = $"Failed to remove {identityForCheck}. Verify the Graph app has Group.ReadWrite.All." };
-
                 LogDone(log => log.LogInformation("Removed {Noun} {Identity} from group {GroupId}", noun, identityForCheck, groupId));
                 return new M365GroupResult { Success = true, Message = $"Removed {noun} {identityForCheck}.", ServicedNote = authority!.ServicedNote };
-            });
+            }));
     }
 
     private async Task<List<M365GroupMember>> GetPagedMembersAsync(string initialUrl)
@@ -635,4 +686,10 @@ public class M365GroupResult
     /// a protected member's servicer entry could not be read: nothing was sent. The page records it as a refusal.
     /// </summary>
     public WriteRefusal? RecheckRefusal { get; init; }
+
+    /// <summary>
+    /// The write was sent and whether Graph applied it is not known: its answer was lost, it left the outcome unknown, or
+    /// it accepted the request without confirming it. Never a success, and never a failure: the page records it as not known.
+    /// </summary>
+    public bool OutcomeUnknown { get; init; }
 }

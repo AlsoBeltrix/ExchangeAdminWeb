@@ -286,6 +286,55 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
     }
 
+    // The request went and its answer was lost - the connection dropped, or the client timed out: Graph may have acted on
+    // it, so it is never said as failed, and the administrator is told to check the group before trying again.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ALostAnswer_IsSaidAsAnOutcomeNotKnown_NeverAsFailed(string write)
+    {
+        _h.Graph.Faults[RequestOf(write)] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var shown = RenderedText(page);
+        Assert.Contains("was not received, so whether it was applied is not known. Check the group before trying again.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("canceled", shown, StringComparison.Ordinal);
+    }
+
+    // A request that provably never left - the connection to Graph was never made - is a failure, and says nothing was sent.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ARequestThatNeverLeft_IsAFailure_ThatSaysNothingWasSent(string write)
+    {
+        _h.Graph.Faults[RequestOf(write)] = new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made.");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        var shown = RenderedText(page);
+        Assert.Contains(M365GroupManagementService.GraphNotReached, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("not known", shown, StringComparison.Ordinal);
+    }
+
+    // 202 Accepted takes a request without confirming it, for any write: never said as done, nor as failed.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AnAcceptedAnswer_IsSaidAsNotConfirmed_NeverAsDoneOrFailed(string write)
+    {
+        _h.Graph[RequestOf(write)] = (HttpStatusCode.Accepted, "");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        var shown = RenderedText(page);
+        Assert.Contains("(202 Accepted) but did not confirm it was applied. Check the group before trying again.", shown, StringComparison.Ordinal);
+        foreach (var done in new[] { "Created M365 group", "Updated '", "Deleted '", "Added member", "Added owner", "Removed member", "Removed owner", "Failed to" })
+            Assert.DoesNotContain(done, shown, StringComparison.Ordinal);
+    }
+
     // A create is confirmed by Graph's 201 Created, not by any other success.
     [Fact]
     public async Task ACreateAnsweredWithoutCreated_IsNotReportedAsCreated()

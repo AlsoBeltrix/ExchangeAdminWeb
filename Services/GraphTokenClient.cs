@@ -188,6 +188,16 @@ public sealed class GraphTokenClient
         or System.Net.HttpStatusCode.RequestTimeout;
 
     /// <summary>
+    /// The answers that confirm a write which changes or removes an object - an update, a delete, a reference added or
+    /// removed: Graph's completion status, 204 No Content, or 200 OK where it answers with the object. Another success -
+    /// 202 Accepted among them - says the request was taken, not that it was applied. A create is confirmed by 201 Created
+    /// alone.
+    /// </summary>
+    public static bool ConfirmsTheChange(System.Net.HttpStatusCode status) => status is
+        System.Net.HttpStatusCode.NoContent
+        or System.Net.HttpStatusCode.OK;
+
+    /// <summary>
     /// A write that threw is unknown unless the throw proves the request never left: the transport says it could not
     /// resolve the host, connect, secure the connection or open a proxy tunnel - each before the request is written.
     /// Every other throw may have followed the request reaching Graph. The rule beside
@@ -260,12 +270,22 @@ public sealed class GraphTokenClient
     {
         private readonly HttpClient _httpClient;
         private readonly HttpRequestMessage _request;
+        private readonly Uri? _sentTo;
 
         internal PreparedWrite(HttpClient httpClient, HttpRequestMessage request)
         {
             _httpClient = httpClient;
             _request = request;
+            _sentTo = request.RequestUri;
         }
+
+        /// <summary>
+        /// Whether a send of this request that threw <paramref name="ex"/> provably never left
+        /// (<see cref="GraphTokenClient.ProvablyNotSent"/>) - to the address it was first sent to: a connection that fails
+        /// after a redirect was followed is a later hop, after the first reached a server. Every other throw of the send
+        /// leaves the write's outcome unknown.
+        /// </summary>
+        public bool ProvablyNotSent(Exception ex) => GraphTokenClient.ProvablyNotSent(ex) && _request.RequestUri == _sentTo;
 
         public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> SendAsync(CancellationToken cancellationToken = default)
         {

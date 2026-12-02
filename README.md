@@ -1097,9 +1097,14 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
   revoked; a removal from a directory group is detected by the next successful session re-check (Session
   Revalidation). A check that refuses sends nothing; one that could not be made is told and recorded as "Authorization
   could not be re-checked", never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted:
-  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph answer that does not show whether a
-  write was applied (a gateway time-out, say) is reported as that, never as not done; a group create counts as done
-  only on Graph's 201 Created; a Graph sign-in that fails is said as "Graph sign-in failed; nothing was sent."
+  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph sign-in that fails is said as
+  "Graph sign-in failed; nothing was sent."
+- **Outcome of a write:** a write counts as done only on Graph's completion status - 201 Created for a group create,
+  204 No Content (or 200 OK) for an update, a delete or a member or owner change. A write whose outcome Graph's answer
+  does not show is reported as not known, with "Check the group before trying again", never as done or as not done:
+  an answer that leaves it unknown (a gateway time-out, say), a success that only accepts the request (202 Accepted),
+  or an answer that was lost after the request was sent (a time-out, a dropped connection). A request that provably
+  never left (the connection to Graph was never made) is a failure: "Graph could not be reached; nothing was sent."
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`
@@ -1970,8 +1975,11 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
   and, when the last check found it, `foundAtRecheck: true`
-- A create is reported as created only when Graph answers `201 Created`. Any other success is
-  reported, audited and mailed as accepted but not confirmed, with a prompt to refresh the list
+- A create is reported as created only when Graph answers `201 Created`, an edit or a delete only on
+  `204 No Content` (or `200 OK`). Any other success (`202 Accepted`), an answer that leaves the outcome
+  unknown (a gateway time-out, say) and an answer lost after the request was sent are reported as not
+  known, with a prompt to refresh the list before trying again - never as done or as failed. A request
+  that provably never left is a failure: "Graph could not be reached; nothing was sent."
 - The result of a create, edit or delete is shown above the "not configured" notice, so a
   refusal stays visible; a module configuration that could not be read is told apart from a
   Secret ID that is not set, from one read of the configuration
