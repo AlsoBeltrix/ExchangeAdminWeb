@@ -1510,6 +1510,35 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   root - one sub-folder per run, removed when the run ends, and a sweep of old ones at start. STOPPED MID-WORK by
   the incident: Emergency Disable at 8ba456d3 with item 13 (G8) uncommitted in the worktree `h7`, no closing
   gates; permissions `r9` at c2a83365 with item 4 (P5) uncommitted, items 5-9 not done.
+  (bc) EMERGENCY DISABLE MERGED 91f3d488 (app 2.37.45 at 5db02042; Emergency Disable 1.9.0). Both Codex review
+  pairs' findings repaired on the branch by three Opus agents, one commit each with a guard proof; item 13 (G8:
+  the Begun row and the snapshot record the cloud account and the writes intended before the first write) was
+  left uncommitted by the disk incident and committed by the supervisor (3e949aa7) after its 426 filtered tests
+  passed. SUPERVISOR-GATED on the branch merged with master 05f0da4e, at 055cf50d: build 19 warnings 0 errors;
+  11872 xUnit, 0 failed (master 11568 + 304: 302 counted from added and removed Fact and InlineData attributes;
+  the other 2 NOT LOCATED - ASSUMPTION: rows of a theory that reads the page; a surplus cannot hide a dropped
+  test); format; diff-check; ASCII. The first gate run failed format on one line (an object initializer in
+  `ProtectedPrincipalService.cs`), fixed whitespace-only in 055cf50d and the whole gate re-run. Merged tree
+  verified identical to 055cf50d outside `.agents`. REVIEW STATUS, said as it is: Codex reviewed the branch at
+  14e776f0-era and at 2af53163 (`.agents/review/emergency-disable-h7-codex-2026-12-01.md`, `...-h7b-...`); the
+  repair range 2af53163..055cf50d is NOT re-reviewed (the spend rule: a repair is verified by gates and guard
+  proofs). Known and NOT done, as the agents said: a move found already in place by a LATER run gets no
+  previous-OU stamp; one Graph read-back showing "enabled" is still FAILED while the write may be in flight.
+  OWNER'S DEV CHECKS (nothing here was run against a real directory or tenant): a synced account disabled end to
+  end (on-premises disable, move, stamp, cloud disable, revoke) with the result card and the notice agreeing; a
+  cloud-only account is told the module cannot disable it; an account found in the cloud by name only is offered,
+  not written unasked; "Sign out again" after the sync; the tenant unreadable (on-premises steps still run, run
+  shown incomplete, sign-out owed).
+  (bd) PERMISSIONS `r9` NOT MERGED - HELD BY THE SUPERVISOR. Agent `r9b` handed back at 635fceea (items 4 and 5:
+  P5, P10/P12; agent-gated 11578 = 11568 + 10). Triage of its flagged assumption found a defect in d03a1073:
+  the new calendar read-back turns each `AccessRights` element into text through `BaseObject`, which for a row
+  deserialized by `Invoke-Command` (every on-premises read) is an empty `PSCustomObject` text - so every
+  on-premises calendar grant would read "not confirmed". `ConferenceRoomService.FolderRights` reads the same
+  field by the element's own text. Mechanism NOT yet proven by a test (assumption until the agent's
+  serialization test shows it). Agent `r9c` (scratchpad `brief-r9c.md`): prove and fix that first, then items
+  6-9 (P8; P9/P11; the cloud single-change notice from changed rights; three missing tests). Part C queued.
+  (be) TEST TEMP FIX IN FLIGHT: branch `fix/test-temp-cleanup`, worktree `tmpfix`, Opus agent (scratchpad
+  `brief-tmpfix.md`): a run removes what it made and sweeps what earlier runs left; test project only, no bump.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1576,7 +1605,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.44). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.45). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
