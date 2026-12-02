@@ -720,6 +720,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Single-write (Set-Place): safe to retry on a dead pooled session. This is the step
         // that failed mid-batch in the observed bug (CR-BUG-1) before any cmdlet committed.
         var cancelledBeforeSetPlace = false;
+        // Why Set-Place's outcome is not known, when it was sent, not answered, and its read-back did not show it.
+        string? placeNotConfirmed = null;
         var placeResult = await RunAsync((ps, tracker) =>
         {
             // kd-75. The check above runs before RunAsync, whose borrow then waited for a free pool connection with no token,
@@ -748,8 +750,29 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 placeCmd.AddParameter("DisplayDeviceName", displayDevice);
             if (!string.IsNullOrWhiteSpace(videoDevice))
                 placeCmd.AddParameter("VideoDeviceName", videoDevice);
-            Invoke(ps, tracker);
-            result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true });
+            try
+            {
+                Invoke(ps, tracker);
+                result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true });
+            }
+            catch (Exception ex)
+            {
+                // Sent and not answered, by the rule Room Type's writes are read by: the room's place, read back once on
+                // this connection, decides. Showing the values sent, Set-Place is done; otherwise its outcome is not
+                // known, and the row stops. A refusal, or the pre-flight error, leaves as it did.
+                if (NotAnswered(ex, tracker) is not { } lost)
+                    throw;
+                var readBack = PlaceReadBack(ps, room.Identity, building, capacity, floor, floorLabel, displayDevice, videoDevice);
+                if (readBack is null)
+                {
+                    result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true, Error = $"Set-Place was sent, and {lost.NotKnownBecause} Read back, the room's place shows the values sent." });
+                }
+                else
+                {
+                    placeNotConfirmed = $"{lost.NotKnownBecause} {readBack}";
+                    result.Steps.Add(NotConfirmedStep("Set-Place", $"Set-Place was sent, and {placeNotConfirmed}"));
+                }
+            }
         }, allowRetry: true, cancellationToken: cancellationToken, beforeFirstCommand: recheck); // kd-58 A8 (E4): the wait for a connection takes the token, the call does not
 
         // kd-75. Thrown here, once the pool has the connection back, as the check before RunAsync throws: the page files it
@@ -771,6 +794,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Success = false;
             result.Message = placeResult.Message;
             result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = false, Error = placeResult.Message });
+            return result;
+        }
+
+        // Set-Place was sent and its outcome is not known: nothing is known written, nothing after it is sent, and the row
+        // is filed Undetermined - never failed, never a success.
+        if (placeNotConfirmed is not null)
+        {
+            var anyLocation = !string.IsNullOrWhiteSpace(city) || !string.IsNullOrWhiteSpace(state) || !string.IsNullOrWhiteSpace(countryOrRegion);
+            result.Success = false;
+            result.Undetermined = true;
+            result.Message = $"Not confirmed: whether Building/Capacity/Floor were set in Exchange Online is not known: {placeNotConfirmed}"
+                + $"{NotAttemptedAfter(timeZoneAndHours: !string.IsNullOrWhiteSpace(timezone), roomList, first: anyLocation ? "City/State/Country" : null)} {CheckBeforeReRunning}";
             return result;
         }
 
@@ -819,6 +854,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             // Whether the operator's permission refused the working hours at their ask, once the time zone was written.
             var hoursWithheld = false;
+            // Why the time zone's outcome, or the working hours', is not known, when one was sent, not answered and - the
+            // time zone - its read-back did not show it. Nothing is sent after it.
+            string? zoneNotConfirmed = null;
+            string? hoursNotConfirmed = null;
+            // What the step says of a time zone sent, not answered, and shown by its read-back.
+            string? zoneReadBackShown = null;
             var tzResult = await RunAsync((ps, tracker) =>
             {
                 _operationTrace?.Step("SetTimezone", backend: "EXO", command: "Set-MailboxRegionalConfiguration", target: room.Identity);
@@ -826,7 +867,24 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("TimeZone", timezone)
                   .AddParameter("ErrorAction", "Stop");
-                Invoke(ps, tracker);
+                try
+                {
+                    Invoke(ps, tracker);
+                }
+                catch (Exception ex)
+                {
+                    // Sent and not answered: the room's time zone, read back once on this connection, decides. A refusal
+                    // leaves as it did.
+                    if (NotAnswered(ex, tracker) is not { } lost)
+                        throw;
+                    if (TimeZoneReadBack(ps, room.Identity, timezone) is { } notShown)
+                    {
+                        zoneNotConfirmed = $"{lost.NotKnownBecause} {notShown}";
+                        result.Steps.Add(NotConfirmedStep("Set-Timezone/WorkDays", $"Set-MailboxRegionalConfiguration was sent, and {zoneNotConfirmed}"));
+                        return;
+                    }
+                    zoneReadBackShown = $"Set-MailboxRegionalConfiguration was sent, and {lost.NotKnownBecause} Read back, the room's time zone is the one sent.";
+                }
 
                 ps.AddCommand("Set-MailboxCalendarConfiguration")
                   .AddParameter("Identity", room.Identity)
@@ -839,8 +897,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     hoursWithheld = true;
                     return;
                 }
-                Invoke(ps, tracker);
-                result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = true });
+                try
+                {
+                    Invoke(ps, tracker);
+                }
+                catch (Exception ex)
+                {
+                    // Sent and not answered: nothing in the flow reads the working hours, so their outcome is not known.
+                    if (NotAnswered(ex, tracker) is not { } lost)
+                        throw;
+                    hoursNotConfirmed = lost.NotKnownBecause;
+                    result.Steps.Add(NotConfirmedStep("Set-Timezone/WorkDays", $"Set-MailboxCalendarConfiguration was sent, and {hoursNotConfirmed}"));
+                    return;
+                }
+                result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = true, Error = zoneReadBackShown });
             }, beforeFirstCommand: recheck);
 
             // The operator's permission refused the time zone, or the working hours after it, at its ask: what was
@@ -855,6 +925,19 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     ? $"Partial: metadata, City/State/Country and the time zone were set, but the working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}"
                     : $"Partial: metadata and City/State/Country were set, but the time zone and working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}";
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = false, Error = notSent });
+                return result;
+            }
+
+            // The time zone, or the working hours after it, was sent and its outcome is not known: what was written stands
+            // and is said, nothing after it was sent, and the row is filed Undetermined.
+            if (zoneNotConfirmed is not null || hoursNotConfirmed is not null)
+            {
+                result.Success = false;
+                result.Partial = true;
+                result.Undetermined = true;
+                result.Message = zoneNotConfirmed is not null
+                    ? $"Partial: metadata and City/State/Country were set, but whether the time zone was set is not known: {zoneNotConfirmed}{NotAttemptedAfter(timeZoneAndHours: false, roomList, first: "the working hours")} {CheckBeforeReRunning}"
+                    : $"Partial: metadata, City/State/Country and the time zone were set, but whether the working hours were set is not known: {hoursNotConfirmed}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} {CheckBeforeReRunning}";
                 return result;
             }
 
@@ -893,6 +976,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     : $"Partial: room metadata was set, but the room was not added to room list '{roomList.Name}': {listResult.Message}";
                 return result;
             }
+            if (listResult.Undetermined)
+            {
+                // The list's create or the room's add was sent and its outcome is not known: what was written before it
+                // stands, and the row is filed Undetermined.
+                result.Success = false;
+                result.Partial = true;
+                result.Undetermined = true;
+                result.Message = $"Partial: room metadata was set, but {listResult.Message} {CheckBeforeReRunning}";
+                return result;
+            }
             if (!listResult.Success)
             {
                 if (listResult.AdAttributeFixRequired)
@@ -924,14 +1017,86 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // What a Room Finder row that stopped at a step did not go on to attempt, as a sentence its message carries: the time
     // zone and working hours when the row has a time zone, and the room list when it has one. Empty when the step it
     // stopped at was its last.
-    private static string NotAttemptedAfter(bool timeZoneAndHours, RoomListTarget? roomList)
+    private static string NotAttemptedAfter(bool timeZoneAndHours, RoomListTarget? roomList, string? first = null)
     {
         var skipped = new List<string>();
+        if (first is not null)
+            skipped.Add(first);
         if (timeZoneAndHours)
             skipped.Add("the time zone and working hours");
         if (roomList is not null)
             skipped.Add($"adding the room to room list '{roomList.Name}'");
         return skipped.Count == 0 ? "" : $" Not attempted after it: {string.Join(", ", skipped)}.";
+    }
+
+    // What a Room Finder row whose write's outcome is not known ends with.
+    private const string CheckBeforeReRunning = "Check the room in Exchange Online before re-running.";
+
+    /// <summary>
+    /// A Room Finder step that was sent and whose outcome is not known: its own outcome in the row's step list - neither
+    /// done nor failed - with why, after "Not confirmed: ".
+    /// </summary>
+    private static RoomOperationStep NotConfirmedStep(string stage, string why) =>
+        new() { Stage = stage, Success = false, NotConfirmed = true, Error = $"Not confirmed: {why}" };
+
+    /// <summary>
+    /// The room's place read back once, on the connection Set-Place was sent on, after Set-Place was sent and not
+    /// answered: null when it shows every value Set-Place sent; otherwise what the read showed, as a sentence. A read that
+    /// fails shows nothing, and is read on a tracker of its own - the failed write's is the row's.
+    /// </summary>
+    private static string? PlaceReadBack(PowerShell ps, string identity, string building, int capacity, string floor,
+        string floorLabel, string displayDevice, string videoDevice)
+    {
+        PSObject? place;
+        try
+        {
+            ps.AddCommand("Get-Place")
+              .AddParameter("Identity", identity)
+              .AddParameter("ErrorAction", "SilentlyContinue");
+            place = InvokeOptional(ps, new ConnectionErrorTracker()).FirstOrDefault();
+        }
+        catch (Exception)
+        {
+            ps.Commands.Clear();
+            place = null;
+        }
+        if (place is null)
+            return "The room's place could not be read back.";
+
+        string Read(string name) => place.Properties[name]?.Value?.ToString() ?? "";
+        var shown = Read("Building") == building
+            && Read("Capacity") == capacity.ToString(CultureInfo.InvariantCulture)
+            && Read("Floor") == floor
+            && (string.IsNullOrWhiteSpace(floorLabel) || Read("FloorLabel") == floorLabel)
+            && (string.IsNullOrWhiteSpace(displayDevice) || Read("DisplayDeviceName") == displayDevice)
+            && (string.IsNullOrWhiteSpace(videoDevice) || Read("VideoDeviceName") == videoDevice);
+        return shown ? null : "Read back, the room's place does not show the values sent.";
+    }
+
+    /// <summary>
+    /// The room's time zone read back once, on the connection it was sent on, after Set-MailboxRegionalConfiguration was
+    /// sent and not answered: null when it shows the time zone sent; otherwise what the read showed, as a sentence.
+    /// </summary>
+    private static string? TimeZoneReadBack(PowerShell ps, string identity, string timezone)
+    {
+        PSObject? regional;
+        try
+        {
+            ps.AddCommand("Get-MailboxRegionalConfiguration")
+              .AddParameter("Identity", identity)
+              .AddParameter("ErrorAction", "SilentlyContinue");
+            regional = InvokeOptional(ps, new ConnectionErrorTracker()).FirstOrDefault();
+        }
+        catch (Exception)
+        {
+            ps.Commands.Clear();
+            regional = null;
+        }
+        if (regional is null)
+            return "The room's time zone could not be read back.";
+        return string.Equals(regional.Properties["TimeZone"]?.Value?.ToString(), timezone, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : "Read back, the room's time zone is not the one sent.";
     }
 
     // kd-58 A9. The bulk job's row, with the job's own token - the operator's cancel request, or the host stopping - which
@@ -984,6 +1149,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var addOnPrem = false;
         // The step the operator's permission refused at its ask, when it refused one: nothing from it on was sent.
         string? withheldStage = null;
+        // Why the create or the add is not confirmed, when one was sent and not answered (the add: and the list, read
+        // again, did not show the room); and whether it was the create. Nothing is sent after it.
+        string? notConfirmed = null;
+        var createNotConfirmed = false;
 
         var opResult = await RunAsync((ps, tracker) =>
         {
@@ -1011,7 +1180,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     withheldStage = $"Create room list '{roomListName}'";
                     return;
                 }
-                var created = Invoke(ps, tracker);
+                System.Collections.ObjectModel.Collection<PSObject> created;
+                try
+                {
+                    created = Invoke(ps, tracker);
+                }
+                catch (Exception ex)
+                {
+                    // Sent and not answered: whether the list was made is not known, and no list was returned to add the
+                    // room to by its GUID - a list is never found again by its name - so the add is not attempted. A
+                    // refusal, "already exists" among them, leaves as it did.
+                    if (NotAnswered(ex, tracker) is not { } lost)
+                        throw;
+                    notConfirmed = lost.NotKnownBecause;
+                    createNotConfirmed = true;
+                    result.Steps.Add(NotConfirmedStep($"Create room list '{roomListName}'", $"New-DistributionGroup was sent, and {lost.NotKnownBecause} The room was not added to it."));
+                    return;
+                }
                 result.Steps.Add(new RoomOperationStep { Stage = $"Create room list '{roomListName}'", Success = true });
                 listGuid = created.Count == 1 ? ReadListGuid(created[0]) : null;
             }
@@ -1066,8 +1251,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // room, or could not be read, leaves the failure as it is. A failure whose structure shows that
                     // no answer came back is not told as Exchange Online's answer: the step says the answer was not
                     // received, and what the read shows.
+                    // Not on the list, read again: an add sent and not answered - by the rule Room Type's writes are read
+                    // by - is not confirmed, never failed; a refusal, and the two the row reads by their words (the room's
+                    // own attributes, a list mastered on-premises), leave as they did.
                     if (!RoomIsOnTheListNow(ps, listGuid, roomPrimary))
-                        throw;
+                    {
+                        if (ClassifyRoomListAddFailure(ResolveFailure(addFailure).primary) != RoomListAddAction.Surface
+                            || NotAnswered(addFailure, tracker) is not { } lost)
+                            throw;
+                        notConfirmed = $"{lost.NotKnownBecause} Read again, the list did not show the room.";
+                        result.Steps.Add(NotConfirmedStep($"Add to '{roomListName}'", $"Add-DistributionGroupMember was sent, and {notConfirmed}"));
+                        return;
+                    }
                     alreadyInList = true;
                     var addFailed = ResolveFailure(addFailure).primary.Trim().TrimEnd('.');
                     result.Steps.Add(new RoomOperationStep
@@ -1088,6 +1283,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         if (withheldStage is not null && recheck?.Refusal is { } withheld)
             return RoomListWithheld(result, withheldStage, withheld);
+
+        // The create, or the add, was sent and its outcome is not known: never failed, never a success. The row says it.
+        if (notConfirmed is not null)
+        {
+            result.Success = false;
+            result.Undetermined = true;
+            result.Message = createNotConfirmed
+                ? $"whether room list '{roomListName}' was created is not known: {notConfirmed} The room was not added to it."
+                : $"whether the room was added to room list '{roomListName}' is not known: {notConfirmed}";
+            return result;
+        }
 
         if (!opResult.Success)
         {
@@ -2280,14 +2486,26 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var (primary, detail) = ResolveFailure(ex);
             if (named?.Invoke(ex, own) == true)
                 return new SentWrite(WriteAnswer.Refused, primary, detail, Named: true);
-            return OutcomeUnknown(ex, own)
-                ? new SentWrite(WriteAnswer.Unanswered, primary, detail, Because: UnknownOutcomeCause(ex, own))
-                : new SentWrite(WriteAnswer.Refused, primary, detail);
+            return NotAnswered(ex, own) ?? new SentWrite(WriteAnswer.Refused, primary, detail);
         }
         finally
         {
             CalendarPermissionService.Carry(own, apply);
         }
+    }
+
+    /// <summary>
+    /// A sent write's failure read by the one rule <see cref="SendWrite"/> reads it by (<see cref="ExchangeServiceBase.OutcomeUnknown"/>):
+    /// the write, sent and not answered - whether it was written not known, and why, in the words every Exchange write
+    /// uses - or null when the failure is Exchange Online's answer that it would not, or the pre-flight error.
+    /// </summary>
+    /// <param name="tracker">The tracker the failed write was invoked on.</param>
+    private static SentWrite? NotAnswered(Exception ex, ConnectionErrorTracker tracker)
+    {
+        if (!OutcomeUnknown(ex, tracker))
+            return null;
+        var (primary, detail) = ResolveFailure(ex);
+        return new SentWrite(WriteAnswer.Unanswered, primary, detail, Because: UnknownOutcomeCause(ex, tracker));
     }
 
     /// <summary>The step a room whose sync state was not read is refused at (<see cref="RoomOperationResult.RefusedBeforeWrite"/>).</summary>

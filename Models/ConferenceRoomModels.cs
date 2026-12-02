@@ -429,5 +429,8 @@ public class RoomOperationStep
 {
     public string Stage { get; set; } = "";
     public bool Success { get; set; }
+
+    // The step was sent and its outcome is not known: neither done nor failed. Success is false beside it.
+    public bool NotConfirmed { get; set; }
     public string? Error { get; set; }
 }

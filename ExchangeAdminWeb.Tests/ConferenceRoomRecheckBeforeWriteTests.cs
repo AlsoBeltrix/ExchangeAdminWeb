@@ -247,6 +247,185 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains(said, RenderedText());
     }
 
+    // ---- Room Finder: a reply lost ----
+    // Each Exchange Online send of the apply read by the rule Room Type's writes are read by: sent and not answered, it is
+    // not confirmed - its own outcome in the step list, the row filed Undetermined, the mail NOT CONFIRMED - and nothing
+    // after it is sent; a refusal still reads failed; a read-back the flow already makes that shows the write makes it done.
+
+    private const string LostReply = "The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.";
+    private const string NotKnown = "Exchange's answer to the command was not received (The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing).";
+
+    public static TheoryData<string, string, string, string> LostSends => new()
+    {
+        { "Set-Place", "Set-Place", "Set-ADUser",
+            $"Not confirmed: whether Building/Capacity/Floor were set in Exchange Online is not known: {NotKnown} Read back, the room's place does not show the values sent."
+            + $" Not attempted after it: City/State/Country, the time zone and working hours, adding the room to room list '{List}'. Check the room in Exchange Online before re-running." },
+        { "Set-MailboxRegionalConfiguration", "Set-Timezone/WorkDays", "Set-MailboxCalendarConfiguration",
+            $"Partial: metadata and City/State/Country were set, but whether the time zone was set is not known: {NotKnown} Read back, the room's time zone is not the one sent."
+            + $" Not attempted after it: the working hours, adding the room to room list '{List}'. Check the room in Exchange Online before re-running." },
+        { "Set-MailboxCalendarConfiguration", "Set-Timezone/WorkDays", "Add-DistributionGroupMember",
+            $"Partial: metadata, City/State/Country and the time zone were set, but whether the working hours were set is not known: {NotKnown}"
+            + $" Not attempted after it: adding the room to room list '{List}'. Check the room in Exchange Online before re-running." },
+        { "New-DistributionGroup", $"Create room list '{List}'", "Add-DistributionGroupMember",
+            $"Partial: room metadata was set, but whether room list '{List}' was created is not known: {NotKnown} The room was not added to it. Check the room in Exchange Online before re-running." },
+        { "Add-DistributionGroupMember", $"Add to '{List}'", "Set-ADGroup",
+            $"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: {NotKnown} Read again, the list did not show the room. Check the room in Exchange Online before re-running." },
+    };
+
+    [Theory]
+    [MemberData(nameof(LostSends))]
+    public async Task ASendWhoseReplyIsLost_IsNotConfirmed_InTheSteps_TheBanner_TheRecordAndTheMail(string send, string stage, string notSentAfter, string said)
+    {
+        WithTheRoomList(send == "New-DistributionGroup" ? "no list yet" : "cloud list");
+        _h.Failures[send] = new TaskCanceledException(LostReply);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Single(_h.CallsTo(send));
+        Assert.DoesNotContain(notSentAfter, Sent());
+        Assert.False(banner.Success);
+        Assert.True(banner.Undetermined);
+        Assert.Equal(send != "Set-Place", banner.Partial);
+        Assert.Equal(said, banner.Message);
+        Assert.DoesNotContain("failed", banner.Message, StringComparison.OrdinalIgnoreCase);
+        // Its own outcome in the step list: neither done nor failed.
+        var step = Assert.Single(banner.Steps, s => s.NotConfirmed);
+        Assert.Equal(stage, step.Stage);
+        Assert.False(step.Success);
+        Assert.StartsWith($"Not confirmed: {send} was sent, and {NotKnown}", step.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(banner.Steps, s => !s.Success && !s.NotConfirmed);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal("Undetermined", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(row, "error"));
+        var mail = Assert.Single(_r.AdminMails());
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.Equal(said, Assert.Single(_r.AdminNotices()).Error);
+        var rendered = RenderedText();
+        Assert.Contains(said, rendered);
+        Assert.Contains($"? {stage}", System.Text.RegularExpressions.Regex.Replace(rendered, @"\s+", " "));
+    }
+
+    [Theory]
+    [InlineData("Set-Place", "Set-ADUser")]
+    [InlineData("Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration")]
+    [InlineData("Set-MailboxCalendarConfiguration", "Add-DistributionGroupMember")]
+    [InlineData("New-DistributionGroup", "Add-DistributionGroupMember")]
+    [InlineData("Add-DistributionGroupMember", "Set-ADGroup")]
+    public async Task ASendExchangeOnlineRefuses_StillReadsFailed(string send, string notSentAfter)
+    {
+        WithTheRoomList(send == "New-DistributionGroup" ? "no list yet" : "cloud list");
+        // The create's "already exists" keeps the meaning the row gives it: a failure, and no add after it.
+        _h.Failures[send] = send == "New-DistributionGroup"
+            ? ExchangeWriteHarness.Refused($"The name '{List}' already exists.", System.Management.Automation.ErrorCategory.ResourceExists)
+            : ExchangeWriteHarness.Refused("The stand-in refuses the change.");
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Single(_h.CallsTo(send));
+        Assert.DoesNotContain(notSentAfter, Sent());
+        Assert.False(banner.Success);
+        Assert.False(banner.Undetermined);
+        Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
+        Assert.DoesNotContain("not known", banner.Message, StringComparison.Ordinal);
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
+    // Exchange Online's own "already a member" names the room by its address and the list by its name, where the add sent
+    // their GUIDs; the shared rule reads a refusal that names objects the command did not send as an outcome not known.
+    private static readonly string AlreadyAMember = $"The recipient \"{Typed}\" is already a member of the group \"{List}\".";
+
+    [Fact]
+    public async Task ACloudAddAnsweredAlreadyAMember_OnAListThatReadAgainDoesNotHoldTheRoom_IsNotConfirmed()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(AlreadyAMember, System.Management.Automation.ErrorCategory.ResourceExists);
+
+        var banner = await SetUpTheRoom();
+
+        var said = $"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: "
+            + $"the command failed with an error that does not show whether it took effect ({AlreadyAMember.TrimEnd('.')}). "
+            + "Read again, the list did not show the room. Check the room in Exchange Online before re-running.";
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.True(banner.Undetermined);
+        Assert.Equal(said, banner.Message);
+        var step = Assert.Single(banner.Steps, s => s.NotConfirmed);
+        Assert.Equal($"Add to '{List}'", step.Stage);
+        Assert.DoesNotContain(banner.Steps, s => s.Stage == $"Already in '{List}'");
+        var row = Assert.Single(FinderRows());
+        Assert.Equal("Undetermined", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Contains("NOT CONFIRMED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+        Assert.Contains(said, RenderedText());
+    }
+
+    [Fact]
+    public async Task ACloudAddAnsweredAlreadyAMember_OnAListThatReadAgainHoldsTheRoom_IsAlreadyIn()
+    {
+        WithTheRoomList("cloud list");
+        _h.AtCall = command => { if (command == "Add-DistributionGroupMember") _h.ListMembers.Add(Typed); };
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(AlreadyAMember, System.Management.Automation.ErrorCategory.ResourceExists);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.False(banner.Undetermined);
+        var step = Assert.Single(banner.Steps, s => s.Stage == $"Already in '{List}'");
+        Assert.True(step.Success);
+        Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+        Assert.Contains("SUCCESS", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACreateAnsweredThatTheNameIsInUse_InExchangeOnlinesWords_StillReadsFailed()
+    {
+        // *Assumption, not probed:* Exchange Online's wording for a name already taken, quoting the name the create sent.
+        WithTheRoomList("no list yet");
+        var inUse = $"The name \"{List}\" is already being used. Please try another name.";
+        _h.Failures["New-DistributionGroup"] = ExchangeWriteHarness.Refused(inUse, System.Management.Automation.ErrorCategory.ResourceExists);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Add-DistributionGroupMember", Sent());
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.False(banner.Undetermined);
+        Assert.Equal($"Partial: room metadata was set, but adding the room to its room list failed: {inUse} Re-run this row after fixing the cause.", banner.Message);
+        Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
+        Assert.Contains(banner.Steps, s => !s.Success && s.Stage == "Add to room list");
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Set-Place")]
+    [InlineData("Set-MailboxRegionalConfiguration")]
+    public async Task ASendWhoseReplyIsLost_AndWhoseReadBackShowsIt_IsDone(string send)
+    {
+        _h.Failures[send] = new TaskCanceledException(LostReply);
+        // The write landed: the read the row makes of it after the lost reply answers what was sent.
+        _h.AtCall = command =>
+        {
+            if (command != send)
+                return;
+            if (send == "Set-Place")
+                _h.ReadAnswers["Get-Place"] = new Hashtable { ["Building"] = "", ["Capacity"] = 8, ["Floor"] = "2" };
+            else
+                _h.ReadAnswers["Get-MailboxRegionalConfiguration"] = new Hashtable { ["TimeZone"] = "GMT Standard Time" };
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.False(banner.Undetermined);
+        Assert.Equal(["Set-Place", "Set-ADUser", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration"], Writes());
+        var step = Assert.Single(banner.Steps, s => s.Error?.StartsWith($"{send} was sent, and {NotKnown} Read back, ", StringComparison.Ordinal) == true);
+        Assert.True(step.Success);
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+        Assert.Contains("SUCCESS", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
     // ---- the harness ----
 
     private Lazy<Page> _page => _built ??= new Lazy<Page>(BuildPage);

@@ -445,8 +445,8 @@
                         <hr class="my-2" />
                         @foreach (var s in result.Steps)
                         {
-                            <small class="d-block @(s.Success ? "text-muted" : "text-danger")">
-                                @(s.Success ? "+" : "x") @s.Stage @(s.Error != null ? $"— {s.Error}" : "")
+                            <small class="d-block @(s.Success ? "text-muted" : s.NotConfirmed ? "text-warning" : "text-danger")">
+                                @(s.Success ? "+" : s.NotConfirmed ? "?" : "x") @s.Stage @(s.Error != null ? $"— {s.Error}" : "")
                             </small>
                         }
                     }
@@ -1156,7 +1156,9 @@
 
                     AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
                         undetermined: r.Undetermined); // a City/State/Country write whose read-back could not be made is filed Undetermined
-                    await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed);
+                    // A row whose outcome is not known is mailed as that, not as a failure.
+                    await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed,
+                        outcomeUnknown: r.Undetermined);
                     return r;
                 });
         }
@@ -1883,14 +1885,14 @@
     // Fail-safe: a send failure logs but never changes the operation result. Single-room
     // paths call this per apply; bulk paths call it once with a summary after the loop.
     private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null,
-        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null)
+        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null, bool outcomeUnknown = false)
     {
         try
         {
             await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action,
                 success, ticket,
                 ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow, mailTipConfirmed),
-                success ? null : errorDetail);
+                success ? null : errorDetail, outcomeUnknown: outcomeUnknown);
         }
         catch (Exception ex)
         {
