@@ -769,7 +769,7 @@ public class MigrationService : ExchangeServiceBase
     internal static string ExclusionAuditReason(string entry, IReadOnlyList<string>? unverified) =>
         unverified?.Contains(entry) == true ? "Excluded - could not be verified as unprotected, not migrated"
         : IsServicerUnreadable(entry) ? "Excluded - protected principal whose servicer entry could not be read, not migrated"
-        : "Excluded — protected principal, not migrated";
+        : "Excluded " + (char)0x2014 + " protected principal, not migrated"; // the em dash the row has always carried, kept so the record reads as before
 
     /// <summary>
     /// Splits migration targets into those clear to migrate and those excluded by the
@@ -2058,7 +2058,7 @@ https://admin.exchange.microsoft.com/#/migration";
     /// </summary>
     internal static Dictionary<string, object?>? RunRowExtra(PermissionResult result) =>
         OutcomeOfRow(result) == RunRowOutcome.NotSent
-            ? new Dictionary<string, object?> { ["mutationAttempted"] = false, ["refusedAt"] = result.RefusedBeforeWrite }
+            ? SelfGrantRefusalRecord.RefusalExtra(result.RefusedBeforeWrite!)
             : null;
 
     /// <summary>What a run's row is filed under: Undetermined for a write not confirmed; otherwise by its success.</summary>
@@ -2956,7 +2956,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
@@ -2971,7 +2971,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             SendAction(ps, tracker, sent);
-        },() => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+        }, () => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // aud-a23k. A size that could not be read used to be 0 - the read failing, no row, a size that did not parse, and any
