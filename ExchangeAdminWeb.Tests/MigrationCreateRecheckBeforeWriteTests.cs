@@ -383,15 +383,16 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
             row.GetProperty(ProtectedPrincipalServicing.AuditKey).GetString(), StringComparison.Ordinal);
     }
 
-    // A servicer entry that cannot be read says nothing of the operator's grant. At the first check, the protected mailbox
-    // is excluded as a check that could not be made, never as a protected principal; at the send, the create is refused in
-    // those words and nothing is sent.
+    // A servicer entry that cannot be read says nothing of the operator's grant. At the first check, the mailbox - known to
+    // be protected - is excluded as its own kind, a protected mailbox whose servicer entry could not be read: never "could
+    // not be verified as unprotected", never one the operator may not service. At the send, the create is refused in those
+    // words and nothing is sent.
     [Theory]
     [InlineData(SingleCreate, false)]
     [InlineData(SingleCreate, true)]
     [InlineData(BulkCreate, false)]
     [InlineData(BulkCreate, true)]
-    public async Task ACreate_WhoseServicedMailboxsEntryCannotBeRead_IsNotCalledProtected(string handler, bool atTheSend)
+    public async Task ACreate_WhoseServicedMailboxsEntryCannotBeRead_IsExcludedAsItsOwnKind(string handler, bool atTheSend)
     {
         _exchange.Protection = new Hashtable { [Alice] = "protected", ["*"] = "clear" };
         _exchange.SetServicers(RecheckBeforeWriteHarness.ServicerGroup);
@@ -417,9 +418,11 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
 
         var entry = $"{Alice} - {MigrationService.ServicerEntryUnreadable}";
         Assert.Equal([entry], shown.ExcludedTargets);
-        Assert.Equal([entry], shown.UnverifiedTargets);
+        Assert.Empty(shown.UnverifiedTargets ?? []); // known protected: not "could not be verified as unprotected"
         Assert.Contains(_exchange.AuditEvents(), row => Action(row) == "CreateMigrationBatch_ToCloud_ProtectedExclusion"
-            && Error(row) == "Excluded - could not be verified as unprotected, not migrated");
+            && Error(row) == "Excluded - protected principal whose servicer entry could not be read, not migrated");
+        Assert.DoesNotContain("can be verified as unprotected", page.RenderText(checkTheTree: true), StringComparison.Ordinal);
+        Assert.Contains("check it again once the servicer entry can be read", page.RenderText(checkTheTree: true), StringComparison.Ordinal);
         if (handler == SingleCreate)
         {
             Assert.Empty(CreateWrites()); // its one mailbox excluded: nothing to create

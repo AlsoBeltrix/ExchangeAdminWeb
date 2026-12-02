@@ -728,15 +728,16 @@ public class MigrationService : ExchangeServiceBase
                 // Unavailable, Ambiguous or failed check above already returned, because a check
                 // that could not complete does not know whether the target is protected, so there
                 // is no refusal for a servicer to override.
-                // A servicer entry that could not be read says nothing of the operator's grant: the mailbox is excluded
-                // as a check that could not be made, never as a protected principal the operator may not service.
+                // A servicer entry that could not be read says nothing of the operator's grant: the mailbox IS protected,
+                // and is excluded as one whose servicer entry could not be read - its own kind (IsServicerUnreadable),
+                // never "could not be verified as unprotected" nor a protected principal the operator may not service.
                 if (check.IsProtected)
                 {
                     var (servicedNote, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                         _servicers, actingUser, ServicerModuleId, check.MatchedRules, qualifier: identity);
 
                     if (servicerUnreadable)
-                        return new(PermissionResult.Fail(ServicerEntryUnreadable), null);
+                        return new(PermissionResult.Fail(ServicerEntryUnreadable), null, IsProtected: true);
 
                     if (servicedNote is null)
                         return new(PermissionResult.Fail(ProtectedMailboxRefusal), null, IsProtected: true);
@@ -760,6 +761,15 @@ public class MigrationService : ExchangeServiceBase
     /// <summary>The exclusion of a protected mailbox whose servicer entry could not be read: a check that could not be made.</summary>
     internal const string ServicerEntryUnreadable =
         AuthorizationRecheck.Unreadable + " The protected-principal servicer entry could not be read, so whether you may migrate this protected mailbox is not known.";
+
+    /// <summary>Whether an exclusion entry ("identity - reason") is a protected mailbox whose servicer entry could not be read.</summary>
+    internal static bool IsServicerUnreadable(string entry) => entry.EndsWith(" - " + ServicerEntryUnreadable, StringComparison.Ordinal);
+
+    /// <summary>What a create's _ProtectedExclusion row records of one exclusion, by its kind.</summary>
+    internal static string ExclusionAuditReason(string entry, IReadOnlyList<string>? unverified) =>
+        unverified?.Contains(entry) == true ? "Excluded - could not be verified as unprotected, not migrated"
+        : IsServicerUnreadable(entry) ? "Excluded - protected principal whose servicer entry could not be read, not migrated"
+        : "Excluded — protected principal, not migrated";
 
     /// <summary>
     /// Splits migration targets into those clear to migrate and those excluded by the
@@ -1106,7 +1116,7 @@ Auto-Complete: {OptionOutcome(autoComplete, BatchCreateStep.AutoCompleteSet, sto
             {
                 // aud-a23p. Only protected: the header and the escalation line as before; otherwise each kind counted, and
                 // the advice for the kinds present. It said "protected principals" of every exclusion.
-                var (header, advice) = unverifiedTargets.Count == 0
+                var (header, advice) = unverifiedTargets.Count == 0 && !excludedTargets.Any(IsServicerUnreadable)
                     ? ($"EXCLUDED - protected principals, NOT migrated ({excludedTargets.Count}):", "Escalate these to an administrator outside this tool if migration is required.")
                     : ($"EXCLUDED, NOT migrated ({excludedTargets.Count}) - {ExclusionSummary(excludedTargets, unverifiedTargets)}", ExclusionAdvice(excludedTargets, unverifiedTargets));
                 details += $@"
@@ -1710,6 +1720,14 @@ https://admin.exchange.microsoft.com/#/migration";
     // not be verified as unprotected", with its reason. The Detail lists every target and its reason, as before.
     private static string AllExcludedMessage(IReadOnlyList<string> excluded, IReadOnlyList<string> unverified)
     {
+        // A protected mailbox whose servicer entry could not be read is said as that, with what to do.
+        if (excluded.Any(entry => !unverified.Contains(entry) && IsServicerUnreadable(entry)))
+        {
+            return excluded.Count == 1
+                ? $"The migration target was excluded: {excluded[0].TrimEnd('.')}; nothing was written. {ExclusionAdvice(excluded, unverified)}"
+                : $"All {excluded.Count} migration targets were excluded and nothing was written: {ExclusionSummary(excluded, unverified)} {ExclusionAdvice(excluded, unverified)}";
+        }
+
         if (unverified.Count == 0)
         {
             return excluded.Count == 1
@@ -1773,7 +1791,21 @@ https://admin.exchange.microsoft.com/#/migration";
     internal static string ExclusionSummary(IReadOnlyList<string> excluded, IReadOnlyList<string>? unverified)
     {
         var notVerified = excluded.Count(entry => unverified?.Contains(entry) == true);
-        var protectedCount = excluded.Count - notVerified;
+        var servicerUnread = excluded.Count(entry => unverified?.Contains(entry) != true && IsServicerUnreadable(entry));
+        var protectedCount = excluded.Count - notVerified - servicerUnread;
+        if (servicerUnread > 0)
+        {
+            // A protected mailbox whose servicer entry could not be read is its own kind, counted apart.
+            const string unread = "protected principal(s) whose servicer entry could not be read";
+            if (servicerUnread == excluded.Count)
+                return $"{servicerUnread} {unread} were excluded, NOT migrated.";
+            var kinds = new List<string>();
+            if (protectedCount > 0) kinds.Add($"{protectedCount} protected principal(s)");
+            kinds.Add($"{servicerUnread} {unread}");
+            if (notVerified > 0) kinds.Add($"{notVerified} that could not be verified as unprotected");
+            return $"{excluded.Count} target(s) were excluded and NOT migrated: {string.Join(", ", kinds)}.";
+        }
+
         if (notVerified == 0)
             return $"{excluded.Count} protected principal(s) were excluded and NOT migrated.";
         if (protectedCount == 0)
@@ -1787,7 +1819,18 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         const string escalate = "Migrating a protected principal is not permitted in this tool. Escalate to an administrator outside this tool if migration is required.";
         const string recheck = "A target whose protection check could not answer is excluded until it can be verified as unprotected; check it again once the protection check is available.";
+        const string servicer = "A protected mailbox whose servicer entry could not be read is excluded because whether you may migrate it is not known, not because it may be unprotected; check it again once the servicer entry can be read.";
         var notVerified = excluded.Count(entry => unverified?.Contains(entry) == true);
+        var servicerUnread = excluded.Count(entry => unverified?.Contains(entry) != true && IsServicerUnreadable(entry));
+        if (servicerUnread > 0)
+        {
+            var advice = new List<string>();
+            if (excluded.Count - notVerified - servicerUnread > 0) advice.Add(escalate);
+            advice.Add(servicer);
+            if (notVerified > 0) advice.Add(recheck);
+            return string.Join(" ", advice);
+        }
+
         return notVerified == 0 ? escalate : notVerified == excluded.Count ? recheck : $"{escalate} {recheck}";
     }
 

@@ -3773,7 +3773,8 @@
 
     // Every protected-principal exclusion of a create as its own denial row, never silent - for a create made, and for one
     // refused before it was sent alike. An entry whose protection check did not answer is filed as such, not as a protected
-    // principal. Throws what the audit write throws; the caller decides what that means for its result.
+    // principal; a protected one whose servicer entry could not be read, as that. Throws what the audit write throws; the
+    // caller decides what that means for its result.
     private void RecordProtectedExclusions(MigrationDirection direction, string ipAddress, IReadOnlyList<string> excluded,
         IReadOnlyList<string>? unverified, string ticket)
     {
@@ -3781,10 +3782,7 @@
         {
             Audit.LogMigrationAction(currentUser, ipAddress,
                 $"CreateMigrationBatch_{direction}_ProtectedExclusion", entry,
-                false, ticket,
-                unverified?.Contains(entry) == true
-                    ? "Excluded - could not be verified as unprotected, not migrated"
-                    : "Excluded — protected principal, not migrated");
+                false, ticket, MigrationService.ExclusionAuditReason(entry, unverified)); // each kind of exclusion by its own reason
         }
     }
 
