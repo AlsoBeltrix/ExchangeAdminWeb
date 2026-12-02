@@ -1,7 +1,5 @@
 using System.Net;
-using System.Reflection;
 using ExchangeAdminWeb.Services;
-using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.Logging.Abstractions;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 using Page = ExchangeAdminWeb.Components.Pages.NamedLocations;
@@ -9,25 +7,32 @@ using Page = ExchangeAdminWeb.Components.Pages.NamedLocations;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// A create Graph answered with a success status is a create done, whatever its answer's body: the location's id is
-/// read for the log only where the answer carries it as a string on an object, and any other shape - a number, a root
-/// that is not an object, a body that is not JSON, none at all - leaves the banner, the audit row and the mail saying
-/// it was created, and the list is read again.
+/// A create Graph answered with 201 Created is a create done, whatever its answer's body: the location's id is read for
+/// the log only where the answer carries it as a string on an object, and any other shape - a number, a root that is not
+/// an object, a body that is not JSON, none at all, one that breaks while it is read - leaves the banner, the audit row
+/// and the mail saying it was created, and the list is read again. Another success status is not a create confirmed.
 /// </summary>
 /// <remarks>
 /// The compiled page's handler, driven by reflection over the real <see cref="NamedLocationsService"/>, the real Graph
-/// client factory with a stand-in vault, and a stand-in Graph.
+/// client factory with a stand-in vault, and a stand-in Graph; the page rendered by Blazor's own renderer
+/// (<see cref="RenderedPage"/>).
 /// </remarks>
 public sealed class NamedLocationsCreateAnswerTests : IDisposable
 {
     private const string Endpoint = "/identity/conditionalAccess/namedLocations";
 
     private readonly RecheckBeforeWriteHarness _h = new();
+    private readonly List<RenderedPage> _rendered = [];
 
     public NamedLocationsCreateAnswerTests() =>
         _h.Graph[$"GET {Endpoint}"] = (HttpStatusCode.OK, """{"value":[]}""");
 
-    public void Dispose() => _h.Dispose();
+    public void Dispose()
+    {
+        foreach (var rendered in _rendered)
+            rendered.Dispose();
+        _h.Dispose();
+    }
 
     public static TheoryData<string, string> FormsAndAnswers()
     {
@@ -140,18 +145,10 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
         return page;
     }
 
-#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
-    private static string RenderedText(Page page)
+    private string RenderedText(Page page)
     {
-        using var builder = new RenderTreeBuilder();
-        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
-        var frames = builder.GetFrames();
-        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
-        {
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
-            _ => "",
-        }));
+        var rendered = new RenderedPage(page, "named-locations");
+        _rendered.Add(rendered);
+        return rendered.Text();
     }
-#pragma warning restore BL0006
 }

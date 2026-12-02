@@ -1819,7 +1819,7 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   reported, audited and mailed as accepted but not confirmed, with a prompt to refresh the list
 - The result of a create, edit or delete is shown above the "not configured" notice, so a
   refusal stays visible; a module configuration that could not be read is told apart from a
-  Secret ID that is not set
+  Secret ID that is not set, from one read of the configuration
 - Full pagination support for large tenants
 - Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`)
 - **Requires:** Graph app registration with `Policy.ReadWrite.ConditionalAccess` permission

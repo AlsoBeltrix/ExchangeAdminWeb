@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -223,69 +222,16 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
             .Select(call => call.GetArguments())
             .ToList();
 
-#pragma warning disable BL0006 // the renderer's own frames, read back as text
-    /// <summary>
-    /// The page's text as Blazor's own renderer renders it now - a renderer that rejects a render tree left unbalanced,
-    /// as the circuit's does - with the services its child components need. Rendered after the handlers have run.
-    /// </summary>
-    public string RenderedText()
-    {
-        _renderer ??= new PageRenderer();
-        return _renderer.Dispatcher.InvokeAsync(() =>
-        {
-            _componentId ??= _renderer.Attach(Page);
-            typeof(Microsoft.AspNetCore.Components.ComponentBase)
-                .GetMethod("StateHasChanged", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                .Invoke(Page, null);
-            return string.Join(" ", _renderer.Frames(_componentId.Value).Select(frame => frame.FrameType switch
-            {
-                Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
-                Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
-                _ => "",
-            }));
-        }).GetAwaiter().GetResult();
-    }
+    /// <summary>The page's text as Blazor's own renderer renders it now (<see cref="RenderedPage"/>), after the handlers have run.</summary>
+    public string RenderedText() => (_rendered ??= new RenderedPage(Page, "cloud-password-reset")).Text();
 
-    private PageRenderer? _renderer;
-    private int? _componentId;
+    private RenderedPage? _rendered;
 
     public void Dispose()
     {
-        _renderer?.Dispose();
+        _rendered?.Dispose();
         Backend.Dispose();
         _logs.Dispose();
-    }
-
-    private sealed class PageRenderer() : Microsoft.AspNetCore.Components.RenderTree.Renderer(
-        new ServiceCollection()
-            .AddSingleton<Microsoft.AspNetCore.Components.NavigationManager>(new TestNavigation())
-            .AddSingleton<ExchangeAdminWeb.Modules.ModuleCatalog>()
-            .BuildServiceProvider(),
-        NullLoggerFactory.Instance)
-    {
-        public override Microsoft.AspNetCore.Components.Dispatcher Dispatcher { get; } =
-            Microsoft.AspNetCore.Components.Dispatcher.CreateDefault();
-
-        public int Attach(Microsoft.AspNetCore.Components.IComponent component) => AssignRootComponentId(component);
-
-        public Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrame[] Frames(int id)
-        {
-            var frames = GetCurrentRenderTreeFrames(id);
-            return frames.Array.Take(frames.Count).ToArray();
-        }
-
-        protected override Task UpdateDisplayAsync(in Microsoft.AspNetCore.Components.RenderTree.RenderBatch batch) => Task.CompletedTask;
-
-        protected override void HandleException(Exception exception) => throw exception;
-    }
-#pragma warning restore BL0006
-
-    private sealed class TestNavigation : Microsoft.AspNetCore.Components.NavigationManager
-    {
-        public TestNavigation() => Initialize("https://example.test/", "https://example.test/cloud-password-reset");
-
-        protected override void NavigateToCore(string uri, bool forceLoad) =>
-            throw new InvalidOperationException("Unexpected navigation: " + uri);
     }
 
     private HttpResponseMessage AnswerGraph(CloudPasswordResetHarness.GraphRecorder.Request request)
