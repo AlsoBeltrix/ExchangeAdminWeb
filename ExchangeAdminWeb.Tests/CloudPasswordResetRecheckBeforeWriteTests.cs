@@ -144,27 +144,49 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         run.Confirm();
 
         Assert.False(run.Backend.Service.IsAvailable);
-        var shown = RenderedText(run.Page);
+        var shown = run.RenderedText();
         Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
         Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
     }
 
-#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
-    private static string RenderedText(ExchangeAdminWeb.Components.Pages.CloudPasswordReset page)
+    [Fact]
+    public void A_revealed_password_is_shown_with_its_result_when_the_secret_id_is_removed_before_the_render()
     {
-        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
-        typeof(ExchangeAdminWeb.Components.Pages.CloudPasswordReset)
-            .GetMethod("BuildRenderTree", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .Invoke(page, [builder]);
-        var frames = builder.GetFrames();
-        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        // Nobody answers to the account's name, so the reset reveals the password; the module's Secret ID is removed
+        // between the accepted write and the render.
+        using var run = new CloudPasswordResetPageRun(
+            new StandInForest(DomainA, DomainB),
+            new Dictionary<string, string>(CloudPasswordResetPageRun.FillOn) { ["GraphDelineaSecretId"] = "4242" })
         {
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
-            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
-            _ => "",
-        }));
+            CanSeePasswords = true,
+        };
+        Assert.True(run.Backend.Service.IsAvailable);
+
+        run.Preflight();
+        run.Confirm();
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.NotNull(run.WrittenPassword);
+
+        run.Backend.ModuleConfig.SaveModuleConfig(CloudPasswordResetService.ModuleId,
+            new Dictionary<string, string>(CloudPasswordResetPageRun.FillOn));
+        Assert.False(run.Backend.Service.IsAvailable);
+
+        var shown = run.RenderedText();
+        Assert.Contains($"The password for {CloudPasswordResetPageRun.AccountUpn} was reset and is shown below.", shown, StringComparison.Ordinal);
+        Assert.Contains(run.WrittenPassword!, shown, StringComparison.Ordinal);
+        Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
     }
-#pragma warning restore BL0006
+
+    [Fact]
+    public void The_page_of_a_module_that_is_not_configured_renders_its_notice()
+    {
+        using var run = PasswordOnly();
+
+        Assert.False(run.Backend.Service.IsAvailable);
+        var shown = run.RenderedText();
+        Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Check account", shown, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void Permission_held_throughout_the_password_write_is_asked_again_and_sent()
