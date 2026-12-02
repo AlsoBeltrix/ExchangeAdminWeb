@@ -896,6 +896,10 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   runs the single-member path (per-row authorization, protection, read-back, audit), a
   per-row outcome table shows Done / Not done with the reason, and each batch writes one
   summary audit event (success only when every row succeeded) and one summary admin email
+- An on-prem AD add or remove that changed membership - single, or a batch in which every row succeeded - ends its
+  result with "This change was made in on-premises Active Directory only: if the group is synced to the cloud, the
+  cloud shows it only after the next directory sync." The app does not know whether a group is synced, so the
+  sentence is conditional. A failed, partial, unconfirmed or no-change result does not carry it, and no mail quotes it
 - **Requires:** `GroupManagementOnPrem` section access for on-premises group modifications
 - Section access key: `GroupManagement`
 

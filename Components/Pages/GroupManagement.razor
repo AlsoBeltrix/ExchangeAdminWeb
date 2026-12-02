@@ -364,6 +364,9 @@
     private GroupMemberList? memberList;
     private PermissionResult? opResult;
 
+    // What a write that changed membership says of the cloud: it wrote on-premises AD only.
+    private const string SyncSubject = "the group is";
+
     // Bulk remove state (docs/GroupBulkActions-Plan.md S2). Selection is keyed on the immutable
     // objectGUID, the same key the remove path acts on; it never survives a list reload or a
     // group switch (ClearBulkState - the gmn-4 shape).
@@ -622,7 +625,9 @@
             // loop (docs/GroupBulkActions-Plan.md S3, AC8). The held picker DN (gmn-3) is what
             // it writes. It never throws.
             var outcome = await AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true);
-            opResult = completed = outcome.Done ? PermissionResult.Ok(outcome.Message) : PermissionResult.Fail(outcome.Message);
+            opResult = completed = outcome.Done
+                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed, SyncSubject))
+                : PermissionResult.Fail(outcome.Message);
 
             if (outcome.Done)
             {
@@ -810,7 +815,9 @@
             // audit and admin email - is RemoveOneAsync, shared byte-for-byte with the bulk loop
             // (docs/GroupBulkActions-Plan.md S2, AC3). It never throws.
             var outcome = await RemoveOneAsync(group, listed, ticket, sendAdminEmail: true);
-            opResult = completed = outcome.Done ? PermissionResult.Ok(outcome.Message) : PermissionResult.Fail(outcome.Message);
+            opResult = completed = outcome.Done
+                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed, SyncSubject))
+                : PermissionResult.Fail(outcome.Message);
 
             // Refresh only when the operator is still looking at the group we wrote to - checked
             // again after the read (sweep-d item 22), which is when the answer is published.
@@ -1177,7 +1184,7 @@
                 bulkOutcomeTitle = $"Remove selected: {summary.Done} of {summary.Requested} removed";
             }
             opResult = completed = summary.Success
-                ? PermissionResult.Ok($"{summary.Done} member(s) removed from {group.Name}.")
+                ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) removed from {group.Name}.", summary.ChangedCount > 0, SyncSubject))
                 : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table.");
 
             // One refresh for the whole batch, only if the operator is still looking at this group -
@@ -1340,7 +1347,7 @@
                 bulkOutcomeTitle = $"Add resolved: {summary.Done} of {summary.Requested} added";
             }
             opResult = completed = summary.Success
-                ? PermissionResult.Ok($"{summary.Done} member(s) added to {group.Name}.")
+                ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) added to {group.Name}.", summary.ChangedCount > 0, SyncSubject))
                 : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table.");
             if (summary.Success)
             {
