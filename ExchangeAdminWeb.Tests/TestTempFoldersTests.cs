@@ -196,6 +196,23 @@ public sealed class TestTempFoldersTests : IDisposable
     }
 
     [Fact]
+    public void AnOldRunFolderWhoseLeaseIsHeld_Survives_AndIsSweptOnceTheLeaseIsClosed()
+    {
+        var run = Folder(Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName()));
+        var lease = TestTempFolders.TakeLease(run);
+        Assert.NotNull(lease);
+
+        using (lease)
+        {
+            TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+            AssertDeleted();
+        }
+
+        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        AssertDeleted(run);
+    }
+
+    [Fact]
     public void ASweepWhoseDeleteFails_SwallowsIt_AndStillRemovesTheRest()
     {
         var failing = Folder(Path.Combine(SuiteRoot, Hex32()));

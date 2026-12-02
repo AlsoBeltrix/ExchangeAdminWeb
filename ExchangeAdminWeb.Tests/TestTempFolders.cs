@@ -18,6 +18,9 @@ internal static class TestTempFolders
     /// <summary>The prefix of the suite's loose folders directly under the host's temp directory.</summary>
     internal const string LooseFolderPrefix = SuiteFolderName + "_";
 
+    /// <summary>The file a run holds open, unshared, inside its folder for as long as its process lives.</summary>
+    internal const string LeaseFileName = "run.lease";
+
     private const string RunFolderPrefix = "r";
     private const int RunFolderHexDigits = 12;
     private const int GuidHexDigits = 32;
@@ -90,6 +93,40 @@ internal static class TestTempFolders
     }
 
     /// <summary>
+    /// Opens the run's lease file, new and unshared, and answers its handle, which the caller holds for the life of its
+    /// process; null when it cannot be had.
+    /// </summary>
+    internal static FileStream? TakeLease(string runFolder)
+    {
+        try
+        {
+            return new FileStream(Path.Combine(runFolder, LeaseFileName), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether a run folder's owner is gone: it has no lease file, or the lease file opens exclusively.</summary>
+    private static bool LeaseIsFree(string runFolder)
+    {
+        var lease = Path.Combine(runFolder, LeaseFileName);
+        if (!File.Exists(lease))
+            return true;
+
+        try
+        {
+            using var taken = new FileStream(lease, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The shape of <paramref name="path"/> under <paramref name="hostTemp"/>: an existing directory, not a link, with one
     /// of the suite's exact names in its one place; anything else is <see cref="Shape.None"/>.
     /// </summary>
@@ -145,12 +182,18 @@ internal static class TestTempFolders
         {
             try
             {
-                if (ShapeOf(hostTemp, entry) == Shape.None || (keep is not null && SamePath(entry, keep)))
+                var shape = ShapeOf(hostTemp, entry);
+                if (shape == Shape.None || (keep is not null && SamePath(entry, keep)))
                     continue;
 
                 var info = new DirectoryInfo(entry);
                 var newest = info.CreationTimeUtc > info.LastWriteTimeUtc ? info.CreationTimeUtc : info.LastWriteTimeUtc;
                 if (newest >= olderThanUtc)
+                    continue;
+
+                // A run folder whose lease is still held belongs to a living run, however old. The legacy shapes carry
+                // no lease and go on age alone: the code that made them ran for under half an hour.
+                if (shape == Shape.Run && !LeaseIsFree(entry))
                     continue;
 
                 delete(entry);

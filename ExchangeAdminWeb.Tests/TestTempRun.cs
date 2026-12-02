@@ -29,6 +29,7 @@ public sealed class TestTempRun : IDisposable
 
     private static string? _tmp;
     private static string? _temp;
+    private static FileStream? _lease;
 
     private readonly Task _sweep;
 
@@ -57,6 +58,13 @@ public sealed class TestTempRun : IDisposable
             if (run is null)
                 return;
 
+            _lease = TestTempFolders.TakeLease(run);
+            if (_lease is null)
+            {
+                TestTempFolders.RemoveRunFolder(hostTemp, run);
+                return;
+            }
+
             _tmp = Environment.GetEnvironmentVariable("TMP");
             _temp = Environment.GetEnvironmentVariable("TEMP");
             Environment.SetEnvironmentVariable("TMP", run);
@@ -67,11 +75,16 @@ public sealed class TestTempRun : IDisposable
             {
                 RunFolder = run;
                 // A process that loads the assembly and runs no test (a discovery pass) never disposes the fixture.
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => TestTempFolders.RemoveRunFolder(hostTemp, run, attempts: 1);
+                AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+                {
+                    ReleaseTheLease();
+                    TestTempFolders.RemoveRunFolder(hostTemp, run, attempts: 1);
+                };
                 return;
             }
 
             PutTheVariablesBack();
+            ReleaseTheLease();
             TestTempFolders.RemoveRunFolder(hostTemp, run);
         }
         catch
@@ -125,7 +138,20 @@ public sealed class TestTempRun : IDisposable
         }
 
         PutTheVariablesBack();
+        ReleaseTheLease();
         TestTempFolders.RemoveRunFolder(hostTemp, run);
+    }
+
+    private static void ReleaseTheLease()
+    {
+        try
+        {
+            _lease?.Dispose();
+        }
+        catch
+        {
+            // The handle goes with the process.
+        }
     }
 
     private static void PutTheVariablesBack()
