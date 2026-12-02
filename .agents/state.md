@@ -1767,6 +1767,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   an M365 group create shows "Created"; a member and an owner added and removed; a protected member serviced by
   the servicer group; a detail export queues with Trace Search held and is refused once it is removed for the
   operator's group after the page opened.
+  (bv) RE-CHECK BATCH 2 REVIEW REPAIRS MERGED 6f837e35 (app 2.37.52 at 67f617af; Cloud Password Reset 1.2.11,
+  Named Locations 1.6.10, Out of Office 1.2.3). All ten admitted items of the review of 008f7a53..ebc5faa0, one
+  commit each with a guard proof, none disputed. SUPERVISOR-GATED at b9eeacc4 (the branch merged with master
+  04e39229 by the supervisor; one conflict, in the guide's list of modules, resolved keeping both sides - the
+  supervisor's first merge commit 7ab47566 carried the conflict markers by mistake and b9eeacc4 removes them;
+  master was never touched by it): build 19 warnings; 12194 xUnit = 12177 + 17; format; diff-check; ASCII; merged
+  tree identical outside `.agents`; no conflict marker on master. Repair range NOT re-reviewed (spend rule).
+  New shared test helper `ExchangeAdminWeb.Tests/RenderedPage.cs`: page tests render with ASP.NET Core's own
+  `Renderer`, which rejects an element left open. OWNER'S DEV CHECKS: a Cloud Password Reset reveal shows the
+  result and the password; a Named Locations create answers 201 and says "Created"; the new wording (sign-in
+  failure, a 504 "does not say", part-way "not attempted").
+  (bw) FOUND BY THAT AGENT'S SWEEP - SIX MORE PAGES CRASH INSTEAD OF SHOWING "MODULE IS NOT CONFIGURED":
+  `Comms10k.razor`, `DefenderEndpointDevices.razor`, `IntuneDevices.razor`, `MfaReset.razor`,
+  `RiskyUsers.razor`, `ServiceHealth.razor` each execute `return;` inside an open container element when the
+  module is unavailable, and the renderer rejects the tree ("A frame of type 'Element' was left unclosed").
+  Older than this work; proven on the three pages already fixed (Cloud Password Reset, Named Locations, M365
+  Group Management). REPAIR IN FLIGHT: an Opus agent, branch `fix/unavailable-notice-renders`, worktree `unav`,
+  scratchpad `brief-unavail.md` - one commit per page, each defect shown by a failing test first.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1833,7 +1851,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.51). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.52). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
