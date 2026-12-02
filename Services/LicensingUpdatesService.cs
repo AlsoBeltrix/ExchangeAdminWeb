@@ -510,7 +510,8 @@ public class LicensingUpdatesService
         if (!Guid.TryParse(principal.ObjectGuid, out var objectGuid))
             return (Ended("Error", null, null, NoObjectGuid), null);
 
-        var (controller, notLocated) = LocateWritableController(ps, principal.DistinguishedName);
+        // One writable controller of the account's own domain, as the shared locator names it now.
+        var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, principal.DistinguishedName);
         if (controller is null)
         {
             return (Ended("Error", null, null,
@@ -546,41 +547,6 @@ public class LicensingUpdatesService
           .AddParameter("ErrorAction", "Stop")
           .AddParameter("Server", controller);
         return (null, new PreparedLicenceWrite(objectGuid, controller, freshValue));
-    }
-
-    /// <summary>
-    /// One writable domain controller of the account's own domain - the domain read from its distinguished name - as the
-    /// locator names it now (<see cref="DomainControllerLocator.DiscoveryParameters"/>, on this session), or null with
-    /// the reason. Never named or configured. It never throws.
-    /// </summary>
-    private static (string? Controller, string? NotLocated) LocateWritableController(PowerShell ps, string? distinguishedName)
-    {
-        var domain = GroupManagementService.ServerFromDn(distinguishedName);
-        if (domain is null)
-            return (null, "the account's distinguished name names no domain");
-
-        try
-        {
-            ps.AddCommand(DomainControllerLocator.Command);
-            foreach (var (name, value) in DomainControllerLocator.DiscoveryParameters(domain, writable: true, rediscover: false))
-                ps.AddParameter(name, value);
-            var found = ps.Invoke();
-            if (ps.HadErrors || found.Count == 0)
-                return (null, ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the locator named no domain controller");
-
-            var host = DomainControllerLocator.HostNameOf(new ExchangeAdminWeb.Authorization.DirectoryObject(
-                new Dictionary<string, object?> { ["HostName"] = found[0]?.Properties["HostName"]?.Value }));
-            return host is null ? (null, "the locator named no domain controller") : (host, null);
-        }
-        catch (Exception ex)
-        {
-            return (null, ex.Message);
-        }
-        finally
-        {
-            ps.Commands.Clear();
-            ps.Streams.Error.Clear();
-        }
     }
 
     /// <summary>
