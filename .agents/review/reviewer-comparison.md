@@ -1570,3 +1570,36 @@ first gate run exposed (the teardown loaded SQLite in a process that never used 
 reproduced 1 in 25 before and 0 in 40 after, no mutation test). Agent-gated at e3ac0eed (11935 xUnit), the
 supervisor read the delete guard, MERGED 6aacb272. No further Codex pass (spend rule): the repair range
 51cad915..e3ac0eed is recorded UNREVIEWED, not clean.
+
+## Re-check batch 2, family A first half, merge 7741de26 - cross-family (Codex), general pass and narrow write pass
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 6f56d317 .. head
+7741de26; 2026-12-02; capability proof passed in both. Verbatim: `.agents/review/recheck-2a-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 1 HIGH, 3 MEDIUM, 3 LOW. Narrow: 1 MEDIUM (the general pass's 4 again), no
+half-written state. Both found the placement sound: every Named Locations write and both DHCP changes are built
+in full before the service's ask, and a refusal returns before anything is sent. Triage by the supervisor
+(2026-12-02), the quoted lines read in the code:
+
+- G1 (reviewer HIGH; supervisor LOW, DECLINED): a module disabled, or section access removed, between the
+  ask's answer and the queued worker (or the dispatcher's continuation) is not caught - only the circuit's mark
+  is read synchronously at the issue. True as quoted, and it is the shared piece's design, not this range's: the
+  gap is one scheduling hop after a fresh read of the stores, a gap between the last check and the request
+  leaving exists in any design, and the 2026-12-01 review (recheck-b, G1) settled that the synchronous last
+  read is the mark. Before this merge these two modules asked once at the top of the click. Not changed.
+- G2 (MEDIUM): ADMITTED - the Named Locations page returns from its markup at the availability guard before it
+  renders the operation result, so a refusal for an unreadable store can show as "module is not configured".
+- G3 (MEDIUM): ADMITTED - both README descriptions say an operator who lost access meanwhile is refused; the
+  ask does not re-read directory group membership. Wording corrected; the rule added to the batch's common
+  brief.
+- G4 / narrow 1 (MEDIUM): ADMITTED - a 201 whose id is not a string throws in the shared create path and a
+  country location that exists is audited and mailed as failed (the base did not read the id there).
+- G5 (LOW): ADMITTED - the revocation case makes the operator anonymous, so a page wired to the wrong
+  revocation object would pass; a case driving the real mark is added. Added to the common brief.
+- G6 (LOW): DECLINED - refusals mailed no one before or after; the note is not made less true by this range.
+- G7 (LOW): NOT APPLICABLE - the supervisor bumps the base version in the commit after the merge (0ac58f88).
+
+Repairs: G2, G3, G4, G5 by the family A2 agent as four commits on `fix/recheck-before-write-2a2` (scratchpad
+`brief-d2a-repairs.md`); by the spend rule they are verified by gates and guard proofs, no further pass. The
+lessons (a reshaped send keeps the old outcome; test what the administrator sees; do not overstate what is
+re-read; drive the real mark) are in `brief-d2-common.md` for the families still to come.
