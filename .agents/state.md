@@ -1744,6 +1744,29 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `WritePermission` binds to the account of its first ask and refuses a later ask by another account.
   QUEUED under the owner's go item 6: the Graph client factory names an unreadable configuration apart from an
   unset secret. FAMILY B still in flight.
+  (bu) RE-CHECK BATCH 2, FAMILY B MERGED 77f1d78b (M365 Group Management 1.9.10, Message Analysis 1.9.1; module
+  code only, app stays 2.37.51). SUPERVISOR-GATED at 6954dfff (the branch merged with master 0d81722f by the
+  supervisor, since hybrid slice 8 had landed after the agent's gate): build 19 warnings; 12177 xUnit = 12109 +
+  68; format; diff-check; ASCII; merged tree identical outside `.agents`. M365 Group Management: all seven
+  writes go through one send (token in hand, request built, `AuthorizationRecheck.SendAsync`); a protected
+  member's servicer grant is decided again at the send; the not-configured `return;` inside the open container
+  became an `else`; a create counts only on 201; an outcome-unknown status is said as such. Message Analysis:
+  `EmailSelectedDetails` asks "MessageTrace" and "MessageTraceSearch" afresh as the last step before the
+  enqueue and builds the job's snapshot from the operator as read at that ask. COMMS-10K: NOT CHANGED, BY THE
+  SUPERVISOR'S DECISION - its click's writes are queue writes with nothing awaited between the live check and
+  the enqueue / cancel / delete, which is the rule's placement (the survey says so); what it lacks is the
+  unreadable-told-apart wording ("Authorization denied." for an unreadable store, pinned on purpose by its
+  reviewed tests - it still refuses) and a read of the circuit mark that has no window to matter there. Its
+  queued job's writes are out of scope. REVIEW OWED: family B's range 0d81722f..77f1d78b goes to Codex
+  (general + narrow) together with family G when that merges. QUEUED small follow-ups from the agent: an M365
+  outcome-unknown write is recorded with result Failed, not Undetermined (belongs with the owner's go item 4,
+  the audit convention); Migration's `StartReportExport` builds its snapshot from the page-load principal
+  (family C); the test project has no bUnit - page tests read the tree and call the renderer's
+  `AssertTreeIsValid`. FAMILY G IN FLIGHT (branch `fix/recheck-before-write-2g`, worktree `d2g`, scratchpad
+  `brief-d2g.md`), with the two older defects of the slice 8 review (9, 10) in its brief. OWNER'S DEV CHECKS:
+  an M365 group create shows "Created"; a member and an owner added and removed; a protected member serviced by
+  the servicer group; a detail export queues with Trace Search held and is refused once it is removed for the
+  operator's group after the page opened.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

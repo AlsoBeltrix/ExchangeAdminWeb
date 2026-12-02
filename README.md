@@ -165,6 +165,7 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
   Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10
 - Subject and Message ID filters work on every range, including a 90-day one
 - Per-message delivery-detail exports above the live threshold run as background jobs. The notification email carries a link to the Downloadable Reports page (`/message-analysis/reports`), never the export itself, so the data stays behind the login gate
+- Submitting a detail export asks the module's permission and Trace Search afresh as the last step before the job is queued, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made says "Authorization could not be re-checked", never a denial
 - A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation), against Trace Search as well as the module's own permission: it runs only while a group that gave its operator Trace Search when it was queued is still allowed for Trace Search. If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Denied, which is never downloadable. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before. A detail export queued before Trace Search was enforced carries no record of it and is refused the same way
 - The notification recipient box is pre-filled with the operator's own address and is freely editable: any address may be added, and clearing it entirely is valid and means no email is sent. The export is still produced and still listed on the Downloadable Reports page. Administrators are never added to the recipient set
 - Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit
@@ -1027,6 +1028,16 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
 - Each user added or removed as a member or owner is checked for protection by the object id the write names - an
   add resolves it first (see "Entra users" under Security & Compliance); an object Graph holds no user for, such as a
   service principal owner, has no user to protect; a blank entry is refused
+- **Permission:** the `M365GroupManagement` permission is checked when a write starts, before the ticket is looked up
+  (and, for a member or owner change, before the user is looked up and checked for protection), and again as the last
+  step before the write is sent to Graph. Each check reads the app's own access settings afresh (the module enabled,
+  its section access and groups, and for a protected member the servicer entry) and whether the session has been
+  revoked; a removal from a directory group is detected by the next successful session re-check (Session
+  Revalidation). A check that refuses sends nothing; one that could not be made is told and recorded as "Authorization
+  could not be re-checked", never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted:
+  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph answer that does not show whether a
+  write was applied (a gateway time-out, say) is reported as that, never as not done; a group create counts as done
+  only on Graph's 201 Created; a Graph sign-in that fails is said as "Graph sign-in failed; nothing was sent."
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`

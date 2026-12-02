@@ -116,8 +116,8 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         SetField(page, "owners", new List<M365GroupMember>());
         SetField(page, "memberTicketNumber", Ticket);
 
-        Func<M365Group, ClaimsPrincipal, Task<M365GroupResult>> op =
-            (_, _) => Task.FromResult(new M365GroupResult { Success = true, Message = "Added." });
+        Func<M365Group, ClaimsPrincipal, WritePermission, Task<M365GroupResult>> op =
+            (_, _, _) => Task.FromResult(new M365GroupResult { Success = true, Message = "Added." });
         var write = Invoke(page, "RunMemberOpAsync", "M365GroupManagement_AddMember", "jo@contoso.test", op, (Action)(() => { }));
         await groups.MembersGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
 
@@ -276,6 +276,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Allowing());
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<M365Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));

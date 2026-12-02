@@ -130,11 +130,16 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Empty(_repository.GetActive());
         Assert.False(Field<bool>(page, "emailJobSubmitted"));
 
-        Assert.Equal(TraceDenied, Shown(page, handler));
+        // The job submission asks through the shared re-check, which tells a permission that could not be read from a
+        // denial: it says so, and queues nothing.
+        var refused = handler == "EmailSelectedDetails" && why == "section-access-unreadable"
+            ? AuthorizationRecheck.UnreadableNothingWritten
+            : TraceDenied;
+        Assert.Equal(refused, Shown(page, handler));
         var row = Assert.Single(_credentials.AuditRows());
         Assert.Equal(action, Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
-        Assert.Equal(TraceDenied, Text(row, "error"));
+        Assert.Equal(refused, Text(row, "error"));
         Assert.Equal("Authorization", Text(row, "refusedAt"));
         Assert.Equal(Ticket, Text(row, "ticket"));
 

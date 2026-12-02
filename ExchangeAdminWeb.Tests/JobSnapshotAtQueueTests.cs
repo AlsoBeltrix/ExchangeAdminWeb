@@ -82,7 +82,8 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         });
         Field<HashSet<int>>(page, "selectedIndices")!.Add(0);
 
-        Assert.True(Call(page, "EmailSelectedDetails").IsCompletedSuccessfully);
+        // The submission's ask is answered on the thread pool, so the handler is waited for.
+        Assert.True(Call(page, "EmailSelectedDetails").Wait(TimeSpan.FromSeconds(60)), "the submission did not finish");
 
         return _repository.GetActive().SingleOrDefault()!;
     }

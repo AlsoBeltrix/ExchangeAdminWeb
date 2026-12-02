@@ -1,0 +1,245 @@
+using System.Reflection;
+using System.Security.Claims;
+using System.Text.Json;
+using ExchangeAdminWeb.Authorization;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Jobs;
+using ExchangeAdminWeb.Services.Progress;
+using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using static ExchangeAdminWeb.Tests.SubmittedValueHarness;
+using TracePage = ExchangeAdminWeb.Components.Pages.MessageTrace;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Message Analysis's one write, the detail-export job's submission: the operator's permission - the module's and
+/// Trace Search beside it - is asked afresh as the last step before the job is queued, fail closed, with the circuit's
+/// revocation mark read once more, and the job's authorization snapshot is taken of the operator as read at that ask,
+/// never of the principal the page was opened with.
+/// </summary>
+/// <remarks>
+/// The compiled page's handler, run by reflection over the application's own policies on real section-access and
+/// enablement stores (<see cref="JobAuthorizationStores.Policies"/>) and a real job store with no runner. What the
+/// operator is shown is read from the page's rendered markup.
+/// </remarks>
+public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
+{
+    private const string Search = "MessageTraceSearch";
+    private const string OtherSid = "S-1-5-21-100-200-300-4002";
+    private const string Ticket = "INC0001";
+    private const string TraceDenied =
+        "Authorization denied. Message trace search, delivery detail and exports require the Trace Search permission.";
+
+    private readonly TempDir _temp = new();
+    private readonly JobAuthorizationStores _stores = new("MessageTrace", "MessageTrace", Search);
+    private readonly BulkJobRepository _repository;
+    private readonly BulkJobService _queue;
+    private readonly AuditService _audit;
+    private readonly CircuitRevocation _revocation = new();
+    private ClaimsPrincipal _current = Operator(JobAuthorizationStores.GroupSid);
+
+    public MessageTraceDetailSubmissionRecheckTests()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Audit:LogRoot"] = _temp.Path }).Build();
+        var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
+        _audit = new AuditService(log, new OperationTraceService(config, log));
+        var factory = new SqliteConnectionFactory(Path.Combine(_temp.Path, "exchangeadmin-jobs.db"));
+        new JobStoreMigrator(factory).Migrate();
+        _repository = new BulkJobRepository(factory);
+        _queue = new BulkJobService(null!, _repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(), config,
+            NullLogger<BulkJobService>.Instance);
+        // The job is only queued: no runner is started for it.
+        typeof(BulkJobService).GetField("_pumpRunning", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_queue, true);
+    }
+
+    public void Dispose()
+    {
+        _stores.Dispose();
+        _temp.Dispose();
+    }
+
+    // Trace Search is taken away after the page opened: the submission is refused in the page's own words, nothing is
+    // queued, and the refusal is recorded as one - nothing attempted.
+    [Fact]
+    public async Task TraceSearchWithdrawnAfterThePageOpened_QueuesNothing_AndRecordsTheRefusal()
+    {
+        var page = OpenedPage();
+        _stores.Allow(Search, OtherSid);
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        AssertRefused(page, TraceDenied, TraceDenied);
+    }
+
+    // The circuit is revoked after the page opened - its principal replaced, as the membership revalidation does - and
+    // the page-load principal it kept still holds everything: the submission reads the operator afresh and is refused.
+    [Fact]
+    public async Task TheCircuitRevokedAfterThePageOpened_QueuesNothing()
+    {
+        var page = OpenedPage();
+        _current = new ClaimsPrincipal(new ClaimsIdentity());
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        AssertRefused(page, "Authorization denied.", "Authorization denied");
+    }
+
+    // The circuit's revocation mark is set while the operator the circuit holds still passes every policy: only an ask
+    // that reads the circuit's mark refuses.
+    [Fact]
+    public async Task TheCircuitMarkedRevoked_QueuesNothing_WhileTheOperatorStillPasses()
+    {
+        var page = OpenedPage();
+        _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        AssertRefused(page, "Authorization denied.", "Authorization denied");
+    }
+
+    // The section store cannot be read at the submission: refused as a check that could not be made, never as a denial.
+    [Fact]
+    public async Task APermissionThatCannotBeRead_QueuesNothing_AndSaysSo()
+    {
+        var page = OpenedPage();
+        _stores.BreakStore(enablement: false);
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // The job's snapshot is of the operator the submission's ask read: the principal the page was opened with is in no
+    // group, and the one the circuit holds at the click is - the job carries the click's, and the runner accepts it.
+    [Fact]
+    public async Task TheJobsSnapshot_IsOfTheOperatorAsReadAtTheSubmission_NotOfThePageLoadPrincipal()
+    {
+        var page = OpenedPage(pageLoad: Operator(OtherSid));
+
+        await Submit(page);
+
+        var job = Assert.Single(_repository.GetActive());
+        var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
+        Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
+        Assert.Equal([JobAuthorizationStores.GroupSid], Assert.Single(snapshot.Granular!, entry => entry.Key == Search).Value);
+        Assert.Null(_stores.Authorization.Check(job));
+        Assert.True(Field<bool>(page, "emailJobSubmitted"));
+        var row = Assert.Single(AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+    }
+
+    private void AssertRefused(TracePage page, string shown, string recorded)
+    {
+        Assert.False(Field<bool>(page, "emailJobSubmitted"));
+        Assert.False(Field<bool>(page, "detailActionBusy"));
+        Assert.Contains(shown, RenderedText(page), StringComparison.Ordinal);
+
+        var row = Assert.Single(AuditRows());
+        Assert.Equal("MessageTrace_DetailEmailJob", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(recorded, Text(row, "error"));
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        Assert.True(row.TryGetProperty("mutationAttempted", out var attempted) && attempted.ValueKind == JsonValueKind.False);
+        Assert.Equal(Ticket, Text(row, "ticket"));
+    }
+
+    private static ClaimsPrincipal Operator(string groupSid) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
+
+    /// <summary>
+    /// The page as it stands once opened by <paramref name="pageLoad"/> (the signed-in operator when not given), one found
+    /// message selected and the trace tab shown; the circuit holds <see cref="_current"/> at every later read.
+    /// </summary>
+    private TracePage OpenedPage(ClaimsPrincipal? pageLoad = null)
+    {
+        var page = new TracePage();
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_current)));
+        Set(page, "AuthStateProvider", authState);
+        Set(page, "AuthorizationService", _stores.Policies());
+        Set(page, "Revocation", _revocation);
+        Set(page, "BulkJobs", _queue);
+        Set(page, "SectionAccess", _stores.Sections);
+        Set(page, "Audit", _audit);
+        Set(page, "Progress", new ActivityProgressService());
+        SetField(page, "operatorPrincipal", pageLoad ?? _current);
+        SetField(page, "authChecked", true);
+        SetField(page, "canTrace", true);
+        SetField(page, "activeTab", "trace");
+        SetField(page, "currentUser", "EXAMPLE\\jdoe");
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "ticketNumber", Ticket);
+        SetField(page, "recipientInput", "jdoe@contoso.test");
+        SetField(page, "recipientTouched", true);
+        SetField(page, "response", new MessageTraceResponse
+        {
+            Results =
+            [
+                new MessageTraceResult
+                {
+                    Received = DateTime.UtcNow,
+                    SenderAddress = "s@contoso.test",
+                    RecipientAddress = "r@contoso.test",
+                    Subject = "hi",
+                    Status = "Delivered",
+                    MessageId = "m1",
+                    MessageTraceId = "m1-trace",
+                    Backend = "ExchangeOnline",
+                },
+            ],
+        });
+        Field<HashSet<int>>(page, "selectedIndices")!.Add(0);
+        return page;
+    }
+
+    private static Task Submit(TracePage page) =>
+        Call(page, "EmailSelectedDetails").WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+    private List<JsonElement> AuditRows()
+    {
+        var folder = Path.Combine(_temp.Path, "ExchangeAdminWeb");
+        if (!Directory.Exists(folder))
+            return [];
+
+        return Directory.GetFiles(folder, "exchangeadmin_*.jsonl")
+            .Where(file => !Path.GetFileNameWithoutExtension(file).EndsWith("_trace", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(File.ReadAllLines)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => JsonDocument.Parse(line).RootElement.Clone())
+            .Where(row => row.TryGetProperty("eventType", out var type) && type.GetString() == "audit")
+            .ToList();
+    }
+
+    private static string? Text(JsonElement row, string name) =>
+        row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
+    private static string RenderedText(TracePage page)
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(TracePage).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
+        // The check the renderer itself makes of a component's output: a tree left with an element open is refused.
+        (typeof(RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [page]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+}
