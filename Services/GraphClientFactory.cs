@@ -16,6 +16,19 @@ public enum GraphClientFailure
     SecretIncomplete,
 }
 
+/// <summary>What one read of a module's configuration says of its Graph Secret ID.</summary>
+public enum GraphModuleConfiguration
+{
+    /// <summary>A Secret ID is set. Not a claim that the secret works.</summary>
+    Configured,
+
+    /// <summary>The configuration was read and holds no usable Secret ID.</summary>
+    SecretIdNotSet,
+
+    /// <summary>The configuration could not be read, so whether a Secret ID is set is not known.</summary>
+    Unreadable,
+}
+
 /// <summary>A module's Graph client, or why there is none. There is never a client and a failure together.</summary>
 /// <param name="SecretIdField">
 /// PlatformCutover: the label of the secret-ID field the instance reads, as the refusal names it; null is the old vault's.
@@ -69,10 +82,15 @@ public sealed class GraphClientFactory
     public bool IsConfigured(string moduleId) => _moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not null;
 
     /// <summary>
-    /// Whether the module's configuration could be read at all: false when its store could not be, in which case a
-    /// Secret ID that reads as not configured says nothing about whether one is set.
+    /// Configured, Secret ID not set, or unreadable, decided from ONE read of the module's configuration: two reads can
+    /// disagree, and a failed first with a good second would say "not set" of a configured module.
     /// </summary>
-    public bool ConfigurationReadable(string moduleId) => _moduleConfig is null || _moduleConfig.TryGetModuleConfig(moduleId, out _);
+    public GraphModuleConfiguration Configuration(string moduleId) =>
+        !_moduleConfig.TryGetModuleConfig(moduleId, out var values)
+            ? GraphModuleConfiguration.Unreadable
+            : _moduleConfig.GetSecretId(values, SecretIdConfigKey) is null
+                ? GraphModuleConfiguration.SecretIdNotSet
+                : GraphModuleConfiguration.Configured;
 
     public async Task<GraphClientLookup> GetClientAsync(string moduleId)
     {

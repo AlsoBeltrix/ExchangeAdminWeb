@@ -538,16 +538,9 @@
             }
             if (!firstAsk.Granted)
             {
-                setResult = PermissionResult.Fail("Authorization denied.");
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress,
-                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, "Authorization denied (re-check)");
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning(ex, "Failed to write audit log for OOF auth re-check denial on {Target}", target);
-                }
+                // The first check's denial, in its own words, through the same writer: its row carries where it was
+                // refused and that nothing was attempted, and - found at the first check - no re-check mark.
+                RefusePermission(firstAsk.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" });
                 return;
             }
 

@@ -25,6 +25,9 @@ public enum CloudPasswordResetRefusal
     ProtectedPrincipal,
     ProtectionCheckFailed,
     PermissionDenied,
+
+    /// <summary>The operator's permission could not be read when it was asked: not a denial, and nothing was sent at that ask.</summary>
+    PermissionUnreadable,
     GraphReadFailed,
     PasswordPolicyRejected,
     GeneratorFailed,
@@ -995,25 +998,16 @@ public class CloudPasswordResetService
         {
             _logger.LogError(ex, "The Graph sign-in for the password write on {ObjectId} failed; nothing was sent", objectId);
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
-                "Cloud Password Reset is not configured, or its Graph credentials could not be read.");
+                "Graph sign-in failed, so the password change was not sent. No change was made.");
         }
 
         var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
 
-        bool ok;
-        System.Net.HttpStatusCode status;
-        string? safeError;
-
+        // Nothing in the try but the send: a log there that threw would turn a refusal into "sent, outcome unknown".
+        SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
         try
         {
-            var sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a cloud password reset", () => request.SendAsync());
-            if (sent.Refusal is { } refusal)
-            {
-                _logger.LogWarning("The password write for {ObjectId} was refused by the authorization re-check; nothing was sent", objectId);
-                return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.PermissionDenied, refusal.Message, refusal);
-            }
-
-            (ok, status, safeError) = sent.Result;
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a cloud password reset", () => request.SendAsync());
         }
         catch (Exception ex)
         {
@@ -1035,12 +1029,34 @@ public class CloudPasswordResetService
                 + "if the change did apply, nobody currently knows the password.");
         }
 
+        if (sent.Refusal is { } refusal)
+        {
+            AuthorizationRecheck.Report(() =>
+                _logger.LogWarning("The password write for {ObjectId} was refused by the authorization re-check; nothing was sent", objectId));
+            return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.PermissionDenied, refusal.Message, refusal);
+        }
+
+        var (ok, status, safeError) = sent.Result;
+
         if (ok)
         {
             _logger.LogInformation(
                 "Password reset accepted by Entra for {ObjectId}, forceChangePasswordNextSignIn={Force}",
                 objectId, forceChangeAtNextSignIn);
             return new CloudPasswordResetOutcome(true, password, CloudPasswordResetRefusal.None, "");
+        }
+
+        // A server or gateway error, or a time-out, can come back once Entra has changed the password: as unknown as a
+        // lost answer, and never "no change was made".
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
+        {
+            _logger.LogCritical(
+                "The password write for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN. The password may have been changed. Verify the account before retrying",
+                objectId, (int)status);
+            return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.WriteIndeterminate,
+                $"The password change was sent to Entra ID and its answer ({(int)status}) does not say whether it applied. "
+                + "The password has been discarded and NOT delivered. Check the account before running this again - "
+                + "if the change did apply, nobody currently knows the password.");
         }
 
         // A 400 is the tenant's password policy rejecting the value, which is a different thing
@@ -1142,25 +1158,17 @@ public class CloudPasswordResetService
         {
             _logger.LogError(ex, "The Graph sign-in for the employee ID save on {ObjectId} failed; nothing was sent", objectId);
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, null,
-                "The employee ID was not saved: Cloud Password Reset is not configured, or its Graph credentials could not be read.");
+                "The employee ID was not saved: Graph sign-in failed, so nothing was sent.");
         }
 
         var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
 
-        bool ok;
-        System.Net.HttpStatusCode status;
-        string? safeError;
-
+        // Nothing in the try but the send: a log there that threw would turn a refusal into "sent, outcome unknown", and
+        // the reset would go on to the password write.
+        SentWrite<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> sent;
         try
         {
-            var sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an employee ID save", () => request.SendAsync());
-            if (sent.Refusal is { } refusal)
-            {
-                _logger.LogWarning("The employee ID save for {ObjectId} was refused by the authorization re-check; nothing was sent", objectId);
-                return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, null, refusal.Message, refusal);
-            }
-
-            (ok, status, safeError) = sent.Result;
+            sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an employee ID save", () => request.SendAsync());
         }
         catch (Exception ex)
         {
@@ -1171,11 +1179,29 @@ public class CloudPasswordResetService
                 "The employee ID was sent to Entra ID but no answer came back, so it is not known whether it was saved.");
         }
 
+        if (sent.Refusal is { } refusal)
+        {
+            AuthorizationRecheck.Report(() =>
+                _logger.LogWarning("The employee ID save for {ObjectId} was refused by the authorization re-check; nothing was sent", objectId));
+            return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, null, refusal.Message, refusal);
+        }
+
+        var (ok, status, safeError) = sent.Result;
+
         if (ok)
         {
             _logger.LogInformation("Employee ID {EmployeeId} saved on {ObjectId}", employeeId, objectId);
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.Written, status,
                 $"The employee ID {employeeId} was saved on the account.");
+        }
+
+        // A server or gateway error, or a time-out, can come back once Entra has saved the number: not known, never "not saved".
+        if (GraphTokenClient.LeavesTheOutcomeUnknown(status))
+        {
+            _logger.LogError("The employee ID save for {ObjectId} was answered {Status}, which leaves its outcome UNKNOWN: {SafeError}",
+                objectId, (int)status, safeError);
+            return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteIndeterminate, status,
+                $"The employee ID was sent to Entra ID and its answer ({(int)status}) does not say whether it was saved: check the account's employee ID.");
         }
 
         _logger.LogError("Entra refused the employee ID save for {ObjectId} with {Status}: {SafeError}", objectId, (int)status, safeError);
