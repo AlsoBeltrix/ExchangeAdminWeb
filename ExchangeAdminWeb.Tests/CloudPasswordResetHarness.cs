@@ -167,6 +167,9 @@ internal sealed class CloudPasswordResetHarness : IDisposable
 
         private int _tokenRequests;
 
+        /// <summary>When set, the token endpoint answers 503: Graph sign-in fails, with the configuration and the credentials good.</summary>
+        public bool TokenUnavailable { get; set; }
+
         /// <summary>How Graph answers the recorded request; a test may throw from here to stand for one lost in flight.</summary>
         public Func<Request, HttpResponseMessage> Respond { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.NoContent);
 
@@ -175,6 +178,8 @@ internal sealed class CloudPasswordResetHarness : IDisposable
             if (request.RequestUri!.Host == "login.microsoftonline.com")
             {
                 Interlocked.Increment(ref _tokenRequests);
+                if (TokenUnavailable)
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("""{"access_token":"test-token","expires_in":3600}"""),

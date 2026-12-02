@@ -998,7 +998,7 @@ public class CloudPasswordResetService
         {
             _logger.LogError(ex, "The Graph sign-in for the password write on {ObjectId} failed; nothing was sent", objectId);
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
-                "Cloud Password Reset is not configured, or its Graph credentials could not be read.");
+                "Graph sign-in failed, so the password change was not sent. No change was made.");
         }
 
         var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
@@ -1158,7 +1158,7 @@ public class CloudPasswordResetService
         {
             _logger.LogError(ex, "The Graph sign-in for the employee ID save on {ObjectId} failed; nothing was sent", objectId);
             return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, null,
-                "The employee ID was not saved: Cloud Password Reset is not configured, or its Graph credentials could not be read.");
+                "The employee ID was not saved: Graph sign-in failed, so nothing was sent.");
         }
 
         var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
