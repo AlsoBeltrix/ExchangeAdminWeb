@@ -210,43 +210,17 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
         {
             foreach (var groups in group is { } one ? [one] : new[] { false, true })
             {
-                var kind = groups ? "groups" : "users";
-                var (doc, status) = await client.GetWithStatusAsync(
-                    $"/{kind}?$filter=" + Uri.EscapeDataString($"onPremisesSecurityIdentifier eq '{wanted}'") + "&$select=id,onPremisesSecurityIdentifier");
-                if (doc is null)
+                var search = await SearchBySidAsync(client, wanted, groups);
+                if (search.ObjectIds is null)
                 {
-                    if (status == HttpStatusCode.Unauthorized || (status == HttpStatusCode.Forbidden && !groups))
+                    if (search.Status == HttpStatusCode.Unauthorized || (search.Status == HttpStatusCode.Forbidden && !groups))
                         Drop(secretId);
-                    return DirectoryObjectsBySidAnswer.NotAnswered(groups && status == HttpStatusCode.Forbidden
+                    return DirectoryObjectsBySidAnswer.NotAnswered(groups && search.Status == HttpStatusCode.Forbidden
                         ? "Graph answered 403 for the search of groups: the Graph Directory Read Credential's app registration may not read groups (Group.Read.All)"
-                        : $"Graph answered {(int)status} for the search of {kind} by on-premises SID");
+                        : search.Reason!);
                 }
 
-                using (doc)
-                {
-                    if (doc.RootElement.ValueKind != JsonValueKind.Object
-                        || !doc.RootElement.TryGetProperty("value", out var list) || list.ValueKind != JsonValueKind.Array)
-                    {
-                        return DirectoryObjectsBySidAnswer.NotAnswered($"Graph's answer to the search of {kind} by on-premises SID could not be read");
-                    }
-                    if (doc.RootElement.TryGetProperty("@odata.nextLink", out _))
-                        return DirectoryObjectsBySidAnswer.NotAnswered($"Graph's answer to the search of {kind} by on-premises SID was not whole");
-
-                    foreach (var entry in list.EnumerateArray())
-                    {
-                        var id = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out var idValue)
-                            && idValue.ValueKind == JsonValueKind.String && Guid.TryParse(idValue.GetString(), out var parsed) && parsed != Guid.Empty
-                                ? parsed.ToString("D")
-                                : null;
-                        var held = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("onPremisesSecurityIdentifier", out var sidValue)
-                            && sidValue.ValueKind == JsonValueKind.String
-                                ? ProtectedPrincipalIdEntry.CanonicalSid(sidValue.GetString())
-                                : null;
-                        if (id is null || !string.Equals(held, wanted, StringComparison.Ordinal))
-                            return DirectoryObjectsBySidAnswer.NotAnswered($"Graph answered the search of {kind} with an entry that has no object id or is under another SID");
-                        found.Add(new DirectoryObjectBySid(id, groups));
-                    }
-                }
+                found.AddRange(search.ObjectIds.Select(id => new DirectoryObjectBySid(id, groups)));
             }
         }
         catch (Exception ex)
@@ -257,6 +231,57 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
         }
 
         return new DirectoryObjectsBySidAnswer(true, found);
+    }
+
+    /// <summary>
+    /// One list, users or groups, filtered to <c>onPremisesSecurityIdentifier eq '{sid}'</c>, asked with the Graph client
+    /// given: the object ids Graph holds under the SID. It is the one place the search is sent and its answer read, for
+    /// this source's own credential and for a module that searches with its own.
+    /// </summary>
+    /// <returns>
+    /// The ids when the list came back whole - empty when Graph holds none. Otherwise no ids and why: a status other
+    /// than 200 (<c>Status</c> is then set), a list that could not be read or has a further page, an entry without an
+    /// object id or under another SID. Never "none" for a search that was not answered in full. A request that fails
+    /// to be made throws, as the client does.
+    /// </returns>
+    /// <param name="canonicalSid">The SID, canonical (<see cref="ProtectedPrincipalIdEntry.CanonicalSid"/>).</param>
+    internal static async Task<(IReadOnlyList<string>? ObjectIds, HttpStatusCode? Status, string? Reason)> SearchBySidAsync(
+        GraphTokenClient client, string canonicalSid, bool groups)
+    {
+        var kind = groups ? "groups" : "users";
+        var (doc, status) = await client.GetWithStatusAsync(
+            $"/{kind}?$filter=" + Uri.EscapeDataString($"onPremisesSecurityIdentifier eq '{canonicalSid}'") + "&$select=id,onPremisesSecurityIdentifier");
+        if (doc is null)
+            return (null, status, $"Graph answered {(int)status} for the search of {kind} by on-premises SID");
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("value", out var list) || list.ValueKind != JsonValueKind.Array)
+            {
+                return (null, null, $"Graph's answer to the search of {kind} by on-premises SID could not be read");
+            }
+            if (doc.RootElement.TryGetProperty("@odata.nextLink", out _))
+                return (null, null, $"Graph's answer to the search of {kind} by on-premises SID was not whole");
+
+            var found = new List<string>();
+            foreach (var entry in list.EnumerateArray())
+            {
+                var id = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("id", out var idValue)
+                    && idValue.ValueKind == JsonValueKind.String && Guid.TryParse(idValue.GetString(), out var parsed) && parsed != Guid.Empty
+                        ? parsed.ToString("D")
+                        : null;
+                var held = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("onPremisesSecurityIdentifier", out var sidValue)
+                    && sidValue.ValueKind == JsonValueKind.String
+                        ? ProtectedPrincipalIdEntry.CanonicalSid(sidValue.GetString())
+                        : null;
+                if (id is null || !string.Equals(held, canonicalSid, StringComparison.Ordinal))
+                    return (null, null, $"Graph answered the search of {kind} with an entry that has no object id or is under another SID");
+                found.Add(id);
+            }
+
+            return (found, null, null);
+        }
     }
 
     private async Task<OnPremisesSidAnswer> ReadUserAsync(string path, bool byName, bool group = false)

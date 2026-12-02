@@ -255,7 +255,12 @@ public class AuditService
         WriteAuditEvent(evt);
     }
 
-    public void LogModuleAction(
+    /// <param name="filedAs">
+    /// As <see cref="LogMailboxPermission"/>'s: Undetermined for a module write that was sent and whose answer was not
+    /// received. Null, the default, files Success or Failed from <paramref name="success"/>, as every row was.
+    /// </param>
+    /// <returns>What became of the row, as the writer said: a caller that must say when its row is missing reads it.</returns>
+    public JsonlWriteOutcome LogModuleAction(
         string performedBy,
         string ipAddress,
         string action,
@@ -264,8 +269,10 @@ public class AuditService
         bool success,
         string ticketNumber = "",
         string? errorDetail = null,
-        Dictionary<string, object?>? extra = null)
+        Dictionary<string, object?>? extra = null,
+        AuditResult? filedAs = null)
     {
+        var result = ResultText(success, filedAs);
         var evt = new Dictionary<string, object?>
         {
             ["ts"] = DateTime.UtcNow.ToString("O"),
@@ -273,14 +280,15 @@ public class AuditService
             ["ip"] = ipAddress,
             ["action"] = action,
             ["category"] = category,
-            ["result"] = success ? "Success" : "Failed",
+            ["result"] = result,
             ["target"] = target,
             ["ticket"] = RecordedTicket(ticketNumber),
-            ["error"] = success ? null : errorDetail
+            ["error"] = result == "Success" ? null : errorDetail
         };
 
         MergeExtra(evt, extra);
-        WriteAuditEvent(evt);
+        WriteAuditEvent(evt, out var outcome);
+        return outcome;
     }
 
     public void LogLookupAction(

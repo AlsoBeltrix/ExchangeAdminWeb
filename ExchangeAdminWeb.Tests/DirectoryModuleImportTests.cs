@@ -411,25 +411,25 @@ public sealed class DirectoryModuleImportTests : IDisposable
     internal static readonly (string Name, string Body)[] DisableDirectory =
     [
         ("Get-ADUser", $$"""
-            [CmdletBinding()] param($Identity, $Properties, $Credential)
+            [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
             $global:DirectoryCalls.Add("Get-ADUser|$Identity")
             [pscustomobject]@{ DistinguishedName = '{{TargetDn}}'; ObjectGUID = [guid]'{{TargetGuid}}'; Enabled = $true; info = $null }
             """),
         ("Set-ADUser", """
-            [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential)
+            [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)
             $global:DirectoryCalls.Add("Set-ADUser|$Identity")
             """),
         ("Set-ADAccountPassword", """
-            [CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential)
+            [CmdletBinding()] param($Identity, $NewPassword, [switch] $Reset, $Credential, $Server)
             $global:DirectoryCalls.Add("Set-ADAccountPassword|$Identity")
             """),
         ("Get-ADOrganizationalUnit", """
-            [CmdletBinding()] param($Identity, $Credential)
+            [CmdletBinding()] param($Identity, $Credential, $Server)
             $global:DirectoryCalls.Add("Get-ADOrganizationalUnit|$Identity")
             [pscustomobject]@{ DistinguishedName = $Identity }
             """),
         ("Move-ADObject", """
-            [CmdletBinding()] param($Identity, $TargetPath, $Credential)
+            [CmdletBinding()] param($Identity, $TargetPath, $Credential, $Server)
             $global:DirectoryCalls.Add("Move-ADObject|$Identity|$TargetPath")
             """),
     ];
@@ -466,8 +466,11 @@ public sealed class DirectoryModuleImportTests : IDisposable
         switch (step)
         {
             case "the pre-state read":
-                Assert.True(await service.ReadAdEnabledState(Target, Creds));
-                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}"], calls);
+                // The account is read by its object GUID, which a move does not change, and the read says where it is.
+                Assert.Equal(
+                    new EmergencyDisableService.OnPremisesState(true, TargetDn) { ObjectGuid = Target.ObjectGuid },
+                    await service.ReadAdEnabledState(Target, Creds));
+                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}"], calls);
                 break;
             case "the disable":
                 Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, adSlotHeld: true));

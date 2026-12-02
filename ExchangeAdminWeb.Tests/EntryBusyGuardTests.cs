@@ -43,6 +43,8 @@ public sealed class EntryBusyGuardTests
         { typeof(MfaReset), "ExecuteReset", "resetInProgress" }, // rev-d2: up until the notification has been sent
         { typeof(AdminBulkJobs), "CancelJob", "isActing" },
         { typeof(AdminBulkJobs), "RemoveJob", "isActing" },
+        { typeof(EmergencyDisable), "CheckSignOutAgain", "isDisabling" },
+        { typeof(EmergencyDisable), "SignOutAgain", "isDisabling" },
     };
 
     [Theory]
@@ -136,6 +138,11 @@ public sealed class EntryBusyGuardTests
                 break;
             case (nameof(GroupManagement), "RemoveMember"):
                 Set("selectedGroup", RuntimeHelpers.GetUninitializedObject(typeof(GroupInfo)));
+                break;
+            case (nameof(EmergencyDisable), _):
+                // An account on the page and a confirmation staged: what the check and the confirm each need to go on.
+                Set("resolvedPrincipal", RuntimeHelpers.GetUninitializedObject(typeof(ResolvedDirectoryPrincipal)));
+                Set("signOutPlan", "what confirming will do");
                 break;
         }
     }
