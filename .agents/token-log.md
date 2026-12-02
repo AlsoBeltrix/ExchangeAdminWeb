@@ -640,3 +640,6 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-02 re-check batch 2, family B (M365 Group Management, Message Analysis submission; Comms-10k left as it is): Opus 436K tokens; merged 77f1d78b, app stays 2.37.51; supervisor-gated at 6954dfff (12177); Codex review owed, to run with family G.
 - 2026-12-02 re-check batch 2 review repairs (Cloud Password Reset, Named Locations, Out of Office, docs): Opus 323K tokens; merged 6f837e35, app 2.37.52; supervisor-gated at b9eeacc4 (12194); no further review pass (repair).
 - 2026-12-02 re-check batch 2, family G first module (AD Group Management, with the slice 8 review's finding 9): Opus 470K tokens; merged 9cd54ea1, app 2.37.53; supervisor-gated at 5ff31686 (12219); Codex review owed with family B and the rest of G.
+- 2026-12-02 six pages' not-configured notice: Opus 203K tokens; merged b8f1a139, app stays 2.37.53 (module code only); supervisor-gated at 6695a780 (12233); no review pass (repair).
+- 2026-12-02 re-check batch 2, Self-Service Groups: Opus 428K tokens; on its branch, supervisor's gate running.
+- 2026-12-02 re-check batch 2, Self-Service Groups merged d2c5bbf4, app 2.37.54; supervisor-gated at bffc061b (12269); Codex review owed with family B and the rest of G.
