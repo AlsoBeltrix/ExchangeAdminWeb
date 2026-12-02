@@ -32,18 +32,27 @@
     </div>
     <h1 class="mb-4">Named Locations<ModuleVersion /></h1>
 
-    @if (!LocationService.IsAvailable)
-    {
-        <div class="alert alert-danger">Named Locations module is not configured. Set @LocationService.SecretIdFieldLabel in Module Config.</div>
-        return;
-    }
-
+    @* The result first, so what became of a write - a refusal because the permission store could not be read
+       included - is shown whatever the availability check below finds at this render. *@
     @if (operationResult != null)
     {
         <div class="alert @(operationResult.Success ? "alert-success" : "alert-danger") alert-dismissible">
             @operationResult.Message
             <button type="button" class="btn-close" @onclick="() => operationResult = null" disabled="@isOperating"></button>
         </div>
+    }
+
+    @if (!LocationService.IsAvailable)
+    {
+        @if (LocationService.ConfigurationReadable)
+        {
+            <div class="alert alert-danger">Named Locations module is not configured. Set @LocationService.SecretIdFieldLabel in Module Config.</div>
+        }
+        else
+        {
+            <div class="alert alert-danger">Named Locations module configuration could not be read. Try again shortly.</div>
+        }
+        return;
     }
 
     <div class="row g-3">

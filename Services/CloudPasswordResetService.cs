@@ -136,7 +136,12 @@ public sealed record EmployeeIdFill(
 /// One sentence for the operator and the record: saved, not saved and why, or not known. It carries
 /// a status code at most, never a response body.
 /// </param>
-public sealed record EmployeeIdSaveResult(EmployeeIdFillOutcome Outcome, System.Net.HttpStatusCode? Status, string Message);
+/// <param name="RecheckRefusal">
+/// The authorization re-check made immediately before the save refused it: nothing was sent, and the caller records
+/// the refusal as a refusal. Null for every save that was sent.
+/// </param>
+public sealed record EmployeeIdSaveResult(
+    EmployeeIdFillOutcome Outcome, System.Net.HttpStatusCode? Status, string Message, WriteRefusal? RecheckRefusal = null);
 
 /// <summary>What the preflight read about the account an operator named.</summary>
 /// <param name="UserPrincipalNameFromEntra">
@@ -187,11 +192,16 @@ public sealed record CloudPasswordDestination(
 /// <see cref="Password"/> is populated ONLY for a caller that will immediately mail it or reveal
 /// it, and is never logged, audited or traced (Constitution, Credential Isolation; plan AC7).
 /// </remarks>
+/// <param name="RecheckRefusal">
+/// The authorization re-check made immediately before the password write refused it: nothing was sent. Null for every
+/// write that was sent.
+/// </param>
 public sealed record CloudPasswordResetOutcome(
     bool Success,
     string? Password,
     CloudPasswordResetRefusal Refusal,
-    string Message);
+    string Message,
+    WriteRefusal? RecheckRefusal = null);
 
 /// <summary>
 /// Entra ID cloud-only account password reset (docs/CloudPasswordReset-Plan.md).
@@ -923,6 +933,13 @@ public class CloudPasswordResetService
     /// REQUIRED, with no default. The page owns the default (checked, owner ruling 2026-09-23); a
     /// second default here would be a second place for it to be wrong.
     /// </param>
+    /// <param name="authority">
+    /// Everything the write was allowed on, from the page that holds the operator. REQUIRED: none handed over, or one
+    /// that throws or does not answer, refuses. It is asked with the Graph client and its token in hand and the request
+    /// built in full, as the last thing awaited before the request is sent
+    /// (<see cref="AuthorizationRecheck.SendAsync{T}"/>); a refusal sends nothing and comes back as
+    /// <see cref="CloudPasswordResetOutcome.RecheckRefusal"/>.
+    /// </param>
     /// <remarks>
     /// Bound to the object id rather than the UPN deliberately: a UPN can be renamed between
     /// preflight and write, and the id cannot.
@@ -930,7 +947,7 @@ public class CloudPasswordResetService
     /// The returned password is for the caller to mail or reveal. It is never logged here and
     /// must not be logged there.
     /// </remarks>
-    public async Task<CloudPasswordResetOutcome> ResetPasswordAsync(string objectId, bool forceChangeAtNextSignIn)
+    public async Task<CloudPasswordResetOutcome> ResetPasswordAsync(string objectId, bool forceChangeAtNextSignIn, WriteAuthority? authority)
     {
         if (string.IsNullOrWhiteSpace(objectId))
         {
@@ -967,19 +984,42 @@ public class CloudPasswordResetService
             },
         };
 
+        // The token is taken before the ask, so nothing is fetched between the ask and the request. A sign-in that fails
+        // fails here, before anything was sent.
+        GraphTokenClient.TokenInHand token;
+        try
+        {
+            token = await client.TakeTokenAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The Graph sign-in for the password write on {ObjectId} failed; nothing was sent", objectId);
+            return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
+                "Cloud Password Reset is not configured, or its Graph credentials could not be read.");
+        }
+
+        var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
+
         bool ok;
         System.Net.HttpStatusCode status;
         string? safeError;
 
         try
         {
-            (ok, status, safeError) = await client.PatchWithStatusAsync($"/users/{Uri.EscapeDataString(objectId)}", body);
+            var sent = await AuthorizationRecheck.SendAsync(authority, _logger, "a cloud password reset", () => request.SendAsync());
+            if (sent.Refusal is { } refusal)
+            {
+                _logger.LogWarning("The password write for {ObjectId} was refused by the authorization re-check; nothing was sent", objectId);
+                return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.PermissionDenied, refusal.Message, refusal);
+            }
+
+            (ok, status, safeError) = sent.Result;
         }
         catch (Exception ex)
         {
-            // THE REQUEST WAS ISSUED AND WE DO NOT KNOW WHAT HAPPENED TO IT. GraphTokenClient does
-            // not catch around HttpClient.SendAsync, so a timeout or a dropped connection arrives
-            // here - and Graph may have applied the change before the response was lost.
+            // THE REQUEST WAS ISSUED AND WE DO NOT KNOW WHAT HAPPENED TO IT. The request was sent with
+            // the token in hand, so what throws here is the request itself: a timeout or a dropped
+            // connection arrives here - and Graph may have applied the change before the response was lost.
             //
             // Reporting this as a failure would tell the operator "no change was made", which
             // nothing supports, and would audit a write that may exist as one that never happened.
@@ -1024,9 +1064,15 @@ public class CloudPasswordResetService
     /// </summary>
     /// <param name="objectId">The Entra object id from the confirmed reset's fresh read, never a UPN.</param>
     /// <param name="employeeId">The number the fill-in found, sent exactly as given.</param>
+    /// <param name="authority">
+    /// Everything the save was allowed on, from the page that holds the operator. REQUIRED: none handed over, or one
+    /// that throws or does not answer, refuses. Asked as the last thing awaited before the request is sent, with the
+    /// Graph client and its token in hand; a refusal sends nothing and comes back as
+    /// <see cref="EmployeeIdSaveResult.RecheckRefusal"/>.
+    /// </param>
     /// <returns>
-    /// Written, WriteRejected or WriteIndeterminate. It never throws and never refuses: the reset
-    /// goes ahead whatever this returns (docs/CloudPasswordResetEmployeeId-Plan.md J2), and the
+    /// Written, WriteRejected or WriteIndeterminate. It never throws, and refuses only at the authorization re-check:
+    /// whatever Entra answered, the reset goes ahead (docs/CloudPasswordResetEmployeeId-Plan.md J2), and the
     /// result says what became of the number.
     /// </returns>
     /// <remarks>
@@ -1041,7 +1087,7 @@ public class CloudPasswordResetService
     /// Until the registration holds it, every save comes back WriteRejected and the resets still go
     /// out.
     /// </remarks>
-    public async Task<EmployeeIdSaveResult> SetEmployeeIdAsync(string objectId, string employeeId)
+    public async Task<EmployeeIdSaveResult> SetEmployeeIdAsync(string objectId, string employeeId, WriteAuthority? authority)
     {
         if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(employeeId))
         {
@@ -1067,7 +1113,7 @@ public class CloudPasswordResetService
                 "The employee ID was not saved: Cloud Password Reset is not configured, or its Graph credentials could not be read.");
         }
 
-        return await SendEmployeeIdAsync(client, objectId, employeeId);
+        return await SendEmployeeIdAsync(client, objectId, employeeId, authority);
     }
 
     /// <summary>The save itself, over a client the caller built; separate so it runs over a stub handler.</summary>
@@ -1079,10 +1125,27 @@ public class CloudPasswordResetService
     /// non-success status is WriteRejected, with the status and no response body in the message;
     /// the sanitized Graph error goes to the log alone.
     /// </remarks>
-    internal async Task<EmployeeIdSaveResult> SendEmployeeIdAsync(GraphTokenClient client, string objectId, string employeeId)
+    internal async Task<EmployeeIdSaveResult> SendEmployeeIdAsync(
+        GraphTokenClient client, string objectId, string employeeId, WriteAuthority? authority)
     {
         // Exactly one property. A second one here would be a second write nobody approved.
         var body = new Dictionary<string, string> { ["employeeId"] = employeeId };
+
+        // The token is taken before the ask, so nothing is fetched between the ask and the request. A sign-in that fails
+        // fails here, before anything was sent: the number was certainly not saved.
+        GraphTokenClient.TokenInHand token;
+        try
+        {
+            token = await client.TakeTokenAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The Graph sign-in for the employee ID save on {ObjectId} failed; nothing was sent", objectId);
+            return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, null,
+                "The employee ID was not saved: Cloud Password Reset is not configured, or its Graph credentials could not be read.");
+        }
+
+        var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
 
         bool ok;
         System.Net.HttpStatusCode status;
@@ -1090,7 +1153,14 @@ public class CloudPasswordResetService
 
         try
         {
-            (ok, status, safeError) = await client.PatchWithStatusAsync($"/users/{Uri.EscapeDataString(objectId)}", body);
+            var sent = await AuthorizationRecheck.SendAsync(authority, _logger, "an employee ID save", () => request.SendAsync());
+            if (sent.Refusal is { } refusal)
+            {
+                _logger.LogWarning("The employee ID save for {ObjectId} was refused by the authorization re-check; nothing was sent", objectId);
+                return new EmployeeIdSaveResult(EmployeeIdFillOutcome.WriteRejected, null, refusal.Message, refusal);
+            }
+
+            (ok, status, safeError) = sent.Result;
         }
         catch (Exception ex)
         {

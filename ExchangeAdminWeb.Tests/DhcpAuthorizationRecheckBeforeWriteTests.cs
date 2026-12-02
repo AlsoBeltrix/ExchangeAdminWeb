@@ -77,6 +77,28 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The circuit's own revocation mark is set while the domain controller is found, and the operator the circuit holds
+    // still passes the policy: only a page and a service that read the circuit's mark refuse. Nothing is issued.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task TheCircuitMarkedRevokedWhileTheDomainControllerWasFound_IssuesNothing_WhileTheOperatorStillPasses(string change)
+    {
+        var page = PageFor();
+        _duringDiscovery = _h.MarkTheCircuitRevoked;
+
+        await Run(page, change);
+
+        Assert.DoesNotContain(_h.Sequence, step => step.StartsWith("Invoke-Command", StringComparison.Ordinal));
+        Assert.True(_h.Permitted);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"DHCP_{change}", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Authorization denied", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+        Assert.Equal("Authorization denied.", Shown(page).Message);
+    }
+
     [Theory]
     [MemberData(nameof(ChangesAndWithdrawals))]
     public async Task APermissionThatCannotBeRead_IsRefused_IssuesNothing_AndSaysSo(string change, bool atTheServicesAsk)

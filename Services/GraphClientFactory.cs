@@ -68,6 +68,12 @@ public sealed class GraphClientFactory
     /// <summary>True when the module has a Graph Secret ID configured. Not a claim that the secret works.</summary>
     public bool IsConfigured(string moduleId) => _moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not null;
 
+    /// <summary>
+    /// Whether the module's configuration could be read at all: false when its store could not be, in which case a
+    /// Secret ID that reads as not configured says nothing about whether one is set.
+    /// </summary>
+    public bool ConfigurationReadable(string moduleId) => _moduleConfig is null || _moduleConfig.TryGetModuleConfig(moduleId, out _);
+
     public async Task<GraphClientLookup> GetClientAsync(string moduleId)
     {
         if (_moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not { } secretId)

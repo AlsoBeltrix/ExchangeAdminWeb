@@ -497,7 +497,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.2.9",
+            Version = "1.2.10",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -589,7 +589,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.8",
+            Version = "1.6.9",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
@@ -694,7 +694,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.10",
+            Version = "1.9.11",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",

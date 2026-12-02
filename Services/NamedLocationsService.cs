@@ -18,6 +18,9 @@ public class NamedLocationsService
 
     public bool IsAvailable => _graphClients.IsConfigured("NamedLocations");
 
+    /// <summary>Whether the module's configuration could be read: false tells an unreadable store from a Secret ID not set.</summary>
+    public bool ConfigurationReadable => _graphClients.ConfigurationReadable("NamedLocations");
+
     /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for the page's "not configured" notice.</summary>
     public string SecretIdFieldLabel => _graphClients?.SecretIdFieldLabel ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
 
@@ -103,14 +106,19 @@ public class NamedLocationsService
         WriteAsync(authority, "a named location create",
             (client, token) => client.PreparePostNoContent(LocationsEndpoint, body, token),
             request => request.SendForDocumentAsync(),
-            doc =>
+            answer =>
             {
-                using (doc)
+                using (answer.Document)
                 {
-                    if (doc == null)
+                    // The status decides the create. The id is for the log alone, read only where the answer carries it
+                    // as a string on an object; any other shape leaves it unknown and the create still done.
+                    if (!answer.Ok)
                         return new NamedLocationResult { Success = false, Message = "Failed to create named location. Check module configuration and Graph app access." };
 
-                    return created(doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetString() : null);
+                    return created(answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
+                        && root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                            ? idProp.GetString()
+                            : null);
                 }
             });
 

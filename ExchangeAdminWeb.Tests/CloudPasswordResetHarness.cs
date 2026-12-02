@@ -131,6 +131,25 @@ internal sealed class CloudPasswordResetHarness : IDisposable
 
     public CloudPasswordResetService Service { get; }
 
+    /// <summary>
+    /// An authority whose every ask allows, for driving a write of the service directly: the operator holds the reset
+    /// permission, the circuit is not revoked, and the account is not protected.
+    /// </summary>
+    public WriteAuthority Allowing()
+    {
+        var authState = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(
+            new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity("Negotiate"))));
+        var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()));
+
+        return new WritePermission(authState, authorization, new ExchangeAdminWeb.Authorization.CircuitRevocation(),
+                NullLogger.Instance, "a test write")
+            .Requiring(CloudPasswordResetService.ModuleId, "denied")
+            .ForTarget(TargetProtection.NotProtected);
+    }
+
     /// <summary>A Graph client over <see cref="Graph"/>, for driving the save directly.</summary>
     public GraphTokenClient GraphClient() => new("tenant", "client", "secret", new HttpClient(Graph));
 
