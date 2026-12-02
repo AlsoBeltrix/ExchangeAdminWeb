@@ -187,6 +187,27 @@ public sealed class TestTempFoldersTests : IDisposable
     }
 
     [Fact]
+    public void ASuiteShapedEntryThatIsAJunction_IsNeitherSweptNorRemoved()
+    {
+        var target = Folder(Path.Combine(HostTemp, "leaf-target"), old: false);
+        var sentinel = Folder(Path.Combine(target, Hex32()));
+        Directory.CreateDirectory(SuiteRoot);
+        var legacy = Path.Combine(SuiteRoot, Hex32());
+        var run = Path.Combine(SuiteRoot, TestTempFolders.NewRunFolderName());
+        var loose = Path.Combine(HostTemp, TestTempFolders.LooseFolderPrefix + Hex32());
+        Junction(legacy, target);
+        Junction(run, target);
+        Junction(loose, target);
+
+        TestTempFolders.Sweep(HostTemp, DateTime.UtcNow.AddMinutes(1), delete: Record);
+        var removed = TestTempFolders.RemoveRunFolder(HostTemp, run, Record);
+
+        AssertDeleted();
+        Assert.False(removed);
+        Assert.True(File.Exists(Path.Combine(sentinel, "exchangeadmin.db")));
+    }
+
+    [Fact]
     public void AHostTempThatIsAJunction_IsNotSwept()
     {
         var target = Folder(Path.Combine(HostTemp, "linked-temp"), old: false);
