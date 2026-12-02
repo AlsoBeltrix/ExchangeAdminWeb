@@ -439,6 +439,39 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Matches(SignOutAgainButton, await Drawn(page));
     }
 
+    // Several cloud accounts carry the SID, the disable is made, and the reset is refused: the sign-out owed BY HAND is a
+    // step of the run, on the page and in the notice - not only in the audit - and no button offers to settle it.
+    [Fact]
+    public async Task RefusedAfterTheDisable_ASignOutOwedByHand_IsShownToTheOperator()
+    {
+        _sidSearchBody = $$"""
+            {"value":[{"id":"{{CloudId}}","onPremisesSecurityIdentifier":"{{AccountSid}}"},
+                      {"id":"00000000-0000-4000-8000-000000000002","onPremisesSecurityIdentifier":"{{AccountSid}}"}]}
+            """;
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "ResetPassword")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.OwedByHand),
+            Assert.Single(result.Steps, step => step.Step == "SecondSignOut"));
+        Assert.Equal(nameof(SecondSignOutState.OwedByHand), Text(ClosingRow(), "secondSignOut"));
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Equal($"OWED - {SecondSignOutText.OwedByHand}", notice.Details["SecondSignOut"]);
+
+        Assert.StartsWith(SecondSignOutText.OwedByHand, Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+        var drawn = await Drawn(page);
+        Assert.Contains("A sign-out is OWED BY HAND", drawn, StringComparison.Ordinal);
+        Assert.DoesNotMatch(SignOutAgainButton, drawn);
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]

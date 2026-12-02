@@ -1738,7 +1738,8 @@ public class EmergencyDisableService
             secondSignOut = cloud is null
                 ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises)
                 : DecideSecondSignOut(possiblyDisabledOnPremises, cloudStillEnabled, revokeOutcome == RevokeOutcome.Revoked);
-            if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
+            // Every sign-out owed is said, by hand as well as here: OwedHere decides only whether the page's button can settle it.
+            if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown) && !steps.Any(step => step.Step == "SecondSignOut"))
                 steps.Add(new DisableStepResult("SecondSignOut", "OWED",
                     (cloud is null
                         ? OwedWithNothingWrittenText(secondSignOut, lookup.Kind)
