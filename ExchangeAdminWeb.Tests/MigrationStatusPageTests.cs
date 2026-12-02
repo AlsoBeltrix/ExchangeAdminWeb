@@ -875,7 +875,7 @@ public class MigrationStatusPageTests
 
         // R31a: it goes to the background runner, not the circuit. Twenty minutes a report means
         // fifty ticked mailboxes is potentially a whole day.
-        Assert.Contains("BulkJobs.Enqueue(job)", body, StringComparison.Ordinal);
+        Assert.Contains("BulkJobs.Enqueue(job!)", body, StringComparison.Ordinal);
         Assert.DoesNotContain("await MigrationSvc", body, StringComparison.Ordinal);
 
         // And the operator is told the cost before it starts.

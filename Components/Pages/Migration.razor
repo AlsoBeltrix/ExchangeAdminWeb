@@ -3086,7 +3086,7 @@
     private System.Security.Claims.ClaimsPrincipal? operatorPrincipal;
     [Inject] private SectionAccessService SectionAccess { get; set; } = default!;
 
-    private void StartReportExport()
+    private async Task StartReportExport()
     {
         // These two stage nothing, so StageBatchAction never runs and the menu they were clicked
         // from would stay open over the result banner.
@@ -3095,41 +3095,90 @@
         if (IsBusy || expandedBatch == null || selectedMailboxes.Count == 0 || operatorPrincipal == null)
             return;
 
+        var exportedBatch = expandedBatch;
         var payload = new ExchangeAdminWeb.Services.Jobs.MigrationReportExportJobPayload
         {
-            BatchName = expandedBatch,
+            BatchName = exportedBatch,
             // Table order, so the job record reads the way the operator's screen did.
             EmailAddresses = FilteredSortedMailboxes()
                 .Where(u => selectedMailboxes.Contains(u.EmailAddress))
                 .Select(u => u.EmailAddress)
                 .ToList(),
         };
+        var jobId = Guid.NewGuid().ToString("N");
+        var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload);
+        var submittedAt = DateTime.UtcNow;
+        var described = $"{payload.EmailAddresses.Count} mailbox(es) in {exportedBatch}";
 
-        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+        // What the submission is allowed on: the module's own permission, the one the job's snapshot carries. Asked once,
+        // afresh, as the last step before the job is queued, with the circuit's revocation mark read once more
+        // immediately before the enqueue. The job is completed in the ask, of the operator as read there: its owner and
+        // its snapshot. A section store that cannot be read makes the ask one that could not be made, and nothing is queued.
+        var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a report export job submission")
+            .Requiring("MigrationCheck", "Authorization denied.", "Authorization denied");
+        ExchangeAdminWeb.Services.Jobs.BulkJob? job = null;
+        string? submitter = null;
+        var authority = permission
+            .Also(ask =>
+            {
+                submitter = ask.Operator.Identity?.Name is { Length: > 0 } name ? name : currentUser;
+                job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+                {
+                    Id = jobId,
+                    ModuleId = ExchangeAdminWeb.Services.Jobs.MigrationReportExportProcessor.ModuleName,
+                    JobType = ExchangeAdminWeb.Services.Jobs.MigrationReportExportJobPayload.JobType,
+                    Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
+                    SubmittedBy = submitter,
+                    SubmittedByDisplay = submitter,
+                    SubmittedIp = clientIpAddress,
+                    // No ticket: R31d. A read does not take one.
+                    Ticket = null,
+                    AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
+                        ask.Operator, "MigrationCheck", SectionAccess.GetGroupsForSection("MigrationCheck")).ToJson(),
+                    PayloadJson = payloadJson,
+                    SubmittedAtUtc = submittedAt,
+                };
+                return Task.FromResult<WriteRefusal?>(null);
+            })
+            .ForTarget(TargetProtection.NotAPrincipal("a report export job reads migration reports and writes no principal"));
+
+        // Busy while the ask is answered, so a second click cannot queue a second job.
+        actionInProgress = "report export";
+        SentWrite<ExchangeAdminWeb.Services.Jobs.BulkJob> sent;
+        try
         {
-            Id = Guid.NewGuid().ToString("N"),
-            ModuleId = ExchangeAdminWeb.Services.Jobs.MigrationReportExportProcessor.ModuleName,
-            JobType = ExchangeAdminWeb.Services.Jobs.MigrationReportExportJobPayload.JobType,
-            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
-            SubmittedBy = currentUser,
-            SubmittedByDisplay = currentUser,
-            SubmittedIp = clientIpAddress,
-            // No ticket: R31d. A read does not take one.
-            Ticket = null,
-            AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                operatorPrincipal, "MigrationCheck", SectionAccess.GetGroupsForSection("MigrationCheck")).ToJson(),
-            PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
-            SubmittedAtUtc = DateTime.UtcNow,
-        };
+            sent = await AuthorizationRecheck.SendAsync(authority, Logger, "a report export job submission",
+                () => { BulkJobs.Enqueue(job!); return Task.FromResult(job!); });
+        }
+        finally
+        {
+            actionInProgress = null;
+        }
 
-        BulkJobs.Enqueue(job);
+        if (sent.Refusal is { } refusal)
+        {
+            batchActionResult = PermissionResult.Fail(refusal.Message);
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration", described, false, "",
+                    refusal.Recorded, refusal.Extra());
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Audit failed for the refused Migration bulk report export submission");
+            }
+            return;
+        }
+
+        currentUser = submitter ?? currentUser;
+        job = sent.Result!;
         reportExportJobId = job.Id;
         reportExportCount = payload.EmailAddresses.Count;
 
         try
         {
             Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration",
-                $"{payload.EmailAddresses.Count} mailbox(es) in {expandedBatch}; job {job.Id}", true);
+                $"{described}; job {job.Id}", true);
         }
         catch (Exception ex)
         {

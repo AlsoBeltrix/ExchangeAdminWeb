@@ -64,6 +64,10 @@ Check migration eligibility and create move batches between Exchange Online and 
   one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
   refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve, the creates and
   the batch actions are not yet asked again at each write
+- **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
+  is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
+  read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with
+  `refusedAt`; a store that cannot be read says "Authorization could not be re-checked" and queues nothing
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
