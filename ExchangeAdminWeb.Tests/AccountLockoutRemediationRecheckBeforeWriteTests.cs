@@ -1,0 +1,312 @@
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using ExchangeAdminWeb.Models.AccountLockoutRemediation;
+using ExchangeAdminWeb.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// An Account Lockout Remediation execute request asks the operator's permission again as the last thing the service
+/// awaits before its one remote logoff command is sent: after the target users' protection checks, their re-reads and
+/// the SID reads. An operator whose permission goes in that time sends nothing and is refused as an operator without it
+/// is; one whose permission cannot be read is refused in the shared piece's words; each protected user a servicer logs
+/// off has its servicer grant decided again there.
+/// </summary>
+/// <remarks>
+/// Driven through <see cref="AccountLockoutRemediationService.RunLogoffAsync"/> - the session step both logoff paths
+/// reach - with the module's credential handed over, a scripted protected-principal resolver and check, the real
+/// servicer decisions over a stand-in store, the SID read stood in, and a local PowerShell whose <c>Invoke-Command</c>
+/// records what it is sent and reaches no machine. The page builds the permission the same way (an execute action's
+/// context carries it); the page's rendering is not driven here, because both logoff paths read the directory or the
+/// machines' event logs before this step and have no stand-in for it.
+/// </remarks>
+public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposable
+{
+    private const string Action = "LogoffFromLockoutSources";
+    private const string AccessPolicy = "AccountLockoutRemediation";
+    private const string LogoffPolicy = "AccountLockoutRemediationLogoff";
+    private const string ModuleId = "AccountLockoutRemediation";
+    private const string AccessDenied = "You are not authorized to access account lockout remediation.";
+    private const string Sid = "S-1-5-21-1000-2000-3000-1001";
+    private const string RemoteLogoff = "remote: Invoke-Command";
+
+    private readonly RecheckBeforeWriteHarness _h = new();
+    private readonly GraphVaultHarness _vault = new();
+    private readonly ScriptedDirectory _protection;
+    private readonly AccountLockoutRemediationService _service;
+    private readonly List<Runspace> _runspaces = [];
+    private readonly RemoteRecorder _remote = new();
+
+    public AccountLockoutRemediationRecheckBeforeWriteTests()
+    {
+        _protection = new ScriptedDirectory(_vault);
+        _service = new AccountLockoutRemediationService(null!, _vault.ModuleConfig, _protection, _h.Servicers, _h.Authorization,
+            _h.Audit, _h.Email, _vault.Trace, NullLogger<AccountLockoutRemediationService>.Instance)
+        {
+            CredentialLookup = _ => Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO")),
+            RemoteShell = StandInRemoteShell,
+            SidReader = (_, _, _) =>
+            {
+                DuringTheSidRead?.Invoke();
+                return (Sid, "guid-jdoe");
+            },
+        };
+        _remote.Sent += () => _h.Sequence.Add(RemoteLogoff);
+    }
+
+    public void Dispose()
+    {
+        foreach (var runspace in _runspaces)
+            runspace.Dispose();
+        _vault.Dispose();
+        _h.Dispose();
+    }
+
+    /// <summary>Run as the SID of a target user is read - the last lookup before the send: where a test withdraws.</summary>
+    private Action? DuringTheSidRead { get; set; }
+
+    public static TheoryData<bool> Withdrawals() => new() { false, true };
+
+    // The permission goes once the users have been checked, re-read and their SIDs read - the last thing before the
+    // logoff - and nothing is sent: the refusal an operator without the permission gets, marked as found at the re-check.
+    [Theory]
+    [MemberData(nameof(Withdrawals))]
+    public async Task PermissionWithdrawnAfterTheEarlierChecks_SendsNothing_AndRecordsTheRefusal(bool byRevokingTheCircuit)
+    {
+        DuringTheSidRead = () => _h.Withdraw(byRevokingTheCircuit);
+
+        var result = await Run();
+
+        Assert.Equal(0, _remote.Count);
+        Assert.False(result.Executed);
+        Assert.Equal(AccessDenied, result.Message);
+        var row = RefusalRow();
+        Assert.Equal(AccessDenied, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+    }
+
+    // The circuit's own revocation mark is set before the send while the operator it holds still passes every policy:
+    // only a service that reads the circuit's mark refuses.
+    [Fact]
+    public async Task TheCircuitMarkedRevokedAfterTheEarlierChecks_SendsNothing_WhileTheOperatorStillPasses()
+    {
+        DuringTheSidRead = _h.MarkTheCircuitRevoked;
+
+        var result = await Run();
+
+        Assert.Equal(0, _remote.Count);
+        Assert.True(_h.Permitted);
+        Assert.Equal(AccessDenied, result.Message);
+        AssertRefusalRow(RefusalRow(), "Authorization", foundAtRecheck: true);
+    }
+
+    // The logoff permission alone is withdrawn: refused in its own words, recorded as before.
+    [Fact]
+    public async Task TheLogoffPermissionWithdrawnBeforeTheSend_IsRefusedInItsOwnWords()
+    {
+        DuringTheSidRead = () => _denied.Add(LogoffPolicy);
+
+        var result = await RunWithPolicyDenials();
+
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal("You are not authorized to log users off.", result.Message);
+        var row = RefusalRow();
+        Assert.Equal("Authorization denied before remote logoff.", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+    }
+
+    // A permission that cannot be read at the send is a refusal - nothing sent - said as unreadable, never as a denial.
+    [Fact]
+    public async Task APermissionThatCannotBeReadAtTheSend_IsRefused_SendsNothing_AndSaysSo()
+    {
+        DuringTheSidRead = () => _h.PermissionStoreUnreadable = true;
+
+        var result = await Run();
+
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Message);
+        var row = RefusalRow();
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+    }
+
+    // An execute request that carries no permission is refused at the send: nothing is written on an authority not stated.
+    [Fact]
+    public async Task AnExecuteRequestWithNoPermission_IsRefusedAtTheSend()
+    {
+        var result = await _service.RunLogoffAsync(Action, Map(), execute: true, Ticket, 4,
+            new AccountLockoutOperatorContext(_h.CurrentOperator, Operator, "10.0.0.5"), []);
+
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Message);
+    }
+
+    // The order is the rule: the service's ask comes after the SID read and everything before it, and only the logoff
+    // follows it.
+    [Fact]
+    public async Task PermissionHeldThroughout_IsAskedLast_AndTheLogoffIsSent()
+    {
+        var sidRead = -1;
+        DuringTheSidRead = () => sidRead = _h.Sequence.Count;
+
+        var result = await Run();
+
+        Assert.Equal(1, _remote.Count);
+        Assert.True(result.Executed);
+        Assert.Equal(1, result.SessionHitCount);
+        var lastAsk = _h.Sequence.FindLastIndex(step => step == $"ask {LogoffPolicy}");
+        var theLogoff = _h.Sequence.IndexOf(RemoteLogoff);
+        Assert.True(sidRead >= 0 && lastAsk >= sidRead && theLogoff == lastAsk + 1,
+            $"the ask is not the last step before the logoff: {string.Join(" | ", _h.Sequence)}");
+    }
+
+    // A protected user's servicer grant is decided again at the send, from the servicer entry as it stands then: a grant
+    // withdrawn after the check sends nothing and is that user's refusal.
+    [Fact]
+    public async Task AProtectedUsersServicerGrantWithdrawnBeforeTheSend_SendsNothing_AndIsThatUsersRefusal()
+    {
+        _protection.Protects = true;
+        _h.SetServicers(ModuleId, ServicerGroup);
+        DuringTheSidRead = () => _h.SetServicers(ModuleId);
+
+        var result = await Run();
+
+        Assert.Equal(0, _remote.Count);
+        Assert.StartsWith("jdoe:", result.Message, StringComparison.Ordinal);
+        AssertRefusalRow(RefusalRow(), "ProtectedPrincipalCheck", foundAtRecheck: true);
+    }
+
+    // The grant holds at the send: the logoff goes.
+    [Fact]
+    public async Task AProtectedUsersServicerGrantHeldAtTheSend_IsLoggedOff()
+    {
+        _protection.Protects = true;
+        _h.SetServicers(ModuleId, ServicerGroup);
+
+        var result = await Run();
+
+        Assert.Equal(1, _remote.Count);
+        Assert.True(result.Executed);
+    }
+
+    // A servicer entry that cannot be read says nothing of the operator's grant: a check that could not be made, at the
+    // guard or at the send - nothing sent, and never the protected user's refusal.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AProtectedUsersServicerEntryUnreadable_SendsNothing_AndSaysSo(bool atTheSend)
+    {
+        _protection.Protects = true;
+        _h.SetServicers(ModuleId, ServicerGroup);
+        if (atTheSend)
+            DuringTheSidRead = () => _h.SectionStore.ReadsFail = true;
+        else
+            _h.SectionStore.ReadsFail = true;
+
+        var result = await Run();
+
+        Assert.Equal(0, _remote.Count);
+        var unreadable = _h.AuditRows().Single(row => Text(row, "error") == AuthorizationRecheck.UnreadableNothingWritten);
+        AssertRefusalRow(unreadable, "Authorization", foundAtRecheck: atTheSend);
+        if (atTheSend)
+        {
+            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Message);
+        }
+        else
+        {
+            var row = Assert.Single(result.Rows);
+            Assert.Equal("servicer-unreadable", row.Action);
+            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, row.Detail);
+        }
+        Assert.DoesNotContain(_h.AuditRows(), row => Text(row, "error") == "protected for the test");
+    }
+
+    // ---- driving it ------------------------------------------------------------------------------------------------
+
+    private readonly HashSet<string> _denied = new(StringComparer.Ordinal);
+
+    private static Dictionary<string, string[]> Map() => new(StringComparer.OrdinalIgnoreCase) { ["PC1.contoso.test"] = ["jdoe"] };
+
+    private WritePermission Permission() =>
+        new WritePermission(_h.AuthState, _h.Authorization, _h.Revocation, NullLogger.Instance, "a remote logoff")
+            .Requiring(AccessPolicy, AccessDenied)
+            .Requiring(LogoffPolicy, "You are not authorized to log users off.", "Authorization denied before remote logoff.");
+
+    private Task<AccountLogoffResult> Run() =>
+        _service.RunLogoffAsync(Action, Map(), execute: true, Ticket, 4,
+            new AccountLockoutOperatorContext(_h.CurrentOperator, Operator, "10.0.0.5", Permission()), []);
+
+    // The same run with the permission asked of an authorization service that refuses the policies in _denied.
+    private Task<AccountLogoffResult> RunWithPolicyDenials()
+    {
+        var authorization = NSubstitute.Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        NSubstitute.SubstituteExtensions.Returns(
+            authorization.AuthorizeAsync(NSubstitute.Arg.Any<System.Security.Claims.ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), NSubstitute.Arg.Any<string>()),
+            call => Task.FromResult(_denied.Contains(call.ArgAt<string>(2))
+                ? Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed()
+                : Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()));
+        var permission = new WritePermission(_h.AuthState, authorization, _h.Revocation, NullLogger.Instance, "a remote logoff")
+            .Requiring(AccessPolicy, AccessDenied)
+            .Requiring(LogoffPolicy, "You are not authorized to log users off.", "Authorization denied before remote logoff.");
+        return _service.RunLogoffAsync(Action, Map(), execute: true, Ticket, 4,
+            new AccountLockoutOperatorContext(_h.CurrentOperator, Operator, "10.0.0.5", permission), []);
+    }
+
+    private System.Text.Json.JsonElement RefusalRow() =>
+        _h.AuditRows().Single(row => Text(row, "target") == "(multiple)" && row.TryGetProperty("refusedAt", out _));
+
+    // A local session whose Invoke-Command records that it was sent and answers one logged-off session per machine.
+    private PowerShell StandInRemoteShell()
+    {
+        var state = InitialSessionState.CreateDefault();
+        state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "no autoloading"));
+        state.Variables.Add(new SessionStateVariableEntry("Remote", _remote, "the stand-in remote"));
+        state.Commands.Add(new SessionStateFunctionEntry("Invoke-Command", """
+            [CmdletBinding()] param($ComputerName, $Credential, $ThrottleLimit, $ScriptBlock, $ArgumentList)
+            $global:Remote.Send()
+            foreach ($c in $ComputerName) {
+                [pscustomobject]@{ PSComputerName = $c; User = 'jdoe'; SessionId = '2'; State = 'Active'; Action = 'logged-off'; Success = $true; Detail = '' }
+            }
+            """));
+        var runspace = RunspaceFactory.CreateRunspace(state);
+        runspace.Open();
+        _runspaces.Add(runspace);
+        var ps = PowerShell.Create();
+        ps.Runspace = runspace;
+        return ps;
+    }
+
+    /// <summary>What the stand-in remote was sent.</summary>
+    public sealed class RemoteRecorder
+    {
+        public int Count { get; private set; }
+
+        public event Action? Sent;
+
+        public void Send()
+        {
+            Count++;
+            Sent?.Invoke();
+        }
+    }
+
+    /// <summary>Resolves every target to one account in the directory, and protects it when <see cref="Protects"/> says so.</summary>
+    private sealed class ScriptedDirectory(GraphVaultHarness vault)
+        : ProtectedPrincipalService(vault.Environment, vault.Config, vault.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(vault.Root),
+            vault.Delinea, NullLogger<ProtectedPrincipalService>.Instance)
+    {
+        public bool Protects { get; set; }
+
+        public override Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> ResolveWithExchangeFallbackAsync(string identity) =>
+            Task.FromResult<(ResolvedDirectoryPrincipal?, ResolutionStatus)>((new ResolvedDirectoryPrincipal(
+                "AD", identity, $"{identity}@contoso.test", identity, $"{identity}@contoso.test",
+                $"CN={identity},OU=Users,DC=contoso,DC=test", $"guid-{identity}", null), ResolutionStatus.Resolved));
+
+        public override Task<ProtectedPrincipalResult> CheckAsync(ResolvedDirectoryPrincipal target) =>
+            Task.FromResult(Protects
+                ? ProtectedPrincipalResult.Protected("protected for the test", ProtectionRule)
+                : ProtectedPrincipalResult.NotProtected());
+    }
+}

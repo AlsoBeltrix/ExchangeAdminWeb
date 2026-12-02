@@ -8,6 +8,7 @@
 @inject EmailService Email
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ILogger<LicensingUpdates> Logger
@@ -27,7 +28,7 @@
 
 <div class="container-fluid">
     <div class="alert alert-info py-2 mb-3">
-        <small>Bulk update Exchange licensing SKU assignments via CSV upload. Target attribute: <code>extensionAttribute11</code>.</small>
+        <small>Bulk update Exchange licensing SKU assignments via CSV upload. Target attribute: <code>extensionAttribute11</code>. Each account is read back after its write; one that does not show the value is NotConfirmed.</small>
     </div>
     <h1 class="mb-4">Licensing Updates<ModuleVersion /></h1>
 
@@ -385,11 +386,15 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "LicensingUpdates");
-            if (!authCheck.Succeeded)
+            // Asked here first, so an operator without the permission is refused before the accounts are checked and
+            // re-read on their behalf; the service asks it again as the last thing it awaits before each account's write.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a licence attribute write")
+                .Requiring("LicensingUpdates", "Authorization denied.", "Authorization denied");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                operationResult = (false, "Authorization denied.");
+                operationResult = (false, firstAsk.Refusal.Message);
+                RecordRefusal(preview, ticket, firstAsk.Refusal);
                 return;
             }
 
@@ -399,12 +404,20 @@
                 "Licensing Updates", "Applying licence changes",
                 ActivitySize.Items(preview.Rows.Count));
 
-            var applied = await LicenseService.ApplyCsvAsync(preview, ticket, currentUser, clientIpAddress, authState.User);
+            var applied = await LicenseService.ApplyCsvAsync(preview, ticket, currentUser, clientIpAddress, firstAsk.Operator, permission);
             applyResult = applied;
             activity.Report(applied.TotalRows);
             activity.Complete(applied.Success, applied.Success
                 ? $"{applied.Succeeded:N0} applied, {applied.Unchanged:N0} unchanged, {applied.Failed:N0} failed"
                 : applied.Error);
+
+            // Refused at the first account's write, before anything was sent: the refusal, recorded on the account's row
+            // by the service, and announced to nobody - as the refusal of the page's own ask is.
+            if (applied.StoppedBeforeAnyWrite)
+            {
+                operationResult = (false, applied.Error ?? "Apply failed.");
+                return;
+            }
 
             if (applied.Success)
             {
@@ -443,6 +456,20 @@
         {
             isProcessing = false;
         }
+    }
+
+    /// <summary>
+    /// The refusal of the page's own ask, before anything was looked up or written: recorded under the run's per-row
+    /// action as the ticket refusal is, by what refused, and announced to nobody.
+    /// </summary>
+    private void RecordRefusal(LicensePreviewResult preview, string ticket, WriteRefusal refusal)
+    {
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, "LicensingUpdates_Update", "LicensingUpdates",
+                $"(bulk) {preview.Rows.Count} rows", false, ticket, refusal.Recorded, refusal.Extra());
+        }
+        catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the authorization refusal of a licensing apply"); }
     }
 
     private void ResetForm()

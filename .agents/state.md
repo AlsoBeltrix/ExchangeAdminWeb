@@ -1847,6 +1847,31 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (checked by the agent), so the binding cannot outlive an operation. 337 test stand-ins were given a SID.
   OWNER'S DEV CHECK: ordinary writes in two or three modules still go through; a browser reconnect by the same
   operator mid-operation still writes.
+  (cc) RE-CHECK BATCH 2: LICENSING UPDATES AND ACCOUNT LOCKOUT REMEDIATION MERGED 5906d1be (module code only, app
+  stays 2.37.55; Licensing Updates 1.1.20, Account Lockout Remediation 1.3.11) - FAMILY G IS COMPLETE.
+  AGENT-GATED at db656293 on the branch merged with master at 2.37.55 (no master code change since): build 19
+  warnings; 12306 xUnit = 12277 + 29; format; diff-check; ASCII; merged tree identical outside `.agents`.
+  Licensing: one `WritePermission` per run, the ask before EACH account's write through `SendOnPoolAsync`, a
+  refusal of the operator's own permission stops the run ("Stopped part-way ... X of N ... M not attempted"),
+  a page refusal is now audited; FINDING 10 REPAIRED - the write is `Set-ADUser -Identity <objectGUID> -Server
+  <one located writable controller>` and is read back by GUID on that controller; a row whose read-back does
+  not show the value is NotConfirmed; no controller located = refused, nothing written. The controller comes
+  from the shared `DomainControllerLocator.DiscoveryParameters` / `HostNameOf` on the module's own session (as
+  Emergency Disable does; the agent's thin `LocateWritableController` wrapper is the second of its kind - one
+  shared locator remains the queued end state). Account Lockout: the remote logoff is built in full and sent
+  through `SendOnPoolAsync`; each protected user a servicer logs off is re-decided with `.Also`. `NoteFor`
+  replaced in both. THE HARNESS FLAGGED THIS AGENT TWICE ("Security Weaken"): both times it was in a
+  guard-proof mutation (the ask removed to see the tests fail); the supervisor checked the working tree each
+  time and, before the merge, that the final code sends through the shared re-check (one call site in each
+  service), refuses a protected account, carries no mutation residue and touches only its modules' files.
+  One intermittent failure seen once, not this agent's: `SettingsModuleMoveTests.
+  ASaveWaitingForABusyStoreWhenTheRouteChangeGivesUp_IsTheBusyRefusal(tab: "Section Access")` - queued with the
+  other flaky tests. REVIEW RUNNING: Codex general pass on 0d81722f..5906d1be (families B and G, with the
+  repairs and the account binding that landed between them), the narrow write pass to follow. FAMILY F IN
+  FLIGHT (Calendar and Mailbox Permissions, the validator's protection answer). STILL TO DO in this batch:
+  C Migration, D Conference Rooms, E Emergency Disable, H the admin pages. OWNER'S DEV CHECKS: a Licensing run
+  on a few accounts updates them and says so (the locator is asked once per row - time a larger file);
+  `Get-ADDomainController -Discover -Writable` answers from the app's identity.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1937,6 +1962,13 @@ and earlier). Each line names its owner; the derivations are in the archive. Re-
 lines not marked otherwise were carried as they stood.
 
 ### Standing owner instructions recorded only here
+
+- **Chat scrollback does not reach the owner (2026-12-02, his words: "you're aware that anything you dump into
+  chat is gone by the time I'd see it because of other activity?").** Never point him at an earlier message
+  ("the plan summary", "as I said above"). Anything he is asked to decide is stated whole, in plain terms, in
+  the ONE message that asks, and that message names the file where the same text lives. Status lines must not
+  carry a standing "still open with you" pointer to something he cannot see. (The supervisor's reading of how
+  to apply it; the quoted words are his.)
 
 - **Do not probe Active Directory without a direct go** (owner, 2026-10-14).
 - **The Migration module is closed by owner order** (2026-09-29). Work on it only for a prod

@@ -1175,7 +1175,21 @@ Bulk update Exchange licensing SKU assignments (extensionAttribute11) via CSV up
 - A run that completed with no failed row and updated at least one account ends its result with "This change was made
   in on-premises Active Directory only. If your directory sync covers it, the cloud shows it after the next sync." The
   app does not know whether an account or its attribute is synced, so the sentence promises neither. A run with
-  a failed row, or one that updated nobody, does not carry it, and the admin mail does not quote it
+  a failed row, or one that updated nobody, does not carry it, and the admin mail does not quote it. A run stopped
+  part-way, or with a row not confirmed, is a failed run and does not carry it either
+- Each account's write asks the operator's permission again as the last step before it is sent - after the protection
+  check, the controller's location and the account's re-read. What is read afresh is the app's own permission stores
+  (the module enabled, `LicensingUpdates` section access), the circuit's revocation mark and, for a protected account,
+  the servicer entry; a removal from a directory group is detected by the next successful session re-check (Session
+  Revalidation). A check that refuses writes nothing and is recorded; one that could not be made is told and recorded
+  as "Authorization could not be re-checked", never as a denial. A refusal of the permission stops the run: the result
+  and the admin email say how many accounts were updated and how many were not attempted ("Stopped part-way: ..."),
+  and each row is recorded, the rows not attempted included. A refusal before any account was written is the
+  refusal itself, recorded and not mailed
+- Each account is written on one writable domain controller of its own domain, located at run time, addressed by
+  the objectGUID the re-read verified, and read back by that objectGUID on the same controller: it counts as updated
+  only when the read-back shows the value, and is otherwise `NotConfirmed`. With no controller located, the row is
+  refused and nothing is written
 - Section access key: `LicensingUpdates`
 
 ### Conference Rooms (`/conference-rooms`)
@@ -1949,6 +1963,13 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
   permission included - except one refused for a missing ticket; a dry run mails nobody
 - Targets are re-resolved through Protected Principals with an immutable-GUID re-check
   immediately before logoff; all paths audited and traced
+- The remote logoff - one command over every machine - asks the operator's permission again as the last step before
+  it is sent, after the protection checks and the SID reads. What is read afresh is the app's own permission stores
+  (the module enabled, its `Access` and `Logoff` section access), the circuit's revocation mark and, for each
+  protected user being serviced, the servicer entry; a removal from a directory group is detected by the next
+  successful session re-check (Session Revalidation). A refusal sends nothing and is recorded; one that could not be
+  made is told and recorded as "Authorization could not be re-checked", never as a denial, and a servicer entry that
+  cannot be read blocks that user in those words
 - Granular `Logoff` permission gates execution separately from `Access`
 - **Requires:** module-scoped AD credential (`DelineaSecretId`) with rights to read lockout
   events, query sessions, and log off sessions; WinRM to target machines
