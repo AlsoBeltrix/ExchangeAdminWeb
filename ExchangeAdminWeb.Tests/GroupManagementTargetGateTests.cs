@@ -253,13 +253,17 @@ public sealed class GroupManagementTargetGateTests : IDisposable
             var iGroupResolve = body.IndexOf("ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)", StringComparison.Ordinal);
             var iTargetGate = body.IndexOf("ProtectedPrincipalServicing.ForWriteTargetAsync(", StringComparison.Ordinal);
             var iRefusal = body.IndexOf("if (!targetGate.Allowed)", StringComparison.Ordinal);
-            var iSnapshotDn = body.IndexOf("var resolvedGroupDn = resolvedGroup.Principal!.DistinguishedName!;", StringComparison.Ordinal);
+            // The preparation is handed the gated snapshot, and writes to it by its objectGUID, routed by its DN.
+            var iHanded = body.IndexOf("(creds.Value, resolvedGroup.Principal!, resolvedMember,", StringComparison.Ordinal);
+            var iSnapshotDn = body.IndexOf("var resolvedGroupDn = group.DistinguishedName!;", StringComparison.Ordinal);
             var iWrite = body.IndexOf(writeCmd, StringComparison.Ordinal);
 
             Assert.True(iGroupResolve > iMemberGate, "Group resolution must follow the member gate in " + sig);
             Assert.True(iTargetGate > iGroupResolve, "The target gate must run on the RESOLVED group in " + sig);
-            Assert.True(iRefusal > iTargetGate && iRefusal < iSnapshotDn, "The target refusal must return before the closure in " + sig);
-            Assert.True(iWrite > iSnapshotDn, "The write must use the gated snapshot's DN in " + sig);
+            Assert.True(iRefusal > iTargetGate && iRefusal < iHanded, "The target refusal must return before the write is prepared in " + sig);
+            Assert.True(iSnapshotDn > iHanded, "The preparation must take the gated snapshot in " + sig);
+            Assert.True(iWrite > iSnapshotDn, "The write must use the gated snapshot in " + sig);
+            Assert.Contains("AddParameter(\"Identity\", groupGuid.ToString())", body, StringComparison.Ordinal);
 
             // pgwt-2: the bare-DN resolver is retired from the write paths - a DN is enough to
             // WRITE to a group and not enough to ASK whether it is protected.

@@ -148,6 +148,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Allowing());
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<GmPage>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));
@@ -173,10 +174,10 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         public override Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null) =>
             Task.FromResult(new GroupMemberList { GroupName = "refreshed", Members = [Jo] });
 
-        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null) =>
+        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null) =>
             Task.FromResult(NextAnswer);
 
-        public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null) =>
+        public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null) =>
             Task.FromResult(NextAnswer);
     }
 

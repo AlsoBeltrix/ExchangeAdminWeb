@@ -1625,6 +1625,7 @@ https://admin.exchange.microsoft.com/#/migration";
             WrittenGrantee = result.WrittenGrantee,
             ServicedNote = servicedSummary,
             RefusedBeforeWrite = result.RefusedBeforeWrite,
+            RecheckRefusal = result.RecheckRefusal,
         };
 
     // aud-a23p. How many exclusions of each kind, for every site that names them - the NOTE, the Detail, the page's banners
@@ -1676,6 +1677,7 @@ https://admin.exchange.microsoft.com/#/migration";
             WrittenGrantee = result.WrittenGrantee,
             ServicedNote = result.ServicedNote,
             RefusedBeforeWrite = result.RefusedBeforeWrite,
+            RecheckRefusal = result.RecheckRefusal,
         };
 
     // kd-36. How many of a denied run's names its row carries. A denial can cover the page's largest selection - thousands of
