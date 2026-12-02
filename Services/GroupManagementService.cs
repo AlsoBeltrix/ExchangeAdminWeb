@@ -743,7 +743,11 @@ public class GroupManagementService
             // Every read of this operation and its write go to one writable controller of the group's domain.
             var (controller, notLocated) = LocateWritableControllerOf(ps, resolvedGroupDn);
             if (controller is null)
-                return (PermissionResult.Fail(NoWritableController(notLocated)).WithServicedNote(combinedNote), null);
+                return (NoWritableControllerRefusal(notLocated).WithServicedNote(combinedNote), null);
+
+            // The group and the member, read again by objectGUID, must still be where their checks were made.
+            if (ChangedSinceItsChecks(ps, credential, controller, groupGuid, resolvedGroupDn, candidateGuid, candidateDn) is { } changed)
+                return (changed.WithServicedNote(combinedNote), null);
 
             // Idempotent desired-state (AC11b): an add whose member is already present succeeds
             // as a no-op - and is therefore never misreported as a cycle by the guard below.
@@ -852,6 +856,83 @@ public class GroupManagementService
     /// <summary>The refusal of a membership operation for which no writable controller of the group's domain was located.</summary>
     internal static string NoWritableController(string? notLocated) =>
         $"No writable domain controller of the group's domain could be located ({notLocated}): the membership was not read and nothing was written.";
+
+    /// <summary>The step a membership operation is refused at when no writable controller was located: nothing was sent.</summary>
+    internal const string ControllerLocationStep = "DomainControllerLocation";
+
+    /// <summary>The step a membership operation is refused at when its group or member is not where it was checked.</summary>
+    internal const string ChangedSinceCheckedStep = "ChangedSinceChecked";
+
+    /// <summary>A membership operation refused before anything was sent, at <paramref name="step"/>: its record says so.</summary>
+    internal static PermissionResult RefusedBeforeWrite(string message, string step) =>
+        new() { Success = false, Message = message, RefusedBeforeWrite = step };
+
+    /// <summary>The refusal of a membership operation for which no writable controller was located, recorded as nothing sent.</summary>
+    internal static PermissionResult NoWritableControllerRefusal(string? notLocated) =>
+        RefusedBeforeWrite(NoWritableController(notLocated), ControllerLocationStep);
+
+    /// <summary>The refusal of a group or member read again by its objectGUID that is not where its checks were made.</summary>
+    internal static string ChangedSinceChecked(string what) =>
+        $"The {what} changed in the directory since it was checked; nothing was written; load the group again.";
+
+    /// <summary>
+    /// The refusal of a membership write whose group or member, read again by its objectGUID at the write's preparation,
+    /// is not where its protection check and target gate were made - its distinguished name is not the one they were
+    /// made on, or it cannot be read. The checks are not made again at the send, and the write goes by objectGUID, so an
+    /// object moved since - into a protected container among others - would be written on its earlier clearance. A
+    /// harmless rename is refused too; the administrator loads the group again. Null when both are where they were
+    /// checked. The member is read from a writable controller of its own domain: <paramref name="controller"/> when it
+    /// is the group's, otherwise one located the same way. Both group modules; a module that checks no group passes
+    /// null for it.
+    /// </summary>
+    internal static PermissionResult? ChangedSinceItsChecks(
+        PowerShell ps, PSCredential credential, string controller,
+        Guid? groupGuid, string? checkedGroupDn, Guid memberGuid, string checkedMemberDn)
+    {
+        if (groupGuid is { } group && !SameName(ReadDnByGuid(ps, credential, group, controller), checkedGroupDn))
+            return RefusedBeforeWrite(ChangedSinceChecked("group"), ChangedSinceCheckedStep);
+
+        var memberController = controller;
+        var memberDomain = ServerFromDn(checkedMemberDn);
+        if (checkedGroupDn is not null && memberDomain is not null
+            && !string.Equals(memberDomain, ServerFromDn(checkedGroupDn), StringComparison.OrdinalIgnoreCase))
+        {
+            var (located, notLocated) = DomainControllerLocator.LocateWritable(ps, memberDomain);
+            if (located is null)
+                return RefusedBeforeWrite(
+                    $"No writable domain controller of the member's domain could be located ({notLocated}): nothing was written.",
+                    ControllerLocationStep);
+            memberController = located;
+        }
+
+        return SameName(ReadDnByGuid(ps, credential, memberGuid, memberController), checkedMemberDn)
+            ? null
+            : RefusedBeforeWrite(ChangedSinceChecked("member"), ChangedSinceCheckedStep);
+    }
+
+    private static bool SameName(string? now, string? checkedDn) =>
+        now is not null && checkedDn is not null && string.Equals(now, checkedDn, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The distinguished name an object has now, read by its objectGUID on <paramref name="server"/>; null when it cannot be read.</summary>
+    private static string? ReadDnByGuid(PowerShell ps, PSCredential credential, Guid id, string server)
+    {
+        ps.Streams.Error.Clear();
+        ps.AddCommand("Get-ADObject")
+          .AddParameter("Identity", id.ToString())
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop")
+          .AddParameter("Server", server);
+        PSObject? found;
+        try { found = ps.Invoke().FirstOrDefault(o => o is not null); }
+        catch (Exception) { found = null; }
+        finally { ps.Commands.Clear(); }
+        if (found is null || ps.HadErrors)
+        {
+            ps.Streams.Error.Clear();
+            return null;
+        }
+        return found.Properties["DistinguishedName"]?.Value?.ToString();
+    }
 
     /// <summary>
     /// A membership write built in full, and the session it is issued on: the group and the member each by its objectGUID,
@@ -1056,7 +1137,12 @@ public class GroupManagementService
             // Every read of this operation and its write go to one writable controller of the group's domain.
             var (controller, notLocated) = LocateWritableControllerOf(ps, resolvedGroupDn);
             if (controller is null)
-                return (PermissionResult.Fail(NoWritableController(notLocated)).WithServicedNote(combinedNote), null);
+                return (NoWritableControllerRefusal(notLocated).WithServicedNote(combinedNote), null);
+
+            // The group and the member, read again by objectGUID, must still be where their checks were made.
+            if (ChangedSinceItsChecks(ps, credential, controller, groupGuid, resolvedGroupDn, memberGuid,
+                    resolvedMember.Principal!.DistinguishedName!) is { } changed)
+                return (changed.WithServicedNote(combinedNote), null);
 
             // Idempotent desired-state: removing a member that is not present is a no-op.
             if (!IsDirectMemberOf(ps, credential, groupGuid, memberGuid, controller))

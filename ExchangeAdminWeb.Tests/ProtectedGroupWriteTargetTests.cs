@@ -493,7 +493,7 @@ public sealed class ProtectedGroupWriteTargetTests : IDisposable
         // write on a protected target still audits who was authorised to attempt it.
         var gm = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "GroupManagementService.cs"));
         // Before the write, the first check's note; after it, the note of the ask that let it go.
-        Assert.Equal(9, System.Text.RegularExpressions.Regex.Matches(
+        Assert.Equal(11, System.Text.RegularExpressions.Regex.Matches(
             gm, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(combinedNote)")).Count);
         Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(
             gm, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(note)")).Count);

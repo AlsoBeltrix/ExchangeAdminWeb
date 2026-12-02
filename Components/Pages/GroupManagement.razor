@@ -696,6 +696,10 @@
             // written as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(result.ServicedNote))
                 addExtra[ProtectedPrincipalServicing.AuditKey] = result.ServicedNote;
+            // Refused before anything was sent - no controller located, or the group or member not where it was checked.
+            if (result.RefusedBeforeWrite is { } refusedAt)
+                foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
+                    addExtra[key] = value;
 
             try
             {
@@ -869,6 +873,10 @@
             // See AddMember: a serviced override succeeds, so the note must travel in extra.
             if (!string.IsNullOrWhiteSpace(result.ServicedNote))
                 removeExtra[ProtectedPrincipalServicing.AuditKey] = result.ServicedNote;
+            // Refused before anything was sent: see AddOneAsync.
+            if (result.RefusedBeforeWrite is { } refusedAt)
+                foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
+                    removeExtra[key] = value;
 
             try
             {

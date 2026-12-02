@@ -388,6 +388,50 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains(write == "Add" ? "added to" : "removed from", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // ---- a group or member not where it was checked ------------------------------------------------------------------
+
+    public static TheoryData<string, string, bool> Moves()
+    {
+        var data = new TheoryData<string, string, bool>();
+        foreach (var write in new[] { "Add", "Remove" })
+            foreach (var what in new[] { "group", "member" })
+                foreach (var intoAnotherContainer in new[] { true, false })
+                    data.Add(write, what, intoAnotherContainer);
+        return data;
+    }
+
+    // The group or the member is moved - into a protected container, or renamed where it is - once its checks are made
+    // and before the write's preparation reads it again by objectGUID: the write would reach it on its earlier clearance,
+    // so nothing is written and the refusal says why, recorded as nothing attempted.
+    [Theory]
+    [MemberData(nameof(Moves))]
+    public async Task AGroupOrMemberMovedSinceItsChecks_IsRefused_AndNothingIsWritten(string write, string what, bool intoAnotherContainer)
+    {
+        var page = PageFor(write);
+        var moved = false;
+        _dir.Seen += call =>
+        {
+            if (call != MembershipDirectoryStandIn.LocateCall || moved)
+                return;
+            moved = true;
+            if (what == "group")
+                _dir.Move(GroupGuid, intoAnotherContainer ? "CN=Finance Team,OU=Protected,DC=contoso,DC=test" : RenamedGroupDn);
+            else
+                _dir.Move(Id(0), intoAnotherContainer ? "CN=Jo Doe,OU=Protected,DC=contoso,DC=test" : RenamedMemberDn);
+        };
+
+        await Run(page, write);
+
+        Assert.True(moved);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write == "Remove", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.ChangedSinceCheckedStep, foundAtRecheck: false);
+        Assert.Contains($"The {what} changed in the directory since it was checked; nothing was written; load the group again.",
+            RenderedText(page), StringComparison.Ordinal);
+    }
+
     // ---- the nesting cycle, asked of the group written ----------------------------------------------------------------
 
     // The group being edited already sits inside the group being added, and is renamed before the cycle probe: the probe
@@ -444,7 +488,9 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Empty(_dir.ServersAfterLocation());
         Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
         Assert.Equal(write == "Remove", _dir.HasMember(GroupGuid, Id(0)));
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.ControllerLocationStep, foundAtRecheck: false);
         var shown = RenderedText(page);
         Assert.Contains("No writable domain controller of the group's domain could be located", shown, StringComparison.Ordinal);
         Assert.Contains("the membership was not read and nothing was written.", shown, StringComparison.Ordinal);

@@ -608,11 +608,16 @@ public class SelfServiceGroupService
             var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(
                 ps, group.Properties["DistinguishedName"]?.Value?.ToString());
             if (controller is null)
-                return (MembershipChangeResult.From(PermissionResult.Fail(GroupManagementService.NoWritableController(notLocated))), null);
+                return (MembershipChangeResult.From(GroupManagementService.NoWritableControllerRefusal(notLocated)), null);
             group = ResolveGroupByGuid(ps, credential, groupObjectGuid, controller);
             if (group is null)
                 return (MembershipChangeResult.From(PermissionResult.Fail(GroupNoLongerReadable)), null);
             var groupDn = group.Properties["DistinguishedName"]?.Value?.ToString() ?? "";
+
+            // The member, read again by objectGUID, must still be where its protection check was made; the group's own
+            // checks below are all made here, on this read (self-service consults no Protected Group Targets).
+            if (GroupManagementService.ChangedSinceItsChecks(ps, credential, controller, null, groupDn, memberGuid, member.DistinguishedName!) is { } changed)
+                return (MembershipChangeResult.From(changed), null);
 
             // Whether the target is a SECURITY group decides if the affected user is notified (AC10,
             // Constitution "Notifications" scopes affected-user notify to access changes; on-prem

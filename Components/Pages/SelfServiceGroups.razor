@@ -766,6 +766,10 @@
             // as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(outcome.Result.ServicedNote))
                 changeExtra[ProtectedPrincipalServicing.AuditKey] = outcome.Result.ServicedNote;
+            // Refused before anything was sent - no controller located, or the member not where it was checked.
+            if (outcome.Result.RefusedBeforeWrite is { } refusedAt)
+                foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
+                    changeExtra[key] = value;
 
             // Audit-first, best-effort notify (owner decision B, 2026-07-27), as on the typed path.
             try
@@ -1126,6 +1130,10 @@
             // as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(outcome.Result.ServicedNote))
                 changeExtra[ProtectedPrincipalServicing.AuditKey] = outcome.Result.ServicedNote;
+            // Refused before anything was sent - no controller located, or the member not where it was checked.
+            if (outcome.Result.RefusedBeforeWrite is { } refusedAt)
+                foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
+                    changeExtra[key] = value;
 
             // Audit-first, best-effort notify (owner decision B, 2026-07-27): the audit record is
             // written FIRST and its own failure is logged, never allowed to mask the operation; the
