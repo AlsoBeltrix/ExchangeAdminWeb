@@ -67,6 +67,24 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("ip")]
+    [InlineData("country")]
+    public async Task A_create_answered_201_whose_body_breaks_while_it_is_read_is_still_a_create(string form)
+    {
+        _h.Graph[$"POST {Endpoint}"] = (HttpStatusCode.Created, """{"id":"7c1d2e3f"}""");
+        _h.Graph.BrokenBodies.Add($"POST {Endpoint}");
+        var page = PageFor(form);
+
+        await Call(page, "SaveLocation");
+
+        var shown = RenderedText(page);
+        Assert.Contains("Created", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed", shown, StringComparison.Ordinal);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.True(Assert.Single(_h.AdminNotices()).Success);
+    }
+
+    [Theory]
     [InlineData("ip", HttpStatusCode.Accepted)]
     [InlineData("country", HttpStatusCode.Accepted)]
     [InlineData("ip", HttpStatusCode.OK)]

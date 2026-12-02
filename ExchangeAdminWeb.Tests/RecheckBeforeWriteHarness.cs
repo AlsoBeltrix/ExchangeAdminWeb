@@ -332,6 +332,9 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         /// <summary>When set for a request, that request throws this instead of being answered: sent, and no answer came back.</summary>
         public Dictionary<string, Exception> Faults { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>The requests whose answer's body breaks while it is read: the status and headers arrive, the body does not.</summary>
+        public HashSet<string> BrokenBodies { get; } = new(StringComparer.Ordinal);
+
         /// <summary>The answer to a request, named "METHOD path" with the path as Graph's caller wrote it, unescaped.</summary>
         public (HttpStatusCode Status, string Body) this[string request]
         {
@@ -356,12 +359,28 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             OnRequest?.Invoke(sent);
             if (Faults.TryGetValue(sent, out var fault))
                 return Task.FromException<HttpResponseMessage>(fault);
-            return Task.FromResult(_answers.TryGetValue(sent, out var answer)
+            var answered = _answers.TryGetValue(sent, out var answer)
                 ? Answer(answer.Status, answer.Body)
-                : Answer(HttpStatusCode.NotFound, "{}"));
+                : Answer(HttpStatusCode.NotFound, "{}");
+            if (BrokenBodies.Contains(sent))
+                answered.Content = new BrokenContent();
+            return Task.FromResult(answered);
         }
 
         private static HttpResponseMessage Answer(HttpStatusCode status, string body) =>
             new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+        /// <summary>A body whose transfer breaks once it is read, as a connection dropped after the headers does.</summary>
+        private sealed class BrokenContent : HttpContent
+        {
+            protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+                throw new IOException("The response ended prematurely.");
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
+            }
+        }
     }
 }
