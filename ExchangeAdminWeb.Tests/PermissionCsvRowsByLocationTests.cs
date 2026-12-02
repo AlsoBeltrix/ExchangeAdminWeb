@@ -42,6 +42,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     private readonly ExchangeWriteHarness _h = new();
     private readonly PermissionValidator _validator;
+    private readonly IIdentityResolver _resolver;
     private readonly SelfGrantDirectoryStandIn.Entry _trustee;
     private readonly EmailService _email;
     private readonly Rig _rig = new();
@@ -53,7 +54,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         _h.AddOnPremMailbox(OnPremBox, OnPremGuid);
         _h.AddOnPremMailbox(OtherOnPremBox, OtherOnPremGuid);
 
-        var resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudGuid);
+        var resolver = _resolver = ExchangeWriteHarness.ExchangeKnows(CloudBox, CloudBox, CloudGuid);
         resolver.ResolveRecipientAsync(OtherCloudBox).Returns(
             new ResolvedRecipient(OtherCloudBox, "ext-" + OtherCloudBox, "UserMailbox", ExistsOnPrem: false, ExchangeGuid: OtherCloudGuid));
         // Exchange Online names a mailbox that lives on-premises as a mail user carrying the mailbox's GUID.
@@ -330,6 +331,62 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         var onPremRow = Assert.Single(Rows(Action(mailbox: false, grant: false, onPrem: true)));
         Assert.Equal(sid, onPremRow.GetProperty(MailboxPermissionService.GranteeDirectoryAuditKey).GetString());
         Assert.Equal(_rowUser, onPremRow.GetProperty("affectedUser").GetString());
+    }
+
+    // An orphaned entry removed by its SID has no person behind it: no grantee is mailed, the owners are, and the run's
+    // administrators' mail says why no grantee was notified.
+    [Fact]
+    public async Task ACalendarRemovalRowOfAnOrphanedEntry_MailsNoGrantee_TellsTheOwners_AndSaysWhy()
+    {
+        const string sid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        _rowUser = "NT User:" + sid;
+        _h.FolderPermissionUsers.Add(_rowUser);
+
+        var bulk = await Run(mailbox: false, grant: false, Held, CloudBox, OnPremBox);
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(
+            $"No grantee was notified: '{_rowUser}' is an entry of the calendar whose account cannot be found, not a person to mail.", entry.NoGranteeNotified));
+        var mail = bulk.AdminMailDetail()!;
+        Assert.Contains($"NO GRANTEE NOTIFIED - data row 1: {CloudBox} / {_rowUser} (", mail, StringComparison.Ordinal);
+        await _email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
+        await _email.DidNotReceiveWithAnyArgs().SendUserDigestNotificationAsync(default!, default!, default!, default);
+        var told = PeopleTold();
+        Assert.Contains(told, text => text.Contains(CloudBox, StringComparison.Ordinal));
+        Assert.Contains(told, text => text.Contains(OnPremBox, StringComparison.Ordinal));
+    }
+
+    // A calendar run that already holds a refusal refuses a later row at its entry, in the run's words, before its target
+    // is validated or anything is looked up or sent for it; the permission is not asked again.
+    [Fact]
+    public async Task ACalendarRowAfterTheRunHoldsARefusal_IsRefusedAtItsEntry_InTheRunsWords_WithNothingLookedUpForIt()
+    {
+        var asked = 0;
+
+        var bulk = await Run(mailbox: false, grant: true, () => { asked++; return NotHeld(); }, CloudBox, OtherCloudBox);
+
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, entry.Message));
+        Assert.Equal(1, asked);
+        Assert.DoesNotContain(_resolver.ReceivedCalls(), call => call.GetArguments().Any(argument => argument?.ToString() == OtherCloudBox));
+        Assert.DoesNotContain(_h.Calls.Cast<Hashtable>(), call => call.Values.Cast<object?>().Any(value =>
+            value?.ToString() is { } text && (text.Contains(OtherCloudBox, StringComparison.OrdinalIgnoreCase) || text.Contains(OtherCloudGuid.ToString("D"), StringComparison.OrdinalIgnoreCase))));
+        Assert.Empty(_h.CallsTo("Set-MailboxFolderPermission"));
+        var rows = Rows(Action(mailbox: false, grant: true));
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString()));
+    }
+
+    // The page's own decision for a single change: a removal typed as an orphaned entry's SID has no grantee to mail; the
+    // same text as a grant's user, which is bound like any grantee, is not so excused.
+    [Fact]
+    public void ARemovalTypedAsAnOrphanedEntrysSid_HasNoGranteeToNotify_AndTheAdministratorsMailSaysSo()
+    {
+        const string typed = "NT User:S-1-5-21-1111111111-2222222222-3333333333-4321";
+
+        Assert.NotNull(CalendarPermissionService.NoGranteeNotified(typed, removal: true));
+        Assert.Null(CalendarPermissionService.NoGranteeNotified(typed));
+        Assert.Contains("whose account cannot be found", CalendarPermissionService.AdminMailPermission("Remove", typed, success: true, removal: true), StringComparison.Ordinal);
     }
 
     [Theory]

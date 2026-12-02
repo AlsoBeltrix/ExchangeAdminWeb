@@ -361,6 +361,14 @@ public class EmailService
         return new NotificationDispatch(addresses.Count, delivered, firstError);
     }
 
+    /// <summary>
+    /// Whether a notice is of a calendar level that was set ("Calendar &lt;level&gt;", a grant): it is told by the level the
+    /// entry was left at, never as access granted, since a level of None or one lower than before takes access away.
+    /// </summary>
+    internal static bool IsCalendarLevelSet(string? permissionType, bool isGrant) =>
+        isGrant && permissionType is { } permission && permission.StartsWith("Calendar ", StringComparison.Ordinal)
+            && !string.Equals(permission, "Calendar Access", StringComparison.Ordinal);
+
     public virtual async Task SendUserNotificationAsync(
         string userEmail,
         string targetMailbox,
@@ -374,10 +382,21 @@ public class EmailService
             return;
         }
 
-        var subject = isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
-        var actionWord = isGrant ? "granted" : "removed";
-        var headerText = isGrant ? "📬 Mailbox Access Granted" : "📪 Mailbox Access Removed";
-        var headerColor = isGrant ? "#0078d4" : "#dc3545";
+        var (subject, body) = UserMail(targetMailbox, performedBy, permissionType, isGrant);
+        await SendEmailAsync(userEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendUserNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) UserMail(string targetMailbox, string performedBy, string permissionType, bool isGrant)
+    {
+        var levelSet = IsCalendarLevelSet(permissionType, isGrant);
+        var subject = levelSet ? "Calendar Access Changed" : isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
+        var intro = levelSet ? "Your access to the following calendar has been set to the level below:"
+            : $"Your access to the following mailbox has been {(isGrant ? "granted" : "removed")}:";
+        var byWord = levelSet ? "Set" : isGrant ? "Granted" : "Removed";
+        var request = levelSet ? "change" : isGrant ? "access" : "removal";
+        var headerText = levelSet ? "Calendar Access Changed" : isGrant ? "📬 Mailbox Access Granted" : "📪 Mailbox Access Removed";
+        var headerColor = levelSet ? "#0078d4" : isGrant ? "#0078d4" : "#dc3545";
 
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
         var body = $@"<!DOCTYPE html>
@@ -400,17 +419,17 @@ public class EmailService
         </div>
         <div class=""content"">
             <p>Hello,</p>
-            <p>Your access to the following mailbox has been {actionWord}:</p>
+            <p>{intro}</p>
             <div class=""details"">
                 <strong>Mailbox:</strong> {h(targetMailbox)}<br>
                 <strong>Permission:</strong> {h(permissionType)}<br>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <strong>{byWord} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             {(isGrant && permissionType.Contains("FullAccess") ? "<p>This mailbox may automatically appear in your Outlook if AutoMapping is enabled.</p>" : "")}
             {(!isGrant && permissionType.Contains("FullAccess") ? "<p>If the mailbox was previously auto-mapped to your Outlook, it may take up to 24 hours to disappear, or you may need to restart Outlook.</p>" : "")}
             <div class=""warning"">
-                <strong>⚠️ Important:</strong> If you were unaware of this change or did not request this {(isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.
+                <strong>⚠️ Important:</strong> If you were unaware of this change or did not request this {request}, please contact the IT Service Desk immediately.
             </div>
         </div>
         <div class=""footer"">
@@ -421,7 +440,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(userEmail, subject, body);
+        return (subject, body);
     }
 
     public virtual async Task SendOwnerNotificationAsync(
@@ -437,20 +456,37 @@ public class EmailService
             return;
         }
 
+        var (subject, body) = OwnerMail(grantedUser, performedBy, permissionType, isGrant);
+        await SendEmailAsync(ownerEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendOwnerNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) OwnerMail(string grantedUser, string performedBy, string permissionType, bool isGrant)
+    {
         var isCalendar = permissionType.Contains("Calendar");
         var resourceType = isCalendar ? "calendar" : "mailbox";
 
-        var subject = isGrant
+        var levelSet = IsCalendarLevelSet(permissionType, isGrant);
+        var subject = levelSet
+            ? "Access to Your Calendar Has Been Changed"
+            : isGrant
             ? $"Access to Your {(isCalendar ? "Calendar" : "Mailbox")} Has Been Granted"
             : $"Access to Your {(isCalendar ? "Calendar" : "Mailbox")} Has Been Removed";
-        var actionWord = isGrant ? "granted access to" : "removed access from";
-        var headerText = isGrant
+        var intro = levelSet
+            ? $"The access of {WebUtility.HtmlEncode(grantedUser)} to your calendar has been set to the level below:"
+            : $"The following user has been {(isGrant ? "granted access to" : "removed access from")} your {resourceType}:";
+        var byWord = levelSet ? "Set" : isGrant ? "Granted" : "Removed";
+        var headerText = levelSet
+            ? "Calendar Access Changed"
+            : isGrant
             ? (isCalendar ? "📅 Calendar Access Granted" : "🔑 Mailbox Access Granted")
             : (isCalendar ? "🔒 Calendar Access Removed" : "🔒 Mailbox Access Removed");
-        var headerColor = isGrant ? "#ffc107" : "#28a745";
+        var headerColor = levelSet || isGrant ? "#ffc107" : "#28a745";
 
         var permissionDetails = "";
-        if (isGrant)
+        if (levelSet && permissionType.EndsWith(" None", StringComparison.Ordinal))
+            permissionDetails = "<p><strong>None</strong> gives the user no access to the items in your calendar.</p>";
+        else if (isGrant || levelSet)
         {
             if (permissionType.Contains("FullAccess"))
                 permissionDetails = "<p><strong>Full Access</strong> allows the user to read, send, and manage all items in your mailbox.</p>";
@@ -483,11 +519,11 @@ public class EmailService
         </div>
         <div class=""content"">
             <p>Hello,</p>
-            <p>The following user has been {actionWord} your {resourceType}:</p>
+            <p>{intro}</p>
             <div class=""details"">
                 <strong>User:</strong> {h(grantedUser)}<br>
                 <strong>Permission:</strong> {h(permissionType)}<br>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <strong>{byWord} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             {permissionDetails}
@@ -503,7 +539,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(ownerEmail, subject, body);
+        return (subject, body);
     }
 
     /// <summary>
@@ -524,10 +560,18 @@ public class EmailService
             return;
         }
 
-        var subject = isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
-        var headerText = isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
-        var headerColor = isGrant ? "#0078d4" : "#dc3545";
-        var actionWord = isGrant ? "granted" : "removed";
+        var (subject, body) = UserDigestMail(changes, performedBy, isGrant);
+        await SendEmailAsync(userEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendUserDigestNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) UserDigestMail(IReadOnlyList<(string Target, string Permission)> changes, string performedBy, bool isGrant)
+    {
+        var levelSet = changes.Count > 0 && changes.All(change => IsCalendarLevelSet(change.Permission, isGrant));
+        var subject = levelSet ? "Calendar Access Changed" : isGrant ? "Mailbox Access Granted" : "Mailbox Access Removed";
+        var headerText = subject;
+        var headerColor = levelSet || isGrant ? "#0078d4" : "#dc3545";
+        var actionWord = levelSet ? "set to the level listed beside each" : isGrant ? "granted" : "removed";
         var anyFullAccess = changes.Any(c => c.Permission.Contains("FullAccess", StringComparison.Ordinal));
 
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
@@ -556,14 +600,14 @@ public class EmailService
             <p>Hello,</p>
             <p>Your access to the following {changes.Count} mailboxes and calendars has been {actionWord}:</p>
             <div class=""details"">
-                <table><tr><th>Mailbox</th><th>Permission</th></tr>{rows}</table>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <table><tr><th>Mailbox</th><th>{(levelSet ? "Access set to" : "Permission")}</th></tr>{rows}</table>
+                <strong>{(levelSet ? "Set" : isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             {(isGrant && anyFullAccess ? "<p>A mailbox with Full Access may automatically appear in your Outlook if AutoMapping is enabled.</p>" : "")}
             {(!isGrant && anyFullAccess ? "<p>If a mailbox was previously auto-mapped to your Outlook, it may take up to 24 hours to disappear, or you may need to restart Outlook.</p>" : "")}
             <div class=""warning"">
-                <strong>Important:</strong> If you were unaware of this change or did not request this {(isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.
+                <strong>Important:</strong> If you were unaware of this change or did not request this {(levelSet ? "change" : isGrant ? "access" : "removal")}, please contact the IT Service Desk immediately.
             </div>
         </div>
         <div class=""footer"">
@@ -574,7 +618,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(userEmail, subject, body);
+        return (subject, body);
     }
 
     /// <summary>
@@ -595,12 +639,23 @@ public class EmailService
             return;
         }
 
+        var (subject, body) = OwnerDigestMail(changes, performedBy, isGrant);
+        await SendEmailAsync(ownerEmail, subject, body);
+    }
+
+    /// <summary>The subject and body <see cref="SendOwnerDigestNotificationAsync"/> sends.</summary>
+    internal static (string Subject, string Body) OwnerDigestMail(IReadOnlyList<(string User, string Permission)> changes, string performedBy, bool isGrant)
+    {
         var isCalendar = changes.Any(c => c.Permission.Contains("Calendar", StringComparison.Ordinal));
         var resource = isCalendar ? "Calendar" : "Mailbox";
-        var subject = isGrant ? $"Access to Your {resource} Has Been Granted" : $"Access to Your {resource} Has Been Removed";
-        var headerText = isGrant ? $"{resource} Access Granted" : $"{resource} Access Removed";
-        var headerColor = isGrant ? "#ffc107" : "#28a745";
-        var actionWord = isGrant ? "granted access to" : "removed from";
+        var levelSet = changes.Count > 0 && changes.All(change => IsCalendarLevelSet(change.Permission, isGrant));
+        var subject = levelSet ? "Access to Your Calendar Has Been Changed"
+            : isGrant ? $"Access to Your {resource} Has Been Granted" : $"Access to Your {resource} Has Been Removed";
+        var headerText = levelSet ? "Calendar Access Changed" : isGrant ? $"{resource} Access Granted" : $"{resource} Access Removed";
+        var headerColor = levelSet || isGrant ? "#ffc107" : "#28a745";
+        var intro = levelSet
+            ? $"The access of the following {changes.Count} users to your calendar has been set to the level listed beside each:"
+            : $"The following {changes.Count} users have been {(isGrant ? "granted access to" : "removed from")} your {resource.ToLowerInvariant()}:";
 
         var h = (string s) => WebUtility.HtmlEncode(s ?? "");
         var rows = string.Concat(changes.Select(c => $"<tr><td>{h(c.User)}</td><td>{h(c.Permission)}</td></tr>"));
@@ -626,10 +681,10 @@ public class EmailService
         </div>
         <div class=""content"">
             <p>Hello,</p>
-            <p>The following {changes.Count} users have been {actionWord} your {resource.ToLowerInvariant()}:</p>
+            <p>{intro}</p>
             <div class=""details"">
-                <table><tr><th>User</th><th>Permission</th></tr>{rows}</table>
-                <strong>{(isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
+                <table><tr><th>User</th><th>{(levelSet ? "Access set to" : "Permission")}</th></tr>{rows}</table>
+                <strong>{(levelSet ? "Set" : isGrant ? "Granted" : "Removed")} by:</strong> {h(performedBy)}<br>
                 <strong>Date:</strong> {DateTime.Now:MMMM dd, yyyy 'at' h:mm tt}
             </div>
             <div class=""warning"">
@@ -644,7 +699,7 @@ public class EmailService
 </body>
 </html>";
 
-        await SendEmailAsync(ownerEmail, subject, body);
+        return (subject, body);
     }
 
     /// <summary>
@@ -1268,9 +1323,14 @@ public class EmailService
     /// What is known of the other side (<see cref="SendAsOwed"/>): nothing was written there; its outcome is not
     /// known; or it was written and is not confirmed. The mail says whichever it is, and what to do about that one.
     /// </param>
+    /// <param name="settledSideStillAllows">
+    /// For a removal: what an entry the removal does not take - inherited, or for a wider right - still does on the side
+    /// that is in order. The mails then say the entry was removed there, and that the grantee can, or may, still send.
+    /// </param>
     public virtual async Task SendHalfOwedAdminNotificationAsync(string performedBy, string ipAddress, string targetMailbox,
         string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false,
-        bool settledSideUnchanged = false, bool settledSideFoundAfterError = false, SendAsOwed owed = SendAsOwed.NotWritten)
+        bool settledSideUnchanged = false, bool settledSideFoundAfterError = false, SendAsOwed owed = SendAsOwed.NotWritten,
+        SendAsInherited settledSideStillAllows = SendAsInherited.None)
     {
         if (string.IsNullOrWhiteSpace(_adminEmail))
         {
@@ -1279,21 +1339,23 @@ public class EmailService
         }
 
         var (subject, body) = HalfOwedAdminMail(performedBy, ipAddress, targetMailbox, grantee, isGrant, reason, ticketNumber, peopleNotTold, exchangeOnlineOwed,
-            settledSideUnchanged, settledSideFoundAfterError, owed);
+            settledSideUnchanged, settledSideFoundAfterError, owed, settledSideStillAllows);
         foreach (var email in SplitAddresses(_adminEmail))
             await SendEmailAsync(email, subject, body);
     }
 
     /// <summary>
-    /// Tells the grantee of a Send As that works from mailboxes on the side that has it and not yet from the other side's
-    /// - or, for a removal, that an entry on the other side may still allow it - until IT completes the other half.
+    /// Tells the grantee of a Send As whose entry is in place on one side, and that sending from the other side's
+    /// mailboxes may not work - or, for a removal, that an entry on the other side may still allow it - until IT
+    /// completes the other half. Never that sending works: what was observed is the entry.
     /// </summary>
     /// <param name="owedWrittenNotConfirmed">
     /// True when the other half was written and is not confirmed (<see cref="SendAsOwed.WrittenNotConfirmed"/>): the
     /// mail says IT is checking it, not that it is still to be done.
     /// </param>
+    /// <param name="settledSideStillAllows">As on <see cref="SendHalfOwedAdminNotificationAsync"/>.</param>
     public virtual async Task SendHalfAppliedUserNotificationAsync(string userEmail, string targetMailbox, string performedBy, bool isGrant,
-        bool exchangeOnlineOwed = false, bool owedWrittenNotConfirmed = false)
+        bool exchangeOnlineOwed = false, bool owedWrittenNotConfirmed = false, SendAsInherited settledSideStillAllows = SendAsInherited.None)
     {
         if (!_notifyUsers)
         {
@@ -1301,13 +1363,13 @@ public class EmailService
             return;
         }
 
-        var (subject, body) = HalfAppliedUserMail(targetMailbox, performedBy, isGrant, exchangeOnlineOwed, owedWrittenNotConfirmed);
+        var (subject, body) = HalfAppliedUserMail(targetMailbox, performedBy, isGrant, exchangeOnlineOwed, owedWrittenNotConfirmed, settledSideStillAllows);
         await SendEmailAsync(userEmail, subject, body);
     }
 
     /// <summary>The mailbox owner's copy of <see cref="SendHalfAppliedUserNotificationAsync"/>, naming the grantee.</summary>
     public virtual async Task SendHalfAppliedOwnerNotificationAsync(string ownerEmail, string grantedUser, string performedBy, bool isGrant,
-        bool exchangeOnlineOwed = false, bool owedWrittenNotConfirmed = false)
+        bool exchangeOnlineOwed = false, bool owedWrittenNotConfirmed = false, SendAsInherited settledSideStillAllows = SendAsInherited.None)
     {
         if (!_notifyUsers)
         {
@@ -1315,7 +1377,7 @@ public class EmailService
             return;
         }
 
-        var (subject, body) = HalfAppliedOwnerMail(grantedUser, performedBy, isGrant, exchangeOnlineOwed, owedWrittenNotConfirmed);
+        var (subject, body) = HalfAppliedOwnerMail(grantedUser, performedBy, isGrant, exchangeOnlineOwed, owedWrittenNotConfirmed, settledSideStillAllows);
         await SendEmailAsync(ownerEmail, subject, body);
     }
 
@@ -1325,20 +1387,31 @@ public class EmailService
     /// </param>
     internal static (string Subject, string Body) HalfOwedAdminMail(string performedBy, string ipAddress, string targetMailbox,
         string grantee, bool isGrant, string reason, string ticketNumber, string? peopleNotTold = null, bool exchangeOnlineOwed = false,
-        bool settledSideUnchanged = false, bool settledSideFoundAfterError = false, SendAsOwed owed = SendAsOwed.NotWritten)
+        bool settledSideUnchanged = false, bool settledSideFoundAfterError = false, SendAsOwed owed = SendAsOwed.NotWritten,
+        SendAsInherited settledSideStillAllows = SendAsInherited.None)
     {
         var w = HalfAppliedWords.For(exchangeOnlineOwed);
 
         // What is true of the side that is in order: written and confirmed by this change, as it already was, or found
-        // so after its write returned an error - in place, with nothing to show whether this change made it so.
-        var done = settledSideFoundAfterError ? (isGrant ? "in place" : "absent")
-            : settledSideUnchanged ? (isGrant ? "already in place" : "already absent")
-            : (isGrant ? "granted" : "removed");
+        // so after its write returned an error - in place, with nothing to show whether this change made it so. A
+        // removal there that leaves an entry it does not take is said of the entry, never of the right.
+        var stillAllowed = !isGrant && settledSideStillAllows != SendAsInherited.None;
+        var still = settledSideStillAllows == SendAsInherited.StillGrants;
+        var done = settledSideFoundAfterError ? (isGrant ? "in place" : stillAllowed ? "entry absent" : "absent")
+            : settledSideUnchanged ? (isGrant ? "already in place" : stillAllowed ? "entry already absent" : "already absent")
+            : (isGrant ? "granted" : stillAllowed ? "entry removed" : "removed");
         var settled = settledSideFoundAfterError
-            ? $"is {(isGrant ? "in place" : "absent")} {w.DoneWhere}, where Exchange returned an error for the write and whether this change made it so is not known,"
+            ? $"is {(isGrant ? "in place" : stillAllowed ? "absent as an entry" : "absent")} {w.DoneWhere}, where Exchange returned an error for the write and whether this change made it so is not known,"
             : settledSideUnchanged
-            ? (isGrant ? $"was already in place {w.DoneWhere}, where this change wrote nothing," : $"was already absent {w.DoneWhere}, where this change removed nothing,")
-            : (isGrant ? $"was granted {w.DoneWhere} and confirmed," : $"was removed {w.DoneWhere} and confirmed,");
+            ? (isGrant ? $"was already in place {w.DoneWhere}, where this change wrote nothing,"
+                : stillAllowed ? $"had no entry of its own {w.DoneWhere}, where this change removed nothing," : $"was already absent {w.DoneWhere}, where this change removed nothing,")
+            : (isGrant ? $"was granted {w.DoneWhere} and confirmed,"
+                : stillAllowed ? $"had its own entry removed {w.DoneWhere} and confirmed," : $"was removed {w.DoneWhere} and confirmed,");
+        // What was observed of the side in order, for a grant: the grantee's own entry is there - never that sending
+        // works, which a Deny on a group the grantee belongs to (not read) can still stop. Followed by where.
+        var observed = $"An entry naming {grantee} (a Deny on a group they belong to is not read) is in place";
+        var stillThere = !stillAllowed ? ""
+            : $" An entry the removal does not take - inherited, or for a wider right - {(still ? "still lets" : "may still let")} {grantee} send as the mailbox from {w.WorksFrom}.";
         // The other side, by what is known of it. Three states, and each has its own words and its own next step: a
         // half that was not written is completed; one whose outcome is not known is checked before anything is done,
         // and is not said to have failed; one that was written and is not confirmed is checked for being in effect.
@@ -1348,22 +1421,23 @@ public class EmailService
             SendAsOwed.WrittenNotConfirmed => ($"{w.Owed} half written, not confirmed", $"Follow-up needed: the {w.Owed} half of a Send As is not confirmed"),
             _ => ($"{w.Owed} half owed", $"Follow-up needed: the {w.Owed} half of a Send As is owed"),
         };
-        var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} {w.DoneWhere}, {owedHalf} - {targetMailbox} - Ticket #{ticketNumber}";
+        var subject = $"[Exchange Admin] FOLLOW-UP - Send As {done} {w.DoneWhere}{(!stillAllowed ? "" : still ? " and still allowed there" : " and may still be allowed there")}, "
+            + $"{owedHalf} - {targetMailbox} - Ticket #{ticketNumber}";
         var said = owed switch
         {
             SendAsOwed.OutcomeUnknown => isGrant
                 ? $"Send As on {targetMailbox} for {grantee} {settled} and whether it was completed {w.OwedWhere} is NOT known: the write was sent there, and what became of it could not be established. "
-                  + $"{grantee} can send as the mailbox from {w.WorksFrom} now; whether sending from {w.NotFrom} works is not known."
+                  + $"{observed} {w.DoneWhere}; what became of the {w.Owed} write is not known, so whether sending from {w.NotFrom} works is not known."
                 : $"Send As on {targetMailbox} for {grantee} {settled} and whether the removal was completed {w.OwedWhere} is NOT known: the write was sent there, and what became of it could not be established. "
                   + $"An {w.Owed} entry may still let {grantee} send as the mailbox from {w.NotFrom}.",
             SendAsOwed.WrittenNotConfirmed => isGrant
-                ? $"Send As on {targetMailbox} for {grantee} {settled} and it was written {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
-                  + $"{grantee} can send as the mailbox from {w.WorksFrom} now; sending from {w.NotFrom} may not work until the {w.Owed} entry has been checked."
-                : $"Send As on {targetMailbox} for {grantee} {settled} and the removal was written {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
+                ? $"Send As on {targetMailbox} for {grantee} {settled} and the write was accepted {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
+                  + $"{observed} {w.DoneWhere}; {w.OwedWhere} the write was accepted and its read-back does not confirm it, so sending from {w.NotFrom} may not work until the {w.Owed} entry has been checked."
+                : $"Send As on {targetMailbox} for {grantee} {settled} and the removal was accepted {w.OwedWhere} as well, where it is NOT confirmed: the reason below says why. "
                   + $"An {w.Owed} entry that still shows may let {grantee} send as the mailbox from {w.NotFrom} until it is gone.",
             _ => isGrant
                 ? $"Send As on {targetMailbox} for {grantee} {settled} but it was NOT completed {w.OwedWhere}. "
-                  + $"{grantee} can send as the mailbox from {w.WorksFrom} now; sending from {w.NotFrom} will not work until the {w.Owed} entry is added."
+                  + $"{observed} {w.DoneWhere}; nothing was written {w.OwedWhere} (the reason below says why), so sending from {w.NotFrom} may not work until the {w.Owed} entry is added."
                 : $"Send As on {targetMailbox} for {grantee} {settled} but the removal was NOT completed {w.OwedWhere}. "
                   + $"An {w.Owed} entry may still let {grantee} send as the mailbox from {w.NotFrom} until it is removed.",
         };
@@ -1376,10 +1450,10 @@ public class EmailService
                 + "against the reason below - an entry that does not show yet may only be late, and one a Deny puts in doubt is in effect only once that Deny is dealt with. ",
             _ => $"The change is recorded as failed. Complete the {w.Owed} half by hand, or run the change again once the cause is fixed. ",
         };
-        var pending = owed == SendAsOwed.WrittenNotConfirmed ? "was written and is being checked" : "is pending";
+        var pending = owed == SendAsOwed.WrittenNotConfirmed ? "was accepted and is being checked" : "is pending";
         return (subject, PlainMail(heading, "#dc3545",
             [
-                said,
+                said + stillThere,
                 next
                 + (peopleNotTold is null
                     ? $"The grantee and the mailbox owner have been told that the {w.Owed} part {pending}."
@@ -1395,27 +1469,37 @@ public class EmailService
     /// The other part was written and is not confirmed: said as written and being checked, with what may not work
     /// meanwhile - never as a part still to be done.
     /// </param>
+    /// <param name="settledSideStillAllows">As on <see cref="SendHalfOwedAdminNotificationAsync"/>.</param>
     internal static (string Subject, string Body) HalfAppliedUserMail(string targetMailbox, string performedBy, bool isGrant, bool exchangeOnlineOwed = false,
-        bool owedWrittenNotConfirmed = false)
+        bool owedWrittenNotConfirmed = false, SendAsInherited settledSideStillAllows = SendAsInherited.None)
     {
         var w = HalfAppliedWords.For(exchangeOnlineOwed);
         var waits = owedWrittenNotConfirmed ? "being checked" : "pending";
+        var stillAllowed = !isGrant && settledSideStillAllows != SendAsInherited.None;
+        var removed = stillAllowed ? "Send As Entry Removed" : "Mailbox Access Removed";
         var subject = isGrant
-            ? $"Mailbox Access Granted - works from {w.WorksFromPlural} now, {w.Owed} {waits}"
-            : $"Mailbox Access Removed - {w.Owed} removal {waits}";
+            ? $"Mailbox Access Granted - in place for {w.WorksFromPlural}, {w.Owed} {waits}"
+            : $"{removed} - {w.Owed} removal {waits}";
+        var entryForYou = $"The entry for you is in place {w.DoneWhere}, for sending from {w.WorksFromSaidToPeople}.";
+        var entryRemoved = $"Your own Send As entry on the mailbox below has been removed {w.DoneWhere}, but another entry there "
+            + $"{(settledSideStillAllows == SendAsInherited.StillGrants ? "still allows" : "may still allow")} you to send as this mailbox from {w.WorksFromSaidToPeople}.";
         var said = (isGrant, owedWrittenNotConfirmed) switch
         {
-            (true, false) => $"You have been granted Send As on the mailbox below. It works now when you send from {w.WorksFromSaidToPeople}. "
-                + $"Sending as this mailbox from {w.NotFrom} will not work until IT completes the {w.Owed} part. IT has been told; you do not need to do anything.",
-            (true, true) => $"You have been granted Send As on the mailbox below. It works now when you send from {w.WorksFromSaidToPeople}. "
-                + $"The {w.Owed} part has been written as well, and IT is checking that it is in effect: until then, sending as this mailbox from {w.NotFrom} may not work. "
+            (false, false) when stillAllowed => $"{entryRemoved} An {w.Owed} entry may still allow "
+                + $"sending as this mailbox from {w.NotFrom} until IT completes the removal. IT has been told; you do not need to do anything.",
+            (false, true) when stillAllowed => $"{entryRemoved} The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
+            (true, false) => $"You have been granted Send As on the mailbox below. {entryForYou} "
+                + $"Sending as this mailbox from {w.NotFrom} may not work until IT completes the {w.Owed} part. IT has been told; you do not need to do anything.",
+            (true, true) => $"You have been granted Send As on the mailbox below. {entryForYou} "
+                + $"The {w.Owed} part has been accepted as well, and IT is checking that it is in effect: until then, sending as this mailbox from {w.NotFrom} may not work. "
                 + "IT has been told; you do not need to do anything.",
             (false, false) => $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. An {w.Owed} entry may still allow "
                 + $"sending as this mailbox from {w.NotFrom} until IT completes the removal. IT has been told; you do not need to do anything.",
-            (false, true) => $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. The {w.Owed} removal has been written as well, and IT is checking "
-                + $"that it is in effect: until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
+            (false, true) => $"Your Send As access to the mailbox below has been removed {w.DoneWhere}. The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still allow sending as this mailbox from {w.NotFrom}. IT has been told; you do not need to do anything.",
         };
-        return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part {waits}" : $"Mailbox Access Removed - {w.Owed} removal {waits}",
+        return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part {waits}" : $"{removed} - {w.Owed} removal {waits}",
             isGrant ? "#0078d4" : "#dc3545",
             [
                 "Hello,", said,
@@ -1428,26 +1512,36 @@ public class EmailService
     }
 
     /// <param name="owedWrittenNotConfirmed">As on <see cref="HalfAppliedUserMail"/>.</param>
+    /// <param name="settledSideStillAllows">As on <see cref="SendHalfOwedAdminNotificationAsync"/>.</param>
     internal static (string Subject, string Body) HalfAppliedOwnerMail(string grantedUser, string performedBy, bool isGrant, bool exchangeOnlineOwed = false,
-        bool owedWrittenNotConfirmed = false)
+        bool owedWrittenNotConfirmed = false, SendAsInherited settledSideStillAllows = SendAsInherited.None)
     {
         var w = HalfAppliedWords.For(exchangeOnlineOwed);
         var waits = owedWrittenNotConfirmed ? "being checked" : "pending";
+        var stillAllowed = !isGrant && settledSideStillAllows != SendAsInherited.None;
+        var removed = stillAllowed ? "A Send As Entry on Your Mailbox Has Been Removed" : "Access to Your Mailbox Has Been Removed";
         var subject = isGrant
             ? $"Access to Your Mailbox Has Been Granted - {w.Owed} part {waits}"
-            : $"Access to Your Mailbox Has Been Removed - {w.Owed} removal {waits}";
+            : $"{removed} - {w.Owed} removal {waits}";
+        var entryForThem = $"The entry for them is in place {w.DoneWhere}, for sending from {w.WorksFromSaidToPeople}.";
+        var entryRemoved = $"The Send As entry for {grantedUser} on your mailbox has been removed {w.DoneWhere}, but another entry there "
+            + $"{(settledSideStillAllows == SendAsInherited.StillGrants ? "still lets" : "may still let")} them send as your mailbox from {w.WorksFromSaidToPeople}.";
         var said = (isGrant, owedWrittenNotConfirmed) switch
         {
-            (true, false) => $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from {w.WorksFromSaidToPeople}. "
-                + $"Sending as your mailbox from {w.NotFrom} will not work until IT completes the {w.Owed} part.",
-            (true, true) => $"{grantedUser} has been granted Send As on your mailbox. It works now when they send from {w.WorksFromSaidToPeople}. "
-                + $"The {w.Owed} part has been written as well, and IT is checking that it is in effect: until then, sending as your mailbox from {w.NotFrom} may not work.",
+            (false, false) when stillAllowed => $"{entryRemoved} An {w.Owed} entry may still let them "
+                + $"send as your mailbox from {w.NotFrom} until IT completes the removal.",
+            (false, true) when stillAllowed => $"{entryRemoved} The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
+            (true, false) => $"{grantedUser} has been granted Send As on your mailbox. {entryForThem} "
+                + $"Sending as your mailbox from {w.NotFrom} may not work until IT completes the {w.Owed} part.",
+            (true, true) => $"{grantedUser} has been granted Send As on your mailbox. {entryForThem} "
+                + $"The {w.Owed} part has been accepted as well, and IT is checking that it is in effect: until then, sending as your mailbox from {w.NotFrom} may not work.",
             (false, false) => $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. An {w.Owed} entry may still let them "
                 + $"send as your mailbox from {w.NotFrom} until IT completes the removal.",
-            (false, true) => $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. The {w.Owed} removal has been written as well, and IT is checking "
-                + $"that it is in effect: until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
+            (false, true) => $"Send As on your mailbox has been removed for {grantedUser} {w.DoneWhere}. The {w.Owed} removal has been accepted as well, and IT is checking that it is in effect"
+                + $": until then, an {w.Owed} entry may still let them send as your mailbox from {w.NotFrom}.",
         };
-        return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part {waits}" : $"Mailbox Access Removed - {w.Owed} removal {waits}",
+        return (subject, PlainMail(isGrant ? $"Mailbox Access Granted - {w.Owed} part {waits}" : $"{(stillAllowed ? "Send As Entry Removed" : "Mailbox Access Removed")} - {w.Owed} removal {waits}",
             isGrant ? "#ffc107" : "#28a745",
             [
                 "Hello,", said,
