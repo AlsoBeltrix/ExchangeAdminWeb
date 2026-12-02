@@ -11,8 +11,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   both are confirmed (see "Send As on a synced mailbox" below)
 - Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
-- When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied; a
-  bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
+- When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied and
+  changed something - none for a right Exchange reports as no change, on either side; a bulk upload sends each person
+  one email for the whole file
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
