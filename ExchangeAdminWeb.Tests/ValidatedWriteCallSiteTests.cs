@@ -43,7 +43,7 @@ public sealed class ValidatedWriteCallSiteTests
 
     [Theory]
     [InlineData("MailboxPermissions.razor", 6)]
-    [InlineData("CalendarPermissions.razor", 6)]
+    [InlineData("CalendarPermissions.razor", 7)] // and the on-premises write's row once it has returned, naming the grant of its last ask
     [InlineData("OutOfOffice.razor", 1)]
     [InlineData("ConferenceRooms.razor", 2)]
     public void EveryPageWriteAudit_RecordsTheIdentityWritten(string page, int expected)

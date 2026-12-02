@@ -145,6 +145,14 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
     private static Task<string?> NotHeld() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
 
+    /// <summary>
+    /// Calendar Permissions' run takes the module's permission as the shared re-check's: one whose every ask asks
+    /// <paramref name="permission"/> - held, refused in the page's words, or not readable when it throws. None for none.
+    /// </summary>
+    private static WritePermission? CalendarPermission(Func<Task<string?>>? permission) =>
+        permission is null ? null
+            : WriteAuthorityStandIn.Permission(_ => permission().GetAwaiter().GetResult() is null, SelfGrantRefusalRecord.ReauthorizationDenied);
+
     /// <summary>The User cell of every row a run is given: the trustee, unless a test names another.</summary>
     private string _rowUser = Trustee;
 
@@ -164,7 +172,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
             ? new MailboxService(_h, _rig).ProcessMailboxPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
                 _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: permission)
             : new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
-                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: permission);
+                _email, Ip, Ticket, actingUser: _h.Operator, permission: CalendarPermission(permission));
     }
 
     /// <summary>The write command of the module and direction, as Exchange is sent it on either side.</summary>
@@ -953,7 +961,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     private Task<BulkOperationResult> RunCalendarLevels(params (string Target, string Level)[] rows) =>
         new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + string.Concat(rows.Select(row => $"{row.Target},{Trustee},\"{row.Level}\"\n")))),
-            isSet: true, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: Held);
+            isSet: true, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, Ip, Ticket, actingUser: _h.Operator, permission: CalendarPermission(Held));
 
     [Theory]
     [InlineData("2")]
@@ -1054,7 +1062,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         try
         {
             bulk = await new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(csv, grant, _validator, ExchangeWriteHarness.OperatorLogonName, audit,
-                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: Held);
+                _email, Ip, Ticket, actingUser: _h.Operator, permission: CalendarPermission(Held));
         }
         finally
         {
@@ -1284,7 +1292,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
         bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
-        Assert.Contains(", bulkAuthState.User, ReauthorizeAsync);", bulk, StringComparison.Ordinal);
+        Assert.Contains(file == "CalendarPermissions.razor" ? ", bulkAuthState.User, permission);" : ", bulkAuthState.User, ReauthorizeAsync);",
+            bulk, StringComparison.Ordinal);
 
         // One permission covers a mailbox on either side: no policy of its own is asked for an on-premises one.
         Assert.DoesNotContain("PermissionsOnPrem\"", page, StringComparison.Ordinal);

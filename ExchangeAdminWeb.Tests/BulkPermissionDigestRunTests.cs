@@ -42,7 +42,7 @@ public sealed class BulkPermissionDigestRunTests : IDisposable
             .ProcessCalendarPermissionsCsvAsync(
                 new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + rows)), isSet: true,
                 _h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows(Typed, Primary, Mailbox)),
-                ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, _email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
     [Fact]
     public async Task AMailboxRun_SendsTheOwnerOneMailListingEveryTrustee()

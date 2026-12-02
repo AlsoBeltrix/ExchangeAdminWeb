@@ -15,14 +15,15 @@ namespace ExchangeAdminWeb.Tests;
 public class PageAuthorizationRecheckTests
 {
     [Theory]
-    [InlineData("MailboxPermissions.razor", "SubmitSingle")]
-    [InlineData("MailboxPermissions.razor", "ProcessBulk")]
-    [InlineData("CalendarPermissions.razor", "SubmitSingle")]
-    [InlineData("CalendarPermissions.razor", "ProcessBulk")]
-    public void MutatingHandler_RechecksAuthorizationBeforeWrite(string page, string handler)
+    [InlineData("MailboxPermissions.razor", "SubmitSingle", "await ReauthorizeAsync()")]
+    [InlineData("MailboxPermissions.razor", "ProcessBulk", "await ReauthorizeAsync()")]
+    [InlineData("CalendarPermissions.razor", "SubmitSingle", "await permission.AskOperatorAsync()")]
+    [InlineData("CalendarPermissions.razor", "ProcessBulk", "await permission.AskOperatorAsync()")]
+    [InlineData("CalendarPermissions.razor", "ExecuteOnPrem", "await permission.AskOperatorAsync()")]
+    public void MutatingHandler_RechecksAuthorizationBeforeWrite(string page, string handler, string ask)
     {
         var body = GetMethodBody(page, handler);
-        Assert.Contains("await ReauthorizeAsync()", body);
+        Assert.Contains(ask, body);
     }
 
     [Fact]

@@ -910,6 +910,16 @@ public class PermissionValidator
         return await BindWriteTargetAsync(targetMailbox, servicedNote: null, matchedRules: null, centralResolved, centralMailbox, exclusion);
     }
 
+    /// <summary>
+    /// What <paramref name="validation"/>, this validator's answer for <paramref name="targetMailbox"/>, found of the
+    /// target, for the write's re-check: who may service a protected target is decided again at every ask, from the same
+    /// servicer entries this validator read, and an operator who may no longer is refused in this validator's own words.
+    /// </summary>
+    public TargetProtection ProtectionForRecheck(TargetValidation validation, string targetMailbox, string moduleId) =>
+        validation.ForRecheck(_servicers, moduleId,
+            new WriteRefusal($"Access denied: {targetMailbox} is protected and cannot be modified through this interface.",
+                WriteRefusal.ProtectedPrincipalStep));
+
     // A protected target whose servicer entry could not be read: refused as a check that could not be made, never as
     // the protected target's refusal.
     private TargetValidation ServicerEntryUnreadable(string targetMailbox)

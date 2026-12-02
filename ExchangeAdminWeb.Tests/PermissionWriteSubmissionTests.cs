@@ -97,8 +97,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         {
             "AddMailboxPermissions" => MailboxService(pool).AddMailboxPermissionsAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true, autoMapping: false),
             "RemoveMailboxPermissions" => MailboxService(pool).RemoveMailboxPermissionsAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true),
-            "SetCalendarPermission" => CalendarService(pool).SetCalendarPermissionAsync(Typed, validated, Trustee, CalendarAccessRight.Reviewer),
-            _ => CalendarService(pool).RemoveCalendarPermissionAsync(Typed, validated, Trustee),
+            "SetCalendarPermission" => CalendarService(pool).SetCalendarPermissionAsync(Typed, validated, Trustee, CalendarAccessRight.Reviewer, authority: WriteAuthorityStandIn.Allowing()),
+            _ => CalendarService(pool).RemoveCalendarPermissionAsync(Typed, validated, Trustee, authority: WriteAuthorityStandIn.Allowing()),
         };
     }
 
@@ -140,8 +140,8 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         {
             "AddMailboxPermissionsOnPrem" => new OnPremMailbox(_h, connectFailure).AddMailboxPermissionsOnPremAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true, onPremGrantee: bound),
             "RemoveMailboxPermissionsOnPrem" => new OnPremMailbox(_h, connectFailure).RemoveMailboxPermissionsOnPremAsync(Typed, validated, Trustee, fullAccess: true, sendAs: true, onPremGrantee: bound),
-            "SetCalendarPermissionOnPrem" => new OnPremCalendar(_h, connectFailure).SetCalendarPermissionOnPremAsync(Typed, validated, Trustee, "Reviewer", onPremGrantee: bound),
-            _ => new OnPremCalendar(_h, connectFailure).RemoveCalendarPermissionOnPremAsync(Typed, validated, Trustee, onPremGrantee: bound),
+            "SetCalendarPermissionOnPrem" => new OnPremCalendar(_h, connectFailure).SetCalendarPermissionOnPremAsync(Typed, validated, Trustee, "Reviewer", onPremGrantee: bound, authority: WriteAuthorityStandIn.Allowing()),
+            _ => new OnPremCalendar(_h, connectFailure).RemoveCalendarPermissionOnPremAsync(Typed, validated, Trustee, onPremGrantee: bound, authority: WriteAuthorityStandIn.Allowing()),
         };
     }
 
@@ -747,7 +747,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
                 ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null))
             : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
-                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(0, bulk.SuccessCount);
         var row = Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == (mailbox ? "BulkAdd_FullAccess" : "BulkSetCalendar"));
@@ -1081,7 +1081,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
                 ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null))
             : await new CalendarLocatedInTheCloud(_h, pool).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
-                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(0, bulk.SuccessCount);
         var entry = Assert.Single(bulk.Entries);
@@ -1128,7 +1128,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
             var service = new CalendarLocatedInTheCloud(_h, _h.Pool) { AfterACsvRowsWrite = () => throw failure };
             bulk = await service.ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
-                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
         }
 
         var own = mailbox ? "BulkAdd_FullAccess" : "BulkSetCalendar";
@@ -1170,7 +1170,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
             });
 
         var result = await new CalendarLocatedInTheCloud(_h, pool).RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee,
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken, WriteAuthorityStandIn.Allowing());
 
         Assert.Equal(2, connects);
         Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
@@ -1210,7 +1210,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
 
         var bulk = await new CalendarLocatedInTheCloud(_h, pool).ProcessCalendarPermissionsCsvAsync(
             Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},\n{Typed},other@contoso.test,\n"), isSet: false, _h.NothingProtectedValidator(resolver),
-            ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+            ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         const string unknown = "Whether the change was made could not be confirmed: the write failed: the connect was refused. Check the permissions before trying again.";
         Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
@@ -1484,7 +1484,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
                 ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null))
             : await new CalendarLocatedInTheCloud(_h, _h.Pool, new LoggerThatThrows<CalendarPermissionService>()).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
-                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         const string notWritten = " The audit row could not be written.";
         Assert.Equal(2, _h.Writes.Count); // both rows' writes were sent, and returned
@@ -1524,7 +1524,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
                 isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null))
             : await new CalendarLocatedInTheCloud(_h, pool).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $",{Trustee},Reviewer\n{Typed},,Reviewer\n{Typed},{Trustee},Reviewer\n"),
-                isSet: true, validator, ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                isSet: true, validator, ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         const string notWritten = " The audit row could not be written.";
         Assert.Equal(3, bulk.TotalRows);
@@ -1552,7 +1552,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
                 ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null))
             : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + $"{Typed},{Trustee},Reviewer\n"), isSet: true, validator,
-                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, throws, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(1, bulk.SuccessCount);
         Assert.Equal(0, bulk.FailedCount);
@@ -1581,7 +1581,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
                 ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null))
             : await CalendarService(_h.Pool).ProcessCalendarPermissionsCsvAsync(
                 Csv("Target,User,AccessRight\n" + ",first@contoso.test,Reviewer\n\n\n,second@contoso.test,Reviewer\n"), isSet: true, validator,
-                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(2, bulk.TotalRows);
         var mail = bulk.AdminMailDetail()!.Split('\n');

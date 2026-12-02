@@ -1382,8 +1382,17 @@ public abstract class ExchangeServiceBase
     /// anything was sent (<see cref="PermissionResult.RefusedBeforeWrite"/>), the step that refused and
     /// <c>mutationAttempted</c> false beside it - single change and CSV row alike.
     /// </summary>
-    internal static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, PermissionResult result) =>
-        result.RefusedBeforeWrite is { } step ? CsvRowRefusalExtra(extra, step) : extra;
+    internal static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, PermissionResult result)
+    {
+        if (result.RecheckRefusal is not { } refusal)
+            return result.RefusedBeforeWrite is { } step ? CsvRowRefusalExtra(extra, step) : extra;
+
+        // A refusal of the write's authorization is recorded by what refused, as every module records one.
+        extra ??= new Dictionary<string, object?>();
+        foreach (var (key, value) in refusal.Extra())
+            extra[key] = value;
+        return extra;
+    }
 
     /// <summary>
     /// The <c>refusedAt</c> of a change refused because its grantee, or its mailbox, was bound to no one identity its
@@ -1397,6 +1406,10 @@ public abstract class ExchangeServiceBase
     /// <summary>A change refused at <paramref name="step"/>, before anything was sent: failed, and marked so.</summary>
     internal static PermissionResult RefusedAt(string step, string message) =>
         new() { Success = false, Message = message, RefusedBeforeWrite = step };
+
+    /// <summary>A change its write's authorization re-check refused, before anything more was sent: failed, in the refusal's words.</summary>
+    internal static PermissionResult RefusedAtTheRecheck(WriteRefusal refusal) =>
+        new() { Success = false, Message = refusal.Message, RefusedBeforeWrite = refusal.RefusedAt, RecheckRefusal = refusal };
 
     /// <summary>What an on-premises change whose credential could not be had is refused with.</summary>
     internal static PermissionResult OnPremWriteCredentialRefused() =>

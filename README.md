@@ -37,6 +37,14 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   removed by its SID, and no grantee is mailed for it - only the owner, the administrators' mail saying why (see "The
   grantee a permission write names" below)
 - On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
+- **Permission:** checked before the ticket and the mailbox are looked up, and again by the write itself immediately
+  before each command it sends - the Add that follows a Set answered "no entry", and every CSV row, included. Each
+  check reads the app's own access settings afresh (the module enabled, its section access and groups, and for a
+  protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
+  detected by the next successful session re-check (see Session Revalidation). A denial refuses with nothing written;
+  a check that could not be made - a servicer entry that cannot be read included - is told and recorded as
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator refuses every later
+  row; a protected mailbox the operator may no longer service refuses its own row
 
 ### Exchange Migration (`/migration`)
 
