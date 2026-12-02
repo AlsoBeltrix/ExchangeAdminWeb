@@ -213,6 +213,23 @@ public sealed class TestTempFoldersTests : IDisposable
     }
 
     [Fact]
+    public void ASweep_StopsBetweenEntries_OnceCancelled()
+    {
+        Folder(Path.Combine(SuiteRoot, Hex32()));
+        Folder(Path.Combine(SuiteRoot, Hex32()));
+        Folder(Path.Combine(SuiteRoot, Hex32()));
+        using var stop = new CancellationTokenSource();
+
+        TestTempFolders.Sweep(HostTemp, Cutoff, delete: path =>
+        {
+            Record(path);
+            stop.Cancel();
+        }, cancel: stop.Token);
+
+        Assert.Single(_deleted);
+    }
+
+    [Fact]
     public void ASweepWhoseDeleteFails_SwallowsIt_AndStillRemovesTheRest()
     {
         var failing = Folder(Path.Combine(SuiteRoot, Hex32()));

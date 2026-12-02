@@ -83,7 +83,7 @@ public sealed class TestTempRun : IDisposable
         {
             try
             {
-                TestTempFolders.Sweep(hostTemp, DateTime.UtcNow - TestTempFolders.LeftoverAge, keep);
+                TestTempFolders.Sweep(hostTemp, DateTime.UtcNow - TestTempFolders.LeftoverAge, keep, cancel: token);
             }
             catch
             {
@@ -94,7 +94,10 @@ public sealed class TestTempRun : IDisposable
 
     public void Dispose() => Teardown();
 
-    /// <summary>The end of the run, from the fixture's disposal or the process's exit; the redirect's end runs once.</summary>
+    /// <summary>
+    /// The end of the run, from the fixture's disposal or the process's exit: the sweep is told to stop and the entry it
+    /// has in hand waited for, a bounded time; then the redirect's end, which runs once.
+    /// </summary>
     private static void Teardown()
     {
         try

@@ -170,9 +170,11 @@ internal static class TestTempFolders
 
     /// <summary>
     /// Removes the suite's folders under <paramref name="hostTemp"/> last touched before <paramref name="olderThanUtc"/>,
-    /// <paramref name="keep"/> aside. A failed delete is skipped.
+    /// <paramref name="keep"/> aside. A failed delete is skipped; <paramref name="cancel"/> is read between entries.
     /// </summary>
-    internal static void Sweep(string hostTemp, DateTime olderThanUtc, string? keep = null, Action<string>? delete = null)
+    internal static void Sweep(
+        string hostTemp, DateTime olderThanUtc, string? keep = null, Action<string>? delete = null,
+        CancellationToken cancel = default)
     {
         delete ??= DeleteFolder;
         if (!IsTrustedLocation(hostTemp))
@@ -180,6 +182,9 @@ internal static class TestTempFolders
 
         foreach (var entry in Candidates(hostTemp))
         {
+            if (cancel.IsCancellationRequested)
+                return;
+
             try
             {
                 var shape = ShapeOf(hostTemp, entry);
