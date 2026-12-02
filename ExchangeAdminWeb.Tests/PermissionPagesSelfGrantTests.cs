@@ -891,6 +891,29 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(result.Message, Text(later, "error"));
     }
 
+    // The notices a cloud change's later-step failure lists as not sent are the ones the change owed: a right Exchange
+    // answered as already in place owes the grantee and the owner nothing, so neither is listed.
+    [Fact]
+    public async Task ACloudRightExchangeAnswersAsUnchanged_WhoseLaterStepFails_ListsNoPeoplesNoticeAsNotSent()
+    {
+        _h.Warnings["Add-MailboxPermission"] =
+            "The appropriate access control entry is already present on the object \"CN=shared\" for account \"other\".";
+        var email = EmailWhere("admin");
+        email.UserNotificationsEnabled.Returns(true);
+        var component = new MailboxPermissions();
+        Wire(component, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, new PermissionWriteSubmissionTests.LoggerThatThrows<MailboxPermissions>(), email);
+        Set(component, "MailboxService", new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace));
+        SetField(component, "grantFullAccess", true);
+        SetField(component, "grantSendAs", false);
+        SetField(component, "affectedUser", Other);
+
+        await Call(component, "SubmitSingle");
+
+        var result = Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result"));
+        Assert.True(result.Success, result.Message);
+        Assert.EndsWith($"Not sent: {PermissionChangeFailure.TellingTheAdministrators}.", result.Message);
+    }
+
     [Theory]
     [MemberData(nameof(Pages))]
     public async Task AThrowAfterAWriteThatExchangeRefused_LeavesTheRefusalInItsOwnWords_AndNeverSaysTheChangeWasWritten(string page)

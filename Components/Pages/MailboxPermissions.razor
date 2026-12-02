@@ -631,8 +631,8 @@
                 // recorded so: the result stands, saying the step that failed after it and the notices that were not sent.
                 var laterAction = $"{(isAdd ? "Add" : "Remove")}{changePermType}";
                 var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
-                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled
-                        && MailboxPermissionService.RightsToTellPeopleOf(written.AppliedRights ?? [], written, isAdd).Count > 0),
+                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.AppliedRights is { Count: > 0 }
+                        && MailboxPermissionService.PeopleToTellOf(written, changePermType, isAdd).Length > 0), // the send's own answer
                     followUp: PermissionChangeFailure.Owed(() => MailboxPermissionService.HalfOwed(written) is not null),
                     (said, filedAs) => Audit.LogMailboxPermission(currentUser, clientIpAddress, laterAction + PermissionChangeFailure.LaterStepRecordSuffix,
                         target, user, changePermType, false, ticket, errorDetail: said,
