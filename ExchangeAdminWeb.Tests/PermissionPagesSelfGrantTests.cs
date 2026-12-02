@@ -105,6 +105,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Set(page, "Logger", logger);
         Set(page, "Progress", progress ?? new ActivityProgressService());
         SetField(page, "currentUser", Logon);
+        SetField(page, "authChecked", true); // the page's own check passed when it opened; these tests drive what follows
         SetField(page, "tabIndex", 0);
         SetField(page, "targetMailbox", Target);
         SetField(page, "affectedUser", CloudAlias);

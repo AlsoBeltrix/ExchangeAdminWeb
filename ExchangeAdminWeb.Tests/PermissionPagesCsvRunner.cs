@@ -82,6 +82,7 @@ internal static class PermissionPagesCsvRunner
         Set("Progress", new ActivityProgressService());
         Set(mailbox ? "MailboxService" : "CalendarService", service);
         SetField("currentUser", ExchangeWriteHarness.OperatorLogonName);
+        SetField("authChecked", true); // the page's own check passed when it opened; the run is what is driven
         SetField("clientIpAddress", ip);
         SetField(mailbox ? "bulkIsAdd" : "bulkIsSet", grant);
         SetField("bulkTicketNumber", ticket);
