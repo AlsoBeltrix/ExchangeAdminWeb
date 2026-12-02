@@ -15,21 +15,31 @@ public class DelegationReportService : ExchangeServiceBase
     internal static string OnPremUnreadableNote(string why) =>
         $"On-premises Send As entries could not be read: {why.Trim().TrimEnd('.')}.";
 
-    private readonly Func<string, Task<OnPremGrantee>> _bindMailboxAccount;
+    private readonly Func<string, Task<(OnPremGrantee? Settled, ResolvedRecipient? Recipient)>> _lookUpMailbox;
+    private readonly Func<string, ResolvedRecipient, Task<OnPremGrantee>> _bindMailboxAccount;
 
     public DelegationReportService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<DelegationReportService> logger, IConfiguration config,
         ModuleCredentialService moduleCredentials, OperationTraceService operationTrace, PermissionValidator validator)
-        : this(exoPool, delineaService, logger, config, moduleCredentials, operationTrace, validator.BindGranteeOnPremAsync) { }
+        : this(exoPool, delineaService, logger, config, moduleCredentials, operationTrace,
+            validator.LookUpGranteeForOnPremAsync, validator.BindSyncedRecipientOnPremAsync) { }
 
+    /// <param name="lookUpMailbox">
+    /// Whether the mailbox has an on-premises account at all, as Exchange Online answers it and nothing else is asked
+    /// (<see cref="PermissionValidator.LookUpGranteeForOnPremAsync"/>): settled - none, or a lookup that could not be
+    /// made - or the directory-synced recipient.
+    /// </param>
     /// <param name="bindMailboxAccount">
-    /// The mailbox's on-premises account, bound as Mailbox Permissions binds the account of a person a right names: asked
-    /// of Exchange Online, and a directory-synced recipient bound to the one object holding the on-premises SID Microsoft
-    /// Graph reports for it (<see cref="PermissionValidator.BindGranteeOnPremAsync"/>). A test passes its own.
+    /// That recipient's on-premises account, bound as Mailbox Permissions binds the account of a person a right names: the
+    /// one object holding the on-premises SID Microsoft Graph reports for it
+    /// (<see cref="PermissionValidator.BindSyncedRecipientOnPremAsync"/>).
     /// </param>
     internal DelegationReportService(ExoConnectionPool exoPool, DelineaService delineaService, ILogger<DelegationReportService> logger, IConfiguration config,
-        ModuleCredentialService? moduleCredentials, OperationTraceService? operationTrace, Func<string, Task<OnPremGrantee>> bindMailboxAccount)
+        ModuleCredentialService? moduleCredentials, OperationTraceService? operationTrace,
+        Func<string, Task<(OnPremGrantee? Settled, ResolvedRecipient? Recipient)>> lookUpMailbox,
+        Func<string, ResolvedRecipient, Task<OnPremGrantee>> bindMailboxAccount)
         : base(exoPool, delineaService, logger, config["OnPremExchange:ServerUri"] ?? "", moduleCredentials, ModuleId, operationTrace)
     {
+        _lookUpMailbox = lookUpMailbox;
         _bindMailboxAccount = bindMailboxAccount;
     }
 
@@ -46,6 +56,13 @@ public class DelegationReportService : ExchangeServiceBase
     /// this module's own on-premises credential and bound to the account's objectGUID - or why they are not shown. A
     /// mailbox Exchange Online reports as having no on-premises account opens nothing and says nothing. Never throws.
     /// </summary>
+    /// <remarks>
+    /// In this order, each step only once the one before it allows it: whether the mailbox has an on-premises account at
+    /// all (Exchange Online alone is asked); this module's on-premises configuration, from one read that also says whether
+    /// it could be read - not configured, and nothing more is contacted; the account's binding, which reads Microsoft Graph
+    /// and the directory under the shared directory-read credentials; then the session. A step that could not be made says
+    /// "could not be read" and why, never "not configured".
+    /// </remarks>
     private async Task ReadOnPremSendAsAsync(DelegationReportResult result, string emailAddress)
     {
         void Unreadable(string why)
@@ -55,25 +72,78 @@ public class DelegationReportService : ExchangeServiceBase
             _logger.LogWarning("Could not read the on-premises Send As entries of {Email}: {Why}", emailAddress, why);
         }
 
+        void NotConfigured()
+        {
+            result.OnPremSendAs = OnPremSendAsState.NotConfigured;
+            result.OnPremSendAsNote = OnPremNotConfiguredNote;
+        }
+
+        static string FirstLine(Exception ex) => ex.Message.Split(Environment.NewLine)[0].Trim().TrimEnd('.');
+
+        OnPremGrantee? settled;
+        ResolvedRecipient? recipient;
+        try
+        {
+            (settled, recipient) = await _lookUpMailbox(emailAddress);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Whether {Email} has an on-premises account could not be read", emailAddress);
+            Unreadable($"the mailbox's on-premises account could not be identified ({FirstLine(ex)})");
+            return;
+        }
+
+        if (settled is { CloudOnly: true })
+            return;
+        if (settled is not null || recipient is null)
+        {
+            Unreadable(settled?.Problem ?? "the mailbox's on-premises account could not be identified");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_onPremServerUri))
+        {
+            NotConfigured();
+            return;
+        }
+
+        ModuleCredentialFailure configuration;
+        try
+        {
+            configuration = _moduleCredentials?.ReadSecretId(_moduleId).Failure ?? ModuleCredentialFailure.ConfigUnreadable;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The configuration of {Module} could not be read", _moduleId);
+            configuration = ModuleCredentialFailure.ConfigUnreadable;
+        }
+
+        if (configuration == ModuleCredentialFailure.SecretIdNotSet)
+        {
+            NotConfigured();
+            return;
+        }
+        if (configuration != ModuleCredentialFailure.None)
+        {
+            Unreadable("the module's configuration could not be read");
+            return;
+        }
+
         OnPremGrantee account;
         try
         {
-            account = await _bindMailboxAccount(emailAddress);
+            account = await _bindMailboxAccount(emailAddress, recipient);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "The on-premises account of {Email} could not be bound", emailAddress);
-            Unreadable($"the mailbox's on-premises account could not be identified ({ex.Message.Split(Environment.NewLine)[0].Trim().TrimEnd('.')})");
+            Unreadable($"the mailbox's on-premises account could not be identified ({FirstLine(ex)})");
             return;
         }
 
-        if (account.CloudOnly)
-            return;
-
-        if (string.IsNullOrWhiteSpace(_onPremServerUri))
+        if (string.IsNullOrWhiteSpace(account.DirectoryObjectGuid))
         {
-            result.OnPremSendAs = OnPremSendAsState.NotConfigured;
-            result.OnPremSendAsNote = OnPremNotConfiguredNote;
+            Unreadable(account.Problem ?? "the mailbox's on-premises account could not be identified");
             return;
         }
 
@@ -93,8 +163,7 @@ public class DelegationReportService : ExchangeServiceBase
 
         if (lookup.Failure == ModuleCredentialFailure.SecretIdNotSet)
         {
-            result.OnPremSendAs = OnPremSendAsState.NotConfigured;
-            result.OnPremSendAsNote = OnPremNotConfiguredNote;
+            NotConfigured();
             return;
         }
 
@@ -103,12 +172,6 @@ public class DelegationReportService : ExchangeServiceBase
             Unreadable(lookup.Failure == ModuleCredentialFailure.ConfigUnreadable
                 ? "the module's configuration could not be read"
                 : OnPremCredentialsUnavailable);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(account.DirectoryObjectGuid))
-        {
-            Unreadable(account.Problem ?? "the mailbox's on-premises account could not be identified");
             return;
         }
 

@@ -31,7 +31,7 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class DelegationReportOnPremSendAsTests : IDisposable
 {
     private const string Mailbox = "synced.person@contoso.test";
-    private const string AccountGuid = "6f3e1c2a-0b7d-4e59-9a41-2d8c5b7e0f13";
+    private static readonly Guid MailboxRecipient = new("0d6b2f1e-7a3c-4c58-9e21-5b4f8a7c3d90");
     private const int OwnSecret = 41;
     private const int MailboxPermissionsSecret = 42;
 
@@ -40,6 +40,21 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     private readonly List<ExtendedLogService> _logs = [];
     private readonly RecordingVault _vault = new();
 
+    // The production binder's stand-ins: Exchange Online's recipient lookup, Microsoft Graph's on-premises SID, the
+    // directory-read credential's fetch and the global catalog - each recording what it was asked.
+    private readonly ExchangeWriteHarness _h = new();
+
+    /// <summary>The mailbox's on-premises account in the stand-in forest, which the binder binds by the SID Graph reports.</summary>
+    private readonly SelfGrantDirectoryStandIn.Entry _account;
+
+    /// <summary>The account's objectGUID, as the read is bound to it.</summary>
+    private string AccountGuid => _account.Guid.ToString("D");
+
+    public DelegationReportOnPremSendAsTests()
+    {
+        _account = _h.Forest.AddUser("synced.person", upn: Mailbox, mail: Mailbox, proxies: [$"SMTP:{Mailbox}"]);
+    }
+
     public void Dispose()
     {
         foreach (var pool in _pools)
@@ -47,6 +62,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         foreach (var log in _logs)
             log.Dispose();
         _vault.Dispose();
+        _h.Dispose();
         _temp.Dispose();
     }
 
@@ -107,6 +123,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Empty(result.OnPremSendAsEntries);
         Assert.Equal(0, service.SessionsOpened);
         Assert.Empty(_vault.SecretsRequested);
+        AssertNothingOnPremisesWasContacted();
     }
 
     [Fact]
@@ -119,6 +136,64 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Equal(OnPremSendAsState.NotConfigured, result.OnPremSendAs);
         Assert.Equal(DelegationReportService.OnPremNotConfiguredNote, result.OnPremSendAsNote);
         Assert.Equal(0, service.SessionsOpened);
+        Assert.Empty(_vault.SecretsRequested);
+        AssertNothingOnPremisesWasContacted();
+    }
+
+    [Fact]
+    public async Task AConfigurationThatCannotBeRead_SaysTheEntriesCouldNotBeRead_NotThatTheyAreNotConfigured_AndContactsNothing()
+    {
+        var service = Build(cloudTrustees: [], configReadsAnswered: 0);
+
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
+
+        Assert.Equal(OnPremSendAsState.Unreadable, result.OnPremSendAs);
+        Assert.Equal("On-premises Send As entries could not be read: the module's configuration could not be read.", result.OnPremSendAsNote);
+        Assert.Equal(0, service.SessionsOpened);
+        Assert.Empty(_vault.SecretsRequested);
+        AssertNothingOnPremisesWasContacted();
+    }
+
+    [Fact]
+    public async Task ASecondConfigurationReadThatFails_SaysTheEntriesCouldNotBeRead_NotThatTheyAreNotConfigured()
+    {
+        // The first read finds the module configured; the read the credential is fetched by fails.
+        var service = Build(cloudTrustees: [], configReadsAnswered: 1);
+
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
+
+        Assert.Equal(OnPremSendAsState.Unreadable, result.OnPremSendAs);
+        Assert.Equal("On-premises Send As entries could not be read: the module's configuration could not be read.", result.OnPremSendAsNote);
+        Assert.Equal(0, service.SessionsOpened);
+        Assert.Empty(_vault.SecretsRequested);
+    }
+
+    [Theory]
+    [InlineData("no server")]
+    [InlineData("no secret")]
+    public async Task AnAccountThatCannotBeBound_IsCouldNotBeRead_EvenWhenTheModuleIsNotConfigured(string unconfigured)
+    {
+        // Exchange Online could not be asked whether the mailbox has an on-premises account: a failure already seen is
+        // said as one, never as "not configured".
+        var service = Build(cloudTrustees: [], mailbox: "lookup fails",
+            serverUri: unconfigured == "no server" ? null : "https://exchange.contoso.test/PowerShell/",
+            ownSecret: unconfigured == "no secret" ? null : OwnSecret);
+
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
+
+        Assert.Equal(OnPremSendAsState.Unreadable, result.OnPremSendAs);
+        Assert.Equal($"On-premises Send As entries could not be read: Exchange Online could not be asked who '{Mailbox}' is.", result.OnPremSendAsNote);
+        Assert.Equal(0, service.SessionsOpened);
+        AssertNothingOnPremisesWasContacted();
+    }
+
+    // Neither Microsoft Graph's on-premises SID, nor the directory-read credential, nor the global catalog, nor the vault.
+    private void AssertNothingOnPremisesWasContacted()
+    {
+        Assert.Equal(0, _h.GraphSidReads);
+        Assert.Equal(0, _h.DirectoryReadFetches);
+        Assert.Equal(0, _h.Forest.RunspacesHandedOut);
+        Assert.Empty(_h.Forest.Searches);
         Assert.Empty(_vault.SecretsRequested);
     }
 
@@ -142,7 +217,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     public async Task AnAccountThatCannotBeBound_SaysTheEntriesCouldNotBeRead_AndWhy_AndOpensNoSession()
     {
         var problem = $"the on-premises account of '{Mailbox}' could not be identified: Microsoft Graph reports no on-premises SID for it";
-        var service = Build(cloudTrustees: [], bind: _ => Task.FromResult(OnPremGrantee.Unbound(problem)));
+        var service = Build(cloudTrustees: [], mailbox: "no sid");
 
         var result = await service.GetMailboxDelegationAsync(Mailbox);
 
@@ -155,7 +230,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     [Fact]
     public async Task ACloudOnlyMailbox_OpensNoOnPremisesSession_AsksNoSecret_AndSaysNothingAboutOnPremises()
     {
-        var service = Build(cloudTrustees: ["both.sides@contoso.test"], bind: _ => Task.FromResult(OnPremGrantee.NoOnPremAccount));
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"], mailbox: "cloud only");
 
         var result = await service.GetMailboxDelegationAsync(Mailbox);
 
@@ -164,17 +239,24 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Null(result.OnPremSendAsNote);
         Assert.Equal(0, service.SessionsOpened);
         Assert.Empty(_vault.SecretsRequested);
+        AssertNothingOnPremisesWasContacted();
     }
 
     [Fact]
-    public async Task TheReport_AsksForItsOwnSecretOnly_NeverMailboxPermissions()
+    public async Task TheReport_AsksExactlyTheCredentialsItsReadmeNames_ItsOwnSecret_NeverMailboxPermissions()
     {
         var service = Build(cloudTrustees: []);
 
-        await service.GetMailboxDelegationAsync(Mailbox);
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
 
+        Assert.Equal(OnPremSendAsState.Read, result.OnPremSendAs);
+        // The module's own on-premises Exchange secret, from the vault, and never Mailbox Permissions'.
         Assert.Equal([OwnSecret], _vault.SecretsRequested.ToArray());
         Assert.DoesNotContain(MailboxPermissionsSecret, _vault.SecretsRequested);
+        // The binding's: the account's on-premises SID from Microsoft Graph (the Graph Directory Read Credential's read),
+        // and the Directory Read Credential for the global catalog - Protected Principals' two, as README says.
+        Assert.Equal(1, _h.GraphSidReads);
+        Assert.Equal(1, _h.DirectoryReadFetches);
     }
 
     [Fact]
@@ -273,8 +355,13 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         return row;
     }
 
+    /// <param name="mailbox">
+    /// What Exchange Online and Microsoft Graph say of the mailbox: "synced" (bound to <see cref="_account"/> by its SID),
+    /// "no sid" (synced, Graph reports no on-premises SID), "cloud only", or "lookup fails" (Exchange Online cannot be asked).
+    /// </param>
+    /// <param name="configReadsAnswered">When set, the reads of this module's configuration after the first so many fail.</param>
     private StandInService Build(string[] cloudTrustees, int? ownSecret = OwnSecret,
-        string? serverUri = "https://exchange.contoso.test/PowerShell/", Func<string, Task<OnPremGrantee>>? bind = null)
+        string? serverUri = "https://exchange.contoso.test/PowerShell/", string mailbox = "synced", int? configReadsAnswered = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -347,16 +434,40 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         {
             CredentialWindow = TimeSpan.Zero,
         };
-        var credentials = new ModuleCredentialService(moduleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
+        // The module's configuration as the credential service reads it, over the same store: a test may make its later reads fail.
+        var credentialStore = new AnswersOnlySoManyReadsStore(store);
+        var credentialConfig = new ModuleConfigService(catalog, environment, new ModuleConfigRepository(credentialStore), NullLogger<ModuleConfigService>.Instance);
+        if (configReadsAnswered is { } answered)
+            credentialStore.AnswerOnly(answered);
+        var credentials = new ModuleCredentialService(credentialConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
 
-        return new StandInService(pool, delinea, config, credentials, trace,
-            bind ?? (_ => Task.FromResult(OnPremGrantee.Bound(AccountGuid))));
+        // The production binder over its stand-ins: Exchange Online answers for the mailbox, Graph reports the SID of the
+        // account in the stand-in forest, and the directory-read credential and the catalog are the harness's.
+        var resolver = ExchangeWriteHarness.ExchangeKnows("nobody@contoso.test", "nobody@contoso.test", Guid.NewGuid());
+        switch (mailbox)
+        {
+            case "lookup fails":
+                resolver.ResolveRecipientAsync(Mailbox).Returns(Task.FromException<ResolvedRecipient?>(
+                    new InvalidOperationException("Exchange Online did not answer for the stand-in")));
+                break;
+            default:
+                resolver.ResolveRecipientAsync(Mailbox).Returns(new ResolvedRecipient(Mailbox, "ext-" + Mailbox, "UserMailbox",
+                    ExistsOnPrem: mailbox != "cloud only", ExchangeGuid: Guid.NewGuid(), RecipientGuid: MailboxRecipient));
+                break;
+        }
+        if (mailbox == "synced")
+            _h.GraphSids["ext-" + Mailbox] = _account.Sid;
+        else if (mailbox == "no sid")
+            _h.GraphSids["ext-" + Mailbox] = null;
+        var validator = _h.ProtectedValidator(resolver, new ProtectedPrincipalConfig());
+
+        return new StandInService(pool, delinea, config, credentials, trace, validator, AccountGuid);
     }
 
     /// <summary>The real service, its on-premises session the stand-ins': the only seams replaced are the runspace and the connect.</summary>
     private sealed class StandInService(ExoConnectionPool pool, DelineaService delinea, IConfiguration config, ModuleCredentialService credentials,
-        OperationTraceService trace, Func<string, Task<OnPremGrantee>> bind)
-        : DelegationReportService(pool, delinea, NullLogger<DelegationReportService>.Instance, config, credentials, trace, bind)
+        OperationTraceService trace, PermissionValidator validator, string knownAccount)
+        : DelegationReportService(pool, delinea, NullLogger<DelegationReportService>.Instance, config, credentials, trace, validator)
     {
         private int _sessionsOpened;
 
@@ -383,7 +494,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
             ps.Runspace.SessionStateProxy.SetVariable("AdRows", AdRows.ToArray());
             ps.Runspace.SessionStateProxy.SetVariable("ReadFailure", AdReadFailure);
             ps.Runspace.SessionStateProxy.SetVariable("AccountsRead", AccountsRead);
-            ps.Runspace.SessionStateProxy.SetVariable("KnownAccount", AccountGuid);
+            ps.Runspace.SessionStateProxy.SetVariable("KnownAccount", knownAccount);
             ps.AddScript("""
                 function global:Invoke-Command {
                     [CmdletBinding()] param($Session, [scriptblock] $ScriptBlock, [object[]] $ArgumentList)

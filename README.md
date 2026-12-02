@@ -261,8 +261,9 @@ written to the audit log.
   recorded as a refused lookup; a permission that could not be checked refuses too, and says so.
 
 - **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
-  directory-synced, and a synced mailbox is bound to its on-premises account by the on-premises SID Microsoft Graph
-  reports for it, as Mailbox Permissions binds a grantee. The Send As section then lists "Exchange Online" and
+  directory-synced, then this module's on-premises configuration is read; only when it is configured is a synced
+  mailbox bound to its on-premises account by the on-premises SID Microsoft Graph reports for it, as Mailbox
+  Permissions binds a grantee, and only then is the on-premises session opened. The Send As section then lists "Exchange Online" and
   "On-premises" apart, so a holder on one side only - such as a grant whose other half is missing - shows as such.
   Names are listed as each side reports them (an address in Exchange Online, `DOMAIN\name` on-premises); the page does
   not match them for you.
@@ -273,14 +274,21 @@ written to the audit log.
   full control or every extended right, which also lets its holder send as the mailbox, is not listed.
 - **When it is not shown.** With no on-premises connection for this module (`OnPremExchange:ServerUri` unset, or no
   `DelineaSecretId` in its Module Config) the page says "On-premises Send As entries are not shown because this
-  module's on-premises Exchange connection is not configured." and opens no on-premises session; Exchange Online's part
-  is as before. When the account cannot be bound, the credential cannot be retrieved or the read fails, it says
-  "On-premises Send As entries could not be read: <why>." - never an empty list - and the audit row is not a success,
-  with that sentence as its reason. A cloud-only mailbox opens nothing on-premises and the page says nothing about it.
-- **Requires:** the Exchange Online connection; for the on-premises Send As list, `OnPremExchange:ServerUri` and the
+  module's on-premises Exchange connection is not configured." and contacts nothing further on-premises - no Graph SID
+  read, no global catalog, no vault; Exchange Online's part is as before. When the module's configuration cannot be
+  read, whether the mailbox has an on-premises account cannot be asked, the account cannot be bound, the credential
+  cannot be retrieved or the read fails, it says "On-premises Send As entries could not be read: <why>." - never an
+  empty list, and never "not configured" - and the audit row is not a success, with that sentence as its reason. A
+  cloud-only mailbox opens nothing on-premises and the page says nothing about it.
+- **Requires:** the Exchange Online connection; for the on-premises Send As list, `OnPremExchange:ServerUri`, the
   module's own on-premises Exchange credential ("On-Prem Exchange Delinea Secret ID", `DelineaSecretId`: an account that
-  may read permissions on-premises). It never uses Mailbox Permissions' secret; to use the same account, give the same
-  secret ID.
+  may read permissions on-premises), and - for binding the mailbox to its account - the two shared credentials on Admin
+  Settings (Protected principals): the Graph Directory Read Credential (`ProtectedPrincipals` /
+  `GraphDirectoryReadSecretId`, which reads the on-premises SID from Microsoft Graph) and the Directory Read Credential
+  (`ProtectedPrincipals` / `DirectoryReadSecretId`, or `Security:ProtectedPrincipalDirectoryReadSecretId` when that is
+  unset, which finds the account holding it at a global catalog). On an
+  instance on the Delinea Platform each is read from its Platform counterpart (see Secret IDs). It never uses Mailbox
+  Permissions' secret; to use the same account, give the same secret ID.
 - Section access key: `DelegationReport`
 
 ### Out of Office (`/out-of-office`)

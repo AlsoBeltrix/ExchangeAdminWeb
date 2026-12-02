@@ -98,7 +98,8 @@ public sealed class DelegationReportCalendarFailureTests : IDisposable
 
         return new DelegationReportService(pool, delinea,
             Substitute.For<ILogger<DelegationReportService>>(), config, moduleCredentials: null, operationTrace: null,
-            bindMailboxAccount: _ => Task.FromResult(OnPremGrantee.NoOnPremAccount));
+            lookUpMailbox: _ => Task.FromResult<(OnPremGrantee?, ResolvedRecipient?)>((OnPremGrantee.NoOnPremAccount, null)),
+            bindMailboxAccount: (_, _) => throw new InvalidOperationException("a cloud-only mailbox is never bound"));
     }
 
     [Fact]

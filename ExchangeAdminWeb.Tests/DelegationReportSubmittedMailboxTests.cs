@@ -218,6 +218,8 @@ public sealed class DelegationReportSubmittedMailboxTests : IDisposable
             Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
 
         return (pool, new DelegationReportService(pool, delinea, Substitute.For<ILogger<DelegationReportService>>(), _config,
-            moduleCredentials: null, operationTrace: null, bindMailboxAccount: _ => Task.FromResult(OnPremGrantee.NoOnPremAccount)));
+            moduleCredentials: null, operationTrace: null,
+            lookUpMailbox: _ => Task.FromResult<(OnPremGrantee?, ResolvedRecipient?)>((OnPremGrantee.NoOnPremAccount, null)),
+            bindMailboxAccount: (_, _) => throw new InvalidOperationException("a cloud-only mailbox is never bound")));
     }
 }
