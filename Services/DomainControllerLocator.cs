@@ -1,3 +1,4 @@
+using System.Management.Automation;
 using ExchangeAdminWeb.Authorization;
 
 namespace ExchangeAdminWeb.Services;
@@ -84,6 +85,37 @@ internal static class DomainControllerLocator
     /// </summary>
     internal static string? DomainOf(DirectoryObject? controller) =>
         SectionAccessDirectoryReading.FirstText(controller?.Value("Domain"))?.Trim();
+
+    /// <summary>
+    /// One writable domain controller of <paramref name="domain"/>, as the locator names it now, asked on the caller's
+    /// own session (<see cref="DiscoveryParameters"/>): its host name, or null with the reason. Never named or
+    /// configured. It never throws, and leaves the session's commands and error stream clear.
+    /// </summary>
+    internal static (string? Controller, string? NotLocated) LocateWritable(PowerShell ps, string domain)
+    {
+        try
+        {
+            ps.AddCommand(Command);
+            foreach (var (name, value) in DiscoveryParameters(domain, writable: true, rediscover: false))
+                ps.AddParameter(name, value);
+            var found = ps.Invoke();
+            if (ps.HadErrors || found.Count == 0)
+                return (null, ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the locator named no domain controller");
+
+            var host = HostNameOf(new DirectoryObject(
+                new Dictionary<string, object?> { ["HostName"] = found[0]?.Properties["HostName"]?.Value }));
+            return host is null ? (null, "the locator named no domain controller") : (host, null);
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
+    }
 
     /// <summary>
     /// One domain controller of <paramref name="domain"/> (the host's own domain when null) as the locator names it

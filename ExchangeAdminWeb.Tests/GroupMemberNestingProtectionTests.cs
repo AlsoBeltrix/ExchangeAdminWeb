@@ -579,10 +579,10 @@ public class GroupMemberNestingProtectionTests
 
             Assert.Contains(label == "admin" ? "BuildDirectMembershipFilter(groupGuid, memberDn)" : "BuildDirectMembershipFilter(groupDn, memberDn)",
                 body, StringComparison.Ordinal);
-            var iServer = body.IndexOf("ServerFromDn(groupDn)", StringComparison.Ordinal);
-            var iApply = body.IndexOf("AddParameter(\"Server\", server)", StringComparison.Ordinal);
-            Assert.True(iServer >= 0, $"{label}: the probe no longer routes to the group's own domain.");
-            Assert.True(iApply > iServer, $"{label}: -Server must be applied from the group's DN.");
+            // The probe asks the operation's one located controller of the group's domain, which its caller names.
+            Assert.Contains(", string server)", body, StringComparison.Ordinal);
+            Assert.Contains("AddParameter(\"Server\", server)", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("ServerFromDn(", body, StringComparison.Ordinal);
             // The back-link shape reported a real cross-domain membership as absent, which turned
             // a removal into a silent no-op ("is not a member") - Known Failure Class #2.
             Assert.DoesNotContain("memberOf=", body, StringComparison.Ordinal);
@@ -601,8 +601,8 @@ public class GroupMemberNestingProtectionTests
 
         var iAdd = body.IndexOf("AddParameter(\"Add\", GroupManagementService.BuildMemberAttributeWrite(memberDn))", StringComparison.Ordinal);
         var iRemove = body.IndexOf("AddParameter(\"Remove\", GroupManagementService.BuildMemberAttributeWrite(memberDn))", StringComparison.Ordinal);
-        var iServer = body.IndexOf("var writeServer = GroupManagementService.ServerFromDn(groupDn);", StringComparison.Ordinal);
-        var iApply = body.IndexOf("AddParameter(\"Server\", writeServer)", StringComparison.Ordinal);
+        var iServer = body.IndexOf("GroupManagementService.LocateWritableControllerOf(", StringComparison.Ordinal);
+        var iApply = body.IndexOf("ps.AddParameter(\"Server\", controller)", StringComparison.Ordinal);
 
         Assert.True(iAdd >= 0 && iRemove > iAdd, "Both member-attribute writes must stay in the shared executor.");
         Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddCommand(\"Set-ADGroup\")")).Count);
@@ -615,13 +615,13 @@ public class GroupMemberNestingProtectionTests
         // The write, the pre-check and the read-back must speak about the SAME group - by its objectGUID - and the same
         // member DN string, or a successful remove cannot be confirmed (Known Failure Class #2).
         Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddParameter(\"Identity\", groupGuid.ToString())")).Count);
-        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, groupDn, memberDn)", body, StringComparison.Ordinal);
-        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, groupDn, memberDn)", body, StringComparison.Ordinal);
+        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberDn, controller)", body, StringComparison.Ordinal);
+        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberDn, controller)", body, StringComparison.Ordinal);
         Assert.Contains("prepared.Write.ReadBack(", body, StringComparison.Ordinal);
-        // The write acts on the GROUP object, so it is routed by the GROUP's DN - the member may
-        // well live elsewhere. Same rule as the admin module's writes (fsr-1).
-        Assert.True(iServer > iRemove, "The write server must be derived from the group's DN.");
-        Assert.True(iApply > iServer, "-Server must be applied to whichever write was composed.");
+        // The write acts on the GROUP object, so it goes to the controller located for the GROUP's domain before any
+        // other read - the member may well live elsewhere. Same rule as the admin module's writes.
+        Assert.True(iServer >= 0 && iServer < iAdd, "The controller must be located from the group before the write is built.");
+        Assert.True(iApply > iRemove, "-Server must be applied to whichever write was composed.");
     }
 
     private static string AdminServiceText() => File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(

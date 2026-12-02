@@ -102,5 +102,5 @@ public sealed class SelfServiceGroupDaclLifecycleTests : IDisposable
         (bool)typeof(SelfServiceGroupService)
             .GetMethod("CallerCanManageMembers", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(_service, [_ps, new PSCredential("svc-groups", new SecureString()), groupDn, CallerSid,
-                Array.Empty<string>(), Array.Empty<string>()])!;
+                Array.Empty<string>(), Array.Empty<string>(), null])!;
 }

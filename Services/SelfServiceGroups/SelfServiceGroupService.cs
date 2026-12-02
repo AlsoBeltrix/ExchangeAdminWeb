@@ -560,6 +560,8 @@ public class SelfServiceGroupService
         }
     }
 
+    private const string GroupNoLongerReadable = "That group no longer exists, or could not be read. Reload your groups and try again.";
+
     private const string ChangeNotConfirmed =
         "The change could not be confirmed after writing. Reload your groups to check the current membership.";
 
@@ -592,12 +594,22 @@ public class SelfServiceGroupService
             // deleted since load, and gives us the current DN for the ACL + membership operations.
             var group = ResolveGroupByGuid(ps, credential, groupObjectGuid);
             if (group is null)
-                return (MembershipChangeResult.From(PermissionResult.Fail("That group no longer exists, or could not be read. Reload your groups and try again.")), null);
-            var groupDn = group.Properties["DistinguishedName"]?.Value?.ToString() ?? "";
+                return (MembershipChangeResult.From(PermissionResult.Fail(GroupNoLongerReadable)), null);
 
             // The write and its read-back are bound to the group's objectGUID, which a rename or a move does not change.
             if (!Guid.TryParse(groupObjectGuid, out var groupGuid))
                 return (MembershipChangeResult.From(PermissionResult.Fail(GroupManagementService.GroupGuidUnread)), null);
+
+            // Every read after this one and the write go to one writable controller of the group's domain, which the
+            // read above named: the group is read again there, and everything below is decided from that read.
+            var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(
+                ps, group.Properties["DistinguishedName"]?.Value?.ToString());
+            if (controller is null)
+                return (MembershipChangeResult.From(PermissionResult.Fail(GroupManagementService.NoWritableController(notLocated))), null);
+            group = ResolveGroupByGuid(ps, credential, groupObjectGuid, controller);
+            if (group is null)
+                return (MembershipChangeResult.From(PermissionResult.Fail(GroupNoLongerReadable)), null);
+            var groupDn = group.Properties["DistinguishedName"]?.Value?.ToString() ?? "";
 
             // Whether the target is a SECURITY group decides if the affected user is notified (AC10,
             // Constitution "Notifications" scopes affected-user notify to access changes; on-prem
@@ -610,7 +622,7 @@ public class SelfServiceGroupService
             // kd-88: timed and logged, as every protection check in a write path is.
             bool mayWriteMembers;
             using (DirectoryReadOperation.BeginCheck(_logger, "Self-service access check", groupDn))
-                mayWriteMembers = CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids);
+                mayWriteMembers = CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids, controller);
             if (!mayWriteMembers)
                 return (MembershipChangeResult.From(PermissionResult.Fail("You are no longer permitted to manage this group's membership.")), null);
 
@@ -623,7 +635,7 @@ public class SelfServiceGroupService
             // Idempotent desired-state (slice 5a): only write if the current membership requires it.
             // Uses the member DN resolved once above - no second resolution. A membership that cannot
             // be read throws, as before.
-            var present = GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, groupDn, memberDn);
+            var present = GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberDn, controller);
             var plan = MembershipChangeReconciler.PlanWrite(operation, present);
             if (plan == MembershipWriteAction.AlreadySatisfied)
             {
@@ -661,14 +673,12 @@ public class SelfServiceGroupService
                   .AddParameter("Confirm", false)
                   .AddParameter("ErrorAction", "Stop");
             }
-            // The write acts on the GROUP object, so it is routed to the group's own domain -
-            // the same rule the admin module's writes carry (fsr-1). The member may live in
-            // another domain; that is the group's stored DN, not this cmdlet's binding.
-            var writeServer = GroupManagementService.ServerFromDn(groupDn);
-            if (writeServer is not null)
-                ps.AddParameter("Server", writeServer);
+            // The write acts on the GROUP object, so it goes to the controller of the group's own domain every read
+            // above went to - the same rule the admin module's writes carry. The member may live in another domain;
+            // that is the group's stored link, not this cmdlet's binding.
+            ps.AddParameter("Server", controller);
 
-            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, groupDn, memberDn);
+            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberDn, controller);
             runspace = null;
             ps = null;
             return (null, new PreparedMembershipChange(prepared, isSecurityGroup));
@@ -1142,7 +1152,7 @@ public class SelfServiceGroupService
     /// Internal for the tests (psl-8): it is the first read after <see cref="PrepareAdRunspace"/> on the member listing and
     /// the membership change, and its HadErrors check is where an import's leftover record used to read as a vanished group.
     /// </remarks>
-    internal static PSObject? ResolveGroupByGuid(PowerShell ps, PSCredential credential, string groupObjectGuid)
+    internal static PSObject? ResolveGroupByGuid(PowerShell ps, PSCredential credential, string groupObjectGuid, string? server = null)
     {
         try
         {
@@ -1151,6 +1161,8 @@ public class SelfServiceGroupService
               .AddParameter("Properties", GroupProperties)
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
+            if (server is not null)
+                ps.AddParameter("Server", server);
             var found = ps.Invoke();
             ps.Commands.Clear();
             if (ps.HadErrors)
@@ -1430,7 +1442,8 @@ public class SelfServiceGroupService
     private bool CallerCanManageMembers(
         PowerShell ps, PSCredential credential, string groupDn, string callerSid,
         IReadOnlyCollection<string> callerGroupSids,
-        IReadOnlyCollection<string> denyOnlySids)
+        IReadOnlyCollection<string> denyOnlySids,
+        string? server = null)
     {
         if (string.IsNullOrWhiteSpace(groupDn))
             return false;
@@ -1443,10 +1456,12 @@ public class SelfServiceGroupService
             // ObjectType GUID, trustee SID) so no ACL type crosses back into C#. GetAccessRules with
             // targetType=SecurityIdentifier yields the trustee SID directly, so no per-ACE Translate()
             // round-trip is needed. This replaces the Get-Acl AD:\ drive read that returned an empty
-            // .Access here (see summary).
+            // .Access here (see summary). A write's check names the controller its write goes to.
             ps.AddScript(
-                "param($groupDn, $cred) " +
-                "$g = Get-ADGroup -Identity $groupDn -Properties nTSecurityDescriptor -Credential $cred -ErrorAction Stop; " +
+                "param($groupDn, $cred, $server) " +
+                "$read = @{ Identity = $groupDn; Properties = 'nTSecurityDescriptor'; Credential = $cred; ErrorAction = 'Stop' }; " +
+                "if ($server) { $read.Server = $server }; " +
+                "$g = Get-ADGroup @read; " +
                 "$rules = $g.nTSecurityDescriptor.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]); " +
                 "foreach ($ace in $rules) { " +
                 "  [pscustomobject]@{ " +
@@ -1461,7 +1476,8 @@ public class SelfServiceGroupService
                 "  } " +
                 "}")
               .AddArgument(groupDn)
-              .AddArgument(credential);
+              .AddArgument(credential)
+              .AddArgument(server);
             DirectoryReadOperation.CountRead(); // kd-88: the timing line's count
             aces = ps.Invoke();
         }

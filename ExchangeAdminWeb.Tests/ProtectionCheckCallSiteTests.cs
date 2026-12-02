@@ -63,7 +63,7 @@ public sealed class ProtectionCheckCallSiteTests
             "DirectoryReadOperation.Begin()", "_protectedPrincipalService.CheckAsync(row.Principal!)" },
         // S16 Self-Service Groups: the write's DACL re-check (its resource-domain Deny reads are the evaluator's, item 1).
         { "Services/SelfServiceGroups/SelfServiceGroupService.cs", "private (MembershipChangeResult? Ended, PreparedMembershipChange? Prepared) PrepareMembershipChange(",
-            "DirectoryReadOperation.BeginCheck(_logger, ", "CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids)" },
+            "DirectoryReadOperation.BeginCheck(_logger, ", "CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids, controller)" },
         // S10 Migration: each mailbox's resolution and its check, and one operation for a batch's targets.
         { "Services/MigrationService.cs", "private async Task<ProtectionGate> CheckProtectedAsync(string identity,",
             "_protectedPrincipals.BeginCheck(identity)", "_protectedPrincipals.ResolveWithExchangeFallbackAsync(identity)" },

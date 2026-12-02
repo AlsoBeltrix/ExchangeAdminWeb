@@ -141,10 +141,12 @@ public sealed class GroupSearchForestScopeTests
         // ...and the group read itself is routed.
         Assert.Contains("var memberReadServer = ServerFromDn(resolvedDn);", text, StringComparison.Ordinal);
 
-        // Both write cmdlets and the cycle probe act on the group object in ITS domain.
-        Assert.Contains("var addServer = ServerFromDn(resolvedGroupDn);", text, StringComparison.Ordinal);
-        Assert.Contains("var removeServer = ServerFromDn(resolvedGroupDn);", text, StringComparison.Ordinal);
-        Assert.Contains("var cycleServer = ServerFromDn(resolvedGroupDn);", text, StringComparison.Ordinal);
+        // Both write cmdlets and the cycle probe act on the group object on one writable controller of ITS domain.
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(text,
+            System.Text.RegularExpressions.Regex.Escape("LocateWritableControllerOf(ps, resolvedGroupDn)")).Count);
+        Assert.Contains("var domain = ServerFromDn(distinguishedName);", text, StringComparison.Ordinal);
+        Assert.True(System.Text.RegularExpressions.Regex.Matches(text,
+            System.Text.RegularExpressions.Regex.Escape(".AddParameter(\"Server\", controller)")).Count >= 3);
     }
 
     [Fact]
