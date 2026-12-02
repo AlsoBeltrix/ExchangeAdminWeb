@@ -481,7 +481,8 @@ public sealed class AccountLockoutRemediationService
                 var sentFor = servicedProtection
                     .Where(entry => !notMapped.Contains(entry.Key))
                     .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
-                var authority = LogoffAuthority(context.Permission, sentFor);
+                var notesAtTheSend = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var authority = LogoffAuthority(context.Permission, sentFor, notesAtTheSend);
                 using var remote = BuildRemoteSessionCommand(realMachines, execute: true, throttle, credentials.Value, sidMapping.sidNames);
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a remote logoff", () =>
                 {
@@ -501,6 +502,19 @@ public sealed class AccountLockoutRemediationService
                 }
 
                 rows = sent.Result!;
+
+                // Each serviced protected user's row, now the command was sent: its own outcome - every session row of
+                // the user a success - carrying the note of the grant that held at the send.
+                foreach (var user in sentFor.Keys)
+                {
+                    var label = approvedPrincipals is not null && approvedPrincipals.TryGetValue(user, out var principal)
+                        && !string.IsNullOrWhiteSpace(principal.SamAccountName) ? principal.SamAccountName! : user;
+                    var userRows = rows.Where(r => string.Equals(r.User, label, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var userDone = userRows.Count > 0 && userRows.All(r => r.Success);
+                    AuditLogoff(context, action, user, userDone, ticketNumber,
+                        userDone ? null : "The logoff was sent; see the session rows for this user.",
+                        ProtectedPrincipalServicing.Extra(notesAtTheSend.GetValueOrDefault(user)) ?? new Dictionary<string, object?>());
+                }
             }
             else
             {
@@ -649,15 +663,12 @@ public sealed class AccountLockoutRemediationService
                 continue;
             }
 
-            // A serviced override succeeds, so it cannot ride errorDetail - that field is written as
-            // null on success and the record of who permitted it would vanish. Audited here, per
-            // user, because this method is where the override decision was actually made.
+            // A protected user a servicer may log off: the grant is decided again at the send, and the user's row - its
+            // outcome, carrying the note of the grant that held there - is written after the command, never here: no
+            // row may say a logoff succeeded before it was sent.
             if (servicedNote is not null)
             {
-                AuditLogoff(context, action, user, true, ticketNumber, null,
-                    ProtectedPrincipalServicing.Extra(servicedNote));
-                servicedProtection?.Add(user, protection);
-            }
+                servicedProtection?.Add(user, protection);            }
 
             allowedUsers.Add(user);
             approved[user] = secondResolution.principal;
@@ -691,11 +702,13 @@ public sealed class AccountLockoutRemediationService
     /// its grant decided again at every ask, of the operator as read then. One command logs several users off, so each
     /// protected one is a requirement of its own; none stated by the page refuses.
     /// </summary>
-    private WriteAuthority? LogoffAuthority(WritePermission? permission, Dictionary<string, ProtectedPrincipalResult> servicedProtection)
+    private WriteAuthority? LogoffAuthority(
+        WritePermission? permission, Dictionary<string, ProtectedPrincipalResult> servicedProtection,
+        System.Collections.Concurrent.ConcurrentDictionary<string, string> notesAtTheSend)
     {
         var needed = permission;
         foreach (var (user, check) in servicedProtection)
-            needed = needed?.Also(ask => Task.FromResult(ServicerRecheck(ask.Operator, user, check)));
+            needed = needed?.Also(ask => Task.FromResult(ServicerRecheck(ask.Operator, user, check, notesAtTheSend)));
 
         return needed?.ForTarget(servicedProtection.Count == 0
             ? TargetProtection.NotProtected
@@ -703,11 +716,17 @@ public sealed class AccountLockoutRemediationService
     }
 
     // A protected user's servicer grant, decided again of the operator as read at this ask.
-    private WriteRefusal? ServicerRecheck(System.Security.Claims.ClaimsPrincipal operatorNow, string user, ProtectedPrincipalResult check)
+    // The note of a grant that holds is kept for the user's row written after the command.
+    private WriteRefusal? ServicerRecheck(
+        System.Security.Claims.ClaimsPrincipal operatorNow, string user, ProtectedPrincipalResult check,
+        System.Collections.Concurrent.ConcurrentDictionary<string, string> notesAtTheSend)
     {
         var (note, couldNotBeRead) = ProtectedPrincipalServicing.Servicing(_servicers, operatorNow, ModuleId, check.MatchedRules, qualifier: user);
         if (note is not null)
+        {
+            notesAtTheSend[user] = note;
             return null;
+        }
 
         return couldNotBeRead
             ? ProtectedPrincipalServicing.ServicerUnreadableRefusal

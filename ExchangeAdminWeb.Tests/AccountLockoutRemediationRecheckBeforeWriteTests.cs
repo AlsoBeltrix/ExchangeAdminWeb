@@ -181,6 +181,8 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         Assert.Equal(0, _remote.Count);
         Assert.StartsWith("jdoe:", result.Message, StringComparison.Ordinal);
         AssertRefusalRow(RefusalRow(), "ProtectedPrincipalCheck", foundAtRecheck: true);
+        // No row says the user was logged off: the first check's grant is not recorded as a logoff before the send.
+        Assert.DoesNotContain(_h.AuditRows(), row => Text(row, "target") == "jdoe" && Text(row, "result") == "Success");
     }
 
     // The grant holds at the send: the logoff goes.
@@ -194,6 +196,10 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
 
         Assert.Equal(1, _remote.Count);
         Assert.True(result.Executed);
+        // The user's row is its outcome after the command, carrying the note of the grant that held at the send.
+        var row = Assert.Single(_h.AuditRows(), row => Text(row, "target") == "jdoe");
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Contains(ServicerGroup, row.GetProperty(ProtectedPrincipalServicing.AuditKey).GetString(), StringComparison.Ordinal);
     }
 
     // A servicer entry that cannot be read says nothing of the operator's grant: a check that could not be made, at the
