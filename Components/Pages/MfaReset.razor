@@ -35,11 +35,29 @@
     </div>
     <h1 class="mb-4">MFA Reset<ModuleVersion /></h1>
 
+    @* An if/else, never a return, so the container always closes; what became of a refused reset is shown either way. *@
+    @{
+        RenderFragment ResetResult = @<text>
+            @if (result != null)
+            {
+                <div class="row mt-3">
+                    <div class="col-md-6">
+                        <div class="alert @(result.Outcome switch { MfaResetOutcome.Removed => "alert-success", MfaResetOutcome.CouldNotBeConfirmed => "alert-warning", _ => "alert-danger" }) alert-dismissible">
+                            @result.Message
+                            <button type="button" class="btn-close" @onclick="() => result = null"></button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </text>;
+    }
     @if (!MfaService.IsAvailable)
     {
         <div class="alert alert-danger">Microsoft Graph API is not configured. Contact your administrator.</div>
-        return;
+        @ResetResult
     }
+    else
+    {
 
     <div class="row">
         <div class="col-md-6">
@@ -83,17 +101,7 @@
         </div>
     }
 
-    @if (result != null)
-    {
-        <div class="row mt-3">
-            <div class="col-md-6">
-                <div class="alert @(result.Outcome switch { MfaResetOutcome.Removed => "alert-success", MfaResetOutcome.CouldNotBeConfirmed => "alert-warning", _ => "alert-danger" }) alert-dismissible">
-                    @result.Message
-                    <button type="button" class="btn-close" @onclick="() => result = null"></button>
-                </div>
-            </div>
-        </div>
-    }
+    @ResetResult
 
     @if (methods.Count > 0)
     {
@@ -130,9 +138,11 @@
             </div>
         </div>
     }
+    }
 </div>
 
 @code {
+
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
     private bool authChecked;

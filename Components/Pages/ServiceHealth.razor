@@ -44,13 +44,12 @@
         </div>
     </div>
 
+    @* An if/else, never a return, so the page element always closes. *@
     @if (!HealthService.IsAvailable)
     {
         <div class="sh-error">Service Health module is not configured. Set @HealthService.SecretIdFieldLabel in Module Config.</div>
-        return;
     }
-
-    @if (loadError != null)
+    else if (loadError != null)
     {
         @* AC6: a failed fetch must never render as a healthy, empty board. *@
         <div class="sh-error">
