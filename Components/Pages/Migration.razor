@@ -3157,7 +3157,14 @@
         var authority = permission
             .Also(ask =>
             {
-                submitter = ask.Operator.Identity?.Name is { Length: > 0 } name ? name : currentUser;
+                // The job's owner is the account this ask read, and its snapshot a read that says whether it was made: an
+                // account that gives no usable name, or a section store that cannot be read here, is a check that could not
+                // be made - nothing is queued. Never the name the page read when it opened, never an empty grant list.
+                if (ask.Operator.Identity?.Name is not { } name || string.IsNullOrWhiteSpace(name)
+                    || !SectionAccess.TryGetGroupsForSection("MigrationCheck", out var grantedGroups))
+                    return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
+
+                submitter = name;
                 job = new ExchangeAdminWeb.Services.Jobs.BulkJob
                 {
                     Id = jobId,
@@ -3170,7 +3177,7 @@
                     // No ticket: R31d. A read does not take one.
                     Ticket = null,
                     AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                        ask.Operator, "MigrationCheck", SectionAccess.GetGroupsForSection("MigrationCheck")).ToJson(),
+                        ask.Operator, "MigrationCheck", grantedGroups).ToJson(),
                     PayloadJson = payloadJson,
                     SubmittedAtUtc = submittedAt,
                 };
