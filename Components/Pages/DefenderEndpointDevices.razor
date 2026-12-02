@@ -33,20 +33,22 @@
     </div>
     <h1 class="mb-4">Defender for Endpoint Devices<ModuleVersion /></h1>
 
-    @* The unconfigured gate returns, so every control below it is unreachable while the Secret ID
-       is unset. That is deliberate and is the reason this block sits above the filter card rather
-       than beside the results: with no credential there must be no button that could start a call.
+    @* Unconfigured, the notice is all the page shows, so every control below is unreachable while the
+       Secret ID is unset. That is deliberate and is the reason this block sits above the filter card
+       rather than beside the results: with no credential there must be no button that could start a call.
        DefenderEndpointDeviceService.ListDevicesAsync THROWS on an unset Secret ID rather than
        returning an empty result, so an ungated control here would render a stack-trace message as
-       the answer. Opening the page never starts an inventory read. *@
+       the answer. Opening the page never starts an inventory read. An if/else, never a return, so the
+       container always closes. *@
     @if (!DeviceService.IsAvailable)
     {
         <div class="alert alert-danger">
             Defender for Endpoint Devices is not configured. Set Graph App Delinea Secret ID in
             Module Config.
         </div>
-        return;
     }
+    else
+    {
 
     @* The form is grouped by the QUESTION the operator is asking, not by which API field each
        control maps to. Three groups, in the order someone actually narrows a search: what kind
@@ -480,6 +482,7 @@
                 </div>
             }
         </div>
+    }
     }
 </div>
 
