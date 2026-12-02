@@ -271,7 +271,7 @@ public sealed class OperatorAccessCheck
         }
         catch (TimeoutException)
         {
-            return AccessCheckResult.Unverified(TimedOut(progress.Waiting?.Report));
+            return AccessCheckResult.Unverified(progress.Waiting is { } waiting ? TimedOut(waiting.Report) : PreparationTimedOut());
         }
         catch (Exception ex)
         {
@@ -375,6 +375,15 @@ public sealed class OperatorAccessCheck
                 {
                     lookup = underWay;
                 }
+                else if (wait.IsCancellationRequested)
+                {
+                    // The caller has gone, or its bound ran out before it got here: no lookup is started on its behalf.
+                    if (account.Answer is null)
+                        _accounts.Remove(userSid);
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return new AccountAnswerResult(null, PreparationTimedOut());
+                }
                 else
                 {
                     var created = new Lookup(Clock.GetTimestamp());
@@ -384,15 +393,16 @@ public sealed class OperatorAccessCheck
                     created.Outcome = Task.Run(() => RunLookupAsync(userSid, accountName, created), CancellationToken.None);
                     started = true;
                 }
+
+                // Under the lock, so a check whose own bound runs out from here says it was waiting on the directory.
+                if (progress is not null)
+                    progress.Waiting = lookup;
             }
 
             if (held is null)
                 break;
 
             // The account's last lookup has ended and its read has not returned: no other read is started until it does.
-            if (progress is not null)
-                progress.Waiting = held;
-
             try
             {
                 await held.Released.Task.WaitAsync(wait).ConfigureAwait(false);
@@ -415,9 +425,6 @@ public sealed class OperatorAccessCheck
             _logger.LogInformation(
                 "Directory lookup started for {Account} ({AskedBy})", string.IsNullOrWhiteSpace(accountName) ? userSid : accountName, askedBy);
         }
-
-        if (progress is not null)
-            progress.Waiting = lookup;
 
         LookupOutcome outcome;
         try
@@ -628,6 +635,9 @@ public sealed class OperatorAccessCheck
                 return _accounts.Where(entry => entry.Value.Answer is not null).Select(entry => entry.Key).ToArray();
         }
     }
+
+    private string PreparationTimedOut() =>
+        $"The access check's preparation (the access settings and the configured group names) did not finish within {_options.LookupTimeout.TotalSeconds:0} seconds, so the directory was not asked.";
 
     private string TimedOut(MembershipReadReport? report)
     {

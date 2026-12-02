@@ -283,6 +283,49 @@ public class OperatorAccessCheckTests
         Assert.Equal(1, h.Directory.Calls);
     }
 
+    [Theory]
+    [InlineData("its bound runs out")]
+    [InlineData("the caller goes")]
+    public async Task APreparationThatOutlastsTheCaller_StartsNoLookup(string how)
+    {
+        // The configured group name's translation blocks, the way a stalled name lookup does.
+        using var translating = new ManualResetEventSlim();
+        using var released = new ManualResetEventSlim();
+        var translated = 0;
+        using var h = new Harness(lookupTimeout: TimeSpan.FromSeconds(1), adminGroups: [@"CONTOSO\Exchange Admins"]);
+        h.Directory.AnswersAlways(Member());
+        h.Directory.Translate = _ =>
+        {
+            translating.Set();
+            released.Wait(TimeSpan.FromSeconds(15));
+            Interlocked.Increment(ref translated);
+            return null;
+        };
+        using var caller = new CancellationTokenSource();
+
+        var check = h.Check.CheckAsync(Operator(), NothingCaptured, "Test", caller.Token);
+        Assert.True(translating.Wait(TimeSpan.FromSeconds(15)), "The translation was never reached.");
+        if (how == "the caller goes")
+        {
+            caller.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check);
+        }
+        else
+        {
+            var result = await check;
+            Assert.Equal(AccessCheckOutcome.Unverified, result.Outcome);
+            Assert.Contains("preparation", result.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("did not answer", result.Detail, StringComparison.Ordinal);
+        }
+
+        released.Set();
+        await WaitUntilAsync(() => Volatile.Read(ref translated) == 1);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), Ct);
+
+        Assert.Equal(0, h.Directory.Calls);
+        Assert.DoesNotContain(h.Log.Informations, line => line.Contains("Directory lookup started", StringComparison.Ordinal));
+    }
+
     // ------------------------------------------------------------------ the session comparison
 
     [Fact]
