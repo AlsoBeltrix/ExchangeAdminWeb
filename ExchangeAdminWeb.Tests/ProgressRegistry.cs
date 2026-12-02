@@ -1348,9 +1348,13 @@ public static class ProgressRegistry
         Reports =
         [
             new("ExecuteDisable", "DisableService.DisableAsync"),
+            new("CheckSignOutAgain", "DisableService.CheckSignOutAgainAsync",
+                "the check behind the Sign out again button: a protection check, a Graph read of the cloud account and, "
+                + "while it shows enabled, a directory read of the on-premises account. Nothing is sent; it stages the "
+                + "confirmation or says why there is none"),
             new("SignOutAgain", "DisableService.SignOutAgainAsync",
-                "the second sign-out: a protection check, a Graph read of the cloud account's state and, when it "
-                + "shows disabled, the revoke - the disable's shape, with the authorization re-check above the window"),
+                "the confirmed sign-out: the same checks and reads again, then the revoke - the disable's shape, with "
+                + "the authorization re-check above the window"),
             new("PerformLookup",
                 [
                     "ProtectedPrincipalService.ResolveWithExchangeFallbackAsync(",
@@ -1388,6 +1392,7 @@ public static class ProgressRegistry
             new("OnInitializedAsync", AuthPreambleOnly + ", plus one module-config read"),
             new("OnSearchKeyDown", "Enter key; the lookup is PerformLookup", "PerformLookup"),
             new("ResetForm", LocalUiState),
+            new("CancelSignOut", LocalUiState),
         ],
     };
 

@@ -78,12 +78,21 @@ public class EmergencyDisableNotificationTests : IDisposable
     [InlineData(2, 1, SecurityNotificationOutcome.PartiallySent)]
     [InlineData(2, 2, SecurityNotificationOutcome.Sent)]
     public async Task TheOutcomeFollowsWhatWasActuallyDelivered(
-        int requested, int delivered, SecurityNotificationOutcome expected)
+        int addresses, int delivered, SecurityNotificationOutcome expected)
     {
         // Known Failure Class 2. A send to two recipients that reached one is not a success,
-        // and the operator is the one who has to make up the difference.
-        var service = CreateService(SecurityTeam);
-        Dispatch(new NotificationDispatch(requested, delivered, delivered == requested ? null : "smtp refused"));
+        // and the operator is the one who has to make up the difference. One mail per address; the first
+        // `delivered` of them reach it.
+        var team = Enumerable.Range(1, addresses).Select(i => $"soc{i}@contoso.com").ToList();
+        var service = CreateService(string.Join(";", team));
+        var reached = team.Take(delivered).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _email.SendModuleNotificationAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string?>())
+            .Returns(call => Task.FromResult(reached.Contains(call.ArgAt<string>(0))
+                ? new NotificationDispatch(1, 1, null)
+                : new NotificationDispatch(1, 0, "smtp refused")));
 
         Assert.Equal(expected, await Notify(service));
     }
@@ -134,35 +143,10 @@ public class EmergencyDisableNotificationTests : IDisposable
         Assert.False(new NotificationDispatch(0, 0, null).AllDelivered);
     }
 
-    [Fact]
-    public void ThePageNoLongerStatesTheNotificationUnconditionally()
-    {
-        // The service decides; the page may only repeat what it decided. Without this, the
-        // next edit to the page can reintroduce the sentence with nothing to stop it.
-        var page = File.ReadAllText(
-            AuditCategoryFilingTests.FindRepoFile("Components", "Pages", "EmergencyDisable.razor"));
-
-        Assert.DoesNotContain("Security team has been notified.", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("disabled. Security team notified.", page, StringComparison.Ordinal);
-        Assert.Contains("SecurityNotificationText.For(disableResult.Notification)", page, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void TheNotificationGapIsStillRecordedByDisableAsync()
-    {
-        // Review of the A27 batch: every other guard here drives the notification in
-        // isolation, and the page scan pins one specific sentence. Nothing checked that
-        // DisableAsync still WRITES the gap record - the helper could keep working while
-        // nothing called it, which is how aud-a40 nearly shipped.
-        var body = AuditCategoryFilingTests.MethodBody(
-            File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "EmergencyDisableService.cs")),
-            "public async Task<EmergencyDisableResult> DisableAsync");
-
-        Assert.Contains("LogNotificationGap(target, performedBy, ip, ticket, notification)", body, StringComparison.Ordinal);
-
-        // And it is gated on the outcome, not written unconditionally.
-        Assert.Contains("if (notification != SecurityNotificationOutcome.Sent)", body, StringComparison.Ordinal);
-    }
+    // That the page repeats the service's sentence about the notice and never states one unconditionally, and that a
+    // disable writes the gap row of a notice that did not go - and none for one that went - are tested as behaviour,
+    // over the real page and the real DisableAsync, in EmergencyDisableSecondSignOutTests
+    // (ThePage_SaysWhichNoticeWasNotSent, ANoticeThatIsNotSent_LeavesAGapRowOfItsOwn_NamingWhichNoticeItWas).
 
     // ----- sweep-d item 32: the administrators are sent the notice again, as well as the security team -----
 
@@ -188,7 +172,7 @@ public class EmergencyDisableNotificationTests : IDisposable
 
         await Notify(service);
 
-        Assert.Equal([AdminList, $"{SecurityTeam};ir@contoso.com"], Recipients());
+        Assert.Equal([AdminList, SecurityTeam.ToUpperInvariant(), "ir@contoso.com"], Recipients());
     }
 
     [Fact]
@@ -219,10 +203,10 @@ public class EmergencyDisableNotificationTests : IDisposable
     public async Task ASemicolonList_IsEverySecurityAddress_NotOneMalformedOne()
     {
         var service = CreateService("soc@contoso.com;ir@contoso.com");
-        Dispatch(new NotificationDispatch(2, 2, null));
+        Dispatch(new NotificationDispatch(1, 1, null));
 
         Assert.Equal(SecurityNotificationOutcome.Sent, await Notify(service));
-        Assert.Equal(["soc@contoso.com;ir@contoso.com"], Recipients());
+        Assert.Equal(["soc@contoso.com", "ir@contoso.com"], Recipients());
     }
 
     [Fact]

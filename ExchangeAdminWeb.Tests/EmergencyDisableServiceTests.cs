@@ -30,7 +30,7 @@ public class EmergencyDisableServiceTests : IDisposable
     {
         var service = CreateService();
 
-        var result = await service.DisableAsync(MakePrincipal(), "  ", "DOMAIN\\admin", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal(), "  ", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -55,7 +55,7 @@ public class EmergencyDisableServiceTests : IDisposable
         });
         var service = CreateService(protectedPrincipalsJson: protectedConfig);
 
-        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -82,7 +82,7 @@ public class EmergencyDisableServiceTests : IDisposable
         });
         var service = CreateService(protectedPrincipalsJson: protectedConfig);
 
-        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), TicketPresenceTests.WithZeroWidthSpace("INC001"), "DOMAIN\admin", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), TicketPresenceTests.WithZeroWidthSpace("INC001"), "DOMAIN\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.Contains(result.Steps, s => s.Step == "TicketValidation" && s.Status == "OK");
         Assert.Contains(result.Steps, s => s.Step == "ProtectedPrincipalCheck" && s.Status == "BLOCKED");
@@ -102,7 +102,7 @@ public class EmergencyDisableServiceTests : IDisposable
         File.WriteAllText(Path.Combine(_configDir, "protected-principals.json"), "not valid json {{{");
         var service = CreateService();
 
-        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -116,7 +116,7 @@ public class EmergencyDisableServiceTests : IDisposable
     {
         var service = CreateService();
 
-        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -154,7 +154,7 @@ public class EmergencyDisableServiceTests : IDisposable
         // 1.7.2: administrators sent their own copy of the notice (sweep-d item 32).
         // 1.7.3: a ticket carrying an invisible character is said as that, and the button agrees (sweep-e item 40).
         // 1.7.5: the ticket is sanitized, not refused, for an invisible character (decision 2026-11-09).
-        Assert.Equal("1.8.0", module.Version);
+        Assert.Equal("1.9.0", module.Version);
         Assert.Contains(module.ConfigFields, f => f.Key == "DelineaSecretId");
         Assert.Contains(module.ConfigFields, f => f.Key == "GraphDelineaSecretId");
         Assert.Contains(module.ConfigFields, f => f.Key == "NotifySecurityTeam");
@@ -223,6 +223,19 @@ public class EmergencyDisableServiceTests : IDisposable
         Assert.False(d.Proceed);
         Assert.Equal(LockdownOutcome.Skipped, d.Outcome);
         Assert.Contains("AD disable did not succeed", d.Detail);
+    }
+
+    [Fact]
+    public void DecideLockdown_RequestedButAdDisableNotConfirmed_SkipsTheMove_AndDoesNotSayTheDisableFailed()
+    {
+        // The account may still be enabled, so it is not moved; but the disable is not known to have failed.
+        var d = EmergencyDisableService.DecideLockdown(
+            requested: true, disableAdSucceeded: false, "OU=Lockdown,DC=example,DC=test", "CN=u,OU=Staff,DC=example,DC=test",
+            disableNotConfirmed: true);
+
+        Assert.False(d.Proceed);
+        Assert.Equal(LockdownOutcome.Skipped, d.Outcome);
+        Assert.Equal("Whether the AD disable was made is not confirmed; the account was not moved.", d.Detail);
     }
 
     [Fact]
@@ -376,6 +389,7 @@ public class EmergencyDisableServiceTests : IDisposable
     [InlineData(LockdownOutcome.AlreadyInPlace, true)]
     [InlineData(LockdownOutcome.Skipped, false)]
     [InlineData(LockdownOutcome.Failed, false)]
+    [InlineData(LockdownOutcome.NotConfirmed, false)]
     public void IsOverallSuccess_LockdownOutcome_DecidesTheVerdict(LockdownOutcome outcome, bool expected)
     {
         // Everything else OK. A requested move that did not happen must fail the operation:
@@ -395,6 +409,7 @@ public class EmergencyDisableServiceTests : IDisposable
     [InlineData(LockdownOutcome.AlreadyInPlace, "SKIPPED")]
     [InlineData(LockdownOutcome.Skipped, "SKIPPED")]
     [InlineData(LockdownOutcome.Failed, "FAILED")]
+    [InlineData(LockdownOutcome.NotConfirmed, "NOT CONFIRMED")]
     [InlineData(LockdownOutcome.NotRequested, "NOT REQUESTED")]
     public void StepStatusFor_MapsEveryOutcome(LockdownOutcome outcome, string expected)
     {
@@ -523,7 +538,7 @@ public class EmergencyDisableServiceTests : IDisposable
 
         // kd-72: the choice as confirmed, captured above the handler's yield into moveToLockdown.
         Assert.Contains("var moveToLockdown = moveToLockdownOu;", page, StringComparison.Ordinal);
-        Assert.Contains("authState.User, moveToLockdown)", page, StringComparison.Ordinal);
+        Assert.Contains("authState.User, confirmedCloud, moveToLockdown)", page, StringComparison.Ordinal);
         Assert.DoesNotContain("moveToLockdownOu: false", page, StringComparison.Ordinal);
     }
 
@@ -620,6 +635,9 @@ public class EmergencyDisableServiceTests : IDisposable
         Assert.Equal("table-secondary", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.Skipped)));
         Assert.Equal("table-secondary", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.NotRequested)));
         Assert.Equal("table-danger", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.Failed)));
+
+        // A move that was sent and could not be read back is neither made nor failed: a warning, not a red row.
+        Assert.Equal("table-warning", EmergencyDisableService.RowClassFor(EmergencyDisableService.StepStatusFor(LockdownOutcome.NotConfirmed)));
     }
 
     [Theory]
@@ -755,7 +773,7 @@ public class EmergencyDisableServiceTests : IDisposable
                 "TestAuth"));
 
         var result = await service.DisableAsync(
-            MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser, moveToLockdownOu: false);
+            MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser, CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         // The gate allowed it: an ordinary operator gets BLOCKED here, this one gets SERVICED.
         Assert.Contains(result.Steps, s => s.Step == "ProtectedPrincipalCheck" && s.Status == "SERVICED");

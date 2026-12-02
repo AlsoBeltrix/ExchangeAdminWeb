@@ -1272,28 +1272,244 @@ Room mailbox metadata configuration and booking policy management.
 
 Rapidly disable a compromised user account across on-prem AD and Entra ID with session revocation.
 
-- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; a cloud-only
-  account is also disabled in Entra ID in the same run
+- Disables the AD account, resets its password and revokes Entra ID sessions in a single workflow; a cloud account
+  that is not synced is also disabled in Entra ID in the same run - when it is shown to be this account's, or the
+  operator included it (below)
+- **Which cloud account is written.** Before anything is written the run looks for the cloud account: first by the
+  account's on-premises SID (a search of users filtered to `onPremisesSecurityIdentifier`, with the module's own
+  Graph app - it needs `User.Read.All`, which its read of the account needs already), which finds the synced object
+  whatever its cloud name is; and by the account's name only when that search answers in full that nothing is under
+  the SID. What it finds decides what is written in the cloud, by object id. Whatever it finds - a cloud state
+  that cannot be read at all included (last item below) - the on-premises steps run: the disable, the password
+  reset, the lockdown move
+  - **shown before Confirm, and held to at the write.** The lookup is made when the account is looked up, and the
+    page shows what it found before anything is confirmed: which cloud account a run will act on and how it was
+    found, with its display name, user principal name, creation date, sync state and object id. The confirmation
+    lists exactly what will be done in the cloud for that, and nothing else. At the write the lookup is made
+    again, and the cloud writes go only to the object that was shown, found the same way: another object, another
+    kind of match, or the same object now not synced (a run would add a cloud disable the confirmation did not
+    list), writes nothing in the cloud - the on-premises steps run and the run is INCOMPLETE
+    (`INCOMPLETE - NOTHING WRITTEN IN THE CLOUD - NOT WHAT WAS CONFIRMED`, `cloudAccount: PlanChanged`), saying to
+    look the account up again;
+  - it carries this account's on-premises SID (`onPremisesSecurityIdentifier`), or is the object the lookup bound
+    the account to: it is the account's own, and nothing more is asked - unless the two disagree (it carries the SID
+    and the lookup bound another object id): then nothing is written to either, the run is INCOMPLETE
+    (`cloudAccount: NotTouched`) and says which two object ids disagree;
+  - it carries no on-premises identifier (an account outside the sync whose cloud account was created in the cloud,
+    or a synced object Entra ID reports no SID for): it is matched BY NAME ONLY. Nothing but its name ties it to
+    this account - a name that was reused is another person's account - so it is written only when the operator
+    ticks the box that names it, unticked by default. Left out, the on-premises steps run, it is not touched and the
+    run is INCOMPLETE (`cloudAccount: NameOnlyNotIncluded`), naming the account and saying what to do. Included, the
+    result, a `CloudAccount` step row (MATCHED BY NAME), the audit row (`cloudAccount`,
+    `nameOnlyMatchIncludedByOperator`) and the notice say it was matched by name and that the operator included
+    it. One switch, `EmergencyDisableService.NameOnlyMatches`, decides whether such a match is offered to the
+    operator (as shipped), never touched, or written without asking. A SYNCED cloud account Entra ID reports no
+    SID for is synced from some on-premises account, and the protection check was made on this one: nothing stable
+    ties the two. The distinguished name it reports as its source (`onPremisesDistinguishedName`) can be reused, and
+    Microsoft documents `onPremisesImmutableId` only as "used to associate an on-premises Active Directory user
+    account to their Microsoft Entra user object", not as any one directory attribute, so it is not matched to one.
+    Such an account is never written, ticked or not (`cloudAccount: SourceNotEstablished`, `INCOMPLETE - CLOUD
+    ACCOUNT UNDER THIS NAME IS SYNCED FROM AN ACCOUNT NOT SHOWN TO BE THIS ONE - NOT TOUCHED - SIGN-OUT OWED BY
+    HAND`, `secondSignOut: OwedByHand`; Sign out again does not act on it);
+  - the account under the name carries another on-premises account's SID: nothing is written to it. The
+    on-premises steps are done and the run is INCOMPLETE - a warning on the page, a row filed Failed with
+    `cloudAccount: NotTouched`, a notice stating `INCOMPLETE - CLOUD ACCOUNT UNDER THIS NAME NOT TOUCHED` - saying
+    why and what to do. Whether a sign-out is owed for this person is not known there, and the row says so
+    (`secondSignOut: NotKnown`), never `NotNeeded`;
+  - more than one account is under this account's own SID: none is written, and the run is INCOMPLETE
+    (`cloudAccount: SeveralUnderTheSid`, `INCOMPLETE - SEVERAL CLOUD ACCOUNTS CARRY THIS SID - NONE TOUCHED -
+    SIGN-OUT OWED BY HAND`). Their sessions stand, so a sign-out is owed and recorded as owed BY HAND
+    (`secondSignOut: OwedByHand`, an owed row): Sign out again will not act on them, and the page does not offer
+    it. In both cases the two cloud step rows say why they were not made;
+  - no cloud account is FOUND - nothing under the SID and nothing under the name, both answers received in full:
+    the on-premises steps run and nothing is written in the cloud (`CloudAccount` row NONE). What is known is that
+    this app found none in the tenant its Graph credential reads (named by the Secret ID that holds it): a cloud
+    account under another name with no SID on it, or a deleted one - deleted cloud accounts are not looked for -
+    gives the same answers. So the run is not presented as a plain success: the page shows a warning, the notice
+    states `DISABLED ON-PREMISES - NO CLOUD ACCOUNT FOUND` (the audit row stays Success, `cloudAccount: None`),
+    and each says that nothing was done in the cloud and to check Entra ID. An account with no SID to search by
+    is looked for by name only, and the run says so;
+  - the search or the read is not answered (a 429, a 5xx, a timeout), or Entra ID does not report whether the
+    account is synced (never read as "cloud-only"), or the module has no Graph credential (the `GetGraphCredentials`
+    row says so and names the field to set): the cloud state is not known - one rule (`CloudStateUnreadableRule`,
+    owner ruling 2026-12-01). The on-premises steps run as for any account; NOTHING is written or sent in the cloud,
+    since no cloud write is made on a state that was not read. The run is INCOMPLETE, never a success: a
+    `CloudAccount` row NOT READ, the page's warning, the closing row (filed Failed, `cloudAccount: Unreadable`,
+    `secondSignOut: OwedNow`), an owed row and the notice (`INCOMPLETE - CLOUD ACCOUNT COULD NOT BE READ - NOT
+    DISABLED OR SIGNED OUT IN THE CLOUD - SIGN OUT AGAIN NOW`) each say why it could not be read, that the cloud
+    account was therefore NOT disabled and its sessions NOT revoked, and that a sign-out is owed now: use Sign out
+    again once Entra ID answers (it makes its own lookup), or disable it and revoke its sessions in Entra ID by
+    hand. The confirmation says so before the run. Once Sign out again has revoked the sessions, the page's warning
+    no longer says to sign out now: it says the cloud account has been signed out (or that the owed sign-out is
+    done), names no on-premises disable it did not confirm, and leaves what is still owed to the follow-up's notice.
+    The authorization re-check and the protected-principal check
+    still refuse before anything is written
+- **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
+  access already issued can remain usable until it expires. Every text of the module says it that way - none says
+  that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
+  no sync changes. A cloud account the run disables itself (one that is not synced) is disabled first and signed
+  out after it, so that no sign-in falls between a revoke and a disable that follows it; a disable that is not
+  made does not hold the revoke back. A synced account is signed out, and its cloud disable is the sync's
 - **Synced accounts: the cloud lags.** For an account synced from on-premises, Entra ID takes the disabled state
-  from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled and
-  sign-in remains possible (how long depends on the environment's sync; the app does not know it), and a session
-  obtained in that window is not covered by the revoke made at the disable. Such a run is not shown as complete:
-  the steps carry a `SecondSignOut` row marked OWED, the page shows a warning in place of the green banner, the audit
-  log gets an `EmergencyDisable_SecondSignOutOwed` row beside the disable's own, and the security team and the
-  administrators get a follow-up mail naming the account and what to do. A cloud-only account, and a synced account
-  the cloud already showed disabled, owe nothing
-- **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket): reads
-  the cloud account's state and revokes its sessions again only when the cloud shows it disabled. While the cloud
-  still shows it enabled, or the state cannot be read, nothing is revoked and the page says the second sign-out is
-  still owed. Every run is audited: `EmergencyDisable_SecondSignOut` for a run that sent the revoke, and
-  `EmergencyDisable_SecondSignOut_Refused`, naming the step, for one that sent none (a missing ticket, a protected
-  account, an unavailable Graph secret, a cloud state that is still enabled or unreadable); a run that sent a
-  revoke is mailed as a disable is. It runs under the module's permission, protected-principal check and Graph secret. Nothing runs it
-  unattended: the app has no background worker, so the second sign-out is an operator's action
-- Notice on every disable action to the security team (`NotifySecurityTeam`) and to the administrators
-  (`Email:AdminNotificationEmail`), both, one mail per address (sweep-d item 32). Either list may be comma- or
-  semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result, that the security team
-  is not notified; the administrators are
+  from AD at the next directory sync and refuses a direct write. Until that sync the cloud account stays enabled:
+  new sign-in may remain possible (whether it does depends
+  on how the environment signs in, and how long on its sync; the app knows neither and assumes neither), and a
+  session obtained in that window is not covered by the revoke made at the disable. Whether that window is open is
+  decided on the cloud state read again after the on-premises disable and before the revoke - only an account the
+  cloud already showed disabled when the revoke was made has no window, so a sync landing after the revoke leaves
+  the second sign-out owed; a read that fails counts as open. That read is held to the account as the lookup was:
+  identifiers that now show the object is not this account's (another SID, another object) send it nothing - the
+  run is INCOMPLETE (`cloudAccount: NotTouched`) with a sign-out owed now; an object no longer synced gets its
+  revoke and NOT the direct disable it would now need, which was not confirmed (`DisableEntra` NOT MADE), and
+  what is owed says no sync will disable it
+- **A run that leaves a sign-out owed is not reported as finished.** The steps carry a `SecondSignOut` row marked
+  OWED; the page shows a warning in place of the green banner; the audit log gets an
+  `EmergencyDisable_SecondSignOutOwed` row beside the disable's own. The disable's own row is still filed Success
+  when every step it made worked - it records what was done, with `secondSignOut` and `revoke` saying what was not -
+  and its notice is NOT sent as a success: the subject, header and Status row state
+  `INCOMPLETE IN THE CLOUD - SECOND SIGN-OUT OWED`, and it carries what to do. One mail carries both; there is no
+  separate follow-up. A cloud account that is NOT synced and whose cloud disable this run did not make (refused, or
+  found still enabled when it was read back after an error) is left owed in the same way: no sync will ever disable
+  it, so the row, the mail (`FAILED - SECOND SIGN-OUT OWED`) and the page say to disable it in Entra ID or run the
+  disable again, and then use Sign out again. What is owed follows the cloud state last observed, not the reading
+  taken before the run: a read back that found the account enabled keeps it owed even if it was read disabled
+  before. One whose cloud disable is not confirmed ("A write that ended in an error is read back", below) is owed
+  too, and is not said to be still enabled
+- **A run whose own sign-out was not made** (Entra ID refused the revoke, or it was never sent) left the account's
+  refresh tokens and session cookies valid, which no sync changes; one sent and not answered - or answered with a
+  success that does not carry the action's affirmative `value: true`, which Graph documents as its answer - is not
+  confirmed, and they MAY remain valid. The step row, the owed row, the
+  notice (`NOT SIGNED OUT - SIGN OUT AGAIN NOW`, or `SIGN-OUT NOT CONFIRMED - ...`) and the page say so and say to
+  use Sign out again now, not after the sync. A revoke sent and not answered is an UNDETERMINED step, not a failed
+  one, and a run in which only that is in doubt is filed Undetermined; one never sent says so. When another step
+  failed as well the run is a failure and its notice says both: `FAILED - SIGN-OUT NOT CONFIRMED - SIGN OUT AGAIN
+  NOW`, red, as the page and the audit row are
+- **Sign out again** (on the result of such a disable, or after looking the account up later; needs a ticket) is a
+  write with a confirmation of its own. The button reads the account's state - first the on-premises account, by
+  its GUID with the module's own directory secret, put to the protection check again as it is now when it has
+  moved or been renamed; then the cloud account, found as above against that current identity, never the one the
+  page looked up (the confirmation shows the cloud account and how it is matched; one that is another account's
+  is not signed out; one matched by name only is signed out only when its box is ticked; and a confirmed run that
+  finds another object, or another kind of match, than the one shown sends nothing and says so) -
+  and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
+  - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
+    sessions are revoked and the sign-out is done. A sign-out a disable left owed is owed for the cloud object it
+    acted on - the owed row carries its `cloudObjectId` and `tenant` - and the page counts it done only for a revoke
+    of that object in that tenant. The page hands that object to the run, so a revoke of another object (the name
+    or the SID leads elsewhere now) is never done: it is filed `EmergencyDisable_SignOutNow`, an owed row names the
+    first object again, and the page and the notice (`Sign-out owed for`) say that one is STILL OWED;
+  - the cloud shows it disabled and the directory shows it ENABLED: its sessions are revoked, and the run is a
+    warning, never done - the next directory sync re-enables a synced account in the cloud, so the account has to
+    be disabled again. Filed `EmergencyDisable_SignOutNow` with an owed row; the notice states
+    `SIGNED OUT - BUT ENABLED ON-PREMISES - DISABLE IT AGAIN`;
+  - disabled on-premises, the cloud still enabled: its sessions are revoked now,
+    and a further sign-out stays owed until the cloud shows it disabled. That run is never reported as done: its
+    own audit action is `EmergencyDisable_SignOutNow`, an owed row follows it, and its notice states
+    `SIGNED OUT NOW - A FURTHER SIGN-OUT IS STILL OWED`;
+  - enabled on-premises and in the cloud, or a cloud-only account that is enabled: refused - the control signs out
+    an account that has been disabled and is no general sign-out. The module disables on-premises accounts and
+    cannot disable an account that exists only in the cloud: that refusal, and the refused disable of such an
+    account, say to disable it in Entra ID;
+  - the cloud state cannot be read, or the on-premises account cannot be read - whatever the cloud shows, and also
+    for a synced cloud account with no on-premises account bound to it: nothing is sent. The second is fail
+    closed for the protected-principal check too: that check judges the account by the distinguished name the
+    page holds, and only the read of the on-premises account, by its GUID, says where the account is now.
+  A revoke names the cloud account it went to by its own user principal name and object id - in the result when
+  that name is not the on-premises one (found by the SID, it can differ), and always in the notice (`Revoke target`,
+  whatever the answer; `Cloud account signed out` only beside an affirmative one) and the row (`cloudObjectId`, `cloudUserPrincipalName`).
+  Every run is audited, and so is every refusal: `EmergencyDisable_SecondSignOut` for a run that sent the revoke
+  (filed Undetermined, with `secondSignOut: Undetermined`, when it was not answered), and `EmergencyDisable_SecondSignOut_Refused`, naming the step, for
+  one that sent none - at the button or at the confirm - including the page's own authorization re-check and an
+  error that stops the run. A row the writer says it dropped, or that throws, leaves the revoke's result standing,
+  and the page and the notice (`AuditRow` FAILED) say the row could NOT be written: record it by hand. A run that
+  sent a revoke is mailed. It runs under the module's permission,
+  protected-principal check and secrets. Nothing runs it unattended: the app has no background worker, so the
+  sign-out is an operator's action
+- **A begun disable is on record.** Before its first write a disable writes an `EmergencyDisable_Begun` row - who,
+  which account, which ticket, what it is about to do - and its closing `EmergencyDisable` row, written after its
+  last write, carries the same `operationId` - and `targetDn`, where the account was when the run began, which
+  after a lockdown move is the location it came from. A Begun row with no closing row for the same operation needs
+  reconciling with the snapshot and the directory: the run may have been cut off among its writes, or finished
+  with a closing row the audit log could not take - the writer says when it drops a row, and the run then shows an
+  `AuditRow` FAILED step, the page and the notice say "The closing audit row of this run could NOT be written:
+  record it by hand". The account may be disabled, moved or neither, so check it. The snapshot written just before, `ExchangeAdminWeb\snapshots\<operation id>.json` under the audit log root,
+  holds what the account was before the run - enabled on-premises and in the cloud, its DN and GUID. The cloud
+  state is what the lookup read, written or not (`preState_EntraEnabled`), and null when none was read, beside how
+  the lookup came out (`preState_EntraLookup`: Unreadable, None, MatchedByName and so on) - never "disabled" for an
+  account that was not read. The Begun row and the snapshot also hold the cloud account about to be written - its
+  `cloudTenant`, `cloudObjectId` and `cloudUserPrincipalName` - and the cloud writes intended (`cloudWrites`:
+  `disable, revoke` for an account the run disables itself, `revoke` for a synced one), so a run cut off between
+  them is reconciled against that object, not a later lookup. Nothing
+  recovers such a run; running the disable again is safe
+- **A disable that has written always closes.** Every step reports its own failure, and an error that no step
+  caught among the writes is itself a step (`UnexpectedError`): the run still writes its closing row, decides what
+  is owed on the cautious reading (the cloud account taken as still enabled, the sign-out as made only if the
+  revoke was answered) and sends its notice, saying where it stopped
+- **A write that ended in an error is read back.** An error that comes once a write has been sent - a session that
+  dropped, a timeout, a 5xx - does not say that the write was not made. The on-premises disable and the lockdown
+  move then read the account back by its GUID, and the cloud disable reads the cloud object back by its id (a 4xx
+  other than 408 is Entra ID's answer that it was not made, and a request that never left was not made: neither is
+  read back; a 408, like a 5xx, is not a refusal). The cloud disable's one read is only what it observed: found
+  disabled or still enabled, the step stays NOT CONFIRMED, says what the read showed ("found disabled", "found still
+  enabled"), and the sign-out stays owed - the write may still land, or the read show a state from before it. A
+  move read back outside the lockdown OU is NOT CONFIRMED the same way ("not yet in the lockdown OU"): it may still
+  finish. Found as asked, the on-premises disable or the move is OK and its detail opens `Found in place after an
+  error`, the error kept - and a move found in place still gets its previous-OU stamp. A stamp whose write ended in an error is read back the same way
+  before it is called missing (`lockdownStampOutcome`: Stamped only when the Notes read back are exactly those read
+  before plus this run's line - an identical line an earlier run left the same day is not this run's - Failed when
+  they are as they were, NotConfirmed when they are neither, cannot be read, or no controller was located to read
+  them from). An on-premises disable found as it was is FAILED and says what the read
+  showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
+  once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
+  is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,
+  since the password may have been changed. What depends on a step that is not confirmed takes the
+  cautious reading for it: an account whose disable is not confirmed is not moved to the lockdown OU, and is owed
+  its sign-out as if it were disabled; a cloud account whose own disable is not confirmed is owed as if still
+  enabled, and is not said to be. A run in which only such steps are in doubt is not a success and not a known
+  failure: it is filed Undetermined, the page shows it as a warning that names the steps (never "failed or
+  partially completed"), and its notice states `NOT CONFIRMED - CHECK THE ACCOUNT` (with what is owed);
+  beside a step that failed, the run is a failure and its result names the steps that are not confirmed. The
+  notice's Lockdown line then opens DISABLE NOT CONFIRMED ON-PREMISES, or DISABLED - LOCKDOWN NOT CONFIRMED. The
+  controller is located before the run's first read: that read, the snapshot built from it and the on-premises
+  writes of a run go to one writable domain controller of the account's own domain, named by the
+  domain controller locator at the time of the run (the domain read from the account's distinguished name) - Sign
+  out again reads the on-premises account from one located the same way - and a
+  write that ended in an error is read back from that controller only - another may not yet show it, either way.
+  With no controller located, the writes go to whichever answers and such a write stays NOT CONFIRMED, never OK
+  or FAILED. A move found in place is stamped with where the account was, from the run's own snapshot
+- **Every refused disable is on record.** A disable refused before any write - the ticket, the protected-principal
+  check, the directory credential that is missing, an on-premises state that could not be read - leaves an
+  `EmergencyDisable_Refused` row naming the step. A check or a credential fetch that throws is that refusal too,
+  not an error with no row. A missing Graph credential or an unreadable cloud state is not a refusal: it is the
+  incomplete run above
+- Notice on every disable and on every sign-out that sent a revoke, to the security team (`NotifySecurityTeam`) and
+  to the administrators (`Email:AdminNotificationEmail`), both, one mail per distinct address (sweep-d item 32): an
+  address on both lists gets one mail, and counts for both audiences - each audience's outcome is over its whole
+  membership. Either list may be comma- or semicolon-separated. A blank `NotifySecurityTeam` still warns, on the page and in the result,
+  that the security team is not notified; the configured administrators are. A notice that is not sent leaves a gap
+  row of its own - `<the notice's action>_NotificationGap`, naming the notice - and the page says which notice it
+  was. The administrators' copy that does not go to every address leaves a gap row too (`recipients:
+  administrators`), and so does no administrator configured at all (`notification: NotConfigured`), whatever the
+  security team's list holds. A
+  notice does not wait on an audit row: a row that cannot be written - a run's own, an owed row, a gap row - is
+  logged, said where the run has a place to say it, and stops neither the rows after it nor the mail. The
+  disable notice's Lockdown line opens DISABLED only when the on-premises disable was made: with it failed the
+  line says NOT DISABLED ON-PREMISES, and the skipped cloud disable of a synced account says that no sync will
+  disable it - unless the account was read disabled before the run and nothing read since says otherwise: then
+  the line opens ALREADY DISABLED ON-PREMISES, and what is owed for its cloud account is decided as for a
+  disabled account (what was last observed of each side decides, apart from whether this run's write was made)
+- **A moved account is followed.** The on-premises account is read by its object GUID, never by a distinguished
+  name a move can change. An account held without its GUID is read under its name and taken for the account
+  selected only when that read carries the SID it was resolved with; its writes are then bound to the GUID that
+  read returned. Held with neither, the run is refused: nothing shows the object under the name is that account. A disable that moved the account to the lockdown OU hands it back under its new name, the
+  page holds it as that, and Sign out again reads it where it is. The protected-principal check reads group and OU
+  rules from where an account is, so it is made on the account as that read found it - its distinguished name,
+  sAMAccountName, user principal name, SID and mail address - and made again, before anything is written or sent,
+  when any of them differs from the lookup (moved, or renamed). A read that does not report the distinguished name,
+  the sAMAccountName, the SID or a user principal name the account was looked up with refuses the run: the check
+  cannot be made on what it did not read. One consequence: if the
+  lockdown OU is itself covered by a protected OU rule, Sign out again after the move needs an operator who may
+  service protected accounts
 - **Lockdown OU** (`LockdownOuDn`, optional): the OU a disabled account is moved into, where delegation does not allow routine re-enablement; blank makes the step unavailable.
   The field offers the OU browser. **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A6,
   slice V4) checks it as the step does, with `Get-ADOrganizationalUnit`: an OU is **verified**; nothing there, or a

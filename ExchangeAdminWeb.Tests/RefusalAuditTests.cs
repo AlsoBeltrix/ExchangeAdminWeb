@@ -30,13 +30,14 @@ public class RefusalAuditTests
     [Fact]
     public void EveryEmergencyDisableRefusal_WritesAnAuditRecord()
     {
-        // Eight early returns, all of them before the success-path LogAudit.
+        // Six early returns, all of them before the success-path LogAudit. A missing Graph credential and a cloud
+        // state that cannot be read are no longer refusals: the on-premises steps run for them.
         var body = Body(Source("EmergencyDisableService.cs"),
             "public async Task<EmergencyDisableResult> DisableAsync", "\n    private ");
 
         var refusals = System.Text.RegularExpressions.Regex.Matches(
             body, @"return new EmergencyDisableResult\(false,");
-        Assert.True(refusals.Count >= 8, $"Expected the refusal returns; found {refusals.Count}.");
+        Assert.True(refusals.Count >= 6, $"Expected the refusal returns; found {refusals.Count}.");
 
         var audited = System.Text.RegularExpressions.Regex.Matches(body, @"LogRefusal\(target,");
         Assert.Equal(refusals.Count, audited.Count);
