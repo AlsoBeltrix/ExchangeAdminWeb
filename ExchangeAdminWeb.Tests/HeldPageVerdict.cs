@@ -56,16 +56,27 @@ internal sealed class HeldPageVerdict
     public void Inject(object page, string route)
     {
         Navigation = new RecordingNavigation(route);
-        RecheckBeforeWriteHarness.SetProperty(page, "AuthStateProvider", AuthState);
-        RecheckBeforeWriteHarness.SetProperty(page, "AuthorizationService", Authorization);
-        if (page.GetType().GetProperty("Navigation", PrivateInstance) is not null)
-            RecheckBeforeWriteHarness.SetProperty(page, "Navigation", Navigation);
+        Property(page, "AuthStateProvider")!.SetValue(page, AuthState);
+        Property(page, "AuthorizationService")!.SetValue(page, Authorization);
+        Property(page, "Navigation")?.SetValue(page, Navigation);
+    }
+
+    // The page's own injected property, found on the page's type or the page type a test subclasses.
+    private static PropertyInfo? Property(object page, string name)
+    {
+        for (var type = page.GetType(); type is not null; type = type.BaseType)
+        {
+            if (type.GetProperty(name, PrivateInstance | BindingFlags.DeclaredOnly) is { } property)
+                return property;
+        }
+
+        return null;
     }
 
     /// <summary>Runs the page's <c>OnInitializedAsync</c> as the renderer starts it: up to the held check, and no further.</summary>
     public static Task Open(object page)
     {
-        var opening = (Task)page.GetType().GetMethod("OnInitializedAsync", PrivateInstance)!.Invoke(page, null)!;
+        var opening = (Task)page.GetType().GetMethod("OnInitializedAsync", PrivateInstance, Type.EmptyTypes)!.Invoke(page, null)!;
         Assert.False(opening.IsCompleted, "the page's check was not held: it finished before its verdict was released");
         return opening;
     }
