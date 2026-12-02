@@ -210,7 +210,7 @@ public class GraphTokenClientTests
         var token = await client.TakeTokenAsync(TestContext.Current.CancellationToken);
 
         var answer = await client.PreparePostNoContent("/groups", new { displayName = "x" }, token)
-            .SendForDocumentAsync(TimeSpan.FromMilliseconds(200))
+            .SendForDocumentAsync(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken)
             .WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
 
         Assert.True(answer.Ok);
