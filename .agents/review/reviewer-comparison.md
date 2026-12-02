@@ -1767,3 +1767,47 @@ Repairs: three Opus agents, the group modules first (`brief-d2bg-ra.md`; it lift
 locate into one shared place), then Licensing with Account Lockout (`-rb`), and the Graph modules, Cloud
 Password Reset and Message Analysis (`-rc`). Verified by gates and guard proofs; no further Codex pass (spend
 rule). Lessons added to `brief-d2-common.md` as item 12 for the families still to come.
+
+## Session check on action, slice 1, merge 17591c90 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base c95379af .. head
+17591c90; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/session-check-slice1-codex-2026-12-02.md`.
+
+Result: no CRITICAL; 2 HIGH, 5 MEDIUM, 4 LOW. Found sound: the reader is sent the requested SID and no
+ordinary path serves one SID's answer to another; a disabled answer outranks retained groups; the interval is
+measured on a monotonic clock from the lookup's start and expires at equality; a failed lookup does not refresh
+an old answer; joined waiters share an outcome and one waiter's cancellation leaves the lookup to the others;
+the sweep skips active lookups; an Unverified or Refused page request is a 403 that never initialises the page.
+Triage by the supervisor (2026-12-02), the quoted lines read:
+
+- 1 (HIGH, ADMITTED): the plan kept two sets of recorded answers until slice 4 (the page requests' new store
+  and the old revalidator's). So a refusal one path has just seen - the account disabled - does not unseat the
+  other path's older confirmation: a tab is ended and every reload still prerenders until the page answer ages
+  out; and the reverse through the circuit's fallback. Before this slice both paths read the same facts. The
+  plan's stated cost of two stores was "one extra lookup"; this cost it did not state. Repair, inside the
+  plan's scope (no change to what the owner approved): a newer directory observation for a SID supersedes the
+  older one in BOTH stores, whichever path made it; the timer, the fallback and the count stay as they are.
+- 2 (HIGH, ADMITTED): a caller's time-out clears the per-account lookup while the directory reader still holds
+  its slot until the native command exits; four such reads for one account take all four slots. Repair: the
+  per-account reservation is kept until the reader has let go; each caller is still Unverified at its own
+  deadline.
+- 3 (MEDIUM, ADMITTED): the 60 seconds start when the queued worker runs, not when the lookup was stamped, so
+  an answer can be published - and reused - more than 60 seconds after its recorded start. One absolute
+  deadline from creation.
+- 4 (MEDIUM, ADMITTED): a request that timed out or disconnected while its preparation was blocked still starts
+  a lookup when the preparation returns, and the audit detail blames the directory. Check the caller before
+  admitting new work; name a preparation time-out as that.
+- 5 (MEDIUM, ADMITTED): a reload that arrives during another's re-read of a recorded refusal takes the recorded
+  answer, then starts a second lookup instead of sharing the first's outcome.
+- README overstates what follows a removal, and its "at most one read per account per interval" (MEDIUM, LOW):
+  ADMITTED - both rewritten to what the code does.
+- Tests (MEDIUM, LOW, LOW): several page tests still drive the retired entry point; two timing tests can pass
+  for the wrong reason; the two-account test cannot see a lookup sent with the wrong SID. ADMITTED.
+- Base version (LOW): NOT APPLICABLE - bumped in the commit after the merge (676988d0).
+- Noted by the reviewer as older than the range and left: an account holding none of the app's groups is never
+  looked up (the plan's exec summary says so); the refusal writer re-reads the identity's name.
+
+Repairs: a fresh Opus agent, branch `fix/session-check-slice1-repairs` (scratchpad `brief-sca1r.md`), before
+slice 2 starts (slice 2 builds on the piece these change). Verified by gates and guard proofs; no further Codex
+pass (spend rule). Slice 2 gets its own one review.

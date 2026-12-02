@@ -686,6 +686,9 @@ public sealed class PermissionValidatorTests : IDisposable
     internal const string OtherSid = "S-1-5-21-1000000000-1000000000-1000000000-2001";
     internal const string UnrelatedSid = "S-1-5-21-1000000000-1000000000-1000000000-2002";
 
+    /// <summary>The section-access store the last scripted validator reads its servicer entries from: its reads can be made to fail.</summary>
+    private AttributeEditorHarness.SwitchableStore? _sectionStore;
+
     private (PermissionValidator validator, ScriptedPpService pp) CreateValidatorWithScriptedResolution(
         bool addressOnlyConfig = false,
         string[]? excludedUsers = null,
@@ -765,8 +768,8 @@ public sealed class PermissionValidatorTests : IDisposable
             serviceProvider.GetService(typeof(IIdentityResolver)).Returns(resolver);
 
         // A servicer row is written to this validator's own store, as every other row here is (aud-a26q).
-        var sectionAccessRepo = new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(
-            TestConfigStore.Create(testDir));
+        _sectionStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(testDir));
+        var sectionAccessRepo = new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(_sectionStore);
         if (servicerSid is not null)
         {
             sectionAccessRepo.SaveAll(new Dictionary<string, string[]>
@@ -996,6 +999,63 @@ public sealed class PermissionValidatorTests : IDisposable
             Assert.Null(result.Mailbox);
         }
     }
+
+    // A protected target whose servicer entry cannot be read: nothing is known of the operator's grant, so it is refused
+    // as a check that could not be made - never as the protected target's refusal.
+    [Fact]
+    public async Task AProtectedTargetWhoseServicerEntryCannotBeRead_IsRefusedAsACheckThatCouldNotBeMade()
+    {
+        const string servicerSid = "S-1-5-21-1-2-3-4001";
+        var (validator, pp) = CreateValidatorWithScriptedResolution(addressOnlyConfig: true, servicerSid: servicerSid);
+        pp.ResolveTo = SharedMailbox(SharedGuid);
+        pp.CheckResult = ProtectedPrincipalResult.Protected("Target is a protected principal.", "User:vip");
+        _sectionStore!.ReadsFail = true;
+
+        var result = await validator.ValidateTargetMailboxAsync("shared@contoso.com", Servicer(servicerSid), "MailboxPermissions");
+
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Error);
+        Assert.True(result.ServicerUnreadable);
+        Assert.Null(result.ServicedNote);
+        Assert.Null(result.Mailbox);
+    }
+
+    // A serviced allow carries the rules the target matched, so the write's re-check decides who may service it again
+    // from the servicer entry as it stands then; an allow of a target that is not protected states it as not protected.
+    [Fact]
+    public async Task AServicedAllow_StatesTheTargetForTheRecheck_ByTheRulesItMatched()
+    {
+        const string servicerSid = "S-1-5-21-1-2-3-4001";
+        var (validator, pp) = CreateValidatorWithScriptedResolution(addressOnlyConfig: true, servicerSid: servicerSid);
+        pp.ResolveTo = SharedMailbox(SharedGuid);
+        pp.CheckResult = ProtectedPrincipalResult.Protected("Target is a protected principal.", "User:vip", "Group:VIPs");
+        var servicer = Servicer(servicerSid);
+
+        var result = await validator.ValidateTargetMailboxAsync("shared@contoso.com", servicer, "MailboxPermissions");
+
+        Assert.Null(result.Error);
+        Assert.False(result.ServicerUnreadable);
+        Assert.Equal(["User:vip", "Group:VIPs"], result.MatchedRules);
+        var notServiced = new WriteRefusal("refused for the test", WriteRefusal.ProtectedPrincipalStep);
+        var servicers = new ProtectedPrincipalServicerService(
+            new SectionAccessService(new ConfigurationBuilder().Build(), Substitute.For<ILogger<SectionAccessService>>(),
+                Substitute.For<IWebHostEnvironment>(), new ModuleCatalog(), new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(_sectionStore!)),
+            Substitute.For<ILogger<ProtectedPrincipalServicerService>>());
+        var target = result.ForRecheck(servicers, "MailboxPermissions", notServiced);
+        Assert.Equal((result.ServicedNote, (WriteRefusal?)null), target.Decide(servicer));
+        _sectionStore!.ReadsFail = true;
+        Assert.True(target.Decide(servicer).Refusal!.CouldNotBeMade);
+        _sectionStore.ReadsFail = false;
+
+        pp.CheckResult = ProtectedPrincipalResult.NotProtected();
+        var ordinary = await validator.ValidateTargetMailboxAsync("shared@contoso.com", servicer, "MailboxPermissions");
+        Assert.Null(ordinary.MatchedRules);
+        Assert.Same(TargetProtection.NotProtected, ordinary.ForRecheck(servicers, "MailboxPermissions", notServiced));
+    }
+
+    private static System.Security.Claims.ClaimsPrincipal Servicer(string servicerSid) =>
+        new(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, @"CONTOSO\servicer"),
+             new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, servicerSid)], "TestAuth"));
 
     [Fact]
     public async Task NothingConfigured_TheTargetIsStillBoundToTheMailboxExchangeNames()

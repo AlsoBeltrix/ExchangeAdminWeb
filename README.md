@@ -17,6 +17,15 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
+- **Permission:** checked before the ticket and the mailbox are looked up, and again by the write itself immediately
+  before each command it sends - Full Access, Send As, each side of a Send As on a synced mailbox, and every CSV row.
+  Each check reads the app's own access settings afresh (the module enabled, its section access and groups, and for a
+  protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
+  detected by the next successful session re-check (see Session Revalidation). A refusal before the first command
+  writes nothing; one before a later command leaves what was already written standing and says what was not sent. A
+  check that could not be made - a servicer entry that cannot be read included - is told and recorded as
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator stops the rest of that
+  row and every later row; a protected mailbox the operator may no longer service refuses its own row
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -37,6 +46,14 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   removed by its SID, and no grantee is mailed for it - only the owner, the administrators' mail saying why (see "The
   grantee a permission write names" below)
 - On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
+- **Permission:** checked before the ticket and the mailbox are looked up, and again by the write itself immediately
+  before each command it sends - the Add that follows a Set answered "no entry", and every CSV row, included. Each
+  check reads the app's own access settings afresh (the module enabled, its section access and groups, and for a
+  protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
+  detected by the next successful session re-check (see Session Revalidation). A denial refuses with nothing written;
+  a check that could not be made - a servicer entry that cannot be read included - is told and recorded as
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator refuses every later
+  row; a protected mailbox the operator may no longer service refuses its own row
 
 ### Exchange Migration (`/migration`)
 
@@ -56,6 +73,20 @@ Check migration eligibility and create move batches between Exchange Online and 
   completed for anyone while it is set), **several objects** (groups in several domains; the check excludes the members of
   each), or **could not verify**. **Remove now** takes that one comma entry out and keeps the others
 - Checks on-prem mailbox and archive size before cloud migrations. The `CloudQuotaGB` limit applies to the primary mailbox and the archive separately; their combined size is not a criterion
+- **A mailbox or batch action asks your permission again immediately before it is sent.** Complete, Pause, Resume
+  and Clear, for one mailbox or a selection, and the batch toolbar's actions on the ticked batches, ask the
+  `MigrationManage` permission when you confirm and again for each mailbox or batch with its Exchange Online connection
+  held, just before the command. Each ask reads the app's own access settings and
+  whether the session has been revoked; a removal from a directory group is detected by the next successful session
+  re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`;
+  one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
+  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve asks before each of
+  its up to seven writes; one stopped after some of them says "stopped part-way" and names the steps applied and the
+  steps not attempted, recorded and mailed as that. The creates are not yet asked again at each write
+- **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
+  is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
+  read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with
+  `refusedAt`; a store that cannot be read says "Authorization could not be re-checked" and queues nothing
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
@@ -2623,10 +2654,8 @@ rendered (aud-a29g).
   page load - and is compared exactly as a fresh one: it confirms, or it refuses for its own reason.
   Each such fallback is logged as a warning with a running count. Two failed lookups in a row end the
   session, whatever the interval (rev-b5, rev-e1). The count is the account's, not one tab's: a
-  failed read seen by an open tab's check, a new tab's first check, a page request or a reload all
-  charge the same count, so a reload whose read is the second failure in a row is refused ("This
-  page was not shown") rather than shown from the old answer, and a new tab does not start the
-  count again. A
+  failed read seen by an open tab's check or a new tab's first check charges the same count, and a
+  new tab does not start the count again. Page requests neither use nor charge it (below). A
   read the directory answers starts the count again. Tabs whose reads were already under way when a
   failure was counted, and fail with it, are that same failure and are not counted again; a read
   started after it is.
@@ -2645,14 +2674,16 @@ rendered (aud-a29g).
   request gets a short "This page was not shown" page (HTTP 403) instead of the page - nothing of
   the page, its menu or its initialization runs - with the reason and a Reload link, and writes one
   audit line (trigger `PageRequest`, `path` the page asked for - path base and path, never the query
-  string, at most 256 characters; aud-a29i). If the check cannot be completed, and no recent answer
-  stands in for it as above, the page is refused (fail closed); during a directory outage a page load waits for the lookup, at most 60 seconds, and the
-  status frame shows it loading. The directory is not read for every page: an answer read for the
-  same account within `RevalidationInterval` - by an earlier page request or by one of its open
-  tabs' checks - confirms the request (unless the account has already had two failed lookups in a
-  row, when the request reads again), while a refusal is always decided by a fresh read, so
-  restored access works at the next request. So page loads cost at most one extra directory read
-  per account per interval, made by the first page load after a quiet interval. An operator
+  string, at most 256 characters; aud-a29i). If the check cannot be made - the lookup fails or does
+  not answer within 60 seconds, or the access settings or the sign-in cannot be read - the page is
+  refused (fail closed) and the audit line's reason is `Unverified`; no older answer stands in for
+  it, no failure is counted, and nothing else changes. During a directory outage a page load waits
+  for the lookup, at most 60 seconds, and the status frame shows it loading. Page requests keep
+  their own answers, apart from the open tabs' checks: an answer whose lookup started less than
+  `RevalidationInterval` ago confirms the request without a read; when none does, one lookup is
+  made for the account, shared by every page request that needs it meanwhile. A refusal is always
+  decided by a fresh read, so restored access works at the next request. So page loads cost at most
+  one directory read per account per interval, beside the tabs' own checks. An operator
   removed from a group within one interval of their account's last check can therefore still have
   one page rendered; the tab it opens is ended by its own check on connect, and every later page
   request is refused. The off-switch turns this check off too.

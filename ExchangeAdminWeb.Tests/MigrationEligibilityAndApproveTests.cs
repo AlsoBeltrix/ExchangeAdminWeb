@@ -375,7 +375,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
     {
         _exchange.Batches[Address] = Batch(Address);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Approved skipped items and initiated completion for {Address}.", result.Message);
@@ -398,7 +398,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         Fail("Complete-MigrationBatch", how, message);
         var service = _exchange.Service();
         var page = _exchange.Page(service);
-        Func<Task<PermissionResult>> approve = () => service.ApproveMigrationUserAsync(Address);
+        Func<WriteAuthority, Task<PermissionResult>> approve = authority => service.ApproveMigrationUserAsync(Address, authority);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
 
@@ -424,7 +424,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         _exchange.Batches[Address] = Batch(Address);
         Fail("Set-MigrationBatch -CompleteAfter", "error", "the batch is completed and cannot be changed");
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -442,7 +442,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
     {
         _exchange.MigrationUsers[Address] = Row(("Identity", Address), ("Status", "NeedsApproval"));
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Approved skipped items and initiated completion for {Address}.", result.Message);
@@ -458,7 +458,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
     {
         Fail("Get-MigrationBatch", how, Refusal);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal($"Could not tell whether {Address} is in a migration batch of its own: {Refusal}. Nothing was changed.", result.Message);
@@ -474,7 +474,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         _exchange.Batches[Address] = Batch(Address);
         _exchange.Behaviour["ReadBackRefused"] = Refused("the batch is being updated");
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Approved skipped items and initiated completion for {Address}.", result.Message);
@@ -492,7 +492,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         _exchange.Batches[Address] = Batch(Address);
         _exchange.Behaviour["SetBatchChangesNothing"] = true;
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(

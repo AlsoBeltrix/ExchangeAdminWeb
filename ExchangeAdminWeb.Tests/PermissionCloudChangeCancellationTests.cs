@@ -108,13 +108,13 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         return (page, grant) switch
         {
             (MailboxPage, true) => ((MailboxPermissionService)service).AddMailboxPermissionsAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, autoMapping: false, cancellationToken),
+                Target, validated, Other, fullAccess: true, sendAs: true, autoMapping: false, cancellationToken, authority: WriteAuthorityStandIn.Allowing()),
             (MailboxPage, false) => ((MailboxPermissionService)service).RemoveMailboxPermissionsAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, authority: WriteAuthorityStandIn.Allowing()),
             (CalendarPage, true) => ((CalendarPermissionService)service).SetCalendarPermissionAsync(
-                Target, validated, Other, CalendarAccessRight.Reviewer, cancellationToken),
+                Target, validated, Other, CalendarAccessRight.Reviewer, cancellationToken, WriteAuthorityStandIn.Allowing()),
             (CalendarPage, false) => ((CalendarPermissionService)service).RemoveCalendarPermissionAsync(
-                Target, validated, Other, cancellationToken),
+                Target, validated, Other, cancellationToken, WriteAuthorityStandIn.Allowing()),
             _ => throw new ArgumentOutOfRangeException(nameof(page), page, "not a page these tests drive"),
         };
     }
@@ -449,6 +449,109 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         Assert.Equal([nameof(EmailService.SendAdminNotificationAsync)], Notifications());
     }
 
+    // Calendar Permissions' single change: the permission withdrawn - or the circuit marked revoked while the operator it
+    // holds still passes every policy - after the page's own ask and the protected-principal check, while the change reads
+    // its folder. The service's ask at the command refuses: nothing is sent, the row records the refusal as found at the
+    // re-check, and the administrator sees it on the rendered page.
+    [Theory]
+    [InlineData(true, "permission")]
+    [InlineData(true, "circuit")]
+    [InlineData(false, "permission")]
+    [InlineData(false, "circuit")]
+    public async Task ACalendarChange_WithdrawnAfterThePagesAsk_IsRefusedAtTheCommand_ShownAndRecorded(bool grant, string how)
+    {
+        _h.HoldsACalendarEntry(Other);
+        var permitted = true;
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(_ => Task.FromResult(permitted ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+        var component = SubmitPage(CalendarPage, grant, new RecordingProgress(), CloudService(CalendarPage, _h.Pool), authorization);
+        var revocation = (ExchangeAdminWeb.Authorization.CircuitRevocation)component.GetType().GetProperty("Revocation", Members)!.GetValue(component)!;
+        _h.AtCall = command =>
+        {
+            if (command != "Get-MailboxFolderStatistics")
+                return;
+            if (how == "circuit")
+                revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+            else
+                permitted = false;
+        };
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var shown = Assert.IsType<PermissionResult>(GetField(component, "result"));
+        Assert.False(shown.Success);
+        Assert.StartsWith(SelfGrantRefusalRecord.ReauthorizationDenied, shown.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo(grant ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal(ChangeAction(CalendarPage, grant), Text(record, "action"));
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, Text(record, "error"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(record, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.False(record.TryGetProperty(ProtectedPrincipalServicing.AuditKey, out _));
+        Set(component, "Config", _h.Config); // the page's markup reads its settings
+        Assert.Contains(SelfGrantRefusalRecord.ReauthorizationDenied, Rendered(component), StringComparison.Ordinal);
+    }
+
+    // Mailbox Permissions' single change, as Calendar's: the permission withdrawn - or the circuit marked revoked while the
+    // operator it holds still passes every policy - after the page's own ask and the protected-principal check, while the
+    // change reads the mailbox. The service's ask at the command refuses: nothing is sent, the row records the refusal as
+    // found at the re-check, and the administrator sees it on the rendered page.
+    [Theory]
+    [InlineData(true, "permission")]
+    [InlineData(true, "circuit")]
+    [InlineData(false, "permission")]
+    [InlineData(false, "circuit")]
+    public async Task AMailboxChange_WithdrawnAfterThePagesAsk_IsRefusedAtTheCommand_ShownAndRecorded(bool grant, string how)
+    {
+        var permitted = true;
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(_ => Task.FromResult(permitted ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+        var component = SubmitPage(MailboxPage, grant, new RecordingProgress(), CloudService(MailboxPage, _h.Pool), authorization);
+        var revocation = (ExchangeAdminWeb.Authorization.CircuitRevocation)component.GetType().GetProperty("Revocation", Members)!.GetValue(component)!;
+        _h.AtCall = command =>
+        {
+            if (command != "Get-Mailbox")
+                return;
+            if (how == "circuit")
+                revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+            else
+                permitted = false;
+        };
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var shown = Assert.IsType<PermissionResult>(GetField(component, "result"));
+        Assert.False(shown.Success);
+        Assert.StartsWith(SelfGrantRefusalRecord.ReauthorizationDenied, shown.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Writes);
+        var record = Assert.Single(_h.AuditRows(), row => Text(row, "action") == ChangeAction(MailboxPage, grant));
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, Text(record, "error"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(record, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.False(record.TryGetProperty(ProtectedPrincipalServicing.AuditKey, out _));
+        Set(component, "Config", _h.Config); // the page's markup reads its settings
+        Assert.Contains(SelfGrantRefusalRecord.ReauthorizationDenied, Rendered(component), StringComparison.Ordinal);
+    }
+
+#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
+    /// <summary>What the administrator sees: the page's rendered text, from a tree the renderer itself accepts.</summary>
+    private static string Rendered(ComponentBase page)
+    {
+        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+        page.GetType().GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
+        (typeof(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [page]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+
     // ---- the page harness --------------------------------------------------------------------------------------------
 
     /// <summary>The row a page files for its single change: Mailbox Permissions' a Full Access change, Calendar's a Reviewer one.</summary>
@@ -523,6 +626,7 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
 
         Set(component, "AuthStateProvider", auth);
         Set(component, "AuthorizationService", authorization);
+        Set(component, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(component, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
         Set(component, "Validator", _h.NothingProtectedValidator(ExchangeKnowsTheTargetAndTheOperator()));
         Set(component, "Audit", _h.Audit);

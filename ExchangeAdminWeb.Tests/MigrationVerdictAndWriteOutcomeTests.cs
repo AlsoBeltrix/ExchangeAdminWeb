@@ -200,7 +200,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
         if (handler == "ExecuteBulkBatchAction")
         {
             Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-            Func<string, Task<PermissionResult>> stop = name => service.StopMigrationBatchAsync(name);
+            Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
             await Call(page, handler, (IReadOnlyList<string>)[], (IReadOnlyList<MigrationBatchSkip>)[new(BatchName, "Completed")],
                 stop, "StopMigrationBatch", "Migration_StopSelected", "Queued to stop", "INC0001");
             label = "StopMigrationBatch on 0 batch(es)"; // aud-a68: the run's own name; it was "Removing completed batches" whatever ran
@@ -208,7 +208,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
         else
         {
             Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Completed" } });
-            Func<string, Task<PermissionResult>> pause = email => service.StopMigrationUserAsync(email);
+            Func<string, WriteAuthority, Task<PermissionResult>> pause = (email, authority) => service.StopMigrationUserAsync(email, authority);
             await Call(page, handler, new MigrationUserActionPlan([], [new(Address, "Completed")]), pause,
                 "StopMigrationUser", "Migration_PauseSelected", "Paused", "INC0001");
             label = "Applying the bulk mailbox action";
@@ -228,7 +228,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                         _exchange.Failures["Stop-MigrationUser"] = Refused("the mailbox is not moving");
                     var service = _exchange.Service();
                     var page = Page(service, email);
-                    Func<Task<PermissionResult>> stop = () => service.StopMigrationUserAsync(Address);
+                    Func<WriteAuthority, Task<PermissionResult>> stop = authority => service.StopMigrationUserAsync(Address, authority);
                     await Call(page, handler, stop, "StopMigrationUser", Address, "INC0001");
                     return ($"StopMigrationUser on {Address}", Shown(page, "batchActionResult"));
                 }
@@ -238,7 +238,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                         _exchange.Failures["Stop-MigrationBatch"] = Refused("the batch is not moving");
                     var service = _exchange.Service();
                     var page = Page(service, email);
-                    Func<Task<PermissionResult>> stop = () => service.StopMigrationBatchAsync(BatchName);
+                    Func<WriteAuthority, Task<PermissionResult>> stop = authority => service.StopMigrationBatchAsync(BatchName, authority);
                     await Call(page, handler, stop, "StopMigrationBatch", BatchName, "INC0001");
                     return ($"StopMigrationBatch on {BatchName}", Shown(page, "batchActionResult"));
                 }
@@ -249,7 +249,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                     var service = _exchange.Service();
                     var page = Page(service, email);
                     Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-                    Func<string, Task<PermissionResult>> stop = name => service.StopMigrationBatchAsync(name);
+                    Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
                     await Call(page, handler, (IReadOnlyList<string>)[BatchName], (IReadOnlyList<MigrationBatchSkip>)[], stop,
                         "StopMigrationBatch", "Migration_StopSelected", "Queued to stop", "INC0001");
                     return ("StopMigrationBatch on 1 batch(es)", Shown(page, "batchActionResult")); // aud-a68: the run's own name
@@ -261,7 +261,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                     var service = _exchange.Service();
                     var page = Page(service, email);
                     Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Syncing" } });
-                    Func<string, Task<PermissionResult>> pause = address => service.StopMigrationUserAsync(address);
+                    Func<string, WriteAuthority, Task<PermissionResult>> pause = (address, authority) => service.StopMigrationUserAsync(address, authority);
                     await Call(page, handler, new MigrationUserActionPlan([Address], []), pause,
                         "StopMigrationUser", "Migration_PauseSelected", "Paused", "INC0001");
                     return ("Applying the bulk mailbox action", Shown(page, "batchActionResult"));

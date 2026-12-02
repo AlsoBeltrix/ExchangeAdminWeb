@@ -1749,7 +1749,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var bulk = await new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace)
             .ProcessMailboxPermissionsCsvAsync(
                 new MemoryStream(Encoding.UTF8.GetBytes(csv)), isAdd: true, _h.NothingProtectedValidator(resolver), Logon,
-                _h.Audit, Email(), "10.0.0.5", "INC100", actingUser, reauthorize: () => Task.FromResult<string?>(null));
+                _h.Audit, Email(), "10.0.0.5", "INC100", actingUser, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(0, bulk.SuccessCount);
         Assert.Equal(1, bulk.FailedCount);
@@ -1773,7 +1773,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var bulk = await new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace)
             .ProcessCalendarPermissionsCsvAsync(
                 new MemoryStream(Encoding.UTF8.GetBytes(csv)), isSet: true, _h.NothingProtectedValidator(resolver), Logon,
-                _h.Audit, Email(), "10.0.0.5", "INC100", actingUser, reauthorize: () => Task.FromResult<string?>(null));
+                _h.Audit, Email(), "10.0.0.5", "INC100", actingUser, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(0, bulk.SuccessCount);
         Assert.Equal(1, bulk.FailedCount);
@@ -1802,11 +1802,11 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
             ? await new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace)
                 .ProcessMailboxPermissionsCsvAsync(
                     new MemoryStream(Encoding.UTF8.GetBytes("Target,User,FullAccess,SendAs,AutoMapping\n" + string.Concat(rows.Select(user => $"{Target},{user},True,False,False\n")))),
-                    isAdd: true, validator, Logon, _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, reauthorize: () => Task.FromResult<string?>(null))
+                    isAdd: true, validator, Logon, _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, permission: WriteAuthorityStandIn.Permission(_ => true))
             : await new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace)
                 .ProcessCalendarPermissionsCsvAsync(
                     new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + string.Concat(rows.Select(user => $"{Target},{user},Reviewer\n")))),
-                    isSet: true, validator, Logon, _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, reauthorize: () => Task.FromResult<string?>(null));
+                    isSet: true, validator, Logon, _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal((0, 2), (bulk.SuccessCount, bulk.FailedCount));
         Assert.Equal([NotInTheForest(@"corp\jdoe", "corp"), Malformed(@"corp\ jdoe")], bulk.Entries.Select(entry => entry.Message));
@@ -1840,13 +1840,13 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
             return await new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace)
                 .ProcessCalendarPermissionsCsvAsync(
                     new MemoryStream(Encoding.UTF8.GetBytes("Target,User,AccessRight\n" + rows)), isSet: grant, validator, Logon,
-                    _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, reauthorize: () => Task.FromResult<string?>(null));
+                    _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, permission: WriteAuthorityStandIn.Permission(_ => true));
         }
 
         return await new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace)
             .ProcessMailboxPermissionsCsvAsync(
                 new MemoryStream(Encoding.UTF8.GetBytes("Target,User,FullAccess,SendAs,AutoMapping\n" + rows)), isAdd: grant, validator, Logon,
-                _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, reauthorize: () => Task.FromResult<string?>(null));
+                _h.Audit, Email(), "10.0.0.5", "INC100", Jdoe, permission: WriteAuthorityStandIn.Permission(_ => true));
     }
 
     private static string NoUserAction(bool calendar, bool grant) => calendar

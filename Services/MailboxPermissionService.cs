@@ -47,16 +47,23 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// when <paramref name="sendAs"/> is asked for a mailbox Exchange Online reports as synced; such a change given none is
     /// refused before anything is written.
     /// </param>
-    /// <param name="reauthorize">
-    /// The module's permission, asked once more immediately before the first write command, the connection held and the
-    /// reads done: a refusal there sends nothing and is the change's refusal. None asks nothing more.
+    /// <param name="authority">
+    /// Everything the change was allowed on, asked once more immediately before each write command, the connection held
+    /// and the reads done - Full Access, Send As, and each side of a Send As on a synced mailbox. A refusal before the
+    /// first sends nothing and is the change's refusal (<see cref="PermissionResult.RecheckRefusal"/>); one before a later
+    /// write leaves what was written standing, said, and sends nothing more. None handed over refuses.
     /// </param>
-    public async Task<PermissionResult> AddMailboxPermissionsAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs, bool autoMapping,
-        CancellationToken cancellationToken = default, SendAsOnPrem? onPrem = null, Func<Task<string?>>? reauthorize = null)
+    public Task<PermissionResult> AddMailboxPermissionsAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs, bool autoMapping,
+        CancellationToken cancellationToken = default, SendAsOnPrem? onPrem = null, WriteAuthority? authority = null) =>
+        AddMailboxPermissionsAsync(targetMailbox, mailbox, user, fullAccess, sendAs, autoMapping, cancellationToken, onPrem,
+            new CommandRecheck(authority, _logger, "a mailbox permission write"));
+
+    /// <summary>The grant, asking <paramref name="recheck"/> before each write: a CSV row hands its own, which says what refused the row.</summary>
+    private async Task<PermissionResult> AddMailboxPermissionsAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs, bool autoMapping,
+        CancellationToken cancellationToken, SendAsOnPrem? onPrem, CommandRecheck recheck)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        var recheck = RecheckAtTheCommand(reauthorize, "a mailbox permission write");
         if (sendAs && SendAsRefusal(targetMailbox, mailbox, user, onPrem) is { } refusal)
             return RefusedAt(IdentityBindingRefusalStep, refusal);
 
@@ -71,8 +78,6 @@ public class MailboxPermissionService : ExchangeServiceBase
             (onPremHalf, var notReady, var notReadyAt) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
             if (notReady is not null)
                 return RefusedAt(notReadyAt, notReady);
-            if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
-                return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, denied);
         }
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
@@ -119,8 +124,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // takes its connection back as for any other throw - before the mark, so nothing was sent. The pool runs this
                 // call once (no retry), so no earlier attempt can have sent anything.
                 cancellationToken.ThrowIfCancellationRequested();
-                if (RefusalAtTheCommand(recheck) is { } withdrawn)
-                    return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, withdrawn); // nothing was sent
+                if (RefusalAtTheCommand(recheck) is not null)
+                    return RefusedAtTheRecheck(recheck.Refusal!); // nothing was sent
                 submission.Submitting(); // aud-a76: the first write command is invoked below
 
                 if (fullAccess)
@@ -137,7 +142,13 @@ public class MailboxPermissionService : ExchangeServiceBase
                     }));
                 }
 
-                if (sendAs)
+                // Send As is a write of its own: after Full Access, everything the change was allowed on is asked again before
+                // it, and a refusal leaves Full Access standing and sends nothing more.
+                if (sendAs && fullAccess && RefusalAtTheCommand(recheck) is not null)
+                {
+                    outcomes.Add(RefusedBeforeItsWrite("SendAs", recheck.Refusal!));
+                }
+                else if (sendAs)
                 {
                     outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox.Identity, trustee, ReadBackPause, notes, bothSides && onPremHalf!.GranteeAccount is not null ? NothingWrittenOnPremises : "", granted: true, TryRight(ps, tracker, "SendAs", own =>
                     {
@@ -156,7 +167,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         var result = bothSides && written is not null
-            ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault())
+            ? await WithOnPremSendAsAsync(grant: true, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault(), recheck)
             : WithFoundSide(cloud, written);
         return NamingTheGranteeWritten(result, written, trustee);
     }
@@ -184,13 +195,18 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <param name="mailbox">As on <see cref="AddMailboxPermissionsAsync"/>: null refuses.</param>
     /// <param name="cancellationToken">kd-81. As on <see cref="AddMailboxPermissionsAsync"/>: looked at as the change starts, by the pool's wait for a connection (kd-58 A6) and immediately before its first write command, nothing after.</param>
     /// <param name="onPrem">As on <see cref="AddMailboxPermissionsAsync"/>: the on-premises half of a Send As on a synced mailbox.</param>
-    /// <param name="reauthorize">As on <see cref="AddMailboxPermissionsAsync"/>: asked once more immediately before the first write command.</param>
-    public async Task<PermissionResult> RemoveMailboxPermissionsAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
-        CancellationToken cancellationToken = default, SendAsOnPrem? onPrem = null, Func<Task<string?>>? reauthorize = null)
+    /// <param name="authority">As on <see cref="AddMailboxPermissionsAsync(string, ValidatedMailbox?, string, bool, bool, bool, CancellationToken, SendAsOnPrem?, WriteAuthority?)"/>: asked once more immediately before each write command.</param>
+    public Task<PermissionResult> RemoveMailboxPermissionsAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
+        CancellationToken cancellationToken = default, SendAsOnPrem? onPrem = null, WriteAuthority? authority = null) =>
+        RemoveMailboxPermissionsAsync(targetMailbox, mailbox, user, fullAccess, sendAs, cancellationToken, onPrem,
+            new CommandRecheck(authority, _logger, "a mailbox permission write"));
+
+    /// <summary>The removal, asking <paramref name="recheck"/> before each write, as the grant's.</summary>
+    private async Task<PermissionResult> RemoveMailboxPermissionsAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
+        CancellationToken cancellationToken, SendAsOnPrem? onPrem, CommandRecheck recheck)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        var recheck = RecheckAtTheCommand(reauthorize, "a mailbox permission write");
 
         // A removal typed as a SID names one entry exactly, on the side the mailbox lives on: nothing is resolved or
         // bound for it, and it is made there alone - the entry of a holder no directory finds has no other side.
@@ -207,8 +223,6 @@ public class MailboxPermissionService : ExchangeServiceBase
             (onPremHalf, var notReady, var notReadyAt) = await PrepareOnPremHalfAsync(targetMailbox, mailbox, onPrem!, cancellationToken);
             if (notReady is not null)
                 return RefusedAt(notReadyAt, notReady);
-            if (await ReauthorizationRefusalAsync(onPrem!.Reauthorize) is { } denied)
-                return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, denied);
         }
         List<RightOutcome>? written = null;
         var notes = new List<string>(); // what a settled Exchange Online side still has to say: an inherited entry a removal leaves
@@ -241,8 +255,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 var outcomes = new List<RightOutcome>();
                 cancellationToken.ThrowIfCancellationRequested(); // kd-81: a cancel made during the reads above (kd-58 A6: one during the wait ended it there)
-                if (RefusalAtTheCommand(recheck) is { } withdrawn)
-                    return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, withdrawn); // as the grant's: nothing was sent
+                if (RefusalAtTheCommand(recheck) is not null)
+                    return RefusedAtTheRecheck(recheck.Refusal!); // as the grant's: nothing was sent
                 submission.Submitting(); // aud-a76: the first write command is invoked below
 
                 if (fullAccess)
@@ -258,7 +272,11 @@ public class MailboxPermissionService : ExchangeServiceBase
                     }));
                 }
 
-                if (sendAs)
+                if (sendAs && fullAccess && RefusalAtTheCommand(recheck) is not null)
+                {
+                    outcomes.Add(RefusedBeforeItsWrite("SendAs", recheck.Refusal!)); // as the grant's
+                }
+                else if (sendAs)
                 {
                     outcomes.Add(ConfirmSendAsInExchangeOnline(ps, tracker, mailbox.Identity, trustee, ReadBackPause, notes, bothSides && onPremHalf!.GranteeAccount is not null ? NothingWrittenOnPremises : "", granted: false, TryRight(ps, tracker, "SendAs", own =>
                     {
@@ -277,7 +295,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         });
 
         if (bothSides && written is not null)
-            return NamingTheGranteeWritten(await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault()), written, trustee);
+            return NamingTheGranteeWritten(await WithOnPremSendAsAsync(grant: false, targetMailbox, user, written, onPrem!, onPremHalf!, notes.FirstOrDefault(), recheck), written, trustee);
 
         // A cloud-only mailbox has the one side: a removal that leaves an inherited entry says so in its message, and
         // carries that side, so its row, the administrators' mail and what the people are told say it too.
@@ -859,12 +877,53 @@ public class MailboxPermissionService : ExchangeServiceBase
     private static string Reason(Exception ex) => ResolveFailure(ex).primary.Trim().TrimEnd('.');
 
     /// <summary>
-    /// The authorization re-check asked immediately before a side is written: null when the operator may still make the
-    /// change, otherwise the refusal. A re-check that throws refuses - it is never read as "still authorized".
+    /// Why a write that came after another write of the same change was not sent: the authorization asked again
+    /// immediately before it refused it, or could not be made. Never the refusal's "Nothing was written": what was
+    /// written before it stands.
     /// </summary>
-    /// <remarks>A CSV run's side asks the run's own check, so the side's answer is the run's (<see cref="ExchangeServiceBase.RefusalOfTheRecheck"/>).</remarks>
-    private Task<string?> ReauthorizationRefusalAsync(Func<Task<string?>> reauthorize) =>
-        RefusalOfTheRecheck(reauthorize, _logger, "a Send As write");
+    /// <param name="write">The write not sent, as the sentence names it: "the on-premises write".</param>
+    internal static string RefusedBefore(WriteRefusal refusal, string write) => refusal.CouldNotBeMade
+        ? $"authorization could not be re-checked before {write}"
+        : $"authorization was refused before {write} ({WithoutNothingWritten(refusal.Message)})";
+
+    // The refusal's own words, less the "Nothing was written" they close with when said alone.
+    private static string WithoutNothingWritten(string message)
+    {
+        const string nothingWritten = "Nothing was written.";
+        var said = message.Trim();
+        if (said.EndsWith(nothingWritten, StringComparison.Ordinal))
+            said = said[..^nothingWritten.Length].Trim();
+        return said.TrimEnd('.');
+    }
+
+    /// <summary>A right of the change not sent, because the authorization asked again immediately before its write refused it.</summary>
+    private static RightOutcome RefusedBeforeItsWrite(string right, WriteRefusal refusal) =>
+        RightOutcome.Failed(right, $"not sent: {RefusedBefore(refusal, "its write")}");
+
+    /// <summary>
+    /// <paramref name="recheck"/> asked immediately before a write that follows another write of the change: null when
+    /// the write may go, otherwise why it was not sent (<see cref="RefusedBefore"/>).
+    /// </summary>
+    private static string? RefusedAtTheWrite(CommandRecheck recheck, string write) =>
+        RefusalAtTheCommand(recheck) is null ? null : RefusedBefore(recheck.Refusal!, write);
+
+    /// <summary>
+    /// <paramref name="result"/>, or - when <paramref name="recheck"/> refused before the change's first write was sent -
+    /// the change's refusal, recorded as every refusal before a write is (<see cref="ExchangeServiceBase.RefusedAtTheRecheck"/>).
+    /// </summary>
+    private static PermissionResult RefusedFirstIf(PermissionResult result, CommandRecheck recheck, PermissionWriteSubmission submission) =>
+        !submission.Submitted && recheck.Refusal is { } refusal ? RefusedAtTheRecheck(refusal) : result;
+
+    /// <summary>
+    /// What a CSV row's writes leave for the run: a refusal of the operator at any of the row's asks - before its first
+    /// write or a later one - refuses every later row, and one of this row's protected mailbox this row alone. The row's
+    /// servicer note is the grant that held at its last ask that let a write go; none for a row refused before anything
+    /// was sent.
+    /// </summary>
+    private static (WriteRefusal? RunRefusal, string? ServicedNote) AfterTheRowsWrites(WriteRefusal? runRefusal, CommandRecheck recheck,
+        WriteAuthority? authority, PermissionResult result) =>
+        (recheck.Refusal is { OfTheTarget: false } refused ? refused : runRefusal,
+            result.RecheckRefusal is null ? authority?.ServicedNote : null);
 
     /// <summary>The <c>extra</c> keys a Send As side is recorded under: which side the row is for, and what became of it.</summary>
     internal const string SendAsSideAuditKey = "sendAsSide";
@@ -1170,7 +1229,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// write was sent runs on.
     /// </remarks>
     private async Task<PermissionResult> WithOnPremSendAsAsync(bool grant, string targetMailbox, string user,
-        List<RightOutcome> outcomes, SendAsOnPrem onPrem, OnPremHalf half, string? cloudNote)
+        List<RightOutcome> outcomes, SendAsOnPrem onPrem, OnPremHalf half, string? cloudNote, CommandRecheck recheck)
     {
         var index = outcomes.FindIndex(o => o.Right == "SendAs");
         var cloud = outcomes[index];
@@ -1189,7 +1248,7 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
         else
         {
-            onPremSide = await OnPremSendAsAsync(grant, half, onPrem.Reauthorize) with { DirectoryObject = half.MailboxAccount, Grantee = half.GranteeAccount };
+            onPremSide = await OnPremSendAsAsync(grant, half, recheck) with { DirectoryObject = half.MailboxAccount, Grantee = half.GranteeAccount };
         }
 
         // Who each side's commands named: Exchange's GUID for the recipient, and that recipient's on-premises account.
@@ -1376,15 +1435,19 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     /// <param name="mailboxObjectGuid">The objectGUID of the mailbox's on-premises account, from the target check.</param>
     /// <param name="granteeObjectGuid">The objectGUID of the grantee's on-premises account, from <see cref="OnPremGrantee"/>.</param>
-    /// <param name="reauthorize">Asked immediately before the session is opened; a refusal writes nothing.</param>
-    private async Task<SendAsSide> OnPremSendAsAsync(bool grant, OnPremHalf half, Func<Task<string?>> reauthorize)
+    /// <param name="recheck">
+    /// Asked before the session is opened, so an operator who no longer holds the change has nothing read on their behalf,
+    /// and again on the session's thread immediately before the write command; a refusal at either writes nothing.
+    /// </param>
+    private async Task<SendAsSide> OnPremSendAsAsync(bool grant, OnPremHalf half, CommandRecheck recheck)
     {
         var (mailboxObjectGuid, granteeObjectGuid, creds) = (half.MailboxAccount, half.GranteeAccount!, half.Credentials!);
         var pause = ReadBackPause;
         static SendAsSide NotAttempted(string reason) => new(SendAsSide.OnPremises, SendAsSideState.NotAttempted, reason);
+        const string write = "the on-premises write";
 
-        if (await ReauthorizationRefusalAsync(reauthorize) is { } denied)
-            return NotAttempted($"authorization was refused before the on-premises write ({denied.Trim().TrimEnd('.')})");
+        if (await recheck.AskAsync() is not null)
+            return NotAttempted(RefusedBefore(recheck.Refusal!, write));
 
         try
         {
@@ -1406,9 +1469,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                     }
 
                     var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
+                    string? AtTheWrite() => RefusedAtTheWrite(recheck, write);
                     return grant
-                        ? GrantSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid, pause)
-                        : RevokeSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid, pause);
+                        ? GrantSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid, pause, AtTheWrite)
+                        : RevokeSendAsOnPrem(ps, session, mailboxObjectGuid, granteeObjectGuid, pause, AtTheWrite);
                 }
                 finally
                 {
@@ -1423,7 +1487,12 @@ public class MailboxPermissionService : ExchangeServiceBase
         }
     }
 
-    private static SendAsSide GrantSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause)
+    /// <param name="refusedAtTheWrite">
+    /// Asked immediately before the write command, once the read has found it is needed: null when it may go, otherwise
+    /// why it was not sent - the side is then not attempted.
+    /// </param>
+    private static SendAsSide GrantSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause,
+        Func<string?> refusedAtTheWrite)
     {
         // Read first, as the removal does: an entry of the grantee's own that is already in place is nothing to grant,
         // and is said as that - a run after a half-applied change did not grant it again. A read that cannot be made
@@ -1450,6 +1519,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             // Not an answer: the write below is the change, and it is read back.
         }
 
+        if (refusedAtTheWrite() is { } refused)
+            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted, refused);
         if (SendOnPremSendAs(ps, session, OnPremSendAsGrantScript, mailboxObjectGuid, granteeObjectGuid) is { } notWritten)
             return notWritten;
 
@@ -1475,8 +1546,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <param name="revokeScript">The removal's command; the account's by objectGUID unless a mailbox's own is given.</param>
     /// <param name="readScript">The read that goes with <paramref name="revokeScript"/>.</param>
+    /// <param name="refusedAtTheWrite">As on <see cref="GrantSendAsOnPrem"/>: asked immediately before the removal's command.</param>
     private static SendAsSide RevokeSendAsOnPrem(PowerShell ps, object? session, string mailboxObjectGuid, string granteeObjectGuid, Action<TimeSpan> pause,
-        string revokeScript = OnPremSendAsRevokeScript, string readScript = OnPremSendAsReadScript)
+        Func<string?> refusedAtTheWrite, string revokeScript = OnPremSendAsRevokeScript, string readScript = OnPremSendAsReadScript)
     {
         // Read first: an entry that was never there is nothing to remove, and is not a failure - so a mailbox put right
         // by hand on one side can still be cleaned up.
@@ -1492,6 +1564,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 $"the account's on-premises Send As entries could not be read: {Reason(ex)}");
         }
 
+        if (refusedAtTheWrite() is { } refused)
+            return new SendAsSide(SendAsSide.OnPremises, SendAsSideState.NotAttempted, refused);
         if (SendOnPremSendAs(ps, session, revokeScript, mailboxObjectGuid, granteeObjectGuid) is { } notRemoved)
             return notRemoved;
 
@@ -1847,14 +1921,15 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// aud-a43: the self-grant check is handed it too, and finds the operator in the directory by it;
     /// null refuses every grant row there as a check that could not be completed.
     /// </param>
-    /// <param name="reauthorize">
-    /// The module's permission: null when the operator may still make the change, otherwise the refusal. Asked before
-    /// each row is written, wherever its mailbox lives, and again before each side of a Send As row on a directory-synced
-    /// mailbox. A run given none refuses every row before anything is written, and a refusal refuses that row and every
-    /// later one.
+    /// <param name="permission">
+    /// What a row's writes need of the operator. For each row it is joined to what the protected-principal check found of
+    /// that row's mailbox, and asked before the row's location is read and again immediately before each write command
+    /// of the row, wherever its mailbox lives - each right, and each side of a Send As on a directory-synced mailbox. A
+    /// run given none refuses every row before anything is written. A refusal of the operator refuses that row's writes
+    /// from there on and every later row; a protected mailbox the operator may no longer service refuses its own row.
     /// </param>
     public async Task<BulkOperationResult> ProcessMailboxPermissionsCsvAsync(Stream csvStream, bool isAdd, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser,
-        Func<Task<string?>>? reauthorize = null)
+        WritePermission? permission = null)
     {
         var records = await BulkCsvRowLimit.ReadRowsAsync<MailboxPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
@@ -1875,8 +1950,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         var digest = new PermissionChangeDigest();
         var halfApplied = new List<(PermissionResult Result, string Target, string User)>();
 
-        // The module's permission, asked before each row is written.
-        var permission = new CsvRunPermission(reauthorize, _logger);
+        // A refusal of the operator's permission, held for the rest of the run once a row met it.
+        WriteRefusal? runRefusal = null;
 
         foreach (var row in records)
         {
@@ -1967,19 +2042,19 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 // A run that already holds a refusal refuses this row at its entry, in the run's words, before its target
                 // is validated or anything is looked up for it.
-                if (permission.Held is { } runRefused)
+                if (runRefusal is { } runRefused)
                 {
                     var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_{permType}", row.Target, row.User, permType, false, ticketNumber,
-                        errorDetail: runRefused, extra: CsvRowRefusalExtra(null, SelfGrantRefusalRecord.AuthorizationRefusalStep)));
-                    errors.Add($"{row.Target}/{row.User}: {runRefused}{unrecorded}");
+                        errorDetail: runRefused.Recorded, extra: runRefused.Extra()));
+                    errors.Add($"{row.Target}/{row.User}: {runRefused.Message}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
                         Target = row.Target,
                         User = row.User,
                         Permission = permType,
                         Status = "FAILED",
-                        Message = runRefused + unrecorded
+                        Message = runRefused.Message + unrecorded
                     });
                     continue;
                 }
@@ -2039,13 +2114,24 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // The module's permission is asked for this row, and where its mailbox lives decides which side it is
                 // written on, as it does for a single change. A location that could not be read refuses the row with
                 // nothing written and the next row still runs; a permission refused refuses this row and every later one.
-                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, permission);
+                // What is asked is everything this row's writes are allowed on: the operator's permission, and - for a
+                // protected mailbox - whether the operator may still service it, decided from the servicer entry as it
+                // stands at each ask. The row's own last check says what refused it, if anything did.
+                var authority = permission?.ForTarget(validator.ProtectionForRecheck(targetValidation, row.Target, ServicerModuleId));
+                var recheck = new CommandRecheck(authority, _logger, "a CSV row");
+                WriteRefusal? rowRefusal = null;
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, new CsvRunPermission(async () =>
+                    (rowRefusal = await AuthorizationRecheck.RefusalAsync(authority, _logger, "a CSV row"))?.Message, _logger));
+                if (rowRefusal is { OfTheTarget: false })
+                    runRefusal = rowRefusal;
                 if (route.Refusal is { } notRouted)
                 {
                     var unrecorded = Unrecorded(() => audit.LogMailboxPermission(
                         currentUser, ipAddress, action, row.Target, row.User, permType, false, ticketNumber,
-                        errorDetail: notRouted,
-                        extra: CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!)));
+                        errorDetail: rowRefusal?.Recorded ?? notRouted,
+                        extra: rowRefusal is { } refused
+                            ? WithRefusal(ValidatedMailbox.WithWrittenIdentity(null, targetValidation.Mailbox), RefusedAtTheRecheck(refused))
+                            : CsvRowRefusalExtra(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), route.RefusedAt!)));
                     errors.Add($"{row.Target}/{row.User}: {notRouted}{unrecorded}");
                     entries.Add(new BulkOperationEntry
                     {
@@ -2065,8 +2151,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                     // on a directory-synced mailbox needs for the Exchange Online side bound here, before anything is written.
                     // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
                     var namesNoAccount = NamesNoAccount(row.User, removal: !isAdd);
-                    var sendAsExchangeOnline = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true && !namesNoAccount
-                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), permission.RefusalAsync, await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
+                    var sendAsExchangeOnline = sendAs && permission is not null && targetValidation.Mailbox?.Synced == true && !namesNoAccount
+                        ? new SendAsOnPrem(await validator.BindGranteeOnBothSidesAsync(row.User), await validator.BindMailboxOnBothSidesAsync(row.Target, targetValidation.Mailbox))
                         : null;
 
                     // A change that is not bound on both sides is written on-premises alone, and still for the grantee's
@@ -2077,8 +2163,9 @@ public class MailboxPermissionService : ExchangeServiceBase
                         : null;
                     step = PermissionChangeFailure.TheWrite;
                     result = isAdd
-                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, autoMapping: autoMap, onPremGrantee: onPremGrantee, reauthorize: permission.RefusalAsync)
-                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, exchangeOnline: sendAsExchangeOnline, onPremGrantee: onPremGrantee, reauthorize: permission.RefusalAsync);
+                        ? await AddMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, default, sendAsExchangeOnline, autoMap, onPremGrantee, recheck)
+                        : await RemoveMailboxPermissionsOnPremAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, default, sendAsExchangeOnline, onPremGrantee, recheck);
+                    (runRefusal, servicedNote) = AfterTheRowsWrites(runRefusal, recheck, authority, result);
                     (written, writtenRights, writtenAction, step) = (result, permType, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_{permType}", PermissionChangeFailure.AfterTheWrite);
                     recorded = RecordOnPremChange(audit, _logger, BulkRowRecord, OnPremChangeActions.CsvRow(isAdd), currentUser, ipAddress, row.Target, row.User,
                         ticketNumber, isAdd, fullAccess, sendAs, autoMap, result, targetValidation.Mailbox, servicedNote);
@@ -2089,13 +2176,14 @@ public class MailboxPermissionService : ExchangeServiceBase
                     // mailbox its own check resolved.
                     // A Send As row on a directory-synced mailbox is written on both sides, as a single change is: this
                     // row's grantee is bound to its on-premises account before anything of the row is written.
-                    var sendAsOnPrem = sendAs && reauthorize is not null && targetValidation.Mailbox?.Synced == true
-                        ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), permission.RefusalAsync, await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
+                    var sendAsOnPrem = sendAs && permission is not null && targetValidation.Mailbox?.Synced == true
+                        ? new SendAsOnPrem(await validator.BindGranteeOnPremAsync(row.User), await validator.BindMailboxOnPremAsync(row.Target, targetValidation.Mailbox))
                         : null;
                     step = PermissionChangeFailure.TheWrite;
                     result = isAdd
-                        ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, onPrem: sendAsOnPrem, reauthorize: permission.RefusalAsync)
-                        : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, onPrem: sendAsOnPrem, reauthorize: permission.RefusalAsync);
+                        ? await AddMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, autoMap, default, sendAsOnPrem, recheck)
+                        : await RemoveMailboxPermissionsAsync(row.Target, targetValidation.Mailbox, row.User, fullAccess, sendAs, default, sendAsOnPrem, recheck);
+                    (runRefusal, servicedNote) = AfterTheRowsWrites(runRefusal, recheck, authority, result);
                     (written, writtenRights, writtenAction, step) = (result, permType, action, PermissionChangeFailure.AfterTheWrite);
 
                     // Per row, because servicing is decided per row: a batch can mix serviced and
@@ -2428,12 +2516,15 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </param>
     /// <param name="submission">The change's mark, set immediately before the write command when this write is its first.</param>
     private async Task<SendAsSide> ExchangeOnlineSendAsAsync(bool grant, string target, string user, ValidatedMailbox mailbox,
-        ExchangeOnlineHalf half, Func<Task<string?>> reauthorize, CancellationToken firstWrite = default, PermissionWriteSubmission? submission = null)
+        ExchangeOnlineHalf half, CommandRecheck recheck, CancellationToken firstWrite = default, PermissionWriteSubmission? submission = null)
     {
         static SendAsSide NotAttempted(string reason) => new(SendAsSide.ExchangeOnline, SendAsSideState.NotAttempted, reason);
+        const string write = "the Exchange Online write";
 
-        if (await ReauthorizationRefusalAsync(reauthorize) is { } denied)
-            return NotAttempted($"authorization was refused before the Exchange Online write ({denied.Trim().TrimEnd('.')})");
+        // Asked before the connection is borrowed, so an operator who no longer holds the change has nothing read on
+        // their behalf, and again immediately before the write command.
+        if (await recheck.AskAsync() is not null)
+            return NotAttempted(RefusedBefore(recheck.Refusal!, write));
 
         var pause = ReadBackPause;
         var sent = false;
@@ -2462,6 +2553,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 var notes = new List<string>();
                 firstWrite.ThrowIfCancellationRequested(); // a cancel made during the reads above, when nothing has been sent yet
+                if (RefusedAtTheWrite(recheck, write) is { } refused)
+                    return NotAttempted(refused);
                 submission?.Submitting();
                 (sent, sentTo, sentFor) = (true, identity, trustee);
                 var written = ConfirmSendAsInExchangeOnline(ps, tracker, identity, trustee, pause, notes, "", granted: grant, TryRight(ps, tracker, "SendAs", own =>
@@ -2498,13 +2591,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <param name="firstWrite">As on <see cref="ExchangeOnlineSendAsAsync"/>: given only when nothing was sent on-premises first.</param>
     /// <param name="submission">As on <see cref="ExchangeOnlineSendAsAsync"/>.</param>
     private async Task<PermissionResult> WithExchangeOnlineSendAsAsync(bool grant, string targetMailbox, string user, ValidatedMailbox mailbox,
-        List<RightOutcome> outcomes, SendAsOnPrem sides, ExchangeOnlineHalf? half, SendAsSide onPremSide,
+        List<RightOutcome> outcomes, SendAsOnPrem sides, ExchangeOnlineHalf? half, SendAsSide onPremSide, CommandRecheck recheck,
         CancellationToken firstWrite = default, PermissionWriteSubmission? submission = null)
     {
         // No Exchange Online half: the grantee does not exist there, so that side is not needed whatever became of the
         // on-premises one, and Exchange Online is not called.
         var cloudSide = half is null ? ExchangeOnlineNotNeeded(user)
-            : onPremSide.Settled ? await ExchangeOnlineSendAsAsync(grant, targetMailbox, user, mailbox, half, sides.Reauthorize, firstWrite, submission)
+            : onPremSide.Settled ? await ExchangeOnlineSendAsAsync(grant, targetMailbox, user, mailbox, half, recheck, firstWrite, submission)
             : NotAttemptedAfter(onPremSide, SendAsSide.ExchangeOnline);
 
         _operationTrace?.Step(grant ? "SendAsGrantExchangeOnline" : "SendAsRevokeExchangeOnline", cloudSide.Settled ? "Success" : "Warning",
@@ -2639,17 +2732,25 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// every change but a Send As bound on both sides (<see cref="GranteeIsBoundInTheForest"/>): each command names that
     /// account, and such a change given none, or one that bound nothing, is refused before anything is sent.
     /// </param>
-    /// <param name="reauthorize">
-    /// The module's permission, asked once more on the session's thread once the session is open, immediately before the
-    /// first command: a refusal there sends nothing and is the change's refusal. None asks nothing more.
+    /// <param name="authority">
+    /// Everything the change was allowed on, asked once more on the session's thread once the session is open,
+    /// immediately before the first command, and again immediately before each later write - Send As after Full Access,
+    /// and the Exchange Online side of a Send As on a synced mailbox. A refusal before the first sends nothing and is the
+    /// change's refusal (<see cref="PermissionResult.RecheckRefusal"/>); one before a later write leaves what was written
+    /// standing, said, and sends nothing more. None handed over refuses.
     /// </param>
-    public async Task<PermissionResult> AddMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
+    public Task<PermissionResult> AddMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
         CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, bool autoMapping = true, OnPremGrantee? onPremGrantee = null,
-        Func<Task<string?>>? reauthorize = null)
+        WriteAuthority? authority = null) =>
+        AddMailboxPermissionsOnPremAsync(targetMailbox, mailbox, user, fullAccess, sendAs, cancellationToken, exchangeOnline, autoMapping, onPremGrantee,
+            new CommandRecheck(authority, _logger, "an on-premises mailbox permission write"));
+
+    /// <summary>The on-premises grant, asking <paramref name="recheck"/> before each write, as the Exchange Online grant's.</summary>
+    private async Task<PermissionResult> AddMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
+        CancellationToken cancellationToken, SendAsOnPrem? exchangeOnline, bool autoMapping, OnPremGrantee? onPremGrantee, CommandRecheck recheck)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        var recheck = RecheckAtTheCommand(reauthorize, "an on-premises mailbox permission write");
         var wellKnown = WellKnown(user); // no account: named as it is, on-premises alone, and nothing is bound for it
         if (sendAs && wellKnown is not null && mailbox.Synced != false) // one-sided only where the mailbox is known not to be synced
         {
@@ -2690,8 +2791,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         // opened, and the Exchange Online write is the change's first - it takes the operator's cancel as a first write does.
         if (both is { OnPrem.GranteeAccount: null } cloudOnly && !fullAccess)
         {
-            return await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, [], exchangeOnline!,
-                cloudOnly.Cloud, OnPremNotNeeded(user), cancellationToken, submission));
+            var only = await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, [], exchangeOnline!,
+                cloudOnly.Cloud, OnPremNotNeeded(user), recheck, cancellationToken, submission));
+            return RefusedFirstIf(only, recheck, submission); // the change's first write: a refusal before it is the change's
         }
 
         var creds = await submission.TrackAsync(() => GetModuleCredentialsAsync("on-prem mailbox permission operation", cancellationToken)); // kd-59
@@ -2717,8 +2819,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 ConnectOnPrem(ps, creds.Value.username, creds.Value.password, creds.Value.domain, cancellationToken: cancellationToken); // kd-58 E7: before each attempt and through each pause
                 var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
-                if (RefusalAtTheCommand(recheck) is { } withdrawn)
-                    return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, withdrawn); // the session open, nothing sent on it
+                if (RefusalAtTheCommand(recheck) is not null)
+                    return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
                 submission.Submitting(); // aud-a76: the first Invoke-Command is sent below
 
                 var outcomes = new List<RightOutcome>();
@@ -2735,11 +2837,20 @@ public class MailboxPermissionService : ExchangeServiceBase
                     }));
                 }
 
+                // Send As is a write of its own: everything the change was allowed on is asked again immediately before it.
+                // A refusal after Full Access leaves Full Access standing; one before the change's first write is the change's.
+                string? SendAsRefused() => RefusedAtTheWrite(recheck, "the on-premises write");
                 if (sendAs && both is { } sides)
                 {
                     onPremSide = sides.OnPrem.GranteeAccount is null
                         ? OnPremNotNeeded(user)
-                        : GrantSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
+                        : GrantSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause, SendAsRefused) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
+                    if (outcomes.Count == 0 && recheck.Refusal is { } refusedFirst)
+                        return RefusedAtTheRecheck(refusedFirst);
+                }
+                else if (sendAs && fullAccess && RefusalAtTheCommand(recheck) is not null)
+                {
+                    outcomes.Add(RefusedBeforeItsWrite("SendAs", recheck.Refusal!));
                 }
                 else if (sendAs)
                 {
@@ -2771,7 +2882,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var named = wellKnown is null && NamedOnPremises(written, onPremSide); // a well-known principal is no directory object to record
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
-            ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
+            ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide, recheck)
             : onPremises, named, grantee);
     }
 
@@ -2780,14 +2891,19 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// As on <see cref="AddMailboxPermissionsOnPremAsync"/>: the account the removal's commands name. A removal typed as
     /// a SID needs none: it names that entry exactly, on-premises alone (<see cref="ExchangeServiceBase.TypedSid"/>).
     /// </param>
-    /// <param name="reauthorize">As on <see cref="AddMailboxPermissionsOnPremAsync"/>: asked once more immediately before the first command.</param>
-    public async Task<PermissionResult> RemoveMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
+    /// <param name="authority">As on the grant: asked once more immediately before the first command, and before each later write.</param>
+    public Task<PermissionResult> RemoveMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
         CancellationToken cancellationToken = default, SendAsOnPrem? exchangeOnline = null, OnPremGrantee? onPremGrantee = null,
-        Func<Task<string?>>? reauthorize = null)
+        WriteAuthority? authority = null) =>
+        RemoveMailboxPermissionsOnPremAsync(targetMailbox, mailbox, user, fullAccess, sendAs, cancellationToken, exchangeOnline, onPremGrantee,
+            new CommandRecheck(authority, _logger, "an on-premises mailbox permission write"));
+
+    /// <summary>The on-premises removal, asking <paramref name="recheck"/> before each write, as the grant's.</summary>
+    private async Task<PermissionResult> RemoveMailboxPermissionsOnPremAsync(string targetMailbox, ValidatedMailbox? mailbox, string user, bool fullAccess, bool sendAs,
+        CancellationToken cancellationToken, SendAsOnPrem? exchangeOnline, OnPremGrantee? onPremGrantee, CommandRecheck recheck)
     {
         if (mailbox is null)
             return PermissionResult.Fail(ValidatedMailbox.Refusal(targetMailbox));
-        var recheck = RecheckAtTheCommand(reauthorize, "an on-premises mailbox permission write");
 
         // A removal typed as a SID names one entry exactly, on the mailbox's own account, and so does one of a well-known
         // principal by its own name: nothing is bound for either, on either side, and nothing is asked of Exchange Online.
@@ -2820,8 +2936,9 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         if (both is { OnPrem.GranteeAccount: null } cloudOnly && !fullAccess)
         {
-            return await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, [], exchangeOnline!,
-                cloudOnly.Cloud, OnPremNotNeeded(user), cancellationToken, submission)); // as the grant: the change's first write
+            var only = await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, [], exchangeOnline!,
+                cloudOnly.Cloud, OnPremNotNeeded(user), recheck, cancellationToken, submission)); // as the grant: the change's first write
+            return RefusedFirstIf(only, recheck, submission);
         }
 
         var creds = await submission.TrackAsync(() => GetModuleCredentialsAsync("on-prem mailbox permission operation", cancellationToken)); // kd-59
@@ -2844,8 +2961,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 ConnectOnPrem(ps, creds.Value.username, creds.Value.password, creds.Value.domain, cancellationToken: cancellationToken); // kd-58 E7: before each attempt and through each pause
                 var session = ps.Runspace.SessionStateProxy.GetVariable("onpremSession");
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 E7: the last look, immediately before the mark
-                if (RefusalAtTheCommand(recheck) is { } withdrawn)
-                    return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, withdrawn); // the session open, nothing sent on it
+                if (RefusalAtTheCommand(recheck) is not null)
+                    return RefusedAtTheRecheck(recheck.Refusal!); // the session open, nothing sent on it
                 submission.Submitting(); // aud-a76: the first Invoke-Command is sent below
 
                 var outcomes = new List<RightOutcome>();
@@ -2863,17 +2980,27 @@ public class MailboxPermissionService : ExchangeServiceBase
                     }));
                 }
 
+                // As the grant's: everything the change was allowed on is asked again immediately before the Send As write.
+                string? SendAsRefused() => RefusedAtTheWrite(recheck, "the on-premises write");
                 if (sendAs && both is { } sides)
                 {
                     onPremSide = sides.OnPrem.GranteeAccount is null
                         ? OnPremNotNeeded(user)
-                        : RevokeSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
+                        : RevokeSendAsOnPrem(ps, session, sides.OnPrem.MailboxAccount, sides.OnPrem.GranteeAccount, pause, SendAsRefused) with { DirectoryObject = sides.OnPrem.MailboxAccount, Grantee = sides.OnPrem.GranteeAccount };
+                    if (outcomes.Count == 0 && recheck.Refusal is { } refusedFirst)
+                        return RefusedAtTheRecheck(refusedFirst);
                 }
                 else if (sendAs && wellKnown is not null)
                 {
                     // Read first and back, as a synced mailbox's side is: an entry the mailbox inherits for the principal
                     // outlives the removal, and is said; a removal the read-back does not bear out is not called removed.
-                    onPremSide = RevokeSendAsOnPrem(ps, session, mailbox.Identity, grantee, pause, OnPremMailboxSendAsRevokeScript, OnPremMailboxSendAsReadScript);
+                    onPremSide = RevokeSendAsOnPrem(ps, session, mailbox.Identity, grantee, pause, SendAsRefused, OnPremMailboxSendAsRevokeScript, OnPremMailboxSendAsReadScript);
+                    if (outcomes.Count == 0 && recheck.Refusal is { } refusedFirst)
+                        return RefusedAtTheRecheck(refusedFirst);
+                }
+                else if (sendAs && fullAccess && RefusalAtTheCommand(recheck) is not null)
+                {
+                    outcomes.Add(RefusedBeforeItsWrite("SendAs", recheck.Refusal!));
                 }
                 else if (sendAs)
                 {
@@ -2909,7 +3036,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var named = wellKnown is null && NamedOnPremises(written, onPremSide); // as the grant's
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
-            ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide)
+            ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide, recheck)
             : onPremises, named, grantee);
     }
 }

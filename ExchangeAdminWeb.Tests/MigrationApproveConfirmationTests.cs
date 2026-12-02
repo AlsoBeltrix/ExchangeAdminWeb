@@ -51,7 +51,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         _exchange.Batches[Address] = Batch(Address);
         _exchange.Behaviour["CompleteClearsSchedule"] = true;
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Approved skipped items and initiated completion for {Address}.", result.Message);
@@ -68,7 +68,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         _exchange.Batches[Address] = Batch(Address);
         _exchange.Behaviour["CompletionStatus"] = "Completing";
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"{Accepted}; read back, the batch reports status Completing with a completion time set.", result.Detail);
@@ -82,7 +82,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         _exchange.Behaviour["CompleteClearsSchedule"] = true;
         _exchange.Behaviour["CompletionStatus"] = " ";
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
@@ -108,7 +108,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         _exchange.Batches[Address] = Batch(Address, status: status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(WithErrors(status), result.Message);
@@ -146,7 +146,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         Assert.False(MigrationBatchActionPlanner.Applies(MigrationBatchAction.Complete, status));
         _exchange.Batches[Address] = Batch(Address, status: status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(NotCompletable(status.Trim()), result.Message);
@@ -174,7 +174,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         _exchange.Batches[Address] = Batch(Address, status: status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         if (MigrationBatchActionPlanner.Applies(MigrationBatchAction.Complete, status))
         {
@@ -195,7 +195,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         _exchange.Batches[Address] = Batch(Address, status: "Completed");
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -213,7 +213,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         _exchange.Batches[Address] = Batch(Address, status: status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -233,7 +233,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         Assert.True(MigrationBatchActionPlanner.Applies(MigrationBatchAction.Complete, status));
         _exchange.Batches[Address] = Batch(Address, status: status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(EveryStep, _exchange.CallList());
@@ -246,7 +246,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         _exchange.Batches[Address] = Batch(Address, status: "Stopped");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
-        Func<Task<PermissionResult>> approve = () => service.ApproveMigrationUserAsync(Address);
+        Func<WriteAuthority, Task<PermissionResult>> approve = authority => service.ApproveMigrationUserAsync(Address, authority);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
 
@@ -298,7 +298,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         Assert.False(MigrationUserActionPlanner.Applies(MigrationUserAction.Approve, status));
         AMigrationUser(status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(NotAwaitingApproval(status.Trim()), result.Message);
@@ -331,7 +331,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         AMigrationUser(status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         if (MigrationUserActionPlanner.Applies(MigrationUserAction.Approve, status))
         {
@@ -355,7 +355,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         AMigrationUser(status);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -374,7 +374,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         AMigrationUser("NeedsApproval");
         _exchange.Failures["Get-MigrationUser"] = how == "throw" ? refusal : Refused(refusal);
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal($"Could not read the migration status of {Address}: {refusal}. Nothing was changed.", result.Message);
@@ -392,7 +392,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
     {
         _exchange.NotFound = shape switch { "category" => NotFoundByCategory, "type" => NotFoundByType, "bare text" => NotFoundAsBareText, _ => NotFoundByIdentifier };
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal(
@@ -410,7 +410,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
             Row(("Identity", Address), ("Status", "NeedsApproval")),
         };
 
-        var result = await _exchange.Service().ApproveMigrationUserAsync(Address);
+        var result = await _exchange.Service().ApproveMigrationUserAsync(Address, Granted());
 
         Assert.False(result.Success);
         Assert.Equal($"Exchange returned 2 migration users for {Address}. Nothing was changed.", result.Message);
@@ -425,7 +425,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         AMigrationUser("Synced");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
-        Func<Task<PermissionResult>> approve = () => service.ApproveMigrationUserAsync(Address);
+        Func<WriteAuthority, Task<PermissionResult>> approve = authority => service.ApproveMigrationUserAsync(Address, authority);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
 
@@ -448,7 +448,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         Field("batchUsers").SetValue(page, loaded);
         var plan = MigrationUserActionPlanner.Plan(loaded, [Address], MigrationUserAction.Approve);
         Assert.Equal([Address], plan.Eligible);
-        Func<string, Task<PermissionResult>> approve = email => service.ApproveMigrationUserAsync(email);
+        Func<string, WriteAuthority, Task<PermissionResult>> approve = (email, authority) => service.ApproveMigrationUserAsync(email, authority);
 
         await Call(page, "ExecuteBulkMailboxAction", plan, approve, "ApproveMigrationUser", "Migration_ApproveMailboxes", "Queued approval of", "INC0001");
 

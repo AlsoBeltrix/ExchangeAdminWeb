@@ -41,14 +41,14 @@ public sealed class MigrationBulkRunFailureTests : IDisposable
         if (handler == "ExecuteBulkBatchAction")
         {
             Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-            Func<string, Task<PermissionResult>> stop = name => service.StopMigrationBatchAsync(name);
+            Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
             await Call(page, handler, (IReadOnlyList<string>)[Batch], (IReadOnlyList<MigrationBatchSkip>)[], stop,
                 "StopMigrationBatch", "Migration_StopSelected", "Queued stop of", Ticket);
         }
         else
         {
             Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Syncing" } });
-            Func<string, Task<PermissionResult>> pause = email => service.StopMigrationUserAsync(email);
+            Func<string, WriteAuthority, Task<PermissionResult>> pause = (email, authority) => service.StopMigrationUserAsync(email, authority);
             await Call(page, handler, new MigrationUserActionPlan([Address], []), pause,
                 "StopMigrationUser", "Migration_PauseMailboxes", "Queued pause of", Ticket);
         }

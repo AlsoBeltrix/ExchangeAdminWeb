@@ -1718,6 +1718,72 @@ https://admin.exchange.microsoft.com/#/migration";
     }
 
     /// <summary>
+    /// A refusal of a batch or mailbox action's authorization ask - a check that could not be made, or a refusal found
+    /// at the re-check immediately before the write - recorded by what refused, as every such refusal is: the
+    /// "_Denied" row, its target and targets as <see cref="RecordDenial"/> names them, <c>errorDetail</c>
+    /// <see cref="WriteRefusal.Recorded"/> and the refusal's own fields (<see cref="WriteRefusal.Extra"/>: where it was
+    /// refused, nothing attempted, and whether it was found at the re-check). Returns what the operator is shown. Never
+    /// throws: a failed audit write is logged.
+    /// </summary>
+    internal static string RecordRefusal(AuditService audit, ILogger logger, string actor, string ipAddress,
+        string auditAction, string target, string ticket, WriteRefusal refusal, IReadOnlyList<string>? targets = null)
+    {
+        try
+        {
+            var extra = refusal.Extra();
+            if (targets is not null)
+            {
+                extra["targetCount"] = targets.Count;
+                extra["targets"] = targets.Take(DeniedTargetsRecorded).ToArray();
+                extra["targetsTruncated"] = targets.Count > DeniedTargetsRecorded;
+            }
+            audit.LogMigrationAction(actor, ipAddress, $"{auditAction}_Denied", target, false, ticket,
+                errorDetail: refusal.Recorded,
+                extra: extra);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to write audit for {Action} authorization refusal", auditAction);
+        }
+
+        return refusal.Message;
+    }
+
+    /// <summary>
+    /// What a batch or mailbox action needs of its operator: the MigrationManage permission, refused in the words and
+    /// with the row a denial has (<see cref="RecordDenial"/>), asked afresh at every ask. A new one for every click.
+    /// </summary>
+    /// <param name="description">What the action is, as the denial names it: "StopMigrationUser on alice@contoso.test".</param>
+    internal static WritePermission ManagePermission(Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider authState,
+        Microsoft.AspNetCore.Authorization.IAuthorizationService authorization,
+        ExchangeAdminWeb.Authorization.CircuitRevocation revocation, ILogger logger, string description) =>
+        new WritePermission(authState, authorization, revocation, logger, MigrationActionWrite)
+            .Requiring("MigrationManage", $"Not authorized to {description}; nothing was done.", "MigrationManage authorization denied");
+
+    /// <summary>The row of a batch or mailbox a run did not attempt, once the operator's permission refused at an earlier one.</summary>
+    internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped when your permission could no longer be confirmed.";
+
+    /// <summary>
+    /// What a bulk batch or mailbox run says when the operator's permission refused one of its writes
+    /// (<see cref="BulkOutcomeSummary.RunUntilRefusedAsync"/>): when <paramref name="sentNothing"/> - refused at the first
+    /// write - the refusal itself; after an earlier write, that it stopped part-way and why - "Authorization could not be
+    /// re-checked" for a check that could not be made - then <paramref name="counts"/>, what was done and what was not
+    /// attempted. Never "nothing was done" for a run that may have written. <paramref name="counts"/> as it is for a run
+    /// that was not stopped.
+    /// </summary>
+    internal static string StoppedPartWay(WriteRefusal? stoppedBy, bool sentNothing, string counts) => stoppedBy switch
+    {
+        null => counts,
+        _ when sentNothing => stoppedBy.Message,
+        _ => $"Stopped part-way: your permission to manage migrations could no longer be confirmed "
+            + $"({(stoppedBy.CouldNotBeMade ? AuthorizationRecheck.Unreadable.TrimEnd('.') : stoppedBy.Recorded.TrimEnd('.'))}). {counts}",
+    };
+
+    /// <summary>A migration user or batch action names no principal the protected-principal check covers.</summary>
+    internal static readonly TargetProtection ActionTarget = TargetProtection.NotAPrincipal(
+        "a migration batch or migration user, not a directory principal; each mailbox is checked when its batch is created");
+
+    /// <summary>
     /// A staged batch or mailbox action refused by the ticket gate, recorded as <see cref="RecordDenial"/> records an
     /// authorization denial: the "_Denied" row, its target and targets as that row names them, nothing attempted, and
     /// the step that refused (refusedAt TicketValidation). <paramref name="reason"/> is the gate's refusal.
@@ -1988,10 +2054,11 @@ https://admin.exchange.microsoft.com/#/migration";
         }, allowRetry: true);
     }
 
-    public Task<PermissionResult> CompleteMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> CompleteMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Complete-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -1999,7 +2066,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <summary>
@@ -2020,11 +2087,12 @@ https://admin.exchange.microsoft.com/#/migration";
     /// rather than silently performing an immediate completion. An operator who mistypes a date
     /// and gets an instant cutover instead of an error is the failure that matters here - the
     /// mailboxes move, and nothing undoes that. Use
-    /// <see cref="CompleteMigrationBatchAsync(string)"/> to complete now, deliberately.
+    /// <see cref="CompleteMigrationBatchAsync(string, WriteAuthority?)"/> to complete now, deliberately.
     /// </para>
     /// </remarks>
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> ScheduleMigrationBatchCompletionAsync(
-        string batchName, DateTime? completeAfterUtc)
+        string batchName, DateTime? completeAfterUtc, WriteAuthority? authority)
     {
         if (completeAfterUtc is { } when && when.ToUniversalTime() <= DateTime.UtcNow)
         {
@@ -2035,7 +2103,7 @@ https://admin.exchange.microsoft.com/#/migration";
         }
 
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             var command = ps.AddCommand("Set-MigrationBatch")
                             .AddParameter("Identity", batchName)
@@ -2058,13 +2126,32 @@ https://admin.exchange.microsoft.com/#/migration";
         }, () => completeAfterUtc is { } at
             ? ($"Migration batch '{batchName}' will complete after {at.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.", (string?)null)
             : ($"Scheduled completion cleared for migration batch '{batchName}'.", (string?)null),
-        allowRetry: true));
+        allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> CompleteMigrationUserAsync(string emailAddress)
+    /// <summary>What a single migration action is, as the re-check's log lines name it.</summary>
+    private const string MigrationActionWrite = "a migration action";
+
+    /// <summary>
+    /// One pooled migration write with its authorization re-check: the operator's permission is asked with the pooled
+    /// connection held, as the last thing awaited before the command is built and sent, and again on the pool's retry
+    /// (<see cref="CommandRecheck"/>). A refusal sent nothing on that attempt, and the pool runs a write again only after
+    /// an error that shows its command never ran, so a refusal is the outcome: <see cref="PermissionResult.Refused"/>.
+    /// Every other outcome is the write's own, as it was.
+    /// </summary>
+    /// <param name="authority">Everything the write was allowed on, from the page. REQUIRED: none handed over refuses.</param>
+    private async Task<PermissionResult> RunRecheckedAsync(WriteAuthority? authority, Func<CommandRecheck, Task<PermissionResult>> run)
+    {
+        var recheck = new CommandRecheck(authority, _logger, MigrationActionWrite);
+        var result = await run(recheck);
+        return recheck.Refusal is { } refusal ? PermissionResult.Refused(refusal) : result;
+    }
+
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> CompleteMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Set-MigrationUser")
               .AddParameter("Identity", emailAddress)
@@ -2074,17 +2161,25 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration completion initiated for {emailAddress}.", (string?)null), allowRetry: true));
+        }, () => ($"Migration completion initiated for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> ApproveMigrationUserAsync(string emailAddress)
+    /// <param name="authority">
+    /// Everything the writes were allowed on, asked again immediately before EACH of the approval's writes, on the thread
+    /// that issues it (<see cref="ExchangeServiceBase.RefusalAtTheCommand"/>). A refusal before the first sends nothing and
+    /// is <see cref="PermissionResult.Refused"/>; one after an earlier write is <see cref="ApprovalStoppedPartWay"/>.
+    /// </param>
+    public async Task<PermissionResult> ApproveMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         // Mirrors ApproveMigrationUser.ps1: approve skipped items, set complete, resume move request.
         // NOT retry-eligible: multiple writes incl. non-idempotent Resume-MoveRequest (retry-safety
         // audit). A dead session discards and fails as before; the operator re-runs manually.
         string? batchOutcome = null;
+        var recheck = new CommandRecheck(authority, _logger, MigrationActionWrite);
+        var applied = new List<string>();
+        var notAttempted = new List<string>();
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        var result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             var pastDate = DateTime.Now.AddDays(-1);
 
@@ -2128,54 +2223,60 @@ https://admin.exchange.microsoft.com/#/migration";
             else
                 RefuseUnlessAwaitingApproval(ps, tracker, emailAddress);
 
-            var applied = new List<string>();
-
-            ps.AddCommand("Set-MigrationUser")
-              .AddParameter("Identity", emailAddress)
-              .AddParameter("ApproveSkippedItems", true)
-              .AddParameter("ErrorAction", "Stop");
-            submission.Submitting(); // kd-33: the first write command is invoked next, after the reads
-            ApproveStep(ps, tracker, "Set-MigrationUser -ApproveSkippedItems", emailAddress, applied);
-
-            ps.AddCommand("Set-MigrationUser")
-              .AddParameter("Identity", emailAddress)
-              .AddParameter("CompleteAfter", pastDate)
-              .AddParameter("ErrorAction", "Stop");
-            ApproveStep(ps, tracker, "Set-MigrationUser -CompleteAfter", emailAddress, applied);
+            // The approval's writes, in the order they are sent. Each one asks the operator's permission again immediately
+            // before it, on this thread: a refusal sends that write and none after it.
+            var steps = new List<(string Step, Action Add)>
+            {
+                ("Set-MigrationUser -ApproveSkippedItems", () => ps.AddCommand("Set-MigrationUser")
+                    .AddParameter("Identity", emailAddress)
+                    .AddParameter("ApproveSkippedItems", true)
+                    .AddParameter("ErrorAction", "Stop")),
+                ("Set-MigrationUser -CompleteAfter", () => ps.AddCommand("Set-MigrationUser")
+                    .AddParameter("Identity", emailAddress)
+                    .AddParameter("CompleteAfter", pastDate)
+                    .AddParameter("ErrorAction", "Stop")),
+            };
 
             if (hasOwnBatch)
             {
-                ps.AddCommand("Set-MigrationBatch")
-                  .AddParameter("Identity", emailAddress)
-                  .AddParameter("ApproveSkippedItems", true)
-                  .AddParameter("ErrorAction", "Stop");
-                ApproveStep(ps, tracker, "Set-MigrationBatch -ApproveSkippedItems", emailAddress, applied);
-
-                ps.AddCommand("Set-MigrationBatch")
-                  .AddParameter("Identity", emailAddress)
-                  .AddParameter("CompleteAfter", pastDate)
-                  .AddParameter("ErrorAction", "Stop");
-                ApproveStep(ps, tracker, "Set-MigrationBatch -CompleteAfter", emailAddress, applied);
+                steps.Add(("Set-MigrationBatch -ApproveSkippedItems", () => ps.AddCommand("Set-MigrationBatch")
+                    .AddParameter("Identity", emailAddress)
+                    .AddParameter("ApproveSkippedItems", true)
+                    .AddParameter("ErrorAction", "Stop")));
+                steps.Add(("Set-MigrationBatch -CompleteAfter", () => ps.AddCommand("Set-MigrationBatch")
+                    .AddParameter("Identity", emailAddress)
+                    .AddParameter("CompleteAfter", pastDate)
+                    .AddParameter("ErrorAction", "Stop")));
             }
 
-            ps.AddCommand("Set-MoveRequest")
-              .AddParameter("Identity", emailAddress)
-              .AddParameter("SkippedItemApprovalTime", pastDate)
-              .AddParameter("ErrorAction", "Stop");
-            ApproveStep(ps, tracker, "Set-MoveRequest -SkippedItemApprovalTime", emailAddress, applied);
-
-            ps.AddCommand("Resume-MoveRequest")
-              .AddParameter("Identity", emailAddress)
-              .AddParameter("ErrorAction", "Stop");
-            ApproveStep(ps, tracker, "Resume-MoveRequest", emailAddress, applied);
+            steps.Add(("Set-MoveRequest -SkippedItemApprovalTime", () => ps.AddCommand("Set-MoveRequest")
+                .AddParameter("Identity", emailAddress)
+                .AddParameter("SkippedItemApprovalTime", pastDate)
+                .AddParameter("ErrorAction", "Stop")));
+            steps.Add(("Resume-MoveRequest", () => ps.AddCommand("Resume-MoveRequest")
+                .AddParameter("Identity", emailAddress)
+                .AddParameter("ErrorAction", "Stop")));
 
             if (hasOwnBatch)
             {
-                ps.AddCommand("Complete-MigrationBatch")
-                  .AddParameter("Identity", emailAddress)
-                  .AddParameter("Confirm", false)
-                  .AddParameter("ErrorAction", "Stop");
-                ApproveStep(ps, tracker, "Complete-MigrationBatch", emailAddress, applied);
+                steps.Add(("Complete-MigrationBatch", () => ps.AddCommand("Complete-MigrationBatch")
+                    .AddParameter("Identity", emailAddress)
+                    .AddParameter("Confirm", false)
+                    .AddParameter("ErrorAction", "Stop")));
+            }
+
+            foreach (var (step, add) in steps)
+            {
+                if (RefusalAtTheCommand(recheck) is not null)
+                {
+                    notAttempted.AddRange(steps.Skip(applied.Count).Select(s => s.Step));
+                    return; // this write and every one after it are not sent; nothing more is read
+                }
+
+                add();
+                if (applied.Count == 0)
+                    submission.Submitting(); // kd-33: the first write command is invoked next, after the reads
+                ApproveStep(ps, tracker, step, emailAddress, applied);
             }
 
             // aud-a23h. Which of the two happened is the Detail: completing a batch and completing only this mailbox are
@@ -2184,6 +2285,35 @@ https://admin.exchange.microsoft.com/#/migration";
                 ? DescribeCompletionReadBack(ps, tracker, emailAddress)
                 : $"{emailAddress} is not in a migration batch of its own, so no batch was completed; only this mailbox was told to complete.";
         }, () => ($"Approved skipped items and initiated completion for {emailAddress}.", batchOutcome)));
+
+        if (recheck.Refusal is not { } refusal)
+            return result;
+
+        // Refused before the first write: nothing was sent. After one: what was applied stands, and is said with what was not.
+        return applied.Count == 0
+            ? PermissionResult.Refused(refusal)
+            : ApprovalStoppedPartWay.Of(emailAddress, refusal, applied, notAttempted);
+    }
+
+    /// <summary>
+    /// An approval the operator's permission refused after at least one of its writes was made: failed, and saying which
+    /// steps were applied and which were not attempted, in the words of a step that failed part-way
+    /// (<see cref="ApproveStep"/>). Not <see cref="PermissionResult.RecheckRefusal"/>, which says nothing was sent: it is
+    /// recorded and mailed as the half-applied approval it is. <see cref="StoppedBy"/> stops a run over several mailboxes.
+    /// </summary>
+    public sealed class ApprovalStoppedPartWay : PermissionResult
+    {
+        /// <summary>The refusal of the operator's permission that stopped the approval.</summary>
+        public required WriteRefusal StoppedBy { get; init; }
+
+        internal static ApprovalStoppedPartWay Of(string emailAddress, WriteRefusal refusal, IReadOnlyList<string> applied, IReadOnlyList<string> notAttempted) => new()
+        {
+            Success = false,
+            Message = $"The approval of {emailAddress} stopped part-way: your permission to manage migrations could no longer be confirmed "
+                + $"({(refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable.TrimEnd('.') : refusal.Recorded.TrimEnd('.'))}). "
+                + $"Already applied: {string.Join(", ", applied)}. Not attempted: {string.Join(", ", notAttempted)}.",
+            StoppedBy = refusal,
+        };
     }
 
     // aud-a23h. One write of the approval. Invoke, as every other Migration write: it fails on HadErrors too, and a write
@@ -2342,10 +2472,11 @@ https://admin.exchange.microsoft.com/#/migration";
             : $"{accepted}; read back, the batch reports {reports} and no completion time, so the read-back did not confirm the schedule.";
     }
 
-    public Task<PermissionResult> StopMigrationUserAsync(string emailAddress)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> StopMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Stop-MigrationUser")
               .AddParameter("Identity", emailAddress)
@@ -2353,13 +2484,14 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration stopped for {emailAddress}.", (string?)null), allowRetry: true));
+        }, () => ($"Migration stopped for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> ResumeMigrationUserAsync(string emailAddress)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> ResumeMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Start-MigrationUser")
               .AddParameter("Identity", emailAddress)
@@ -2367,13 +2499,14 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration resumed for {emailAddress}.", (string?)null), allowRetry: true));
+        }, () => ($"Migration resumed for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> RemoveMigrationUserAsync(string emailAddress)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> RemoveMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Remove-MigrationUser")
               .AddParameter("Identity", emailAddress)
@@ -2381,17 +2514,18 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration user {emailAddress} removed.", (string?)null), allowRetry: true));
+        }, () => ($"Migration user {emailAddress} removed.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // These three cmdlets return when Exchange ACCEPTS the request, not when the work is done: the
     // batch then sits at Removing / Stopping / Starting for anything from seconds to minutes. The
     // messages say "queued" for that reason - reporting "removed" over a row the operator can still
     // see on screen reads as a broken app, and it was.
-    public Task<PermissionResult> RemoveMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> RemoveMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Remove-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2399,13 +2533,14 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> StopMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> StopMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Stop-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2413,13 +2548,14 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
-    public Task<PermissionResult> StartMigrationBatchAsync(string batchName)
+    /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
+    public Task<PermissionResult> StartMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Start-MigrationBatch")
               .AddParameter("Identity", batchName)
@@ -2427,7 +2563,7 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
             Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true));
+        }, () => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // aud-a23k. A size that could not be read used to be 0 - the read failing, no row, a size that did not parse, and any

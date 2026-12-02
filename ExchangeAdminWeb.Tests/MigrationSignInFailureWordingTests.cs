@@ -131,7 +131,7 @@ public sealed class MigrationSignInFailureWordingTests : IDisposable
                 break;
 
             case "a batch's action":
-                await Call(page, "ExecuteBatchAction", (Func<Task<PermissionResult>>)(() => service.StopMigrationBatchAsync(Batch)), "StopMigrationBatch", Batch, Ticket);
+                await Call(page, "ExecuteBatchAction", (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationBatchAsync(Batch, authority)), "StopMigrationBatch", Batch, Ticket);
                 shown = Assert.IsType<PermissionResult>(Field("batchActionResult").GetValue(page)).Message!;
                 Assert.Equal(SignIn, shown);
                 activity = SignIn;
@@ -139,7 +139,7 @@ public sealed class MigrationSignInFailureWordingTests : IDisposable
                 break;
 
             case "a mailbox's action":
-                await Call(page, "ExecuteUserAction", (Func<Task<PermissionResult>>)(() => service.StopMigrationUserAsync(Address)), "StopMigrationUser", Address, Ticket);
+                await Call(page, "ExecuteUserAction", (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Address, authority)), "StopMigrationUser", Address, Ticket);
                 shown = Assert.IsType<PermissionResult>(Field("batchActionResult").GetValue(page)).Message!;
                 Assert.Equal(SignIn, shown);
                 activity = SignIn;
