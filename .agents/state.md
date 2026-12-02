@@ -2237,6 +2237,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   built from this module's own list. A THIRD Opus agent (`brief-d2d3.md`) is doing the last group: a lost reply
   on the Room Finder apply's five Exchange Online sends read as "not confirmed", and the assessment of the
   module's own controller rediscovery. Merge, then its one review (general and narrow), after that hand-back.
+  (db) EMERGENCY DISABLE's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 5 HIGH / 5 MEDIUM / 2 LOW, write
+  pass 4 HIGH / 4 MEDIUM, mostly the same defects; verbatim `.agents/review/recheck-2e-codex-2026-12-02.md`,
+  triage in `reviewer-comparison.md`). MASTER 2.37.63 CARRIES THESE DEFECTS UNTIL THE REPAIR MERGES - do not
+  treat Emergency Disable 1.9.1 as ready for the dev deployment before it does. The worst: a directory write is
+  named by the account's distinguished name and sent after the awaited ask, so an account renamed during the ask
+  with its name reused is written in the checked account's place; a moved account ends its step FAILED and the
+  run walks on; a refusal part-way can state what is owed wrongly (a sync already seen stopped; a cloud account
+  already disabled ending "not needed"; "the on-premises disable was NOT made" beside a disable that was).
+  REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2e-repairs`, worktree `d2er`, `brief-d2e-repairs.md`,
+  twelve items. DECLINED (fifth time): the hop between the ask's answer and the queued worker. QUEUED, older
+  than the range: the begun row's audit write is not checked; a locator failure still permits writes not pinned
+  to a controller. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
