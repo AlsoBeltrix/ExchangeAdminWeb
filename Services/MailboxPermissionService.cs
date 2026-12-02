@@ -2121,9 +2121,10 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // stands at each ask. The row's own last check says what refused it, if anything did.
                 var authority = permission?.ForTarget(validator.ProtectionForRecheck(targetValidation, row.Target, ServicerModuleId));
                 var recheck = new CommandRecheck(authority, _logger, "a CSV row");
-                WriteRefusal? rowRefusal = null;
-                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, new CsvRunPermission(async () =>
-                    (rowRefusal = await AuthorizationRecheck.RefusalAsync(authority, _logger, "a CSV row"))?.Message, _logger));
+                // One bounded ask, its typed answer kept: a check that timed out refuses the operator, and so the run.
+                var rowPermission = new CsvRunPermission(authority, _logger);
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, rowPermission);
+                var rowRefusal = rowPermission.Typed;
                 if (rowRefusal is { OfTheTarget: false })
                     runRefusal = rowRefusal;
                 if (route.Refusal is { } notRouted)

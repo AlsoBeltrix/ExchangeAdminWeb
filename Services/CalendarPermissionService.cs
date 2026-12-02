@@ -798,9 +798,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                 // protected mailbox - whether the operator may still service it, decided from the servicer entry as it
                 // stands at each ask.
                 var authority = permission?.ForTarget(validator.ProtectionForRecheck(targetValidation, row.Target, ServicerModuleId));
-                WriteRefusal? rowRefusal = null;
-                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, new CsvRunPermission(async () =>
-                    (rowRefusal = await AuthorizationRecheck.RefusalAsync(authority, _logger, "a CSV row"))?.Message, _logger));
+                // One bounded ask, its typed answer kept: a check that timed out refuses the operator, and so the run.
+                var rowPermission = new CsvRunPermission(authority, _logger);
+                var route = await RouteCsvRowAsync(row.Target, targetValidation.Mailbox, rowPermission);
+                var rowRefusal = rowPermission.Typed;
                 if (rowRefusal is { OfTheTarget: false })
                     runRefusal = rowRefusal;
                 if (route.Refusal is { } notRouted)

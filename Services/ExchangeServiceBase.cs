@@ -1292,19 +1292,44 @@ public abstract class ExchangeServiceBase
     /// handed no ask, an ask that throws and one that does not answer in time refuse. The first refusal stands for the
     /// rest of the run: every later row is refused in the same words, and nothing more is asked or sent.
     /// </summary>
-    protected internal sealed class CsvRunPermission(Func<Task<string?>>? ask, ILogger logger)
+    protected internal sealed class CsvRunPermission
     {
+        private readonly Func<Task<string?>>? _ask;
+        private readonly WriteAuthority? _authority;
+        private readonly bool _typed;
+        private readonly ILogger _logger;
         private string? _refusal;
+
+        public CsvRunPermission(Func<Task<string?>>? ask, ILogger logger) => (_ask, _logger) = (ask, logger);
+
+        /// <summary>
+        /// The run's permission asked as one write's authority: its own ask is bounded and fail closed, so it is asked as
+        /// it is - never inside a second bound - and its typed answer is kept (<see cref="Typed"/>). A time-out of that
+        /// ask is a check that could not be made: a refusal of the operator, never of the row's target. None handed
+        /// over refuses.
+        /// </summary>
+        public CsvRunPermission(WriteAuthority? authority, ILogger logger) => (_authority, _typed, _logger) = (authority, true, logger);
 
         /// <summary>The refusal the run already holds, asking nothing: a row arriving after it is refused at its entry, before anything is looked up for it.</summary>
         internal string? Held => _refusal;
+
+        /// <summary>The typed refusal of an authority's ask; null while none refused, and for a run asked through a delegate.</summary>
+        internal WriteRefusal? Typed { get; private set; }
 
         /// <summary>Null while the operator may still make the change; otherwise the refusal, for this row and every later one.</summary>
         internal async Task<string?> RefusalAsync()
         {
             if (_refusal is not null)
                 return _refusal;
-            _refusal = await AuthorizationRecheck.RefusalAsync(ask, logger, "a CSV row");
+            if (_typed)
+            {
+                Typed = await AuthorizationRecheck.RefusalAsync(_authority, _logger, "a CSV row");
+                _refusal = Typed?.Message;
+            }
+            else
+            {
+                _refusal = await AuthorizationRecheck.RefusalAsync(_ask, _logger, "a CSV row");
+            }
             return _refusal;
         }
     }

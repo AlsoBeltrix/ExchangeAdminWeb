@@ -24,8 +24,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   detected by the next successful session re-check (see Session Revalidation). A refusal before the first command
   writes nothing; one before a later command leaves what was already written standing and says what was not sent. A
   check that could not be made - a servicer entry that cannot be read included - is told and recorded as
-  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator stops the rest of that
-  row and every later row; a protected mailbox the operator may no longer service refuses its own row
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
+  answer in time included - stops the rest of that row and every later row; a protected mailbox the operator may no
+  longer service refuses its own row
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -52,8 +53,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
   detected by the next successful session re-check (see Session Revalidation). A denial refuses with nothing written;
   a check that could not be made - a servicer entry that cannot be read included - is told and recorded as
-  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator refuses every later
-  row; a protected mailbox the operator may no longer service refuses its own row
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
+  answer in time included - refuses every later row; a protected mailbox the operator may no longer service refuses
+  its own row
 
 ### Exchange Migration (`/migration`)
 
