@@ -1999,6 +1999,16 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   place, no residue). The supervisor merged master into it (69882db8) and its gate is running; then MIGRATION
   IS COMPLETE and its review (general + narrow) runs with family F's. Seen outside: `EmergencyDisable.razor`
   still calls `NoteFor` (family E).
+  (cm) RE-CHECK BATCH 2: MIGRATION'S CREATES MERGED 455a465c (Migration 1.27.22; module code only, app stays
+  2.37.57) - MIGRATION IS COMPLETE (the four single batch handlers remain unreachable from the page).
+  SUPERVISOR-GATED at 69882db8 (the branch merged with master f0873329-era 36c91746 by the supervisor; one
+  conflict in the guide's list, both sides kept): build 19 warnings; 12437 xUnit = 12417 + 20; format;
+  diff-check; ASCII; merged tree identical outside `.agents`; no conflict marker on master. REVIEW RUNNING:
+  Codex general pass on 4980e5f8..455a465c (Migration's three merges and family F; the session-check slice in
+  that range is excluded by the prompt, already reviewed), the narrow write pass to follow. BATCH 2 STILL TO DO:
+  D Conference Rooms, E Emergency Disable, H the admin pages; the families B and G review repairs RA (in
+  flight), RB, RC. OWNER'S DEV CHECKS for the creates: with `MigrationCreate` removed during a create it is
+  refused before the batch exists; a batch created and then refused before Start shows as created, not started.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
