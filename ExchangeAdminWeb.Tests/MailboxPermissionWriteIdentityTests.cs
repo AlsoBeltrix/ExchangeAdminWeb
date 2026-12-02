@@ -101,12 +101,21 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
     [InlineData(false, "none")]
     [InlineData(true, "not read")]
     [InlineData(false, "not read")]
+    [InlineData(true, "several")]
+    [InlineData(false, "several")]
     public async Task AnExchangeOnlineChange_ForAGranteeExchangeOnlineDoesNotAnswerAsOneRecipient_IsRefused_BeforeAnythingIsWritten(bool grant, string how)
     {
         // A GUID names one recipient or none, and the stand-in holds none under this one; a read that fails is not "none".
-        var typed = how == "none" ? "5e5e5e5e-1111-4222-8333-444444444444" : "jdoe";
+        // A name two recipients share is refused saying what names one of them - not, for a removal, the SID of an entry
+        // whose holder cannot be found.
+        var typed = how == "none" ? "5e5e5e5e-1111-4222-8333-444444444444" : how == "several" ? "shared-name" : "jdoe";
         if (how == "not read")
             _h.Failures["Get-Recipient"] = "The stand-in could not read the recipient.";
+        if (how == "several")
+        {
+            _h.RecipientsShare(typed, ("shared.one@contoso.test", Guid.Parse("6e6e6e6e-1111-4222-8333-444444444444")),
+                ("shared.two@contoso.test", Guid.Parse("7e7e7e7e-1111-4222-8333-444444444444")));
+        }
 
         var result = grant
             ? await Service().AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, fullAccess: true, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken)
@@ -115,6 +124,8 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         Assert.False(result.Success);
         Assert.Equal(how == "none"
             ? $"Refused: Exchange Online holds no recipient for '{typed}'. Nothing was written." + (grant ? "" : " " + ExchangeServiceBase.RemovalBySidHint)
+            : how == "several"
+            ? $"Refused: '{typed}' matches 2 recipients in Exchange Online, so none was taken. Nothing was written. {ExchangeServiceBase.SeveralRecipientsHint}"
             : $"Refused: Exchange Online could not be asked who '{typed}' is: The stand-in could not read the recipient. Nothing was written.", result.Message);
         Assert.Empty(_h.Writes);
     }

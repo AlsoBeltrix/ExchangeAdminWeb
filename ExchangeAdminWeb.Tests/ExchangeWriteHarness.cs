@@ -553,6 +553,17 @@ internal sealed class ExchangeWriteHarness : IDisposable
             Mailboxes[alias] = entry;
     }
 
+    /// <summary>
+    /// Makes <paramref name="name"/> an identity the stand-in <c>Get-Recipient</c> answers with every one of
+    /// <paramref name="recipients"/>: a name several recipients share. Each is registered as <see cref="AddRecipient"/> registers one.
+    /// </summary>
+    public void RecipientsShare(string name, params (string Primary, Guid RecipientGuid)[] recipients)
+    {
+        foreach (var (primary, guid) in recipients)
+            AddRecipient(primary, guid);
+        Mailboxes[name] = recipients.Select(recipient => Mailboxes[recipient.RecipientGuid.ToString("D")]).ToArray();
+    }
+
     /// <summary>Registers an on-premises account under <paramref name="objectGuid"/>; returns the identity its entries are keyed by.</summary>
     public string AddOnPremAccount(string objectGuid)
     {
@@ -1613,7 +1624,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param([Parameter(Position = 0)] $Identity)
             Write-StandInCall 'Get-Recipient' $PSBoundParameters
             $entry = $global:Mailboxes["$Identity"]
-            if ($null -ne $entry) { New-Object psobject -Property $entry; return }
+            if ($null -ne $entry) { foreach ($one in @($entry)) { New-Object psobject -Property $one }; return } # several, for a name they share
             # A GUID names one object or none: one the stand-in does not hold is not found, as Exchange answers it. Any
             # other string is a recipient the test did not describe, answered under the address asked.
             $asGuid = [guid]::Empty
