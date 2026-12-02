@@ -153,6 +153,33 @@ public sealed class MailboxPermissionWriteIdentityTests : IDisposable
         Assert.All(writes, named => Assert.Equal(EntrySid, named));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExchangeOnlineSendAsRemovalTypedAsASid_IsReadBackFromTheMailboxsEntries_LookingForThatSid(bool entryStays)
+    {
+        // The SID of a holder that is gone may not be taken as -Trustee: the read-back lists the mailbox's entries and
+        // looks for the SID among them. Another holder's entry says nothing of this one.
+        _h.SendAsEntries[$"EXO|{Identity(Checked)}|{EntrySid}"] = true;
+        _h.SendAsEntries[$"EXO|{Identity(Checked)}|{Identity(TrusteeRecipient)}"] = true;
+        if (entryStays)
+            _h.LostWrites["Remove-RecipientPermission"] = true; // accepted, and the entry is still there
+        var service = new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace)
+        {
+            ReadBackPause = _ => { }, // no test sleeps
+        };
+
+        var result = await service.RemoveMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Checked), EntrySid, fullAccess: false, sendAs: true,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(!entryStays, result.Success);
+        var reads = _h.CallsTo("Get-RecipientPermission");
+        Assert.NotEmpty(reads);
+        Assert.All(reads, read => Assert.Null(ExchangeWriteHarness.Bound(read, "Trustee")));
+        if (entryStays)
+            Assert.Contains("reading it back still shows the entry", result.Message, StringComparison.Ordinal);
+    }
+
     // ---- the result names who the commands were sent for, for the record ------------------------------------------------
 
     [Theory]

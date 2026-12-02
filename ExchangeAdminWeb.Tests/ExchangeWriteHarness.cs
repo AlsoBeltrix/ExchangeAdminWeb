@@ -1666,6 +1666,15 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Get-RecipientPermission {
             [CmdletBinding()] param($Identity, $Trustee, $AccessRights)
             Write-StandInCall 'Get-RecipientPermission' $PSBoundParameters
+            if ($PSBoundParameters.ContainsKey('Trustee')) { Write-StandInRecipientPermission $Identity $Trustee; return }
+            # With no -Trustee, the mailbox's entries: each trustee any of them is kept for, as asked one by one.
+            $prefix = "EXO|$Identity|"
+            $trustees = @($global:SendAsEntries.Keys) + @($global:SendAsDenies.Keys) + @($global:SendAsInherited.Keys) |
+                Where-Object { "$_".StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) } |
+                ForEach-Object { "$_".Substring($prefix.Length) } | Select-Object -Unique
+            foreach ($one in $trustees) { Write-StandInRecipientPermission $Identity $one }
+        }
+        function global:Write-StandInRecipientPermission($Identity, $Trustee) {
             if (Test-StandInSendAsShown 'Get-RecipientPermission' "EXO|$Identity|$Trustee") {
                 [pscustomobject]@{ Identity = "$Identity"; Trustee = "$Trustee"; AccessControlType = 'Allow'; AccessRights = @('SendAs'); IsInherited = $false }
             }

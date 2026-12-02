@@ -534,14 +534,21 @@ public class MailboxPermissionService : ExchangeServiceBase
         var accepted = granted ? "grant" : "removal";
         var own = new ConnectionErrorTracker();
         var last = default(SendAsReading);
+
+        // A removal typed as an entry's SID reads the mailbox's entries and looks for that SID among them: the SID of a
+        // holder that is gone may not be taken as -Trustee. ASSUMPTION, unverified (no live call): Exchange Online lists
+        // such an entry with that SID as its Trustee.
+        var bySid = granted ? null : TypedSid(user);
         bool Shown()
         {
-            ps.AddCommand("Get-RecipientPermission")
-              .AddParameter("Identity", identity)
-              .AddParameter("Trustee", user)
-              .AddParameter("AccessRights", "SendAs")
+            ps.AddCommand("Get-RecipientPermission").AddParameter("Identity", identity);
+            if (bySid is null)
+                ps.AddParameter("Trustee", user);
+            ps.AddParameter("AccessRights", "SendAs")
               .AddParameter("ErrorAction", "Stop");
-            last = SendAsReading.Of(Invoke(ps, own), IsDeny, _ => true);
+            var rows = Invoke(ps, own);
+            last = SendAsReading.Of(bySid is null ? rows : rows.Where(row => string.Equals(
+                ProtectedPrincipalIdEntry.CanonicalSid(row.Properties["Trustee"]?.Value?.ToString()), bySid, StringComparison.OrdinalIgnoreCase)), IsDeny, _ => true);
             return granted ? last.Grants : last.Allows;
         }
 

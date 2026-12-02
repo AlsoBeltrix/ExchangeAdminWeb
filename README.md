@@ -503,7 +503,9 @@ is refused with nothing written.
   `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
   `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and
   folder permission commands and as `-Trustee` on `Add-RecipientPermission` / `Remove-RecipientPermission`; and that
-  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form). A
+  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form), and
+  that Exchange Online lists such an entry with its SID as its `Trustee` - a Send As removal typed as a SID is read
+  back by listing the mailbox's Send As entries and looking for the SID, not by `-Trustee <SID>`. A
   refusal that names what the command sent, or names nothing, is reported as failed in Exchange's words; one that
   names another object, or an error that names no refusal, is reported as could not be confirmed. Nothing is
   written under another name.
