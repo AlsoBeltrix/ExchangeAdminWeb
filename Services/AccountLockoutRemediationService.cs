@@ -141,19 +141,25 @@ public sealed class AccountLockoutRemediationService
         // The ticket is sanitized once, here, so the gate, the trace, the audit rows and the notification all
         // judge and record the same string.
         request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
-        var result = await LogoffLockoutSourcesCoreAsync(request, context);
-        await NotifyLogoffAdminAsync("AccountLockout_LogoffSources", request, null, result, context);
+        // The operation's operator: replaced, for an execute request, by the operator its first ask read - the account
+        // the notification names too.
+        var operation = new System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext>(context);
+        var result = await LogoffLockoutSourcesCoreAsync(request, operation);
+        await NotifyLogoffAdminAsync("AccountLockout_LogoffSources", request, null, result, operation.Value);
         return result;
     }
 
     private async Task<AccountLogoffResult> LogoffLockoutSourcesCoreAsync(
         AccountLockoutLogoffRequest request,
-        AccountLockoutOperatorContext context)
+        System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext> operation)
     {
+        var context = operation.Value;
         const string action = "LogoffFromLockoutSources";
         if (request.Execute)
         {
-            var refusal = await RefuseBeforeDirectoryWorkAsync(action, true, request.TicketNumber, context);
+            string? refusal;
+            (refusal, context) = await RefuseBeforeDirectoryWorkAsync(action, true, request.TicketNumber, context);
+            operation.Value = context;
             if (refusal != null)
             {
                 using var scope = _operationTrace.BeginOperation(
@@ -200,15 +206,17 @@ public sealed class AccountLockoutRemediationService
     {
         // Sanitized once, before the trace scope opens; see LogoffLockoutSourcesAsync.
         request = request with { TicketNumber = TicketGate.Sanitize(request.TicketNumber) };
-        var result = await SweepScopedComputersCoreAsync(request, context);
-        await NotifyLogoffAdminAsync("AccountLockout_SweepScoped", null, request, result, context);
+        var operation = new System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext>(context);
+        var result = await SweepScopedComputersCoreAsync(request, operation);
+        await NotifyLogoffAdminAsync("AccountLockout_SweepScoped", null, request, result, operation.Value);
         return result;
     }
 
     private async Task<AccountLogoffResult> SweepScopedComputersCoreAsync(
         AccountScopedLogoffRequest request,
-        AccountLockoutOperatorContext context)
+        System.Runtime.CompilerServices.StrongBox<AccountLockoutOperatorContext> operation)
     {
+        var context = operation.Value;
         using var scope = _operationTrace.BeginOperation(
             ModuleId,
             "SweepScopedComputers",
@@ -240,14 +248,16 @@ public sealed class AccountLockoutRemediationService
                 return EmptyLogoffResult(message);
             }
 
-            var refusal = await RefuseBeforeDirectoryWorkAsync("SweepScopedComputers", request.Execute, request.TicketNumber, context);
+            string? refusal;
+            (refusal, context) = await RefuseBeforeDirectoryWorkAsync("SweepScopedComputers", request.Execute, request.TicketNumber, context);
+            operation.Value = context;
             if (refusal != null)
             {
                 scope.Complete(false, refusal);
                 return EmptyLogoffResult(refusal);
             }
 
-            var credentials = await GetCredentialsAsync("enumerate scoped computers");
+            var credentials = await CredentialLookup("enumerate scoped computers");
             if (credentials == null)
             {
                 const string message = "Module credentials are not configured or unavailable.";
@@ -291,35 +301,50 @@ public sealed class AccountLockoutRemediationService
     }
 
     /// <summary>
-    /// The refusals that need no directory, in the order an operator is told them: module access, a readable
-    /// configuration and, for an execute request, the ticket and the permission to log users off. Both logoff
-    /// paths ask this before they fetch a credential. Returns the refusal, or null to go on.
+    /// The refusals that need no directory, in the order an operator is told them: for an execute request the
+    /// operation's first ask of its permission (module access and the permission to log users off, through the shared
+    /// permission the send asks again, so the operation is bound to the account this ask read), otherwise module access;
+    /// then a readable configuration and, for an execute request, the ticket. Both logoff paths ask this before they fetch
+    /// a credential. Returns the refusal, or null to go on, and the context to go on with: for an execute request, the
+    /// operator this ask read, by whose name the operation is audited and mailed.
     /// </summary>
-    private async Task<string?> RefuseBeforeDirectoryWorkAsync(
+    private async Task<(string? Refusal, AccountLockoutOperatorContext Context)> RefuseBeforeDirectoryWorkAsync(
         string action,
         bool execute,
         string ticketNumber,
         AccountLockoutOperatorContext context)
     {
-        var access = await _authorization.AuthorizeAsync(context.Principal, AccessPolicy);
-        if (!access.Succeeded)
-            return "You are not authorized to access account lockout remediation.";
+        if (execute)
+        {
+            // An execute request without a permission stated is refused, as the send refuses it: nothing is looked up on
+            // an authority not stated.
+            var ask = context.Permission is { } permission
+                ? await permission.AskOperatorAsync()
+                : new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck: false));
+            if (!ask.Granted)
+            {
+                var extra = ask.Refusal.Extra();
+                extra["execute"] = true;
+                AuditLogoff(context, action, "(multiple)", false, ticketNumber, ask.Refusal.Recorded, extra);
+                return (ask.Refusal.Message, context);
+            }
+
+            context = context with { Principal = ask.Operator, DisplayName = ask.Operator.Identity?.Name ?? context.DisplayName };
+        }
+        else
+        {
+            var access = await _authorization.AuthorizeAsync(context.Principal, AccessPolicy);
+            if (!access.Succeeded)
+                return ("You are not authorized to access account lockout remediation.", context);
+        }
 
         if (_moduleConfig.IsModuleCorrupt(ModuleId))
-            return "Module configuration is corrupt. Account lockout remediation is unavailable.";
+            return ("Module configuration is corrupt. Account lockout remediation is unavailable.", context);
 
-        if (!execute)
-            return null;
+        if (execute && !TicketGate.IsPresent(ticketNumber))
+            return (TicketGate.RequiredMessage, context);
 
-        if (!TicketGate.IsPresent(ticketNumber))
-            return TicketGate.RequiredMessage;
-
-        var logoff = await _authorization.AuthorizeAsync(context.Principal, LogoffPolicy);
-        if (logoff.Succeeded)
-            return null;
-
-        AuditLogoff(context, action, "(multiple)", false, ticketNumber, "Authorization denied.", new Dictionary<string, object?> { ["execute"] = true });
-        return LogoffDeniedMessage;
+        return (null, context);
     }
 
     public int GetDefaultThrottleLimit() => ClampThrottle(ReadIntConfig("DefaultThrottleLimit"));

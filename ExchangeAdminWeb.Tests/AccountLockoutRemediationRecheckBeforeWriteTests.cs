@@ -223,6 +223,73 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         Assert.DoesNotContain(_h.AuditRows(), row => Text(row, "error") == "protected for the test");
     }
 
+    // ---- the first ask, through the shared permission --------------------------------------------------------------
+
+    // The operation's first ask goes through the shared permission, so the operation is bound to the account it read: a
+    // circuit that comes to carry another authorised account before the send sends nothing, and the refusal is recorded
+    // under the account the first ask read - never the name the page captured when it loaded.
+    [Fact]
+    public async Task ACircuitThatCarriesAnotherAccountBeforeTheSend_SendsNothing_AndIsRecordedUnderTheFirstAsksAccount()
+    {
+        var circuit = new SwitchableCircuit(_h.CurrentOperator);
+        DuringTheSidRead = () => circuit.Now = SignedIn("CONTOSO\\other", "S-1-5-21-1000-2000-3000-1777");
+
+        var result = await Sweep(circuit, displayName: "page-load-name");
+
+        Assert.Equal(0, _remote.Count);
+        Assert.False(result.Executed);
+        AssertRefusalRow(RefusalRow(), WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        Assert.All(_h.AuditRows(), row => Assert.Equal("operator", Text(row, "user")));
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.DoesNotContain("page-load-name", mail.Body, StringComparison.Ordinal);
+    }
+
+    // An operator without the permission at the first ask is refused before any lookup is made on their behalf, the
+    // refusal recorded as nothing attempted.
+    [Fact]
+    public async Task AnOperatorWithoutThePermissionAtTheFirstAsk_IsRefusedBeforeAnyLookup()
+    {
+        var circuit = new SwitchableCircuit(_h.CurrentOperator);
+        _h.Permitted = false;
+        var credentialsFetched = false;
+        _service.CredentialLookup = _ =>
+        {
+            credentialsFetched = true;
+            return Task.FromResult<(string username, string password, string domain)?>(("svc-lockout", "not-a-secret", "CONTOSO"));
+        };
+
+        var result = await Sweep(circuit, displayName: Operator);
+
+        Assert.False(credentialsFetched);
+        Assert.Equal(0, _remote.Count);
+        Assert.Equal(AccessDenied, result.Message);
+        AssertRefusalRow(RefusalRow(), "Authorization", foundAtRecheck: false);
+    }
+
+    private sealed class SwitchableCircuit(System.Security.Claims.ClaimsPrincipal initial)
+    {
+        public System.Security.Claims.ClaimsPrincipal Now { get; set; } = initial;
+
+        public Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider State()
+        {
+            var state = NSubstitute.Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+            NSubstitute.SubstituteExtensions.Returns(state.GetAuthenticationStateAsync(),
+                _ => Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(Now)));
+            return state;
+        }
+    }
+
+    // An execute sweep of one named computer: no directory search, the users' checks and SID reads stood in.
+    private Task<AccountLogoffResult> Sweep(SwitchableCircuit circuit, string displayName)
+    {
+        var permission = new WritePermission(circuit.State(), _h.Authorization, _h.Revocation, NullLogger.Instance, "a remote logoff")
+            .Requiring(AccessPolicy, AccessDenied)
+            .Requiring(LogoffPolicy, "You are not authorized to log users off.", "Authorization denied before remote logoff.");
+        return _service.SweepScopedComputersAsync(
+            new AccountScopedLogoffRequest(["jdoe"], "", ["PC1.contoso.test"], true, Ticket, 4),
+            new AccountLockoutOperatorContext(_h.CurrentOperator, displayName, "10.0.0.5", permission));
+    }
+
     // ---- driving it ------------------------------------------------------------------------------------------------
 
     private readonly HashSet<string> _denied = new(StringComparer.Ordinal);

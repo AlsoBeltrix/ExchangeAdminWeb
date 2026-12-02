@@ -202,7 +202,7 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
 
     public enum LogoffPath { Sources, Sweep }
 
-    private static Task<AccountLogoffResult> Run(AccountLockoutRemediationService service, LogoffPath path, bool execute, string ticket)
+    private Task<AccountLogoffResult> Run(AccountLockoutRemediationService service, LogoffPath path, bool execute, string ticket)
         => path == LogoffPath.Sources
             ? service.LogoffLockoutSourcesAsync(new AccountLockoutLogoffRequest(["jdoe"], 24, ["dc1"], execute, ticket, 0), Context())
             : service.SweepScopedComputersAsync(new AccountScopedLogoffRequest(["jdoe"], "OU=Test,DC=x", [], execute, ticket, 0), Context());
@@ -233,7 +233,9 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
         Assert.Equal(TicketRequired, result.Message);
         Assert.False(result.Executed);
         Assert.False(CredentialLookupWasReached());
-        await authorization.DidNotReceive().AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), LogoffPolicy);
+        // The operation's first ask, through the permission, is made before the ticket is judged; it held, so the
+        // missing ticket is the refusal.
+        await authorization.Received().AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), LogoffPolicy);
         await AssertNoMail(email);
         Assert.DoesNotContain(ReadLogEvents(trace: false), e => e.GetProperty("eventType").GetString() == "audit");
     }
@@ -433,8 +435,23 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
 
     // ---- Construction helper ----------------------------------------------------------------
 
-    private static AccountLockoutOperatorContext Context()
-        => new(new ClaimsPrincipal(new ClaimsIdentity()), "tester", "127.0.0.1");
+    // The authorization service of the service last created: what an execute request's permission is asked of.
+    private IAuthorizationService? _authorization;
+
+    // The operator "tester", signed in, with the permission an execute request carries from the page - asked of the
+    // created service's authorization service, so a test that denies a policy there denies it to the permission too.
+    private AccountLockoutOperatorContext Context()
+    {
+        var tester = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "tester"), new Claim(ClaimTypes.PrimarySid, "S-1-5-21-1000-2000-3000-1500")], "Negotiate"));
+        var authState = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(tester)));
+        var permission = new WritePermission(authState, _authorization!, new ExchangeAdminWeb.Authorization.CircuitRevocation(),
+                Substitute.For<ILogger>(), "a remote logoff")
+            .Requiring("AccountLockoutRemediation", "You are not authorized to access account lockout remediation.")
+            .Requiring(LogoffPolicy, LogoffDenied, "Authorization denied before remote logoff.");
+        return new(tester, "tester", "127.0.0.1", permission);
+    }
 
     private AccountLockoutRemediationService CreateService(
         out IAuthorizationService authorization,
@@ -485,6 +502,7 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
         // Default: authorized. Individual tests override to deny.
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(AuthorizationResult.Success());
+        _authorization = authorization;
 
         // Substitutable EmailService (notification methods are virtual) so notification
         // firing can be observed. Constructed with a minimal config + substitute logger.
