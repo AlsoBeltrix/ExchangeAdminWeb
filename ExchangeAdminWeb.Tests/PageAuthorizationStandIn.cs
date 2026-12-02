@@ -25,6 +25,12 @@ internal static class PageAuthorizationStandIn
             .Returns(AuthorizationResult.Success());
 
         SignIn(page, user ?? Operator, authorization);
+
+        // Every policy allows, so the page's own check passed when it opened: a page that guards its handlers on that
+        // check is driven past it, as it is once open.
+        page.GetType()
+            .GetField("authChecked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.SetValue(page, true);
     }
 
     /// <summary>Signs <paramref name="user"/> in on <paramref name="page"/>, its policy checks answered by <paramref name="authorization"/>.</summary>

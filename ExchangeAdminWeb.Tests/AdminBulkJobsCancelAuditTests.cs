@@ -410,6 +410,76 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         command.ExecuteNonQuery();
     }
 
+    // ---- the page's own check, held, then answered --------------------------------------------------
+
+    // The page opened with its own check held, as a policy decision waiting for the directory holds it: a job in the store,
+    // whose submitter and ticket only a read of it could show.
+    private (Page Page, BulkJobRepository Store, HeldPageVerdict Verdict, Task Opening, RenderedPage Rendered) OpenedWithTheCheckHeld()
+    {
+        var (jobs, store) = JobService();
+        store.Insert(Job(BulkJobStatus.Running));
+        var page = new Page();
+        SetProperty(page, "BulkJobs", jobs);
+        SetProperty(page, "Audit", _h.Audit);
+        SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        SetProperty(page, "Progress", _progress);
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = OperatorIp });
+        var verdict = new HeldPageVerdict("AdminBulkJobs");
+        verdict.Inject(page, "admin-bulk-jobs");
+        return (page, store, verdict, HeldPageVerdict.Open(page), new RenderedPage(page, "admin-bulk-jobs"));
+    }
+
+    // Every read the page makes of the job store, invoked directly as a click or a job change would: none may read while
+    // the page's check has not succeeded. The jobs table is renamed first, so a read that is made throws.
+    private static async Task NothingIsRead(Page page, BulkJobRepository store)
+    {
+        RenameJobsTable(store, "bulk_job", "bulk_job_held");
+        typeof(Page).GetMethod("LoadJobsFromStore", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+        await (Task)typeof(Page).GetMethod("RefreshJobs", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+        await (Task)typeof(Page).GetMethod("ToggleDetails", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, ["job-1"])!;
+        Readable(store);
+        Assert.Empty((IReadOnlyList<BulkJob>)GetField(page, "activeJobs")!);
+        Assert.Empty((IReadOnlyList<BulkJobRow>)GetField(page, "detailsRows")!);
+        Assert.Null(GetField(page, "detailsJobId"));
+    }
+
+    [Fact]
+    public async Task WhileThePagesCheckIsHeld_AndAfterItRefuses_NoJobIsReadAndRefreshIsAbsent()
+    {
+        var (page, store, verdict, opening, rendered) = OpenedWithTheCheckHeld();
+        using (rendered)
+        {
+            Assert.DoesNotContain("Refresh", rendered.Text(), StringComparison.Ordinal);
+            await NothingIsRead(page, store);
+
+            verdict.Release(granted: false);
+            await opening;
+
+            var text = rendered.Text();
+            Assert.Contains("Your access to bulk job administration has been removed. Reload the page.", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Refresh", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("jdoe", text, StringComparison.Ordinal);
+            await NothingIsRead(page, store);
+        }
+    }
+
+    [Fact]
+    public async Task WhenThePagesCheckIsGranted_TheJobsAreReadAndRefreshIsThere()
+    {
+        var (page, _, verdict, opening, rendered) = OpenedWithTheCheckHeld();
+        using (rendered)
+        {
+            verdict.Release(granted: true);
+            await opening;
+
+            var text = rendered.Text();
+            Assert.Contains("Refresh", text, StringComparison.Ordinal);
+            Assert.Contains("jdoe", text, StringComparison.Ordinal);
+            await (Task)typeof(Page).GetMethod("ToggleDetails", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, ["job-1"])!;
+            Assert.Equal("job-1", GetField(page, "detailsJobId"));
+        }
+    }
+
     // ---- the row -------------------------------------------------------------------------------
 
     // The one cancel row, as the page always wrote it - operator, IP, module/job, ticket, the job as rendered - with the
@@ -483,6 +553,7 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", OperatorIp);
+        SetField(page, "authorized", true); // the page's own check passed when it opened; these tests drive what follows
         return page;
     }
 

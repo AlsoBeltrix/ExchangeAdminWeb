@@ -388,6 +388,8 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             _rig.Directory.Answer = Member(OtherGroupSid);
 
         var page = new CalendarPermissions();
+        page.GetType().GetField("authChecked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(page, true); // the page's own check passed when it opened; the single removal is what is driven
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(SignIn(GroupSid)));
         Set(page, "AuthStateProvider", auth);

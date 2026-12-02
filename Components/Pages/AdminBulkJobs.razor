@@ -25,6 +25,14 @@
     return;
 }
 
+@if (!authorized)
+{
+    <div class="container-fluid">
+        <div class="alert alert-danger py-2"><small>@AccessRemoved</small></div>
+    </div>
+    return;
+}
+
 <div class="container-fluid">
     <h1 class="mb-1">Bulk Jobs<ModuleVersion /></h1>
     <p class="text-muted mb-3">
@@ -142,6 +150,12 @@
     internal const string FallbackCategory = "AdminBulkJobs";
 
     private bool authChecked;
+
+    // The page's own check SUCCEEDED - apart from authChecked, which a refusal raises too. Nothing on this page reads
+    // or acts on a job until it is set.
+    private bool authorized;
+
+    private const string AccessRemoved = "Your access to bulk job administration has been removed. Reload the page.";
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
     private string? actionMessage;
@@ -183,6 +197,7 @@
         if (_disposed)
             return;
 
+        authorized = true;
         BulkJobs.JobChanged += OnJobChanged;
         await RefreshJobs();
         authChecked = true;
@@ -199,6 +214,7 @@
     // BulkJobService's own channel. The operator-initiated refreshes go through RefreshJobs.
     private void LoadJobsFromStore()
     {
+        if (!authorized) return;
         activeJobs = BulkJobs.GetActiveJobs();
         recentJobs = BulkJobs.GetRecentJobs();
 
@@ -220,6 +236,7 @@
     /// </remarks>
     private async Task RefreshJobs()
     {
+        if (!authorized) return;
         using var activity = Progress.Begin(
             "Bulk Jobs", "Loading the bulk job list", ActivitySize.Unknown);
 
@@ -274,6 +291,7 @@
     /// </remarks>
     private async Task ToggleDetails(string jobId)
     {
+        if (!authorized) return;
         if (detailsJobId == jobId)
         {
             detailsJobId = null;
@@ -318,7 +336,7 @@
         // kd-26. The refusal's row says it was one - the reason and the aud-a28 refusal fields - so it reads apart from a
         // cancel that found the job already finished, which is Failed too.
         WriteAudit(action, job, success: false, "Authorization denied.", refusedAt: "Authorization");
-        actionMessage = "Your access to bulk job administration has been removed. Reload the page.";
+        actionMessage = AccessRemoved;
         return false;
     }
 
@@ -328,7 +346,7 @@
     // finally, whatever the action does.
     private async Task CancelJob(BulkJob job)
     {
-        if (isActing) return;
+        if (!authorized || isActing) return;
         isActing = true;
         try
         {
@@ -400,7 +418,7 @@
     // finally, whatever the action does.
     private async Task RemoveJob(BulkJob job)
     {
-        if (isActing) return;
+        if (!authorized || isActing) return;
         isActing = true;
         try
         {

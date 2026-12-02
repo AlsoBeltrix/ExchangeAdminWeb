@@ -97,6 +97,7 @@ public sealed class RecipientLookupCancellationTests : IDisposable
         using var cancel = new CancellationTokenSource();
         var progress = new RecordingProgress(cancel.Token);
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", _service);
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Logger", NullLogger<Page>.Instance);
@@ -132,6 +133,7 @@ public sealed class RecipientLookupCancellationTests : IDisposable
         await cancel.CancelAsync();
         var progress = new RecordingProgress(cancel.Token);
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", service);
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Logger", NullLogger<Page>.Instance);
@@ -159,6 +161,7 @@ public sealed class RecipientLookupCancellationTests : IDisposable
         _exchange.Failures["OnPrem Credentials on-prem mailbox location check"] = new OperationCanceledException("the location read was cancelled");
         var progress = new RecordingProgress();
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", _exchange.RecipientLookup());
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Logger", NullLogger<Page>.Instance);
@@ -276,6 +279,7 @@ public sealed class RecipientLookupCancellationTests : IDisposable
     private Page LookupPage(RecipientLookupService service, RecordingProgress progress)
     {
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", service);
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Logger", NullLogger<Page>.Instance);

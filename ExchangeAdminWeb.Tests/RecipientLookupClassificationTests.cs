@@ -77,6 +77,7 @@ public sealed class RecipientLookupClassificationTests : IDisposable
     private static string Rendered(RecipientInfoResult result, bool withClasses)
     {
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, result);
         var culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;

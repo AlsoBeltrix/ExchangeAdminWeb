@@ -978,6 +978,9 @@ internal sealed class MigrationStubExchange : IDisposable
     /// <summary>The page with its compiled render tree readable as text.</summary>
     internal sealed class RenderableMigration : Migration
     {
+        // The page's own check passed when it opened: these tests drive and render the page past it.
+        public RenderableMigration() => Field("authChecked").SetValue(this, true);
+
 #pragma warning disable BL0006 // the page's compiled render tree is read directly; no renderer is involved
         public string RenderText()
         {

@@ -214,6 +214,7 @@ public sealed class ConfigBooleanTests : IDisposable
         pageType.GetProperty("Config", PrivateInstance)!.SetValue(page, Config((NotifyUsers, notifyUsers)));
         pageType.GetProperty("Logger", PrivateInstance)!.SetValue(page,
             Activator.CreateInstance(typeof(NullLogger<>).MakeGenericType(pageType)));
+        pageType.GetField("authChecked", PrivateInstance)!.SetValue(page, true); // the page past its own check, as an operator sees it
 
         using var builder = new RenderTreeBuilder();
         pageType.GetMethod("BuildRenderTree", PrivateInstance)!.Invoke(page, [builder]);

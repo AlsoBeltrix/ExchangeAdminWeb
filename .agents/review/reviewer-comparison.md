@@ -2014,3 +2014,9 @@ Triage by the supervisor (2026-12-02), the quoted lines read:
 
 Repairs: one Opus agent (`brief-d2e-repairs.md`). Verified by gates and guard proofs; no further Codex pass
 (spend rule): the repair range will be recorded UNREVIEWED, not clean.
+
+OUTCOME, session check slice 2 review, the pages (findings 6 and 7) (2026-12-02): repaired on every page that
+needed it (Migration, Calendar Permissions, Mailbox Permissions, Out of Office, Recipient Lookup, Message
+Analysis, Bulk Jobs), all 36 pages swept; the supervisor read the Bulk Jobs and Migration diffs. Gates on the
+merged tree at f27f8529 (12690 xUnit), MERGED ccd4d6ae, app 2.37.64. No further Codex pass (spend rule):
+recorded UNREVIEWED, not clean. The shared-code repairs of the same review (agent A) are still in flight.

@@ -256,6 +256,7 @@ public sealed class ExchangeServiceBaseOnPremCancellationTests : IDisposable
         using var cancel = new CancellationTokenSource();
         var progress = new RecordingProgress(cancel.Token);
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", service);
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Logger", NullLogger<Page>.Instance);

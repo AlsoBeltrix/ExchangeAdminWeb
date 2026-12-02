@@ -338,6 +338,7 @@ public sealed class RecipientLookupExtrasTests : IDisposable
     private async Task<System.Text.Json.JsonElement> AuditedLookup(string typed)
     {
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", _exchange.RecipientLookup());
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Progress", new RecordingProgress());
@@ -389,6 +390,7 @@ public sealed class RecipientLookupExtrasTests : IDisposable
     private static string RenderedWithAllDetails(RecipientInfoResult result, bool on)
     {
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, result);
         typeof(Page).GetField("showAllDetails", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, on);
         var culture = CultureInfo.CurrentCulture;
