@@ -440,7 +440,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.29",
+            Version = "1.4.30",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -460,7 +460,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.14.10",
+            Version = "1.14.11",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
@@ -480,7 +480,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.15",
+            Version = "1.6.16",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -671,7 +671,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.14",
+            Version = "1.6.15",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -776,7 +776,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.23",
+            Version = "1.6.24",
             // One permission, no granular tier: the module reads and exports and mutates nothing.
             MainPermission = new(
                 "Access",
@@ -808,7 +808,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.14",
+            Version = "1.6.15",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",
@@ -852,7 +852,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.6",
+            Version = "1.3.7",
             // One permission, no granular tier: the module reads and renders, and mutates
             // nothing (docs/ServiceHealth-Plan.md).
             MainPermission = new(

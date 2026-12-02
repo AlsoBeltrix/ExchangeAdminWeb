@@ -378,6 +378,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Allowing());
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<SsgPage>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", "CONTOSO\\owner");
@@ -398,11 +399,13 @@ public sealed class OnPremisesSyncLineTests : IDisposable
             Task.FromResult<IReadOnlyList<GroupMember>>([OwnedMember]);
 
         public override Task<MembershipChangeResult> ChangeMemberAsync(
-            string callerSid, string groupObjectGuid, string memberIdentity, MembershipOperation operation, ClaimsPrincipal? actingUser) =>
+            string callerSid, string groupObjectGuid, string memberIdentity, MembershipOperation operation, ClaimsPrincipal? actingUser,
+            WritePermission? permission = null) =>
             Task.FromResult(NextAnswer);
 
         public override Task<MembershipChangeResult> RemoveListedMemberAsync(
-            string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser, string? memberDn = null) =>
+            string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser, string? memberDn = null,
+            WritePermission? permission = null) =>
             Task.FromResult(NextAnswer);
     }
 

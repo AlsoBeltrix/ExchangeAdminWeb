@@ -498,8 +498,9 @@ public sealed class ProtectedGroupWriteTargetTests : IDisposable
         Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(
             gm, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(note)")).Count);
         var ssg = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
+        // Self-service fails only after the write: the note of the ask that let it go.
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
-            ssg, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(combinedNote)")).Count);
+            ssg, System.Text.RegularExpressions.Regex.Escape(".WithServicedNote(note)")).Count);
     }
 
     // ---- harness ------------------------------------------------------------------------------

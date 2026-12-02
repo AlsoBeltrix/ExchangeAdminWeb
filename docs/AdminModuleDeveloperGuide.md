@@ -1006,7 +1006,8 @@ Intune Devices, AD Attribute Editor with its undo from the Event Log, Named Loca
 Authorization, Cloud Password Reset, Out of Office, M365 Group Management, Message Analysis's
 detail-export job submission (its snapshot taken in the ask, of the operator as read there) and AD Group
 Management (a member's add and removal, one at a time or in a batch; a protected member's servicer grant is a
-requirement added with `.Also`, the protected group's is the target). Every other
+requirement added with `.Also`, the protected group's is the target) and Self-Service Groups (the same writes; it
+consults no Protected Group Targets, so a protected member is the write's target). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

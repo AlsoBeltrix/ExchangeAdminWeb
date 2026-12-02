@@ -10,6 +10,7 @@
 @inject ClientInfoService ClientInfo
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ILogger<SelfServiceGroups> Logger
 
@@ -300,6 +301,31 @@
                     </div>
                 }
 
+                @* A batch's outcome table renders with the result that points to it, whatever the member list below shows:
+                   a list that could not be reloaded, or a group left with no members, must not hide it. *@
+                @if (bulkOutcome != null)
+                {
+                    <div class="card mb-3">
+                        <div class="card-header d-flex justify-content-between align-items-center py-1">
+                            <small><strong>@bulkOutcomeTitle</strong></small>
+                            <button type="button" class="btn-close btn-close-sm" @onclick="() => bulkOutcome = null"></button>
+                        </div>
+                        <table class="table table-sm mb-0">
+                            <thead><tr><th>Member</th><th>Outcome</th><th>Detail</th></tr></thead>
+                            <tbody>
+                                @foreach (var o in bulkOutcome)
+                                {
+                                    <tr class="@(o.Done ? "" : "table-danger")">
+                                        <td>@o.Label</td>
+                                        <td>@(o.Done ? "Done" : "Not done")</td>
+                                        <td><small>@o.Message</small></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
                 <!-- Current members (plan docs/SelfServiceGroupsMemberListingAndPicker-Plan.md). Loaded
                      on group selection, not on page open. A read failure shows a clear error, NEVER an
                      empty list presented as "no members" (AC-M3, Known Failure Class #2). -->
@@ -328,7 +354,7 @@
                         <button class="btn btn-outline-danger btn-sm" @onclick="() => showRemoveConfirm = true"
                                 disabled="@(IsManageBusy || SelectedCount == 0)"
                                 title="@(SelectedCount == 0 ? "Tick one or more members first." : null)">Remove selected (@SelectedCount)</button>
-                        <small class="text-muted">Tick members below and remove them in one confirmed batch. Each member is checked and written on its own, so one refusal never hides another.</small>
+                        <small class="text-muted">Tick members below and remove them in one confirmed batch. Each member is checked and written on its own; if your permission is withdrawn part-way, the rest are not attempted.</small>
                     </div>
                     @if (showRemoveConfirm && SelectedCount > 0)
                     {
@@ -349,29 +375,6 @@
                             {
                                 <div class="small text-danger mt-1"><strong>@SelectedGroupCount of these are groups.</strong> Removing a group takes access away from its members, and re-adding it will require an IT Support Desk ticket.</div>
                             }
-                        </div>
-                    }
-
-                    @if (bulkOutcome != null)
-                    {
-                        <div class="card mb-3">
-                            <div class="card-header d-flex justify-content-between align-items-center py-1">
-                                <small><strong>@bulkOutcomeTitle</strong></small>
-                                <button type="button" class="btn-close btn-close-sm" @onclick="() => bulkOutcome = null"></button>
-                            </div>
-                            <table class="table table-sm mb-0">
-                                <thead><tr><th>Member</th><th>Outcome</th><th>Detail</th></tr></thead>
-                                <tbody>
-                                    @foreach (var o in bulkOutcome)
-                                    {
-                                        <tr class="@(o.Done ? "" : "table-danger")">
-                                            <td>@o.Label</td>
-                                            <td>@(o.Done ? "Done" : "Not done")</td>
-                                            <td><small>@o.Message</small></td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
                         </div>
                     }
 
@@ -701,7 +704,8 @@
         // never throws.
         try
         {
-            var outcome = await RemoveOneAsync(group, member, sendAdminEmail: true);
+            var outcome = await RemoveOneAsync(group, member, sendAdminEmail: true,
+                MembershipPermission("a self-service membership removal"));
             completed = ShowFor(group, outcome.Done
                 ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed))
                 : PermissionResult.Fail(outcome.Message));
@@ -722,16 +726,18 @@
     /// <summary>
     /// The per-member remove: the ONE place the single Remove (user rows directly, group rows
     /// via the D2 inline confirm) and the bulk loop both go through
-    /// (docs/GroupBulkActions-Plan.md S4, AC3). Runs the module authorization re-check
-    /// immediately before THIS row's write (gba-1; Constitution: every mutating operation
-    /// re-checks authorization immediately before the write - a batch must not carry a stale
-    /// page-level answer across rows), then the service call (which re-checks eligibility and
-    /// protection itself), then the per-member audit on every branch, then the per-member admin
-    /// email when asked (the bulk loop sends one summary instead, plan D1), and ALWAYS the
-    /// affected-member notification on the existing predicate - it goes to a different
-    /// recipient per row. Never throws: an exception is a Not done row, audited.
+    /// (docs/GroupBulkActions-Plan.md S4, AC3). Asks the operator's permission before the
+    /// member is looked up on their behalf, then the service call (which re-checks eligibility and
+    /// protection itself, and asks the permission again - with a protected member's servicer
+    /// grant - as the last step before THIS row's write: gba-1; Constitution: every mutating
+    /// operation re-checks authorization immediately before the write), then the per-member audit
+    /// on every branch, then the per-member admin email when asked (the bulk loop sends one
+    /// summary instead, plan D1), and ALWAYS the affected-member notification on the existing
+    /// predicate - it goes to a different recipient per row. Never throws: an exception is a Not
+    /// done row, audited.
     /// </summary>
-    private async Task<BulkRowOutcome> RemoveOneAsync(ManageableGroup group, GroupMember member, bool sendAdminEmail)
+    private async Task<BulkRowOutcome> RemoveOneAsync(ManageableGroup group, GroupMember member, bool sendAdminEmail,
+        WritePermission permission)
     {
         var memberLabel = string.IsNullOrWhiteSpace(member.Identity) ? member.DistinguishedName : member.Identity;
         const string action = "SelfServiceGroups_RemoveMember";
@@ -740,32 +746,22 @@
             if (string.IsNullOrWhiteSpace(callerSid))
                 throw new InvalidOperationException("Your Windows identity could not be determined. Sign out and back in, then try again.");
 
-            // Defense in depth (AC5), same as the typed path: re-check module authorization on the
-            // page before the write; the service re-checks group/eligibility/ownership/protection
-            // immediately before writing.
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "SelfServiceGroups");
-            if (!authCheck.Succeeded)
-            {
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "",
-                        "Authorization denied",
-                        new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid });
-                }
-                catch (Exception auditEx)
-                {
-                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
-                }
-                return new BulkRowOutcome(member.DisplayName, false, "Authorization denied.");
-            }
+            var changeExtra = new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid };
+
+            // Asked here first, so an operator without the permission is refused before the member is
+            // resolved and the group's permissions are read on their behalf. The service asks all of it
+            // again as the last thing it awaits before the write.
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+                return await RefusedRowAsync(action, group, member.DisplayName, changeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", memberLabel);
 
             // The row's own DN rides along with its GUID: the service resolves the member in the
             // domain that DN names, which is the only way a cross-domain nested group resolves at
             // all (2026-09-02). The GUID stays the identity that is acted on.
-            var outcome = await GroupService.RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, authState.User, member.DistinguishedName);
+            var outcome = await GroupService.RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission);
+            if (outcome.Result.RecheckRefusal is { } refusal)
+                return await RefusedRowAsync(action, group, member.DisplayName, changeExtra, refusal, sendAdminEmail, "Member Removed", memberLabel);
 
-            var changeExtra = new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid };
             // A serviced override succeeded, so it cannot ride errorDetail - that field is written
             // as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(outcome.Result.ServicedNote))
@@ -880,18 +876,70 @@
         resolution = null;
     }
 
-    private void AuditBatch(string action, ManageableGroup group, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines)
+    private void AuditBatch(string action, ManageableGroup group, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines,
+        WriteRefusal? refusal = null)
     {
+        var extra = new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone, ["members"] = memberLines };
+
+        // An authorization refusal is recorded by what refused, as it is wherever it is found.
+        if (refusal is not null)
+        {
+            foreach (var (key, value) in refusal.Extra())
+                extra[key] = value;
+        }
+
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail,
-                new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone,
-                    ["members"] = memberLines });
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail, extra);
         }
         catch (Exception auditEx)
         {
             Logger.LogError(auditEx, "Audit failed for {Action}", action);
         }
+    }
+
+    /// <summary>
+    /// What a membership write needs of its operator, stated once per click: the module's permission. Every ask of it
+    /// reads the operator, the module's enablement and its groups afresh, and one that throws, does not answer or meets
+    /// a store that cannot be read refuses as a check that could not be made.
+    /// </summary>
+    private WritePermission MembershipPermission(string write) =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, write)
+            .Requiring("SelfServiceGroups", "Authorization denied.", "Authorization denied");
+
+    /// <summary>
+    /// A member's write that an authorization refusal stopped with nothing sent: its row, recorded by what refused, and -
+    /// only for a protected member the operator may not service - the administrators' notice. A refused or uncheckable
+    /// permission is announced to nobody.
+    /// </summary>
+    private async Task<BulkRowOutcome> RefusedRowAsync(string action, ManageableGroup group, string label, Dictionary<string, object?> extra,
+        WriteRefusal refusal, bool sendAdminEmail, string mailField, string mailValue)
+    {
+        foreach (var (key, value) in refusal.Extra())
+            extra[key] = value;
+        try
+        {
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", refusal.Recorded, extra);
+        }
+        catch (Exception auditEx)
+        {
+            Logger.LogError(auditEx, "Audit failed for {Action} refusal", action);
+        }
+
+        if (sendAdminEmail && refusal.OfTheTarget)
+        {
+            try
+            {
+                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, "",
+                    new Dictionary<string, string> { ["Group"] = group.Name, [mailField] = mailValue }, refusal.Recorded);
+            }
+            catch (Exception emailEx)
+            {
+                Logger.LogError(emailEx, "Admin notification failed for {Action}", action);
+            }
+        }
+
+        return new BulkRowOutcome(label, false, refusal.Message) { Changed = false, Refusal = refusal };
     }
 
     /// <summary>
@@ -901,7 +949,8 @@
     /// refusal never hides another. After the loop: one batch summary audit whose success is
     /// true ONLY when every row is Done (Known Failure Class 2), one summary admin email (plan
     /// D1), one member-list reload. The upfront authorization check is a UX shortcut - the check
-    /// that counts runs inside RemoveOneAsync per row (gba-1). Self-service has no ticket.
+    /// that counts is the service's, before each row's write (gba-1); a refusal of the operator's
+    /// permission there stops the rows after it, which are not attempted. Self-service has no ticket.
     /// </summary>
     private async Task RemoveSelectedAsync()
     {
@@ -934,28 +983,40 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "SelfServiceGroups");
-            if (!authCheck.Succeeded)
+            // Once for the batch, before any member is looked up; each member's own ask and the service's ask before
+            // its write follow, and a refusal of the operator's permission at either stops the members after it.
+            var permission = MembershipPermission("a self-service membership removal");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                completed = ShowFor(group, PermissionResult.Fail("Authorization denied."));
-                AuditBatch(action, group, false, "Authorization denied", rows.Count, 0, 0, notAttempted);
+                completed = ShowFor(group, PermissionResult.Fail(firstAsk.Refusal.Message));
+                AuditBatch(action, group, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, firstAsk.Refusal);
                 return;
             }
 
-            var outcomes = new List<BulkRowOutcome>(rows.Count);
-            foreach (var row in rows)
-                outcomes.Add(await RemoveOneAsync(group, row, sendAdminEmail: false));
+            var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.DisplayName,
+                row => RemoveOneAsync(group, row, sendAdminEmail: false, permission));
 
             var summary = BulkOutcomeSummary.Of(outcomes);
-            AuditBatch(action, group, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
+            if (stoppedBy is not null && stoppedAt == 0)
+            {
+                // Refused at the first member: nothing was attempted, and the batch's row is the refusal.
+                AuditBatch(action, group, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, stoppedBy);
+                completed = ShowFor(group, PermissionResult.Fail(stoppedBy.Message), outcomes, $"Remove selected: 0 of {summary.Requested} removed");
+                return;
+            }
+
+            var errorDetail = stoppedBy is null
+                ? summary.ErrorDetail
+                : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "removed", "already absent", outcomes.Count - stoppedAt - 1);
+            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
                         ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
                         ["Members"] = string.Join("; ", summary.MemberLines) },
-                    summary.ErrorDetail);
+                    errorDetail);
             }
             catch (Exception emailEx)
             {
@@ -966,7 +1027,7 @@
             completed = ShowFor(group,
                 summary.Success
                     ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
-                    : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
+                    : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
                 outcomes, $"Remove selected: {summary.ChangedCount} of {summary.Requested} removed{summary.AlreadyNote("already absent")}");
         }
         finally
@@ -1005,7 +1066,8 @@
         // (docs/GroupBulkActions-Plan.md S5, AC8). It never throws.
         try
         {
-            var outcome = await ChangeOneAsync(group, identity, operation, sendAdminEmail: true);
+            var outcome = await ChangeOneAsync(group, identity, operation, sendAdminEmail: true,
+                MembershipPermission(operation == MembershipOperation.Add ? "a self-service membership add" : "a self-service membership removal"));
             completed = ShowFor(group, outcome.Done
                 ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed))
                 : PermissionResult.Fail(outcome.Message));
@@ -1031,43 +1093,35 @@
     /// The per-member TYPED change (add or remove by identity): the ONE place the single
     /// Add/Remove buttons and the bulk add loop both go through (docs/GroupBulkActions-Plan.md
     /// S5, AC8 - this page's typed handler covers both operations, so it is the add handler the
-    /// plan calls AddOneAsync). Runs the module authorization re-check immediately before THIS
-    /// row's write (gba-1), then the service call (USER-only exactly-one resolution, eligibility
-    /// and protection re-checked inside), then the per-member audit on every branch, then the
-    /// per-member admin email when asked (the bulk loop sends one summary instead, plan D1), and
-    /// ALWAYS the affected-member notification on the existing predicate. Never throws: an
-    /// exception is a Not done row, audited.
+    /// plan calls AddOneAsync). Asks the operator's permission before the member is looked up on
+    /// their behalf, then the service call (USER-only exactly-one resolution, eligibility and
+    /// protection re-checked inside, and the permission asked again as the last step before THIS
+    /// row's write - gba-1), then the per-member audit on every branch, then the per-member admin
+    /// email when asked (the bulk loop sends one summary instead, plan D1), and ALWAYS the
+    /// affected-member notification on the existing predicate. Never throws: an exception is a Not
+    /// done row, audited.
     /// </summary>
-    private async Task<BulkRowOutcome> ChangeOneAsync(ManageableGroup group, string member, MembershipOperation operation, bool sendAdminEmail)
+    private async Task<BulkRowOutcome> ChangeOneAsync(ManageableGroup group, string member, MembershipOperation operation, bool sendAdminEmail,
+        WritePermission permission)
     {
         var action = operation == MembershipOperation.Add ? "SelfServiceGroups_AddMember" : "SelfServiceGroups_RemoveMember";
+        var mailField = operation == MembershipOperation.Add ? "Member Added" : "Member Removed";
         try
         {
             if (string.IsNullOrWhiteSpace(callerSid))
                 throw new InvalidOperationException("Your Windows identity could not be determined. Sign out and back in, then try again.");
 
-            // Defense in depth (AC5): re-check module authorization on the page before the write; the
-            // circuit principal can be stale. The service also re-checks group/eligibility/ownership/
-            // protection immediately before writing.
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "SelfServiceGroups");
-            if (!authCheck.Succeeded)
-            {
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "",
-                        "Authorization denied", new Dictionary<string, object?> { ["member"] = member });
-                }
-                catch (Exception auditEx)
-                {
-                    Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
-                }
-                return new BulkRowOutcome(member, false, "Authorization denied.");
-            }
-
-            var outcome = await GroupService.ChangeMemberAsync(callerSid, group.ObjectGuid, member, operation, authState.User);
-
             var changeExtra = new Dictionary<string, object?> { ["member"] = member };
+
+            // Asked here first, before the lookups made on the operator's behalf; the service asks again last: see RemoveOneAsync.
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+                return await RefusedRowAsync(action, group, member, changeExtra, firstAsk.Refusal, sendAdminEmail, mailField, member);
+
+            var outcome = await GroupService.ChangeMemberAsync(callerSid, group.ObjectGuid, member, operation, firstAsk.Operator, permission);
+            if (outcome.Result.RecheckRefusal is { } refusal)
+                return await RefusedRowAsync(action, group, member, changeExtra, refusal, sendAdminEmail, mailField, member);
+
             // A serviced override succeeded, so it cannot ride errorDetail - that field is written
             // as null on success and the record of who permitted it would vanish.
             if (!string.IsNullOrWhiteSpace(outcome.Result.ServicedNote))
@@ -1093,8 +1147,7 @@
                 try
                 {
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
-                        new Dictionary<string, string> { ["Group"] = group.Name,
-                            [operation == MembershipOperation.Add ? "Member Added" : "Member Removed"] = memberDetail },
+                        new Dictionary<string, string> { ["Group"] = group.Name, [mailField] = memberDetail },
                         outcome.Result.Success ? null : outcome.Result.Message);
                 }
                 catch (Exception emailEx)
@@ -1206,7 +1259,7 @@
     /// Adds every RESOLVED line, one at a time, in line order, through ChangeOneAsync - the same
     /// handler as the single Add - by the resolved user's UPN (AC8). Unresolved lines are never
     /// attempted. Same batch contract as RemoveSelectedAsync: upfront authorization as a UX
-    /// shortcut with the real check per row inside ChangeOneAsync (gba-1), one summary audit
+    /// shortcut with the real check the service's, before each row's write (gba-1), one summary audit
     /// whose success is every-row-done (Known Failure Class 2), one summary email (D1), one
     /// reload. The paste and its resolution are cleared only when every row is Done, so a
     /// partial batch keeps its input visible for retry.
@@ -1240,28 +1293,40 @@
                 return;
             }
 
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "SelfServiceGroups");
-            if (!authCheck.Succeeded)
+            // Once for the batch, before any member is looked up; each member's own ask and the service's ask before
+            // its write follow, and a refusal of the operator's permission at either stops the members after it.
+            var permission = MembershipPermission("a self-service membership add");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                completed = ShowFor(group, PermissionResult.Fail("Authorization denied."));
-                AuditBatch(action, group, false, "Authorization denied", rows.Count, 0, 0, notAttempted);
+                completed = ShowFor(group, PermissionResult.Fail(firstAsk.Refusal.Message));
+                AuditBatch(action, group, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, firstAsk.Refusal);
                 return;
             }
 
-            var outcomes = new List<BulkRowOutcome>(rows.Count);
-            foreach (var row in rows)
-                outcomes.Add(await ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false));
+            var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.Line.Text,
+                row => ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission));
 
             var summary = BulkOutcomeSummary.Of(outcomes);
-            AuditBatch(action, group, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
+            if (stoppedBy is not null && stoppedAt == 0)
+            {
+                // Refused at the first member: nothing was attempted, and the batch's row is the refusal.
+                AuditBatch(action, group, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, stoppedBy);
+                completed = ShowFor(group, PermissionResult.Fail(stoppedBy.Message), outcomes, $"Add resolved: 0 of {summary.Requested} added");
+                return;
+            }
+
+            var errorDetail = stoppedBy is null
+                ? summary.ErrorDetail
+                : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "added", "already member(s)", outcomes.Count - stoppedAt - 1);
+            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
                         ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
                         ["Members"] = string.Join("; ", summary.MemberLines) },
-                    summary.ErrorDetail);
+                    errorDetail);
             }
             catch (Exception emailEx)
             {
@@ -1271,7 +1336,7 @@
             completed = ShowFor(group,
                 summary.Success
                     ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
-                    : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
+                    : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
                 outcomes, $"Add resolved: {summary.ChangedCount} of {summary.Requested} added{summary.AlreadyNote("already member(s)")}");
             if (summary.Success)
             {
