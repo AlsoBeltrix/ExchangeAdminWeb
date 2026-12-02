@@ -67,6 +67,34 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("ip", HttpStatusCode.Accepted)]
+    [InlineData("country", HttpStatusCode.Accepted)]
+    [InlineData("ip", HttpStatusCode.OK)]
+    public async Task A_create_answered_with_a_success_other_than_201_is_reported_audited_and_mailed_as_not_confirmed(
+        string form, HttpStatusCode status)
+    {
+        _h.Graph[$"POST {Endpoint}"] = (status, "");
+        var page = PageFor(form);
+
+        await Call(page, "SaveLocation");
+
+        var unconfirmed = $"Graph accepted the request for location 'Head office' ({(int)status}) but did not confirm it. "
+            + "Refresh the list to see whether it exists before trying again.";
+        var shown = RenderedText(page);
+        Assert.Contains(unconfirmed, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Created", shown, StringComparison.Ordinal);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("NamedLocations_Create", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(unconfirmed, Text(row, "error"));
+
+        var notice = Assert.Single(_h.AdminNotices());
+        Assert.False(notice.Success);
+        Assert.Equal(unconfirmed, notice.Error);
+    }
+
+    [Theory]
     [InlineData("ip")]
     [InlineData("country")]
     public async Task A_create_Graph_refused_is_still_reported_as_failed(string form)

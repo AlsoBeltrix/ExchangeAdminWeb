@@ -101,7 +101,7 @@ public class NamedLocationsService
             : read(sent.Result!);
     }
 
-    private Task<NamedLocationResult> CreateAsync(Dictionary<string, object> body, WriteAuthority? authority,
+    private Task<NamedLocationResult> CreateAsync(string displayName, Dictionary<string, object> body, WriteAuthority? authority,
         Func<string?, NamedLocationResult> created) =>
         WriteAsync(authority, "a named location create",
             (client, token) => client.PreparePostNoContent(LocationsEndpoint, body, token),
@@ -110,10 +110,21 @@ public class NamedLocationsService
             {
                 using (answer.Document)
                 {
-                    // The status decides the create. The id is for the log alone, read only where the answer carries it
-                    // as a string on an object; any other shape leaves it unknown and the create still done.
+                    // The status decides the create: only 201 Created confirms it. Another success - an accepted request
+                    // still in progress - is not a create done. The id is for the log alone, read only where the answer
+                    // carries it as a string on an object; any other shape leaves it unknown and the create still done.
                     if (!answer.Ok)
                         return new NamedLocationResult { Success = false, Message = "Failed to create named location. Check module configuration and Graph app access." };
+
+                    if (answer.StatusCode != System.Net.HttpStatusCode.Created)
+                    {
+                        return new NamedLocationResult
+                        {
+                            Success = false,
+                            Message = $"Graph accepted the request for location '{displayName}' ({(int)answer.StatusCode}) but did not confirm it. "
+                                + "Refresh the list to see whether it exists before trying again.",
+                        };
+                    }
 
                     return created(answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
                         && root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
@@ -143,7 +154,7 @@ public class NamedLocationsService
             }).ToList()
         };
 
-        return CreateAsync(body, authority, id =>
+        return CreateAsync(displayName, body, authority, id =>
         {
             _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, id);
             return new NamedLocationResult { Success = true, Message = $"Created IP location '{displayName}'." };
@@ -160,7 +171,7 @@ public class NamedLocationsService
             ["includeUnknownCountriesAndRegions"] = includeUnknown
         };
 
-        return CreateAsync(body, authority, _ =>
+        return CreateAsync(displayName, body, authority, _ =>
         {
             _logger.LogInformation("Created country named location '{Name}'", displayName);
             return new NamedLocationResult { Success = true, Message = $"Created country location '{displayName}'." };

@@ -1815,6 +1815,8 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
   and, when the last check found it, `foundAtRecheck: true`
+- A create is reported as created only when Graph answers `201 Created`. Any other success is
+  reported, audited and mailed as accepted but not confirmed, with a prompt to refresh the list
 - The result of a create, edit or delete is shown above the "not configured" notice, so a
   refusal stays visible; a module configuration that could not be read is told apart from a
   Secret ID that is not set
