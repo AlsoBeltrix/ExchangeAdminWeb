@@ -338,12 +338,13 @@ public static class BulkOutcomeSummary
     /// <summary>
     /// What a batch the operator's permission stopped part-way says, after an earlier member's write: why it stopped -
     /// "Authorization could not be re-checked" for a check that could not be made - what was written and what was not
-    /// attempted. Never "Nothing was written": members before it may have been.
+    /// attempted. Never "Nothing was written": members before it may have been. The member it stopped at - refused, so
+    /// not written - is counted apart from those after it, which were not attempted.
     /// </summary>
     public static string StoppedPartWay(WriteRefusal refusal, Summary summary, string verb, string already, int notAttempted) =>
         $"Stopped part-way: your permission to change this group's membership could no longer be confirmed " +
         $"({(refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable : refusal.Message)}). " +
-        $"{summary.ChangedCount} of {summary.Requested} member(s) {verb}{summary.AlreadyNote(already)}; {notAttempted} not attempted - see the outcome table.";
+        $"{summary.ChangedCount} of {summary.Requested} member(s) {verb}{summary.AlreadyNote(already)}; 1 refused, {notAttempted} not attempted - see the outcome table.";
 
     public static Summary Of(IReadOnlyList<BulkRowOutcome> rows)
     {

@@ -278,17 +278,20 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         var detail = Text(batch, "error")!;
         Assert.StartsWith("Stopped part-way", detail, StringComparison.Ordinal);
         Assert.Contains($"1 of 3 member(s) {(write == "Add" ? "added" : "removed")}", detail, StringComparison.Ordinal);
-        Assert.Contains("1 not attempted", detail, StringComparison.Ordinal);
+        // The member it stopped at is counted as refused, apart from the one after it, which was not attempted.
+        Assert.Contains("1 refused, 1 not attempted", detail, StringComparison.Ordinal);
         Assert.DoesNotContain("Nothing was written", detail, StringComparison.Ordinal);
         var refused = rows.Single(r => Text(r, "action") == ActionOf(write) && Text(r, "result") == "Failed");
         AssertRefusalRow(refused, "Authorization", foundAtRecheck: true);
 
         var shown = RenderedText(page);
         Assert.Contains("Stopped part-way", shown, StringComparison.Ordinal);
+        Assert.Contains("1 refused, 1 not attempted", shown, StringComparison.Ordinal);
         Assert.Contains("Not attempted - the batch stopped", shown, StringComparison.Ordinal);
         var mail = Assert.Single(_h.AdminNotices());
         Assert.False(mail.Success);
         Assert.StartsWith("Stopped part-way", mail.Error, StringComparison.Ordinal);
+        Assert.Contains("1 refused, 1 not attempted", mail.Error, StringComparison.Ordinal);
     }
 
     // After the operator's own permission stops a batch, nothing more is read or shown on that operator's authority: the
