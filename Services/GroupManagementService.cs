@@ -827,14 +827,14 @@ public class GroupManagementService
     private const string ChangeNotConfirmed =
         "The change could not be confirmed after writing. Reload the member list to check the current membership.";
 
-    private const string GroupGuidUnread =
+    internal const string GroupGuidUnread =
         "The group's objectGUID could not be read, so the change cannot be bound to it. Nothing was written.";
 
     /// <summary>
     /// A membership write built in full, and the session it is issued on: the group by its objectGUID, routed to the
-    /// domain its distinguished name names, and the member by its distinguished name.
+    /// domain its distinguished name names, and the member by its distinguished name. Both group modules' writes.
     /// </summary>
-    private sealed class PreparedMembershipWrite(
+    internal sealed class PreparedMembershipWrite(
         Runspace runspace, PowerShell ps, PSCredential credential, Guid groupGuid, string groupDn, string memberDn) : IDisposable
     {
         /// <summary>Issues the write built: the error it ended with, or null. Only the command sits inside the try.</summary>
@@ -1463,9 +1463,9 @@ public class GroupManagementService
     /// unverifiable outcome fails closed rather than reading as success. Asks the GROUP object, in
     /// the GROUP's own domain, for its forward <c>member</c> link - see
     /// <see cref="BuildDirectMembershipFilter"/> for why the member-side back-link cannot answer
-    /// this question across domains (2026-09-02).
+    /// this question across domains (2026-09-02). Both group modules' pre-checks.
     /// </summary>
-    private static bool IsDirectMemberOf(PowerShell ps, PSCredential credential, Guid groupGuid, string groupDn, string memberDn) =>
+    internal static bool IsDirectMemberOf(PowerShell ps, PSCredential credential, Guid groupGuid, string groupDn, string memberDn) =>
         ReadDirectMembership(ps, credential, groupGuid, groupDn, memberDn) switch
         {
             DirectMembership.Member => true,

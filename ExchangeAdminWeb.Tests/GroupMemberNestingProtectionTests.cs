@@ -106,17 +106,22 @@ public class GroupMemberNestingProtectionTests
     [Fact]
     public void SelfServiceMembershipRead_UsesClassAgnosticCmdlet()
     {
-        var text = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
+        // Self-service reads the membership through the admin module's read, bound to the group's objectGUID; it keeps
+        // no membership read of its own.
+        var selfService = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
-        var start = text.IndexOf("private static bool IsMemberOfGroup(", StringComparison.Ordinal);
-        Assert.True(start >= 0, "IsMemberOfGroup signature not found - tripwire is stale.");
-        var end = text.IndexOf("\n    private ", start, StringComparison.Ordinal);
-        Assert.True(end > start, "Could not bound the IsMemberOfGroup body - update the tripwire.");
+        Assert.Contains("GroupManagementService.IsDirectMemberOf(", selfService, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsMemberOfGroup(", selfService, StringComparison.Ordinal);
+
+        var text = AdminServiceText();
+        var start = text.IndexOf("internal static DirectMembership ReadDirectMembership(", StringComparison.Ordinal);
+        Assert.True(start >= 0, "ReadDirectMembership signature not found - tripwire is stale.");
+        var end = text.IndexOf("\n    // ", start, StringComparison.Ordinal);
+        Assert.True(end > start, "Could not bound the ReadDirectMembership body - update the tripwire.");
         var body = text[start..end];
 
-        // The filter is already class-agnostic (it binds two DNs, see
-        // BuildDirectMembershipFilter); only the cmdlet in front of it decided which member
-        // classes the read could see.
+        // The filter is already class-agnostic (see BuildDirectMembershipFilter); only the cmdlet in
+        // front of it decided which member classes the read could see.
         Assert.Contains("AddCommand(\"Get-ADObject\")", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AddCommand(\"Get-ADUser\")", body, StringComparison.Ordinal);
     }
@@ -181,7 +186,7 @@ public class GroupMemberNestingProtectionTests
         var start = text.IndexOf("public virtual async Task<MembershipChangeResult> ChangeMemberAsync(", StringComparison.Ordinal);
         Assert.True(start >= 0, "ChangeMemberAsync signature not found - tripwire is stale.");
         var end = text.IndexOf(
-            "return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser);",
+            "return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser, permission);",
             start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound the not-found block - update the tripwire.");
         var body = text[start..end];
@@ -204,7 +209,7 @@ public class GroupMemberNestingProtectionTests
         var text = SelfServiceText();
         var start = text.IndexOf("public virtual async Task<MembershipChangeResult> RemoveListedMemberAsync(", StringComparison.Ordinal);
         Assert.True(start >= 0, "RemoveListedMemberAsync signature not found - tripwire is stale.");
-        var end = text.IndexOf("private static ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", start, StringComparison.Ordinal);
+        var end = text.IndexOf("internal virtual ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound RemoveListedMemberAsync - update the tripwire.");
         var body = text[start..end];
 
@@ -212,7 +217,7 @@ public class GroupMemberNestingProtectionTests
         var iGate = body.IndexOf("await CheckMemberProtectedAsync(member, actingUser)", StringComparison.Ordinal);
         var iDenialCheck = body.IndexOf("if (protection.Denial is not null)", StringComparison.Ordinal);
         var iDenialReturn = body.IndexOf("return MembershipChangeResult.From(protection.Denial);", StringComparison.Ordinal);
-        var iExecutor = body.IndexOf("return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, MembershipOperation.Remove, protection, actingUser);", StringComparison.Ordinal);
+        var iExecutor = body.IndexOf("return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, MembershipOperation.Remove, protection, actingUser, permission);", StringComparison.Ordinal);
 
         Assert.True(iResolve >= 0, "GUID resolution missing from RemoveListedMemberAsync.");
         Assert.True(iGate > iResolve, "The protection gate must follow the resolution it gates.");
@@ -230,7 +235,7 @@ public class GroupMemberNestingProtectionTests
         // The single-executor refactor: ChangeMemberAsync keeps its signature and hands the
         // check-write-reconcile sequence to the same method the list path uses.
         Assert.Contains(
-            "ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser)",
+            "ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser, permission)",
             SelfServiceText(), StringComparison.Ordinal);
     }
 
@@ -238,7 +243,7 @@ public class GroupMemberNestingProtectionTests
     public void GuidResolver_AcceptsOnlyUserOrGroup_AndKeepsGroupUpnEmpty()
     {
         var text = SelfServiceText();
-        var start = text.IndexOf("private static ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", StringComparison.Ordinal);
+        var start = text.IndexOf("internal virtual ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", StringComparison.Ordinal);
         Assert.True(start >= 0, "ResolveListedMemberByGuid not found - tripwire is stale.");
         var end = text.IndexOf("internal readonly record struct ProtectionGate", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound ResolveListedMemberByGuid - update the tripwire.");
@@ -457,7 +462,7 @@ public class GroupMemberNestingProtectionTests
             text, StringComparison.Ordinal);
 
         // ...and the resolver binds the GUID lookup to the domain that DN names.
-        var start = text.IndexOf("private static ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", StringComparison.Ordinal);
+        var start = text.IndexOf("internal virtual ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", StringComparison.Ordinal);
         Assert.True(start >= 0, "ResolveListedMemberByGuid not found - tripwire is stale.");
         var end = text.IndexOf("internal readonly record struct ProtectionGate", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound ResolveListedMemberByGuid - update the tripwire.");
@@ -480,7 +485,7 @@ public class GroupMemberNestingProtectionTests
         var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Components", "Pages", "SelfServiceGroups.razor"));
         Assert.Contains(
-            "RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, authState.User, member.DistinguishedName)",
+            "RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission)",
             page, StringComparison.Ordinal);
     }
 
@@ -556,10 +561,10 @@ public class GroupMemberNestingProtectionTests
     [Fact]
     public void MembershipProbes_AskTheGroupsOwnDomain_InBothModules()
     {
+        // Self-service has no probe of its own: it reads through the admin module's (see
+        // SelfServiceMembershipRead_UsesClassAgnosticCmdlet).
         var probes = new[]
         {
-            ("self-service", SelfServiceText(), "private static bool IsMemberOfGroup(",
-                "internal static string ComposeMemberNotFoundMessage("),
             ("admin", AdminServiceText(), "internal static DirectMembership ReadDirectMembership(",
                 "internal virtual async Task<(string username, string password, string domain)?> GetCredentialsAsync("),
         };
@@ -607,9 +612,12 @@ public class GroupMemberNestingProtectionTests
         Assert.DoesNotContain("AddCommand(\"Add-ADGroupMember\")", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AddCommand(\"Remove-ADGroupMember\")", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AddParameter(\"Members\"", body, StringComparison.Ordinal);
-        // The write and the read-back must speak about the SAME DN string, or a successful
-        // remove cannot be confirmed (Known Failure Class #2).
-        Assert.Equal(2, Regex.Matches(body, Regex.Escape("IsMemberOfGroup(ps, credential, groupDn, memberDn)")).Count);
+        // The write, the pre-check and the read-back must speak about the SAME group - by its objectGUID - and the same
+        // member DN string, or a successful remove cannot be confirmed (Known Failure Class #2).
+        Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddParameter(\"Identity\", groupGuid.ToString())")).Count);
+        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, groupDn, memberDn)", body, StringComparison.Ordinal);
+        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, groupDn, memberDn)", body, StringComparison.Ordinal);
+        Assert.Contains("prepared.Write.ReadBack(", body, StringComparison.Ordinal);
         // The write acts on the GROUP object, so it is routed by the GROUP's DN - the member may
         // well live elsewhere. Same rule as the admin module's writes (fsr-1).
         Assert.True(iServer > iRemove, "The write server must be derived from the group's DN.");

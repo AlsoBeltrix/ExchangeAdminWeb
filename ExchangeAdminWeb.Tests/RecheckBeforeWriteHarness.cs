@@ -86,6 +86,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// <summary>The servicer decisions over <see cref="SectionStore"/>, for a service that makes the check itself.</summary>
     public ProtectedPrincipalServicerService Servicers => _servicers;
 
+    /// <summary>The circuit's authentication state, as <see cref="Inject"/> hands it, for a page that injects less than it sets.</summary>
+    public AuthenticationStateProvider AuthState => _authState;
+
+    /// <summary>The switchable authorization service, as <see cref="Inject"/> hands it.</summary>
+    public IAuthorizationService Authorization => _authorization;
+
     public const string ServicerGroup = "S-1-5-21-1000-2000-3000-2222";
     public const string OtherServicerGroup = "S-1-5-21-1000-2000-3000-3333";
 
