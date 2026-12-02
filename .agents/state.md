@@ -1618,6 +1618,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   agent, scratchpad `brief-h8b.md`): the Delegation Report shows the on-premises Send As entries through the
   shared read, with its own on-premises connection settings; not configured or unreadable is said, never an
   empty list.
+  (bm) PERMISSIONS, THE LAST OF THE EARLIER REVIEW LIST MERGED 8988160d (app 2.37.48 at 2cb87691; Mailbox
+  Permissions 1.9.5, Calendar Permissions 1.5.5). Agent `r11`, one commit per item with a guard proof.
+  AGENT-GATED at eb6ea17c on the branch merged with master a2dad467 (master moved by records only since): build
+  19 warnings; 11971 xUnit = 11950 + 21; format; diff-check; ASCII; merged tree identical outside `.agents`.
+  Done: B5 (a change written whose later step failed keeps its own message, then the later-step sentence), B7
+  (the confirmation notes put the mailbox on its own line and say what is written for no account; the Admin
+  Settings hint; a missing Directory Read Credential is named in the refusal), B8 (a name several recipients
+  share is refused saying how to name one), B9 (an Exchange Online Send As removal typed as a SID is read back
+  by listing the entries, no `-Trustee`), the Part C additions (a handed-over name is removed only where the
+  no-entry sentence names the user; a recogniser for "An existing permission entry was found", after which the
+  entry is read back), the calendar later-step record carries `failedAfterTheWrite: true`. Repair range NOT
+  re-reviewed (spend rule). NOT DONE and left out on purpose (B10): reseeding the harness's `Get-Recipient`
+  default suite-wide; replacing the remaining source-text assertions in `PermissionPagesSelfGrantTests` and
+  `ValidatedWriteCallSiteTests`. Conference Rooms does not use the new recogniser (what its caller must change
+  is in the agent's hand-back: wrap its Add in the `AnsweredExistingPermissionEntry` filter and read back).
+  UNVERIFIED ASSUMPTIONS for the dev checks: `Get-RecipientPermission` without `-Trustee` lists an orphaned SID
+  entry with that SID as Trustee; the exact text and type of the Add's "existing permission entry" answer on
+  both sides. OWNER'S DEV CHECKS: a name shared by several recipients is refused with the new hint; both
+  confirmation prompts read right with the mailbox on its own line; a missing Directory Read Credential is
+  named. THE EARLIER LIST (`brief-r4.md`) IS NOW CLOSED except B10's two test-suite items.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1684,7 +1704,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.47). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.48). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

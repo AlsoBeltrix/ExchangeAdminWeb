@@ -630,3 +630,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 test temp cleanup, repair round: same Opus agent, 243K tokens in all; merged 6aacb272, no bump (test project only); one Codex review before the repair, none after (repair).
 - 2026-12-01 permissions r10 (part C first half: N1, N2, A9, A10, A11a, B4, B6): Opus 324K tokens; merged 0e50f2ad, app 2.37.47; supervisor-gated at 3d6678f0 (11950); no further review pass (repair).
 - 2026-12-01 hybrid slice 8, first half (sync line on four pages): Opus 283K tokens; on branch feat/hybrid-8, not merged (the slice merges once, with its second half, and gets one Codex review).
+- 2026-12-02 permissions r11 (B5, B7, B8, B9, part C additions, the calendar record field): Opus 321K tokens; merged 8988160d, app 2.37.48; agent-gated at eb6ea17c (11971); no further review pass (repair).
