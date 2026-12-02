@@ -108,7 +108,8 @@ public class M365GroupManagementServiceTests : IDisposable
     {
         var service = CreateServiceWithUnavailableResolver();
 
-        var result = await service.AddMemberAsync("00000000-0000-0000-0000-000000000001", identity, actingUser: null);
+        var result = await service.AddMemberAsync("00000000-0000-0000-0000-000000000001", identity, actingUser: null,
+            WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.False(result.Success);
         Assert.Contains("Protection check unavailable", result.Message);
@@ -123,7 +124,8 @@ public class M365GroupManagementServiceTests : IDisposable
     {
         var service = CreateServiceWithUnavailableResolver();
 
-        var result = await service.AddOwnerAsync("00000000-0000-0000-0000-000000000001", identity, actingUser: null);
+        var result = await service.AddOwnerAsync("00000000-0000-0000-0000-000000000001", identity, actingUser: null,
+            WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.False(result.Success);
         Assert.Contains("Protection check unavailable", result.Message);
@@ -142,7 +144,8 @@ public class M365GroupManagementServiceTests : IDisposable
             "00000000-0000-0000-0000-000000000001",
             "00000000-0000-0000-0000-000000000002",
             identity,
-            actingUser: null);
+            actingUser: null,
+            WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.False(result.Success);
         Assert.Contains("Protection check unavailable", result.Message);
@@ -161,7 +164,8 @@ public class M365GroupManagementServiceTests : IDisposable
             "00000000-0000-0000-0000-000000000001",
             "00000000-0000-0000-0000-000000000002",
             identity,
-            actingUser: null);
+            actingUser: null,
+            WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.False(result.Success);
         Assert.Contains("Protection check unavailable", result.Message);

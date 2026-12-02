@@ -637,3 +637,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-02 re-check batch 2, Out of Office: Opus 332K tokens; merged ebc5faa0, app stays 2.37.50 (module only); agent-gated (12040); Codex general + narrow pass running on Cloud Password Reset and Out of Office together.
 - 2026-12-02 hybrid slice 8 repairs: Opus 374K tokens; on the branch, supervisor's gate on the merge with master running; no further review pass (repair).
 - 2026-12-02 hybrid slice 8 merged f6a0834b, app 2.37.51 (three Opus agents: 283K + 266K + 374K tokens; one Codex review before the repairs, none after); the hybrid plan's eight slices are all on master.
+- 2026-12-02 re-check batch 2, family B (M365 Group Management, Message Analysis submission; Comms-10k left as it is): Opus 436K tokens; merged 77f1d78b, app stays 2.37.51; supervisor-gated at 6954dfff (12177); Codex review owed, to run with family G.
