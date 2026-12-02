@@ -17,6 +17,15 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
+- **Permission:** checked before the ticket and the mailbox are looked up, and again by the write itself immediately
+  before each command it sends - Full Access, Send As, each side of a Send As on a synced mailbox, and every CSV row.
+  Each check reads the app's own access settings afresh (the module enabled, its section access and groups, and for a
+  protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
+  detected by the next successful session re-check (see Session Revalidation). A refusal before the first command
+  writes nothing; one before a later command leaves what was already written standing and says what was not sent. A
+  check that could not be made - a servicer entry that cannot be read included - is told and recorded as
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator stops the rest of that
+  row and every later row; a protected mailbox the operator may no longer service refuses its own row
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -37,6 +46,14 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   removed by its SID, and no grantee is mailed for it - only the owner, the administrators' mail saying why (see "The
   grantee a permission write names" below)
 - On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
+- **Permission:** checked before the ticket and the mailbox are looked up, and again by the write itself immediately
+  before each command it sends - the Add that follows a Set answered "no entry", and every CSV row, included. Each
+  check reads the app's own access settings afresh (the module enabled, its section access and groups, and for a
+  protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
+  detected by the next successful session re-check (see Session Revalidation). A denial refuses with nothing written;
+  a check that could not be made - a servicer entry that cannot be read included - is told and recorded as
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator refuses every later
+  row; a protected mailbox the operator may no longer service refuses its own row
 
 ### Exchange Migration (`/migration`)
 
@@ -56,14 +73,25 @@ Check migration eligibility and create move batches between Exchange Online and 
   completed for anyone while it is set), **several objects** (groups in several domains; the check excludes the members of
   each), or **could not verify**. **Remove now** takes that one comma entry out and keeps the others
 - Checks on-prem mailbox and archive size before cloud migrations. The `CloudQuotaGB` limit applies to the primary mailbox and the archive separately; their combined size is not a criterion
-- **A mailbox action asks your permission again immediately before it is sent.** Complete, Pause, Resume and Clear,
-  for one mailbox or a selection, ask the `MigrationManage` permission when you confirm and again for each mailbox
-  with its Exchange Online connection held, just before the command. Each ask reads the app's own access settings and
+- **A mailbox or batch action asks your permission again immediately before it is sent.** Complete, Pause, Resume
+  and Clear, for one mailbox or a selection, and the batch toolbar's actions on the ticked batches, ask the
+  `MigrationManage` permission when you confirm and again for each mailbox or batch with its Exchange Online connection
+  held, just before the command. Each ask reads the app's own access settings and
   whether the session has been revoked; a removal from a directory group is detected by the next successful session
   re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`;
   one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
-  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve, the creates and
-  the batch actions are not yet asked again at each write
+  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve asks before each of
+  its up to seven writes; one stopped after some of them says "stopped part-way" and names the steps applied and the
+  steps not attempted, recorded and mailed as that
+- **A create asks your permission again immediately before each of its writes.** The `MigrationCreate` permission is
+  asked when you click Create, before the mailboxes' protection checks, and again - with the connection held, after
+  those checks and the batch-name check - before `New-MigrationBatch`, `Start-MigrationBatch` and the auto-complete
+  `Set-MigrationBatch`, each read the same way as above (group removal: see Session Revalidation). A bulk file's
+  mailboxes go in one `New-MigrationBatch`. A refusal before it sends nothing and is the `_Denied` row; one after it
+  leaves the batch made, and the create is **Partial** (below), naming what was not sent. A protected mailbox you
+  service has its servicer grant read again at each ask; one no longer granted refuses the create, and a servicer entry
+  that cannot be read excludes that mailbox, or refuses the create at the send, as "Authorization could not be
+  re-checked", never as a protected principal
 - **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with

@@ -116,7 +116,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
     public async Task ABatchAction_NamesTheBatch_AndCarriesItsFailure()
     {
         var page = Page();
-        Func<Task<PermissionResult>> stop = () => Task.FromResult(PermissionResult.Fail("Exchange refused it"));
+        Func<WriteAuthority, Task<PermissionResult>> stop = _ => Task.FromResult(PermissionResult.Fail("Exchange refused it"));
 
         await Call(page, "ExecuteBatchAction", stop, "StopMigrationBatch", BatchName, Ticket);
 
@@ -143,7 +143,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
     {
         var page = Page();
         Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-        Func<string, Task<PermissionResult>> stop = _ => Task.FromResult(PermissionResult.Ok());
+        Func<string, WriteAuthority, Task<PermissionResult>> stop = (_, _) => Task.FromResult(PermissionResult.Ok());
 
         await Call(page, "ExecuteBulkBatchAction", (IReadOnlyList<string>)[BatchName], (IReadOnlyList<MigrationBatchSkip>)[], stop,
             "StopMigrationBatch", "Migration_StopSelected", "Queued stop of", Ticket);

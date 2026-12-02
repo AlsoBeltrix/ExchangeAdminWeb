@@ -8,6 +8,7 @@
 @inject PermissionValidator Validator
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject IJSRuntime JS
@@ -320,21 +321,6 @@
         onPremTarget = null;
     }
 
-    private async Task<string?> ReauthorizeAsync() // kd-40: null when authorized, else the refusal - its caller shows it and records it
-    {
-        // Re-check authorization immediately before the write: a user removed
-        // from the section group (or whose module was disabled) mid-session
-        // must not keep mutating over the live circuit.
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "CalendarPermissions");
-        if (!authCheck.Succeeded)
-        {
-            // Not shown here: the caller knows the change it refused, and its row names it.
-            return SelfGrantRefusalRecord.ReauthorizationDenied;
-        }
-        return null;
-    }
-
     /// <summary>Module id for the servicer grant. Must match the catalog descriptor.</summary>
     private const string ServicerModuleId = "CalendarPermissions";
 
@@ -375,8 +361,13 @@
 
         try
         {
-            if (await ReauthorizeAsync() is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
+            // What the change is allowed on, stated once. Asked here, before the ticket and the target are looked up, so an
+            // operator who no longer holds it is given no lookups; then, joined to what the protected-principal check finds
+            // of the mailbox, by the service immediately before each command it sends.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a calendar permission write")
+                .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
+            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -433,6 +424,10 @@
                     return;
                 }
             }
+            // What the protected-principal check found of the mailbox joins what the change is allowed on: a protected mailbox
+            // is written only while the operator may service it, decided again at every ask from the servicer entry as it
+            // stands then.
+            var authority = permission.ForTarget(Validator.ProtectionForRecheck(validation, target, ServicerModuleId));
             var step = PermissionChangeFailure.BeforeTheWrite;
             PermissionResult? written = null; // the write's own result once it has returned: a throw after that leaves it standing, and the catch below says it
             var ownRecordWritten = false; // whether the change's own row is in the audit log, for that catch
@@ -485,19 +480,22 @@
                 step = PermissionChangeFailure.TheWrite; // kd-81: the activity's token, the one the navigation guard cancels, to the change below - looked at as it starts and once its connection is held, before its first write command
                 if (isSet)
                 {
-                    opResult = await CalendarService.SetCalendarPermissionAsync(target, validation.Mailbox, user, access, activity.CancellationToken, ReauthorizeAsync);
+                    opResult = await CalendarService.SetCalendarPermissionAsync(target, validation.Mailbox, user, access, activity.CancellationToken, authority);
                     action = "SetCalendar";
                     level = access.ToString();
                 }
                 else
                 {
-                    opResult = await CalendarService.RemoveCalendarPermissionAsync(target, validation.Mailbox, user, activity.CancellationToken, ReauthorizeAsync);
+                    opResult = await CalendarService.RemoveCalendarPermissionAsync(target, validation.Mailbox, user, activity.CancellationToken, authority);
                     action = "RemoveCalendar";
                     level = null;
                 }
                 step = PermissionChangeFailure.AfterTheWrite;
                 written = opResult;
                 var ipAddress = clientIpAddress;
+
+                // The note of the grant that held at the last ask that let the write go; none for a write its re-check refused.
+                servicedNote = opResult.RecheckRefusal is null ? authority.ServicedNote : null;
 
                 // Serviced note in `extra`, not errorDetail: this is the SUCCESS path and the error
                 // field is dropped on success. The identity written rides beside it (aud-a2d).
@@ -677,8 +675,13 @@
 
         try
         {
-            if (await ReauthorizeAsync() is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
+            // What the change is allowed on, stated once. Asked here, before the ticket and the target are looked up, so an
+            // operator who no longer holds it is given no lookups; then, joined to what the protected-principal check finds
+            // of the mailbox, by the service immediately before each command it sends.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a calendar permission write")
+                .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
+            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -690,7 +693,7 @@
             // The re-authorised principal, so a servicer's CSV row is serviced exactly as their
             // single-target submit would be (pps-1).
             var bulkAuthState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync);
+            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, permission);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -782,11 +785,16 @@
         var ownRecordWritten = false; // whether the change's own row is in the audit log, for that catch
         try
         {
-            if (await ReauthorizeAsync() is { } denied)
+            // As the single change's: stated once, asked here before the target is looked up again, and by the service
+            // immediately before each command it sends.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an on-premises calendar permission write")
+                .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
+            if ((await permission.AskOperatorAsync()).Refusal is { } refusal)
             {
+                var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
                     () => Audit.LogCalendarPermission(currentUser, clientIpAddress, action, target, user, level, false, ticket,
-                        errorDetail: denied),
+                        errorDetail: refusal.Recorded),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
@@ -818,6 +826,7 @@
             }
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote),
                 onPremValidation.Mailbox);
+            var authority = permission.ForTarget(Validator.ProtectionForRecheck(onPremValidation, target, ServicerModuleId)); // as the single change's
             // The grantee's on-premises account, bound here from the forest before anything is written: the name typed is
             // never handed to on-premises Exchange to resolve. A calendar's built-in entry (Default, Anonymous) is no
             // account, and neither is a removal typed as an entry's SID: nothing is bound or looked up for either.
@@ -825,11 +834,14 @@
             step = PermissionChangeFailure.TheWrite;
             PermissionResult opResult;
             if (isSet) // kd-59, kd-58 A7: the activity's token, the one the navigation guard cancels, to every step before the write's command - its credential fetch, the server's queue, the session's open and the connect
-                opResult = await CalendarService.SetCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, access.ToString(), onPremActivity.CancellationToken, onPremGrantee, ReauthorizeAsync);
+                opResult = await CalendarService.SetCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, access.ToString(), onPremActivity.CancellationToken, onPremGrantee, authority);
             else
-                opResult = await CalendarService.RemoveCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, onPremActivity.CancellationToken, onPremGrantee, ReauthorizeAsync);
+                opResult = await CalendarService.RemoveCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, onPremActivity.CancellationToken, onPremGrantee, authority);
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
+            // The note of the grant that held at the last ask that let the write go; none for a write its re-check refused.
+            onPremExtra = ValidatedMailbox.WithWrittenIdentity(
+                ProtectedPrincipalServicing.Extra(opResult.RecheckRefusal is null ? authority.ServicedNote : null), onPremValidation.Mailbox);
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,

@@ -42,16 +42,16 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
 
     private static Task<PermissionResult> Write(MigrationService service, string write) => write switch
     {
-        "CompleteMigrationBatchAsync" => service.CompleteMigrationBatchAsync(Batch),
-        "ScheduleMigrationBatchCompletionAsync" => service.ScheduleMigrationBatchCompletionAsync(Batch, DateTime.UtcNow.AddDays(1)),
+        "CompleteMigrationBatchAsync" => service.CompleteMigrationBatchAsync(Batch, Granted()),
+        "ScheduleMigrationBatchCompletionAsync" => service.ScheduleMigrationBatchCompletionAsync(Batch, DateTime.UtcNow.AddDays(1), Granted()),
         "CompleteMigrationUserAsync" => service.CompleteMigrationUserAsync(Address, Granted()),
-        "ApproveMigrationUserAsync" => service.ApproveMigrationUserAsync(Address),
+        "ApproveMigrationUserAsync" => service.ApproveMigrationUserAsync(Address, Granted()),
         "StopMigrationUserAsync" => service.StopMigrationUserAsync(Address, Granted()),
         "ResumeMigrationUserAsync" => service.ResumeMigrationUserAsync(Address, Granted()),
         "RemoveMigrationUserAsync" => service.RemoveMigrationUserAsync(Address, Granted()),
-        "RemoveMigrationBatchAsync" => service.RemoveMigrationBatchAsync(Batch),
-        "StopMigrationBatchAsync" => service.StopMigrationBatchAsync(Batch),
-        _ => service.StartMigrationBatchAsync(Batch),
+        "RemoveMigrationBatchAsync" => service.RemoveMigrationBatchAsync(Batch, Granted()),
+        "StopMigrationBatchAsync" => service.StopMigrationBatchAsync(Batch, Granted()),
+        _ => service.StartMigrationBatchAsync(Batch, Granted()),
     };
 
     // The borrow - its connect - is what a write lets out before its command: said so, with the cause inside, in its words.
@@ -80,7 +80,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
         _exchange.ConnectsAllowed = 1;
         _exchange.Failures["Stop-MigrationBatch"] = PreCheck;
 
-        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => _exchange.Service().StopMigrationBatchAsync(Batch));
+        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => _exchange.Service().StopMigrationBatchAsync(Batch, Granted()));
 
         Assert.Same(failure, thrown);
         Assert.Equal([$"Stop-MigrationBatch {Batch}"], _exchange.CallList());
@@ -100,7 +100,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
         switch (handler)
         {
             case "ExecuteBatchAction":
-                await Call(page, handler, (Func<Task<PermissionResult>>)(() => service.StopMigrationBatchAsync(Batch)), "StopMigrationBatch", Batch, Ticket);
+                await Call(page, handler, (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationBatchAsync(Batch, authority)), "StopMigrationBatch", Batch, Ticket);
                 break;
             case "ExecuteUserAction":
                 await Call(page, handler, (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Address, authority)), "StopMigrationUser", Address, Ticket);
@@ -108,7 +108,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
             case "ExecuteBulkBatchAction":
                 Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
                 await Call(page, handler, (IReadOnlyList<string>)(batches.Length > 0 ? batches : [Batch]), (IReadOnlyList<MigrationBatchSkip>)[],
-                    (Func<string, Task<PermissionResult>>)(name => service.StopMigrationBatchAsync(name)),
+                    (Func<string, WriteAuthority, Task<PermissionResult>>)((name, authority) => service.StopMigrationBatchAsync(name, authority)),
                     "StopMigrationBatch", "Migration_StopSelected", "Queued stop of", Ticket);
                 break;
             default:

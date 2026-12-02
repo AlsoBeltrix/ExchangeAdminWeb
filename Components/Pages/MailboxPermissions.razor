@@ -8,6 +8,7 @@
 @inject PermissionValidator Validator
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject IJSRuntime JS
@@ -325,21 +326,6 @@
         onPremTarget = null;
     }
 
-    private async Task<string?> ReauthorizeAsync() // kd-40: null when authorized, else the refusal - its caller shows it and records it
-    {
-        // Re-check authorization immediately before the write: a user removed
-        // from the section group (or whose module was disabled) mid-session
-        // must not keep mutating over the live circuit.
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "MailboxPermissions");
-        if (!authCheck.Succeeded)
-        {
-            // Not shown here: the caller knows the change it refused, and its row names it.
-            return SelfGrantRefusalRecord.ReauthorizationDenied;
-        }
-        return null;
-    }
-
     /// <summary>Module id for the servicer grant. Must match the catalog descriptor.</summary>
     private const string ServicerModuleId = "MailboxPermissions";
 
@@ -398,8 +384,13 @@
         // than one dead button. The early returns below therefore no longer clear the flag.
         try
         {
-            if (await ReauthorizeAsync() is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
+            // What the change is allowed on, stated once. Asked here, before the ticket and the target are looked up, so an
+            // operator who no longer holds it is given no lookups; then, joined to what the protected-principal check finds
+            // of the mailbox, by the service immediately before each write command it sends.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a mailbox permission write")
+                .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
+            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -466,6 +457,10 @@
                     return;
                 }
             }
+            // What the protected-principal check found of the mailbox joins what the change is allowed on: a protected mailbox
+            // is written only while the operator may service it, decided again at every ask from the servicer entry as it
+            // stands then.
+            var authority = permission.ForTarget(Validator.ProtectionForRecheck(validation, target, ServicerModuleId));
             var step = PermissionChangeFailure.BeforeTheWrite;
             PermissionResult? written = null; // the write's own result once it has returned: a throw after that leaves it standing, and the catch below says it
             var ownRecordWritten = false; // whether the change's own rows are in the audit log, for that catch
@@ -517,14 +512,16 @@
                 // Send As on a directory-synced mailbox is written on-premises as well: the grantee's on-premises account is
                 // bound here, before anything is written, and the service re-checks authorization before each side.
                 var sendAsOnPrem = sendAs && validation.Mailbox?.Synced == true
-                    ? new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))
+                    ? new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))
                     : null;
                 step = PermissionChangeFailure.TheWrite;
                 var opResult = isAdd // kd-81: the activity's token, the one the navigation guard cancels - looked at as the change starts and once its connection is held, before its first write command
-                    ? await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)
-                    : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync);
+                    ? await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem, authority)
+                    : await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, authority);
                 step = PermissionChangeFailure.AfterTheWrite;
                 written = opResult;
+                // The note of the grant that held at the last ask that let a write go; none for a change its re-check refused.
+                servicedNote = opResult.RecheckRefusal is null ? authority.ServicedNote : null;
                 // A Send As removal typed as a SID on a synced mailbox is made here alone, and every place it is told says so.
                 var oneSide = MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, validation.Mailbox, livesOnPrem: false);
                 var perms = new List<string>();
@@ -746,8 +743,13 @@
         // between the raise and the try has no finally behind it.
         try
         {
-            if (await ReauthorizeAsync() is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied, SelfGrantRefusalRecord.AuthorizationRefusalStep)); return; } // kd-40: recorded
+            // What each row's writes are allowed on, stated once. Asked here, before the ticket is looked up and the file
+            // read; then, for each row joined to what the protected-principal check finds of its mailbox, by the service
+            // before the row's location is read and immediately before each write command it sends.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a mailbox permission write")
+                .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
+            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -763,7 +765,7 @@
             // is exempt from the gate and can null bulkResult while this handler is suspended, and
             // every read below would then throw into the catch and report a bulk run that succeeded
             // as a failure.
-            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync);
+            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, permission);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -860,11 +862,16 @@
         var ownRecordWritten = false; // whether the change's own rows are in the audit log, for that catch
         try
         {
-            if (await ReauthorizeAsync() is { } denied)
+            // As the single change's: stated once, asked here before the target is looked up again, and by the service
+            // immediately before each write command it sends.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an on-premises mailbox permission write")
+                .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
+            if ((await permission.AskOperatorAsync()).Refusal is { } refusal)
             {
+                var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
                     () => Audit.LogMailboxPermission(currentUser, clientIpAddress, action, target, user, permType, false, ticket,
-                        errorDetail: denied),
+                        errorDetail: refusal.Recorded),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
@@ -895,13 +902,14 @@
                 return;
             }
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(onPremValidation.ServicedNote), onPremValidation.Mailbox);
+            var authority = permission.ForTarget(Validator.ProtectionForRecheck(onPremValidation, target, ServicerModuleId)); // as the single change's
             // Send As on a directory-synced mailbox is written in Exchange Online as well: the grantee and the recipient that
             // stands for the mailbox there are bound here, before anything is written, and the service re-checks
             // authorization before the Exchange Online side.
             // A well-known principal, or a removal typed as a SID, is no account: nothing is bound or looked up for it.
             var namesNoAccount = MailboxPermissionService.NamesNoAccount(user, removal: !isAdd);
             var sendAsExchangeOnline = sendAs && onPremValidation.Mailbox?.Synced == true && !namesNoAccount
-                ? new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
+                ? new SendAsOnPrem(await Validator.BindGranteeOnBothSidesAsync(user), await Validator.BindMailboxOnBothSidesAsync(target, onPremValidation.Mailbox))
                 : null;
             // A change that is not bound on both sides is written on-premises alone, and still for the grantee's on-premises
             // account, bound here from the forest: the name typed is never handed to on-premises Exchange to resolve.
@@ -910,10 +918,13 @@
                 : null;
             step = PermissionChangeFailure.TheWrite;
             var opResult = isAdd // kd-59, kd-58 A6: the activity's token, the one the navigation guard cancels, to every step before the write's first command - its credential fetch, the server's queue, the session's open and the connect
-                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee, ReauthorizeAsync)
-                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee, ReauthorizeAsync);
+                ? await MailboxService.AddMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, autoMap, onPremGrantee, authority)
+                : await MailboxService.RemoveMailboxPermissionsOnPremAsync(target, onPremValidation.Mailbox, user, fullAccess, sendAs, onPremActivity.CancellationToken, sendAsExchangeOnline, onPremGrantee, authority);
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
+            // The note of the grant that held at the last ask that let a write go; none for a change its re-check refused.
+            var onPremServicedNote = opResult.RecheckRefusal is null ? authority.ServicedNote : null;
+            onPremExtra = ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(onPremServicedNote), onPremValidation.Mailbox);
             // A Send As removal typed as a SID on a synced mailbox is made here alone, and every place it is told says so.
             oneSide = MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, onPremValidation.Mailbox, livesOnPrem: true);
             // Whether every row of the change was written. One row per right, each with that right's own result
@@ -921,7 +932,7 @@
             // row per side: the rows a CSV row for an on-premises mailbox is recorded with, written by the one piece both use.
             var rowsWritten = MailboxPermissionService.RecordOnPremChange(Audit, Logger, SelfGrantRefusalRecord.OnPremChangeRecord,
                 MailboxPermissionService.OnPremChangeActions.Single(isAdd), currentUser, clientIpAddress, target, user, ticket, isAdd, fullAccess, sendAs,
-                autoMap, opResult, onPremValidation.Mailbox, onPremValidation.ServicedNote);
+                autoMap, opResult, onPremValidation.Mailbox, onPremServicedNote);
             ownRecordWritten = rowsWritten;
             // aud-a23b: rights come from AppliedRights, never from Detail (on a cloud grant, Detail is the OWA link).
             var applied = opResult.AppliedRights ?? [];

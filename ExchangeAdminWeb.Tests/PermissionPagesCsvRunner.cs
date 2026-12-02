@@ -72,6 +72,7 @@ internal static class PermissionPagesCsvRunner
 
         Set("AuthStateProvider", auth);
         Set("AuthorizationService", authorization);
+        Set("Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set("Tickets", new TicketGate(new ServiceNowService(h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
         Set("Validator", validator);
         Set("Audit", h.Audit);

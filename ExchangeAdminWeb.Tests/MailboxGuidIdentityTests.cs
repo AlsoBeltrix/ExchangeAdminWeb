@@ -50,7 +50,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
         _h.Mailboxes.Remove(Guid_);
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
-            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
+            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken, authority: WriteAuthorityStandIn.Allowing());
 
         Assert.False(result.Success);
         Assert.StartsWith($"{MailboxGuidIdentityRefusal.Marker} {Guid_} for Get-Mailbox", result.Message, StringComparison.Ordinal);
@@ -67,7 +67,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
         _h.Failures["Add-RecipientPermission"] = ExchangeWriteHarness.Refused(NotFound(Guid_));
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
-            fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken);
+            fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, authority: WriteAuthorityStandIn.Allowing());
 
         Assert.False(result.Success);
         Assert.Contains($"{MailboxGuidIdentityRefusal.Marker} {Guid_} for Add-RecipientPermission", result.Message, StringComparison.Ordinal);
@@ -81,7 +81,7 @@ public sealed class MailboxGuidIdentityTests : IDisposable
         _h.Failures["Add-MailboxPermission"] = ExchangeWriteHarness.Refused(NotFound(Trustee));
 
         var result = await Service().AddMailboxPermissionsAsync("shared@contoso.test", ExchangeWriteHarness.Validated(Checked), Trustee,
-            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
+            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken, authority: WriteAuthorityStandIn.Allowing());
 
         Assert.False(result.Success);
         Assert.DoesNotContain(MailboxGuidIdentityRefusal.Marker, result.Message, StringComparison.Ordinal);

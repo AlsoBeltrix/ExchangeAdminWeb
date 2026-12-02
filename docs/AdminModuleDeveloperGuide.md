@@ -1010,10 +1010,19 @@ requirement added with `.Also`, the protected group's is the target) and Self-Se
 consults no Protected Group Targets, so a protected member is the write's target) and Licensing Updates (each
 account's write in a run, the run stopped at a refusal of the operator's permission; a protected account is the
 write's target) and Account Lockout Remediation (the one remote logoff command of an execute request; each
-protected user a servicer logs off is a requirement added with `.Also`) and Migration's mailbox actions (Complete,
-Pause, Resume and Clear of one mailbox or of a selection, each mailbox's write asked through `CommandRecheck` and a run
-stopped at a refusal of the operator's permission; and its report export job submission, as Message Analysis's; not
-yet its approval, its creates or its batch actions). Every other
+protected user a servicer logs off is a requirement added with `.Also`) and Migration's mailbox and batch actions
+(Complete, Pause, Resume and Clear of one mailbox or of a selection, and the batch toolbar's Complete, Schedule, Stop,
+Resume, Delete and Remove completed, each write asked through `CommandRecheck` and a run stopped at a refusal of the
+operator's permission; its approval, whose up to seven writes in one pooled run each ask on the issuing thread
+through `RefusalAtTheCommand`; its report export job submission, as Message Analysis's; and its creates, single and
+from a file, whose `New-MigrationBatch`, `Start-MigrationBatch` and auto-complete `Set-MigrationBatch` each ask through
+`RefusalAtTheCommand` after the protection and name checks, a refusal after the batch was made reported as the partial
+create it is, and each serviced protected mailbox's grant a requirement added with `.Also`)
+and Calendar Permissions (each cloud and on-premises Set, Add and removal, single change and CSV row, asked at the
+command through `CommandRecheck`; its target from `PermissionValidator.ProtectionForRecheck`) and Mailbox Permissions
+(Full Access, Send As and each side of a Send As on a synced mailbox, cloud and on-premises, single change and CSV
+row, each asked at its own command through `CommandRecheck`; a refusal after a write of the same change leaves that
+write standing and said, never "nothing was written"; its target as Calendar Permissions'). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
