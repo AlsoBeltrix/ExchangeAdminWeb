@@ -888,7 +888,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
     {
         using var harness = new CloudPasswordResetHarness(new StandInForest());
 
-        await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234");
+        await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234", harness.Allowing());
 
         var request = Assert.Single(harness.Graph.Requests);
         Assert.Equal(HttpMethod.Patch, request.Method);
@@ -903,7 +903,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
     {
         using var harness = new CloudPasswordResetHarness(new StandInForest());
 
-        await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, employeeId);
+        await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, employeeId, harness.Allowing());
 
         using var body = JsonDocument.Parse(Assert.Single(harness.Graph.Requests).Body!);
         var property = Assert.Single(body.RootElement.EnumerateObject());
@@ -920,7 +920,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
         using var harness = new CloudPasswordResetHarness(new StandInForest());
         harness.Graph.Respond = _ => new HttpResponseMessage(status);
 
-        var result = await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234");
+        var result = await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234", harness.Allowing());
 
         Assert.Equal(Written, result.Outcome);
         Assert.Equal(status, result.Status);
@@ -934,7 +934,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
         using var harness = new CloudPasswordResetHarness(new StandInForest());
         harness.Graph.Respond = _ => new HttpResponseMessage(status) { Content = new StringContent(GraphErrorBody) };
 
-        var result = await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234");
+        var result = await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234", harness.Allowing());
 
         Assert.Equal(WriteRejected, result.Outcome);
         Assert.Equal(status, result.Status);
@@ -957,7 +957,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
             throw new HttpRequestException("The connection was reset.");
         };
 
-        var result = await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234");
+        var result = await harness.Service.SendEmployeeIdAsync(harness.GraphClient(), ObjectId, "0001234", harness.Allowing());
 
         // The request left (the cpr-8 lesson): "not saved" would be a claim nothing supports.
         Assert.Single(harness.Graph.Requests);
@@ -972,7 +972,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
     {
         using var harness = new CloudPasswordResetHarness(new StandInForest());
 
-        var result = await harness.Service.SetEmployeeIdAsync(ObjectId, "0001234");
+        var result = await harness.Service.SetEmployeeIdAsync(ObjectId, "0001234", harness.Allowing());
 
         Assert.Equal(WriteRejected, result.Outcome);
         Assert.Null(result.Status);
@@ -988,7 +988,7 @@ public class CloudPasswordResetEmployeeIdSaveTests
         using var harness = new CloudPasswordResetHarness(new StandInForest(),
             new Dictionary<string, string> { ["GraphDelineaSecretId"] = "42" });
 
-        var result = await harness.Service.SetEmployeeIdAsync(objectId, employeeId);
+        var result = await harness.Service.SetEmployeeIdAsync(objectId, employeeId, harness.Allowing());
 
         Assert.Equal(WriteRejected, result.Outcome);
         Assert.Empty(harness.Graph.Requests);
@@ -998,11 +998,11 @@ public class CloudPasswordResetEmployeeIdSaveTests
     public async Task A_saved_number_is_logged_at_information_and_a_refused_one_at_error()
     {
         using var saved = new CloudPasswordResetHarness(new StandInForest());
-        await saved.Service.SendEmployeeIdAsync(saved.GraphClient(), ObjectId, "0001234");
+        await saved.Service.SendEmployeeIdAsync(saved.GraphClient(), ObjectId, "0001234", saved.Allowing());
 
         using var refused = new CloudPasswordResetHarness(new StandInForest());
         refused.Graph.Respond = _ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(GraphErrorBody) };
-        await refused.Service.SendEmployeeIdAsync(refused.GraphClient(), ObjectId, "0001234");
+        await refused.Service.SendEmployeeIdAsync(refused.GraphClient(), ObjectId, "0001234", refused.Allowing());
 
         Assert.Contains(saved.Log.Entries, e => e.Level == LogLevel.Information);
         Assert.Contains(refused.Log.Entries, e => e.Level == LogLevel.Error);

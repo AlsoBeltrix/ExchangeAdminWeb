@@ -36,12 +36,30 @@ public class CloudPasswordResetWritePathTests
     {
         // The page attribute and the OnInitializedAsync check are navigation control. Neither
         // survives a direct event invocation over the circuit.
+        // The re-check is the service's last step before each write, with the Graph client and its token in hand and
+        // the request built: the page hands both writes the authority, and each service write takes the token, builds
+        // the request, and sends it through the shared ask with nothing awaited in between.
         var body = HandlerBody();
+        Assert.Contains("ResetService.ResetPasswordAsync(target.ObjectId, resetForceChange, authority)", body);
+        Assert.Contains("ResetService.SetEmployeeIdAsync(fresh.ObjectId, plannedFill.EmployeeId!, authority)", body);
 
-        var recheck = IndexOf(body, "AuthorizeAsync(authState.User, \"CloudPasswordReset\")");
-        var patch = IndexOf(body, "ResetPasswordAsync(");
+        var service = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "CloudPasswordResetService.cs"));
+        foreach (var signature in new[]
+                 {
+                     "public async Task<CloudPasswordResetOutcome> ResetPasswordAsync(",
+                     "internal async Task<EmployeeIdSaveResult> SendEmployeeIdAsync(",
+                 })
+        {
+            var method = AuditCategoryFilingTests.MethodBody(service, signature);
+            var token = IndexOf(method, "await client.TakeTokenAsync()");
+            var prepare = IndexOf(method, "client.PreparePatch(");
+            var send = IndexOf(method, "await AuthorizationRecheck.SendAsync(authority, _logger,");
 
-        Assert.True(recheck < patch, "The authorization re-check must precede the password write.");
+            Assert.True(token < prepare && prepare < send, $"{signature}: the token, then the request, then the ask and the send.");
+            Assert.DoesNotContain("await ", method[prepare..send]);
+            Assert.Contains("() => request.SendAsync())", method[send..]);
+            Assert.DoesNotContain("PatchWithStatusAsync(", method);
+        }
     }
 
     [Fact]
@@ -54,7 +72,7 @@ public class CloudPasswordResetWritePathTests
 
         foreach (var gate in new[]
                  {
-                     "AuthorizeAsync(authState.User, \"CloudPasswordReset\")",
+                     "permission.AskOperatorAsync()",
                      "ValidateTicketAsync(ticket)",
                      "CheckProtectionAsync(",
                      "DeriveDestination(fresh)",
@@ -100,10 +118,12 @@ public class CloudPasswordResetWritePathTests
     {
         var body = HandlerBody();
 
-        var revealAuth = IndexOf(body, "AuthorizeAsync(authState.User, \"CloudPasswordResetReveal\")");
+        // Required of every write of a click that reveals, and asked before the first of them.
+        var revealAuth = IndexOf(body, "permission.Requiring(\"CloudPasswordResetReveal\", RevealDenied)");
+        var revealAsk = IndexOf(body, "if (revealing && await authority.AskAsync() is { } revealRefused)");
         var reveal = IndexOf(body, "revealedPassword = outcome.Password");
 
-        Assert.True(revealAuth < reveal, "The reveal permission must be checked before a password is shown.");
+        Assert.True(revealAuth < revealAsk && revealAsk < reveal, "The reveal permission must be checked before a password is shown.");
     }
 
     [Fact]
@@ -278,7 +298,7 @@ public class CloudPasswordResetWritePathReviewTests
 
         Assert.Contains("WriteIndeterminate", service);
 
-        var patch = IndexOf(service, "await client.PatchWithStatusAsync(");
+        var patch = IndexOf(service, "await AuthorizationRecheck.SendAsync(authority, _logger, \"a cloud password reset\"");
         var before = service[..patch];
         Assert.Contains("try", before[(before.LastIndexOf("string? safeError;", StringComparison.Ordinal) is var p && p > 0 ? p : 0)..]);
     }

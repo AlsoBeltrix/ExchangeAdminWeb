@@ -816,6 +816,16 @@ tactical account; resetting a Global Administrator is the module's normal operat
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
   and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+- **Permission**: the reset permission is checked when the reset starts, before the ticket is
+  looked up, and again - with the reveal permission as well when the password is to be shown on
+  screen - as the last step before each write is sent to Entra: the employee-ID save and the
+  password write. Each check reads the app's own access settings afresh (the module enabled, its
+  section access and groups) and whether the session has been revoked; a removal from a directory
+  group is seen at the next session re-check (Session Revalidation). A check that refuses sends
+  nothing more. Refused after the save, the reset says it stopped part-way, that the password was
+  not reset, and what became of the number. A check that could not be made is told and recorded as "Authorization
+  could not be re-checked", never as a denial; the record of a refusal at a write carries
+  `refusedAt`, `mutationAttempted: false` and `foundAtRecheck: true`.
 - A saved employee ID is audited as `CloudPasswordReset_EmployeeIdSet` with its own administrator
   alert, sent once the password write that follows the save has completed (after the reset's own
   alert), and every event of the module carries `employeeIdFill`, `employeeIdFillValue` and

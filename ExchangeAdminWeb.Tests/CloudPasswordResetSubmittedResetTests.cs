@@ -94,7 +94,7 @@ public sealed class CloudPasswordResetSubmittedResetTests : IDisposable
         Assert.True(reads[0].Index < handler.IndexOf("await ", StringComparison.Ordinal),
             "the force-change choice is read below the first await");
         Assert.Contains("resetForceChange = forceChangeAtNextSignIn;", handler, StringComparison.Ordinal);
-        Assert.Contains("ResetPasswordAsync(target.ObjectId, resetForceChange)", handler, StringComparison.Ordinal);
+        Assert.Contains("ResetPasswordAsync(target.ObjectId, resetForceChange, authority)", handler, StringComparison.Ordinal);
         Assert.Contains("outcome.Password, ticket, resetForceChange)", handler, StringComparison.Ordinal);
         Assert.DoesNotMatch(read, source.MethodBody("AuditReset"));
         Assert.DoesNotMatch(read, source.MethodBody("NotifyAdminsAsync"));
@@ -112,6 +112,7 @@ public sealed class CloudPasswordResetSubmittedResetTests : IDisposable
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", _authorization);
         Set(page, "Logger", NullLogger<Page>.Instance);
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "target", Target);
