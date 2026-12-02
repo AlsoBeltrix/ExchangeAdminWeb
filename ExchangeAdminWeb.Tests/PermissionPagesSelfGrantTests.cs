@@ -778,6 +778,21 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         await email.DidNotReceiveWithAnyArgs().SendOwnerNotificationAsync(default!, default!, default!, default!, default);
     }
 
+    // The banner of that change says what happened - no change - as the on-premises change's banner does, never "has been
+    // granted".
+    [Fact]
+    public async Task ACloudMailboxRightExchangeAnswersAsUnchanged_IsSaidAsNoChangeInTheBanner()
+    {
+        _h.Warnings["Add-MailboxPermission"] =
+            "The appropriate access control entry is already present on the object \"CN=shared\" for account \"other\".";
+
+        var (result, _) = await Submit(MailboxPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, email: EmailWhere(null));
+
+        Assert.True(result.Success, result.Message);
+        Assert.StartsWith($"No change: {Other} already had FullAccess on ", result.Message);
+        Assert.DoesNotContain("has been granted", result.Message);
+    }
+
     [Theory]
     [MemberData(nameof(Pages))]
     public async Task AWrittenChange_WhenItsRecordThrows_StandsAsWritten(string page)
