@@ -421,6 +421,77 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
 
     // ---- the fixture --------------------------------------------------------------------------------------------------
 
+    // The trace page opened afresh with its own check (MessageTrace) held, as a policy decision waiting for the directory
+    // holds it: pasted headers, a filled trace form and one found message, so a handler that is not stopped analyses,
+    // records or traces.
+    private (TracePage Page, HeldPageVerdict Verdict, Task Opening, RenderedPage Rendered) OpenedWithTheCheckHeld()
+    {
+        var page = new TracePage();
+        Set(page, "MsgTrace", new MessageTraceService(
+            _exchange.Pool(connects: false, beforeConnect: () => Interlocked.Increment(ref _cloudConnects)), null!,
+            NullLogger<MessageTraceService>.Instance, _credentials.Configuration, _credentials.Service, _credentials.Trace));
+        Set(page, "HeaderAnalysis", new HeaderAnalysisService(NullLogger<HeaderAnalysisService>.Instance));
+        Set(page, "Audit", _credentials.Audit);
+        Set(page, "Progress", _progress);
+        Set(page, "JS", _browser);
+        Set(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
+        Set(page, "BulkJobs", _queue);
+        Set(page, "SectionAccess", _stores.Sections);
+        // The renderer runs the page's address look-up after a render: a stand-in that finds no address, and reads no directory.
+        Set(page, "OperatorEmail", NSubstitute.Substitute.For<OperatorEmailResolver>(
+            NSubstitute.Substitute.For<IOperatorDirectory>(), NullLogger<OperatorEmailResolver>.Instance));
+        var verdict = new HeldPageVerdict("MessageTrace");
+        verdict.Inject(page, "message-analysis");
+        SetField(page, "headerText", Headers);
+        SetField(page, "sender", "sender@contoso.test");
+        SetField(page, "ticketNumber", Ticket);
+        return (page, verdict, HeldPageVerdict.Open(page), new RenderedPage(page, "message-analysis"));
+    }
+
+    // The analysis and the trace, invoked as their buttons invoke them: nothing is analysed or recorded, and Exchange is not asked.
+    private async Task NothingIsDone(TracePage page)
+    {
+        await Call(page, "AnalyzePastedHeaders").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        await Call(page, "RunTrace").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Null(Field<HeaderAnalysisResult>(page, "headerAnalysis"));
+        Assert.Empty(_credentials.AuditRows());
+        Assert.Equal(0, Volatile.Read(ref _cloudConnects));
+    }
+
+    [Fact]
+    public async Task WhileThePagesCheckIsHeld_AndAfterItRefuses_NothingIsShownAnalysedRecordedOrTraced()
+    {
+        var (page, verdict, opening, rendered) = OpenedWithTheCheckHeld();
+        using (rendered)
+        {
+            Assert.DoesNotContain("Header Analysis", rendered.Text(), StringComparison.Ordinal);
+            await NothingIsDone(page);
+
+            verdict.Release(granted: false);
+            await opening.WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+            Assert.Equal(["access-denied"], verdict.Navigation.Visited);
+            Assert.DoesNotContain("Header Analysis", rendered.Text(), StringComparison.Ordinal);
+            await NothingIsDone(page);
+        }
+    }
+
+    [Fact]
+    public async Task WhenThePagesCheckIsGranted_TheAnalysisIsThereAndRuns()
+    {
+        var (page, verdict, opening, rendered) = OpenedWithTheCheckHeld();
+        using (rendered)
+        {
+            verdict.Release(granted: true);
+            await opening.WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+            Assert.Contains("Header Analysis", rendered.Text(), StringComparison.Ordinal);
+            await Call(page, "AnalyzePastedHeaders").WaitAsync(Bound, TestContext.Current.CancellationToken);
+            Assert.NotNull(Field<HeaderAnalysisResult>(page, "headerAnalysis"));
+            Assert.Equal("MessageHeaderAnalysis", Text(Assert.Single(_credentials.AuditRows()), "action"));
+        }
+    }
+
     private static ClaimsPrincipal Operator(string name, string groupSid) => new(new ClaimsIdentity(
         [new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
 

@@ -18,6 +18,13 @@
 
 <PageTitle>Calendar Permissions</PageTitle>
 
+@if (!authChecked)
+{
+    @* Nothing until the page's own check has succeeded: that check can wait for the directory, and a control drawn
+       before it answers (the recipient look-ahead reads Exchange) could be used by an operator it is about to refuse. *@
+    return;
+}
+
 <div class="container-fluid">
     <div class="alert alert-info py-2 mb-3">
         <small>All permission changes are logged for audit purposes.@if (ConfigBoolean.Read(Config, "Email:NotifyUsersOnPermissionGrant", whenBlank: false, whenNotBoolean: false, Logger)){<text> Affected users will receive email notifications when a permission is set, naming the level it was set to, or removed; a bulk upload sends each person one email for the whole file, and none is sent for a change Exchange reports as no change.</text>}</small>
@@ -227,6 +234,9 @@
     private string ticketNumber = string.Empty;
     private CalendarAccessRight accessRight = CalendarAccessRight.Reviewer;
     private bool isLoading = false;
+    // The page's own check SUCCEEDED. Raised last in OnInitializedAsync, never on a refusal; every handler that reads or
+    // writes returns at once while it is false.
+    private bool authChecked;
     private PermissionResult? result;
     private string currentUser = string.Empty;
     private string clientIpAddress = "Unknown";
@@ -273,6 +283,7 @@
         clientIpAddress = ClientInfo.IpAddress != "Unknown"
             ? ClientInfo.IpAddress
             : ClientInfo.GetIpForUser(currentUser);
+        authChecked = true;
     }
 
     private bool onPremConfirmPending;
@@ -308,6 +319,8 @@
         //   rather than executing a staged Set against a tab the operator has since flipped to
         //   Remove. ExecuteOnPrem read tabIndex at its own entry AND again at the write, so
         //   without this the direction could differ from the one the operator confirmed.
+        if (!authChecked)
+            return;
         if (IsBusy || !onPremConfirmPending)
             return;
 
@@ -330,6 +343,7 @@
 
     private async Task SubmitSingle()
     {
+        if (!authChecked) return;
         // Sweep item 42 (kd-72's shape). A second click while this runs is ignored, not run beside it: the button is
         // disabled meanwhile, but the browser's copy of that is one round trip stale. The flag is raised before the
         // first await and lowered in the finally, as it was.
@@ -648,6 +662,7 @@
 
     private async Task ProcessBulk()
     {
+        if (!authChecked) return;
         // Sweep item 42 (kd-72's shape). A second click while this runs is ignored, not run beside it: the button is
         // disabled meanwhile, but the browser's copy of that is one round trip stale. The flag is raised before the
         // first await and lowered in the finally, as it was.

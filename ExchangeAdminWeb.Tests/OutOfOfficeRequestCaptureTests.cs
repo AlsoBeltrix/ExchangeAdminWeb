@@ -85,6 +85,62 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { }
     }
 
+    // ---- the page's own check, held, then answered ----------------------------------------------
+
+    // The page opened afresh with its own check (OutOfOffice) held, as a policy decision waiting for the directory holds it;
+    // both forms filled in, so a handler that is not stopped reads or writes the mailbox.
+    private (Page Page, HeldPageVerdict Verdict, Task Opening, RenderedPage Rendered) OpenedWithTheCheckHeld()
+    {
+        var (page, _) = BuildPage(holdAt: "none");
+        SetField(page, "authChecked", false);
+        SetField(page, "checkEmail", Mailbox);
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
+        var verdict = new HeldPageVerdict("OutOfOffice");
+        verdict.Inject(page, "out-of-office");
+        return (page, verdict, HeldPageVerdict.Open(page), new RenderedPage(page, "out-of-office", services => services.AddSingleton(_pool!)));
+    }
+
+    private async Task NothingIsReadOrWritten(Page page)
+    {
+        await CheckStatus(page);
+        await (Task)typeof(Page).GetMethod("SetOof", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+        Assert.Empty(_getCalls);
+        Assert.Empty(_setCalls);
+    }
+
+    [Fact]
+    public async Task WhileThePagesCheckIsHeld_AndAfterItRefuses_NothingIsShownAndTheMailboxIsNeitherReadNorWritten()
+    {
+        var (page, verdict, opening, rendered) = OpenedWithTheCheckHeld();
+        using (rendered)
+        {
+            Assert.DoesNotContain("Check Status", rendered.Text(), StringComparison.Ordinal);
+            await NothingIsReadOrWritten(page);
+
+            verdict.Release(granted: false);
+            await opening;
+
+            Assert.Equal(["access-denied"], verdict.Navigation.Visited);
+            Assert.DoesNotContain("Check Status", rendered.Text(), StringComparison.Ordinal);
+            await NothingIsReadOrWritten(page);
+        }
+    }
+
+    [Fact]
+    public async Task WhenThePagesCheckIsGranted_TheFormsAreThereAndTheStatusIsRead()
+    {
+        var (page, verdict, opening, rendered) = OpenedWithTheCheckHeld();
+        using (rendered)
+        {
+            verdict.Release(granted: true);
+            await opening;
+
+            Assert.Contains("Check Status", rendered.Text(), StringComparison.Ordinal);
+            await CheckStatus(page);
+            Assert.Contains(Mailbox, _getCalls.Cast<string>());
+        }
+    }
+
     // ---- the harness ------------------------------------------------------------------------
 
     /// <param name="holdAt">
@@ -149,6 +205,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         SetField(page, "startTime", Start);
         SetField(page, "endTime", End);
         SetField(page, "ticketNumber", " " + Ticket + " ");
+        SetField(page, "authChecked", true); // the page's own check passed when it opened; these tests drive what follows
         return (page, email);
     }
 

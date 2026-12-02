@@ -500,6 +500,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization());
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "OpTrace", _h.Trace);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         // A room that is not synced is bound by what Exchange Online names alone; any other through its account.
@@ -574,7 +575,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
 
     private static AuthenticationStateProvider Authentication()
     {
-        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+        var state = new AuthenticationState(RecheckBeforeWriteHarness.SignedIn(@"CONTOSO\operator", RecheckBeforeWriteHarness.OperatorSid));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

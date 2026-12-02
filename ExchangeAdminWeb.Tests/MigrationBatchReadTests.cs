@@ -278,6 +278,9 @@ public sealed class MigrationBatchReadTests : IDisposable
 
     private sealed class RenderableMigration : Migration
     {
+        // The page's own check passed when it opened: what is rendered here is the page past it.
+        public RenderableMigration() => typeof(Migration).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, true);
+
 #pragma warning disable BL0006 // the page's compiled render tree is read directly; no renderer is involved
         public string RenderText()
         {

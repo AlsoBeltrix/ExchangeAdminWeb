@@ -224,7 +224,8 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
     {
         // Partial: City/State/Country reached Active Directory, then the timezone failed. The object
         // WAS written, so the failed row still names it.
-        _h.Failures["Set-MailboxRegionalConfiguration"] = "The time zone could not be set.";
+        // Refused: a bare string is an outcome not known (not confirmed), not a failed step.
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The time zone could not be set.");
 
         var row = await ApplyAndReadAudit(surface, city: "Dublin");
 
@@ -406,7 +407,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         if (apply is "membership" or "both")
             _h.SetAdGroupFailsAfterApplying = TimedOut;
         if (apply == "partial")
-            _h.Failures["Set-MailboxRegionalConfiguration"] = "The time zone could not be set.";
+            _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The time zone could not be set.");
 
         var audit = await ApplyAndReadAudit("page", city: apply == "membership" ? "" : "Dublin");
         var (success, details, error) = AdminNotification();
@@ -532,6 +533,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization());
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "OpTrace", _h.Trace);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "RoomBinder", Binder());
@@ -585,8 +587,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
 
     private static AuthenticationStateProvider Authentication()
     {
-        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+        var state = new AuthenticationState(RecheckBeforeWriteHarness.SignedIn(@"CONTOSO\operator", RecheckBeforeWriteHarness.OperatorSid));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

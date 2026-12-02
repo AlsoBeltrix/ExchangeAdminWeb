@@ -404,14 +404,18 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     [Fact]
     public async Task ACloudAddThatFails_OnAListThatReadAgainDoesNotHoldTheRoom_IsTheFailureItWas()
     {
-        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(AlreadyAMember, ErrorCategory.ResourceExists);
+        // A refusal the shared rule reads as one: it names no object the add did not send (AlreadyAMember quotes the address
+        // and the list's name, where the add sent their GUIDs, and so reads as an outcome not known).
+        const string refused = "The recipient is already a member of the group.";
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(refused, ErrorCategory.ResourceExists);
 
         var result = await Apply(new Service(_h), Room());
 
         Assert.False(result.Success);
         Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
         Assert.StartsWith("Partial: room metadata was set, but adding the room to its room list failed: ", result.Message, StringComparison.Ordinal);
-        Assert.Contains(AlreadyAMember, result.Message, StringComparison.Ordinal);
+        Assert.Contains(refused, result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(result.Steps, s => s.Stage == $"Already in '{List}'");
         Assert.Contains(result.Steps, s => !s.Success && s.Stage == "Add to room list");
         AssertEveryMembershipReadAskedForTheWholeList(reads: 2);
