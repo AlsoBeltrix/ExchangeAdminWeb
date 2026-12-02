@@ -1284,22 +1284,18 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         var page = Page();
         var note = ConfirmationNote(page);
 
-        Assert.Equal(TargetShown + " is an on-premises mailbox; this runs on the on-prem Exchange server. "
-            + "Each right is written only for the one on-premises account or group the User box names. "
-            + "On a synced mailbox Send As is instead written on each side that holds the grantee.", note);
+        Assert.Equal(TargetShown + "\n                    This mailbox is on-premises: the change runs on the on-prem Exchange server. "
+            + "Each right is written only for what the User box names: one on-premises account or group, a well-known principal, or, to remove an entry, its SID. "
+            + "On a synced mailbox Send As goes to each side that holds the grantee, a removal by SID to this side alone.", note.ReplaceLineEndings("\n"));
         // A grantee Exchange Online does not hold is written on-premises alone: the note may not promise Exchange Online.
         Assert.DoesNotContain("is also written in Exchange Online", page, StringComparison.Ordinal);
     }
 
-    /// <summary>How a confirmation note names the mailbox: the staged target, in bold.</summary>
-    private const string TargetShown = "<strong>@onPremTarget</strong>";
-
     /// <summary>
-    /// The longest target a note is held to its limit for. The note shows the target as it was typed - an address, an
-    /// alias or an account name - and one of a hundred characters is already far past any in use; an SMTP address may
-    /// run to 254, and at that length no three sentences fit beside it.
+    /// How a confirmation shows the mailbox: the staged target, in bold on a line of its own above the note, never inside
+    /// the note's sentences - so the note is the same whatever the length of the address typed (the box sets none).
     /// </summary>
-    private const int LongestTargetHeldTo = 100;
+    private const string TargetShown = "<div class=\"fw-semibold text-break\">@onPremTarget</div>";
 
     /// <summary>The on-premises confirmation note of <paramref name="page"/>'s source, as written there.</summary>
     private static string ConfirmationNote(string page)
@@ -1311,18 +1307,20 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [Theory]
     [InlineData("MailboxPermissions.razor", 3)]
     [InlineData("CalendarPermissions.razor", 2)]
-    public void TheConfirmationNote_AsTheOperatorReadsIt_StaysWithinTheNoteLimits_ForTheLongestTargetItIsHeldTo(string file, int sentences)
+    public void TheConfirmationNote_AsTheOperatorReadsIt_StaysWithinTheNoteLimits_WhateverTheTarget(string file, int sentences)
     {
-        // What counts is the note as shown: its fixed text and the target in place of the markup that names it.
+        // The target is on its own line above the note, so the note as shown is its fixed text alone, for an address of
+        // any length.
         var note = ConfirmationNote(File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", file)));
-        Assert.StartsWith(TargetShown + " ", note, StringComparison.Ordinal);
-        var fixedText = note[TargetShown.Length..];
-        Assert.DoesNotContain('<', fixedText); // nothing else in it is markup, or another value
+        Assert.StartsWith(TargetShown, note, StringComparison.Ordinal);
+        var fixedText = note[TargetShown.Length..].Trim();
+        Assert.DoesNotContain('<', fixedText); // nothing in it is markup, or a value
         Assert.DoesNotContain('@', fixedText);
 
-        var shown = new string('m', LongestTargetHeldTo) + fixedText;
+        var shown = fixedText;
+        Assert.Contains("a well-known principal, or, to remove an entry, its SID", shown, StringComparison.Ordinal); // what is written for no account
 
-        Assert.True(shown.Length < 350, $"the note is {shown.Length} characters as shown for a target of {LongestTargetHeldTo}; a page note is under 350");
+        Assert.True(shown.Length < 350, $"the note is {shown.Length} characters; a page note is under 350");
         Assert.Equal(sentences, fixedText.Count(c => c == '.'));
         Assert.True(sentences <= 3, "a page note is at most three short sentences");
     }
@@ -2550,6 +2548,18 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
         Assert.Null(grantee.DirectoryObjectGuid);
         Assert.Equal($"the on-premises account of '{ServiceAccount}' could not be read", grantee.Problem);
+    }
+
+    [Fact]
+    public async Task TheGranteeOfFullAccessAlone_IsNotBound_WhileNoDirectoryReadCredentialIsConfigured_AndTheRefusalSaysWhereToSetIt()
+    {
+        var (validator, _, _) = ValidatorWithAnAccountKeptOutOfSync();
+        _h.WithholdDirectoryReadCredential("absent");
+
+        var grantee = await validator.BindGranteeInForestAsync(ServiceAccount);
+
+        Assert.Null(grantee.DirectoryObjectGuid);
+        Assert.Equal($"the on-premises account of '{ServiceAccount}' could not be read: {PermissionValidator.DirectoryReadCredentialNotConfigured}", grantee.Problem);
     }
 
     [Theory]

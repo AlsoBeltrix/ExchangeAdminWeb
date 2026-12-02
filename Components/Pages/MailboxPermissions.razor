@@ -154,7 +154,8 @@
         <div class="row mt-3">
             <div class="col-md-8">
                 <div class="alert alert-warning" role="alert">
-                    <strong>@onPremTarget</strong> is an on-premises mailbox; this runs on the on-prem Exchange server. Each right is written only for the one on-premises account or group the User box names. On a synced mailbox Send As is instead written on each side that holds the grantee.
+                    <div class="fw-semibold text-break">@onPremTarget</div>
+                    This mailbox is on-premises: the change runs on the on-prem Exchange server. Each right is written only for what the User box names: one on-premises account or group, a well-known principal, or, to remove an entry, its SID. On a synced mailbox Send As goes to each side that holds the grantee, a removal by SID to this side alone.
                     <div class="mt-2">
                         <button class="btn btn-warning btn-sm me-2" @onclick="ConfirmOnPrem" disabled="@IsBusy">
                             @* No spinner: the on-prem write reports to the status bar. *@
@@ -632,7 +633,9 @@
                 // The write returned, so the change is what its result says - made, refused or failed - and is shown and
                 // recorded so: the result stands, saying the step that failed after it and the notices that were not sent.
                 var laterAction = $"{(isAdd ? "Add" : "Remove")}{changePermType}";
-                var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
+                var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, PermissionChangeFailure.InItsOwnWords(written, returned => // the banner's own words come first
+                        MailboxPermissionService.SayingAlso(MailboxPermissionService.SaidAsChanged(returned, user, target, isAdd),
+                            MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, validation.Mailbox, livesOnPrem: false))), ownRecordWritten,
                     people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.AppliedRights is { Count: > 0 }
                         && MailboxPermissionService.PeopleToTellOf(written, changePermType, isAdd).Length > 0), // the send's own answer
                     followUp: PermissionChangeFailure.Owed(() => MailboxPermissionService.HalfOwed(written) is not null),
@@ -853,6 +856,7 @@
         PermissionResult? outcome = null; Dictionary<string, object?>? onPremExtra = null; // aud-a70 (4): what the write is bound to and the servicer note, for the catch's row as for the success rows
         var step = PermissionChangeFailure.BeforeTheWrite; // aud-a59: the stage a throw in the try below came from
         PermissionResult? written = null; // the write's own result once it has returned, as SubmitSingle keeps it for its catch
+        string? oneSide = null; // and what it says of a Send As removal made on one side by a SID
         var ownRecordWritten = false; // whether the change's own rows are in the audit log, for that catch
         try
         {
@@ -911,7 +915,7 @@
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
             // A Send As removal typed as a SID on a synced mailbox is made here alone, and every place it is told says so.
-            var oneSide = MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, onPremValidation.Mailbox, livesOnPrem: true);
+            oneSide = MailboxPermissionService.WrittenOnOneSideBySid(user, !isAdd, sendAs, onPremValidation.Mailbox, livesOnPrem: true);
             // Whether every row of the change was written. One row per right, each with that right's own result
             // and in its own guard - a throw is logged and the change's result stands - and a Send As on a synced mailbox one
             // row per side: the rows a CSV row for an on-premises mailbox is recorded with, written by the one piece both use.
@@ -984,7 +988,8 @@
         {
             // As SubmitSingle's: the write returned, so the change is what its result says, shown and recorded so, with the
             // step that failed after it and the notices that were not sent.
-            result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
+            result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, PermissionChangeFailure.InItsOwnWords(written, returned => // the banner's own words come first
+                    MailboxPermissionService.SayingAlso(MailboxPermissionService.SaidAsChanged(returned, user, target, isAdd), oneSide)), ownRecordWritten,
                 people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && MailboxPermissionService.PeopleToTellOf(written, permType, isAdd).Length > 0),
                 followUp: PermissionChangeFailure.Owed(() => MailboxPermissionService.HalfOwed(written) is not null),
                 (said, filedAs) => Audit.LogMailboxPermission(currentUser, clientIpAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,

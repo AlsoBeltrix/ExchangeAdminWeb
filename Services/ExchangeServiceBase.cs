@@ -839,9 +839,14 @@ public abstract class ExchangeServiceBase
         var problem = found.Count == 0 ? $"Exchange Online holds no recipient for '{identity}'"
             : found.Count > 1 ? $"'{identity}' matches {found.Count} recipients in Exchange Online, so none was taken"
             : $"Exchange Online gave no object GUID for '{identity}' to write for";
-        throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}"
+        throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}"
+            + (found.Count > 1 ? " " + SeveralRecipientsHint : removal ? " " + RemovalBySidHint : "") // several found: what names one of them
             + (found.Count == 0 ? WellKnownSpellingHint(identity, onPremises: false) : ""));
     }
+
+    /// <summary>What a refusal adds when the name given matches several recipients in Exchange Online: how to name exactly one.</summary>
+    internal const string SeveralRecipientsHint =
+        "Name the grantee by something only one recipient has: its primary SMTP address, or its GUID.";
 
     /// <summary>
     /// The SID a removal's grantee was typed as, in canonical form, or null when it was not typed as an account's SID.

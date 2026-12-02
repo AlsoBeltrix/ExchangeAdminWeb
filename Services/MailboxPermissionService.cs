@@ -534,14 +534,21 @@ public class MailboxPermissionService : ExchangeServiceBase
         var accepted = granted ? "grant" : "removal";
         var own = new ConnectionErrorTracker();
         var last = default(SendAsReading);
+
+        // A removal typed as an entry's SID reads the mailbox's entries and looks for that SID among them: the SID of a
+        // holder that is gone may not be taken as -Trustee. ASSUMPTION, unverified (no live call): Exchange Online lists
+        // such an entry with that SID as its Trustee.
+        var bySid = granted ? null : TypedSid(user);
         bool Shown()
         {
-            ps.AddCommand("Get-RecipientPermission")
-              .AddParameter("Identity", identity)
-              .AddParameter("Trustee", user)
-              .AddParameter("AccessRights", "SendAs")
+            ps.AddCommand("Get-RecipientPermission").AddParameter("Identity", identity);
+            if (bySid is null)
+                ps.AddParameter("Trustee", user);
+            ps.AddParameter("AccessRights", "SendAs")
               .AddParameter("ErrorAction", "Stop");
-            last = SendAsReading.Of(Invoke(ps, own), IsDeny, _ => true);
+            var rows = Invoke(ps, own);
+            last = SendAsReading.Of(bySid is null ? rows : rows.Where(row => string.Equals(
+                ProtectedPrincipalIdEntry.CanonicalSid(row.Properties["Trustee"]?.Value?.ToString()), bySid, StringComparison.OrdinalIgnoreCase)), IsDeny, _ => true);
             return granted ? last.Grants : last.Allows;
         }
 
@@ -1828,6 +1835,7 @@ public class MailboxPermissionService : ExchangeServiceBase
             PermissionResult? written = null;
             var writtenRights = "Mailbox";
             var writtenAction = $"Bulk{(isAdd ? "Add" : "Remove")}"; // the row's own action, which its later step's record is named after
+            string? oneSide = null; // what the row says of a Send As removal made on one side by a SID
             var recorded = false;
             try
             {
@@ -2049,9 +2057,9 @@ public class MailboxPermissionService : ExchangeServiceBase
                     recorded &= SelfGrantRefusalRecord.Recorded(() => LogOnPremSendAsSide(audit, currentUser, ipAddress, $"Bulk{(isAdd ? "Add" : "Remove")}_OnPrem_SendAs", row.Target, row.User,
                         ticketNumber, result, targetValidation.Mailbox, ProtectedPrincipalServicing.Extra(servicedNote)), _logger, row.Target, BulkRowRecord);
                 }
+                oneSide = result.RefusedBeforeWrite is null ? WrittenOnOneSideBySid(row.User, !isAdd, sendAs, targetValidation.Mailbox, route.OnPrem) : null; // a Send As removal by SID on a synced mailbox: one side
                 AfterACsvRowsWrite?.Invoke(); // a test's way into the catch for a step that fails once the write has returned
                 var notRecorded = recorded ? "" : " " + SelfGrantRefusalRecord.AuditRowNotWritten;
-                var oneSide = result.RefusedBeforeWrite is null ? WrittenOnOneSideBySid(row.User, !isAdd, sendAs, targetValidation.Mailbox, route.OnPrem) : null; // a Send As removal by SID on a synced mailbox: one side
 
                 // Audit finding A24: the trustee and the mailbox owner are told. The applied rights rather than
                 // result.Success so a partial row tells of the part that took (A23); less the rights Exchange answered as
@@ -2106,7 +2114,8 @@ public class MailboxPermissionService : ExchangeServiceBase
                 // The write has returned, so its result is the row's: a throw after it changes nothing of what the row
                 // says about the write - a row that was written stays a success, one that was refused or failed stays
                 // that - and the entry adds the step that failed and whose notices the run's mails will lack.
-                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
+                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, PermissionChangeFailure.InItsOwnWords(written, returned => // the row's own words come first
+                        SayingAlso(returned.Success ? returned.WithMessage(BulkRowMessage(returned, row.User, row.Target, isAdd)) : returned, oneSide)), recorded,
                     people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && RightsToTellPeopleOf(written.ChangedRights, written, isAdd).Count > 0),
                     followUp: PermissionChangeFailure.Owed(() => HalfOwed(written) is not null),
                     (said, filedAs) => audit.LogMailboxPermission(currentUser, ipAddress, writtenAction + PermissionChangeFailure.LaterStepRecordSuffix,
