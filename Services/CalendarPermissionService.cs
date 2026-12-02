@@ -56,6 +56,7 @@ public class CalendarPermissionService : ExchangeServiceBase
         var unanswered = false; // the write command's own failure left its outcome unknown (OutcomeUnknown)
         var cancelledBeforeTheSet = false; // kd-81: the look inside the call saw the operator's cancel
         var setChangedNothing = false; // sweep item 21: Exchange warned the Set changed nothing
+        var addFoundAnEntry = false; // the Add after the Set's "no entry" was answered that an entry exists
         (string? Rights, string? Unread) shown = default; // the entry as read back once the Set (or its Add) returned
         string? named = null; // who the Set was sent for, once it was sent: the result carries it for the record
         var refusedAtBinding = false; // the mailbox or the grantee could not be bound: nothing was sent
@@ -137,6 +138,11 @@ public class CalendarPermissionService : ExchangeServiceBase
                     {
                         Invoke(ps, add);
                     }
+                    catch (Exception addFailure) when (AnsweredExistingPermissionEntry(addFailure, add))
+                    {
+                        // Exchange answered the Add that the user holds an entry after all: what it holds is read back below.
+                        addFoundAnEntry = true;
+                    }
                     catch (Exception addFailure) when (!(unanswered = OutcomeUnknown(addFailure, add)))
                     {
                         // Sweep-f item 25: Exchange's refusal of the Add, said as the Add's, after the Set's "no entry".
@@ -178,7 +184,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken);
             if (refusedAtTheCommand is { } refused)
                 return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, refused);
-            return ReadBackDecides(setResult, shown, accessRight.ToString(), setChangedNothing, user, $"the calendar of {resolvedMailbox} ({calendarPath})");
+            return ReadBackDecides(setResult, shown, accessRight.ToString(), setChangedNothing, user, $"the calendar of {resolvedMailbox} ({calendarPath})", addFoundAnEntry);
         });
         return RefusedAtBindingIf(refusedAtBinding, Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed"))
             .WithWrittenGrantee(named);
@@ -349,17 +355,20 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// every captured error. Case-insensitive. Never matched: Add's own "An existing permission entry was found for user" (the
     /// opposite answer), or any other refusal - that is the Set's own answer, and an Add would meet it too.
     /// </remarks>
-    internal static bool NamesNoPermissionEntry(Exception ex)
+    internal static bool NamesNoPermissionEntry(Exception ex) => Names(ex, NoEntry);
+
+    // Whether a failure names the answer of `sentence` - by its words or its error type - anywhere in its chain.
+    private static bool Names(Exception ex, AnswerSentence sentence)
     {
         for (var (e, depth) = (ex, 0); e is not null && depth < 16; e = e.InnerException, depth++)
         {
-            if (Says(e.Message) || Says(e.GetType().Name) || (e.Data[PsErrorsDataKey] is string[] errors && errors.Any(Says)))
+            if (sentence.Says(e.Message) || sentence.Says(e.GetType().Name) || (e.Data[PsErrorsDataKey] is string[] errors && errors.Any(sentence.Says)))
                 return true;
             if ((e as IContainsErrorRecord)?.ErrorRecord is { } record
-                && (Says(record.ToString())
-                    || Says(record.FullyQualifiedErrorId)
-                    || Says(record.Exception?.GetType().Name)
-                    || (record.Exception is { } inner && !ReferenceEquals(inner, e) && NamesNoPermissionEntry(inner))))
+                && (sentence.Says(record.ToString())
+                    || sentence.Says(record.FullyQualifiedErrorId)
+                    || sentence.Says(record.Exception?.GetType().Name)
+                    || (record.Exception is { } inner && !ReferenceEquals(inner, e) && Names(inner, sentence))))
                 return true;
         }
 
@@ -387,55 +396,86 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// stop or a dead session's word inside the name is not read as the failure's own.
     /// </summary>
     /// <param name="echoedAs">Those names; none changes nothing.</param>
-    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set, IReadOnlyCollection<string> echoedAs)
+    internal static bool AnsweredNoPermissionEntry(Exception setFailure, ConnectionErrorTracker set, IReadOnlyCollection<string> echoedAs) =>
+        Answered(setFailure, set, echoedAs, NoEntry);
+
+    /// <summary>
+    /// Whether a failed Add is Exchange's answer that the user already holds an entry on the folder - "An existing
+    /// permission entry was found for user: ..." - read as narrowly as <see cref="AnsweredNoPermissionEntry(Exception,
+    /// ConnectionErrorTracker, IReadOnlyCollection{string})"/> reads the opposite answer: that one sentence or its error
+    /// type (labelled assumption, not probed: <c>UserAlreadyExistsInPermissionEntryException</c>), nothing in the failure's
+    /// structure showing its answer was lost, and - when only its words say so - nothing saying its session failed.
+    /// What the folder then holds is not known from it: the caller reads the entry back.
+    /// </summary>
+    /// <param name="echoedAs">As on <see cref="AnsweredNoPermissionEntry(Exception, ConnectionErrorTracker, IReadOnlyCollection{string})"/>.</param>
+    internal static bool AnsweredExistingPermissionEntry(Exception addFailure, ConnectionErrorTracker add, IReadOnlyCollection<string>? echoedAs = null) =>
+        Answered(addFailure, add, echoedAs ?? [], ExistingEntry);
+
+    private static bool Answered(Exception failure, ConnectionErrorTracker tracker, IReadOnlyCollection<string> echoedAs, AnswerSentence sentence)
     {
-        if (!NamesNoPermissionEntry(setFailure))
+        if (!Names(failure, sentence))
             return false;
 
-        var reading = ReadFailure(setFailure, set);
+        var reading = ReadFailure(failure, tracker);
         return reading != FailureReading.AnswerLost
-            && (reading == FailureReading.Answered || !SaysItsSessionFailed(setFailure, echoedAs.Count == 0 ? set.Sent : [.. set.Sent, .. echoedAs]));
+            && (reading == FailureReading.Answered || !SaysItsSessionFailed(failure, echoedAs.Count == 0 ? tracker.Sent : [.. tracker.Sent, .. echoedAs], sentence));
     }
 
     // Whether the failure's own words say its session failed - a dead session's words, the pre-flight error's - in every
     // text the failure carries: its messages, its records, the errors its invoke captured. Read outside the user the
-    // no-entry sentence names: "... found for user: <name>" ends with a name, and a grantee called Session Host, or one
+    // answer's sentence names: "... found for user: <name>" ends with a name, and a grantee called Session Host, or one
     // at connection.example, is no dead session.
-    private static bool SaysItsSessionFailed(Exception failure, IReadOnlyCollection<string> sent)
+    private static bool SaysItsSessionFailed(Exception failure, IReadOnlyCollection<string> sent, AnswerSentence sentence)
     {
         for (var (e, depth) = (failure, 0); e is not null && depth < 16; e = e.InnerException, depth++)
         {
             var texts = (e.Data[PsErrorsDataKey] as string[] ?? [])
                 .Append(e.Message)
                 .Append((e as IContainsErrorRecord)?.ErrorRecord?.ToString());
-            if (texts.Any(text => text is not null && IsConnectionError(new InvalidOperationException(WithoutTheUserNamed(text, sent)))))
+            if (texts.Any(text => text is not null && IsConnectionError(new InvalidOperationException(sentence.WithoutTheUserNamed(text, sent)))))
                 return true;
         }
 
         return false;
     }
 
-    // The fallback, for a name Exchange echoes in another form than the one sent: the no-entry sentence up to its
-    // colon, and the name after it left out - to the full stop that ends the sentence, to a comma, a semicolon or a
-    // closing bracket, or to the end of the line or of one captured error. What follows is still read.
-    private static readonly System.Text.RegularExpressions.Regex UserNamedByTheSentence =
-        new(@"(no (?:existing )?permission entry[^:|\r\n]*:)[^|\r\n,;)]*?(?=\.(?:\s|$)|[|\r\n,;)]|$)",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-    // A failure's text without the user it names. First, exactly, every value the command itself was given - the user
-    // among them, whatever punctuation the name holds - the longest first; then the fallback's cut.
-    private static string WithoutTheUserNamed(string text, IReadOnlyCollection<string> sent)
+    /// <summary>
+    /// One of Exchange's two answers about a folder entry, as a failure carries it: <paramref name="Marks"/>, the words and
+    /// type names it is recognised by, and <paramref name="Lead"/>, its sentence up to the colon after which it names the user.
+    /// </summary>
+    private sealed record AnswerSentence(string[] Marks, string Lead)
     {
-        foreach (var value in sent.Where(value => value.Length > 1).OrderByDescending(value => value.Length))
-            text = text.Replace(value, "", StringComparison.OrdinalIgnoreCase);
-        return UserNamedByTheSentence.Replace(text, "$1");
+        // Where a name the sentence gives ends: the full stop that ends the sentence, a comma, a semicolon or a closing
+        // bracket, or the end of the line or of one captured error.
+        private const string NameEnds = @"(?=\.(?:\s|$)|[|\r\n,;)]|$)";
+
+        private const System.Text.RegularExpressions.RegexOptions Options =
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase;
+
+        // The fallback, for a name Exchange echoes in another form than any handed over: the name after the colon left
+        // out, to where a name can end. What follows is still read.
+        private readonly System.Text.RegularExpressions.Regex _userNamed = new($@"({Lead}[^:|\r\n]*:)[^|\r\n,;)]*?{NameEnds}", Options);
+
+        public bool Says(string? text) => text is not null && Marks.Any(mark => text.Contains(mark, StringComparison.OrdinalIgnoreCase));
+
+        // A failure's text without the user its sentence names. First, exactly, a value the command itself was given or a
+        // name the caller handed over - whatever punctuation it holds, the longest first - and only where the sentence names
+        // the user: after its colon, as the one whole name there. Anywhere else such a value is the failure's own words, so
+        // a short name ("Session") never blanks a dead session's words. Then the fallback's cut.
+        public string WithoutTheUserNamed(string text, IReadOnlyCollection<string> names)
+        {
+            var whole = names.Where(name => name.Length > 1).OrderByDescending(name => name.Length).Select(name => System.Text.RegularExpressions.Regex.Escape(name)).ToList();
+            if (whole.Count > 0)
+                text = System.Text.RegularExpressions.Regex.Replace(text, $@"({Lead}[^:|\r\n]*:)\s*(?:{string.Join("|", whole)}){NameEnds}", "$1", Options);
+            return _userNamed.Replace(text, "$1");
+        }
     }
 
-    private static readonly string[] NoPermissionEntryMarks =
-        ["UserNotFoundInPermissionEntry", "no existing permission entry", "no permission entry"];
+    private static readonly AnswerSentence NoEntry =
+        new(["UserNotFoundInPermissionEntry", "no existing permission entry", "no permission entry"], "no (?:existing )?permission entry");
 
-    private static bool Says(string? text) =>
-        text is not null && NoPermissionEntryMarks.Any(mark => text.Contains(mark, StringComparison.OrdinalIgnoreCase));
+    private static readonly AnswerSentence ExistingEntry =
+        new(["UserAlreadyExistsInPermissionEntry", "an existing permission entry was found"], "an existing permission entry was found");
 
     /// <summary>aud-a70 (14). The right a calendar write's <see cref="PermissionResult.UnconfirmedRights"/> names: its one folder permission.</summary>
     internal const string CalendarRight = "Calendar";
@@ -498,16 +538,28 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// a read that failed, leaves it not confirmed: the command was accepted, and what the read-back showed. Any other
     /// result stands as it is.
     /// </summary>
+    /// <param name="addFoundAnEntry">
+    /// The Add that followed the Set's "no entry" was answered that an entry exists (<see cref="AnsweredExistingPermissionEntry"/>):
+    /// nothing was written, so the entry at <paramref name="level"/> is a no change, and any other reading is not confirmed.
+    /// </param>
     internal static PermissionResult ReadBackDecides(PermissionResult accepted, (string? Rights, string? Unread) shown, string level, bool changedNothing,
-        string user, string where)
+        string user, string where, bool addFoundAnEntry = false)
     {
         if (!accepted.Success)
             return accepted;
+        var read = shown.Rights is { } held ? $"the entry read back holds {held}" : $"the read-back {shown.Unread}";
+        if (addFoundAnEntry)
+        {
+            return shown.Rights is { } inPlace && string.Equals(inPlace, level, StringComparison.OrdinalIgnoreCase)
+                ? accepted.WithMessage($"No change: {user} already had {level} on {where} (Exchange answered the Add that an entry exists, and it reads back at {level}).")
+                    .WithUnchangedRights([CalendarRight])
+                : NotConfirmed($"Exchange answered that {user} holds no entry on {where}, then answered the Add that one exists, and {read}. " +
+                    "The change is not confirmed. Check the permissions before trying again.", accepted.Detail);
+        }
         if (shown.Rights is { } rights && string.Equals(rights, level, StringComparison.OrdinalIgnoreCase))
             return changedNothing
                 ? accepted.WithMessage($"No change: {user} already had {level} on {where} (Exchange reported nothing to set).").WithUnchangedRights([CalendarRight])
                 : accepted;
-        var read = shown.Rights is { } other ? $"the entry read back holds {other}" : $"the read-back {shown.Unread}";
         return NotConfirmed($"Exchange accepted the change of {user} to {level} on {where}{(changedNothing ? ", answering that nothing changed" : "")}, " +
             $"but {read}. The change is not confirmed. Check the permissions before trying again.", accepted.Detail);
     }
@@ -998,6 +1050,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 sent = true;
                 var set = new ConnectionErrorTracker();
                 var changedNothing = false; // on-premises Exchange warned the Set changed nothing, as Exchange Online does
+                var addFoundAnEntry = false; // the Add after the Set's "no entry" was answered that an entry exists
                 try
                 {
                     ps.Streams.Warning.Clear();
@@ -1015,6 +1068,10 @@ public class CalendarPermissionService : ExchangeServiceBase
                     {
                         Invoke(ps, added);
                     }
+                    catch (Exception addFailure) when (AnsweredExistingPermissionEntry(addFailure, added))
+                    {
+                        addFoundAnEntry = true; // as in Exchange Online: what the user holds is read back below
+                    }
                     catch (Exception addFailure)
                     {
                         return OnPremSetFailed(addFailure, added, targetMailbox, user, accessRight);
@@ -1030,7 +1087,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var shown = ReadBackEntry(ps, () => AddOnPremRead(ps, session,
                     "param($Folder, $User) Get-MailboxFolderPermission -Identity $Folder -User $User -ErrorAction Stop", [folder, grantee]));
                 return ReadBackDecides(new PermissionResult { Success = true, Message = $"{user} granted {accessRight} on {targetMailbox} calendar (on-premises)." },
-                    shown, accessRight, changedNothing, user, $"{targetMailbox} calendar (on-premises)");
+                    shown, accessRight, changedNothing, user, $"{targetMailbox} calendar (on-premises)", addFoundAnEntry);
             }
             finally
             {

@@ -606,6 +606,42 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(besideASessionThatFailed, tracker, [echoed]));
     }
 
+    // A name handed over, and a value the command sent, is left out only where the no-entry sentence names the user, as the
+    // whole name after its colon: a short one that is also part of a dead session's words elsewhere leaves those words
+    // standing, and the Add is held back.
+    [Theory]
+    [InlineData("Session", "The session was closed by the remote host")]
+    [InlineData("ON", "The connection was closed by the remote host")]
+    [InlineData("Connection", "The connection was closed by the remote host")]
+    public void ANameLeftOutOfANoEntryAnswer_IsLeftOutOnlyWhereTheSentenceNamesTheUser_SoADeadSessionsWordsElsewhereStand(string name, string dead)
+    {
+        var besideASessionThatFailed = ExchangeWriteHarness.Thrown(RecordedNoEntry($"{Trustee}. {dead}"));
+        var sentTheName = new ExchangeServiceBase.ConnectionErrorTracker();
+        sentTheName.NoteSent([name, "Reviewer"]);
+
+        Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(besideASessionThatFailed, new ExchangeServiceBase.ConnectionErrorTracker(), [name]));
+        Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(besideASessionThatFailed, sentTheName));
+        // Where the sentence names the user by it, it is left out there.
+        Assert.True(CalendarPermissionService.AnsweredNoPermissionEntry(ExchangeWriteHarness.Thrown(RecordedNoEntry(name)), new ExchangeServiceBase.ConnectionErrorTracker(), [name]));
+    }
+
+    // Exchange's opposite answer - to an Add, that the user already holds an entry - is read by its one sentence or its
+    // error type, never beside a failure that says its session failed, and never for the no-entry answer.
+    [Theory]
+    [InlineData("An existing permission entry was found for user: jdoe@contoso.test.", true)]
+    [InlineData("|Microsoft.Exchange.Management.StoreTasks.UserAlreadyExistsInPermissionEntryException|The operation failed.", true)]
+    [InlineData("An existing permission entry was found for user: Session Host.", true)]
+    [InlineData("An existing permission entry was found for user: jdoe@contoso.test. The session was closed by the remote host", false)]
+    [InlineData("There is no existing permission entry found for user: jdoe@contoso.test.", false)]
+    [InlineData("The user isn't valid for this folder.", false)]
+    public void OnlyExchangesExistingEntryAnswer_IsAnsweredExistingPermissionEntry(string said, bool existing)
+    {
+        var failure = ExchangeWriteHarness.Thrown(ExchangeWriteHarness.RecordedRefusal(said));
+
+        Assert.Equal(existing, CalendarPermissionService.AnsweredExistingPermissionEntry(failure, new ExchangeServiceBase.ConnectionErrorTracker()));
+        Assert.False(CalendarPermissionService.AnsweredNoPermissionEntry(failure, new ExchangeServiceBase.ConnectionErrorTracker()) && existing);
+    }
+
     [Theory]
     [InlineData(SessionLost, true)]
     [InlineData(PreFlight, false)]

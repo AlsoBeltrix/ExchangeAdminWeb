@@ -293,6 +293,39 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.EndsWith(" (Exchange reported nothing to set).", result.Message);
     }
 
+    // A Set answered that the user holds no entry, and the Add after it answered that one exists - both in the recorded
+    // shape, which names no refusal: the entry is read back. At the level asked it is a no change; at another, the change
+    // is not confirmed. Nothing is said to have been granted.
+    [Theory]
+    [InlineData(false, "Reviewer")]
+    [InlineData(true, "Reviewer")]
+    [InlineData(false, "Editor")]
+    [InlineData(true, "Editor")]
+    public async Task ACalendarSetAnsweredNoEntry_WhoseAddIsAnsweredThatAnEntryExists_IsReadBack_AndIsANoChangeAtTheLevelAsked(bool onPrem, string held)
+    {
+        TheTrusteeHoldsAnEntry();
+        foreach (var identity in new[] { Trustee, TrusteeAccount, $"{ExchangeWriteHarness.UndescribedRecipient(Trustee)}" })
+            _h.FolderPermissionRights[identity] = held;
+        _h.Failures["Set-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"There is no existing permission entry found for user: {Trustee}.");
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+        if (held == "Reviewer")
+        {
+            Assert.True(result.Success, result.Message);
+            Assert.True(CalendarPermissionService.ChangedNothing(result));
+            Assert.StartsWith($"No change: {Trustee} already had Reviewer on ", result.Message);
+            Assert.EndsWith(" (Exchange answered the Add that an entry exists, and it reads back at Reviewer).", result.Message);
+        }
+        else
+        {
+            Assert.False(result.Success);
+            Assert.True(result.Unconfirmed, result.Message);
+            Assert.EndsWith(", then answered the Add that one exists, and the entry read back holds Editor. The change is not confirmed. Check the permissions before trying again.", result.Message);
+        }
+    }
+
     // The entry a Set left is read by each right's own text, however the row comes back: deserialized, as an on-premises
     // read through remoting hands it back, or live, with its rights as strings, wrapped strings or one text.
     [Theory]

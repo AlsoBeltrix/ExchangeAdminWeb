@@ -22,7 +22,7 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
 - Remove calendar permissions
 - Automatic calendar folder detection (supports international/localized folder names)
-- A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add that Exchange refuses is reported as the Add's
+- A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add answered that the user holds an entry after all is read back - at the level asked a no change, at any other not confirmed; an Add that Exchange otherwise refuses is reported as the Add's
 - A grant is read back on the side it was written (`Get-MailboxFolderPermission` for that grantee on that folder) and
   is done only when the entry holds the level asked; otherwise it is "not confirmed" (filed `Undetermined`), saying that
   Exchange accepted the command and what the read-back showed. A grant of the level the entry already holds, which
