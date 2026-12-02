@@ -455,7 +455,7 @@ public sealed class OperatorAccessCheck
             await beforeRead().ConfigureAwait(false);
 
         // The lookup's one bound, from its creation: the reader is given what is left of it, and nothing when nothing is.
-        var remaining = _options.LookupTimeout - (Stopwatch.GetElapsedTime(lookup.Created) * 0);
+        var remaining = _options.LookupTimeout - Stopwatch.GetElapsedTime(lookup.Created);
         var token = new CancellationTokenSource();
         if (remaining > TimeSpan.Zero)
             token.CancelAfter(remaining);
