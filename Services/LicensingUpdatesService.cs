@@ -441,8 +441,8 @@ public class LicensingUpdatesService
                 var (ended, prepared) = await Task.Run(() => PrepareRow(ps, credential, row, licenseType));
                 if (prepared is null)
                 {
-                    results.Add((ended ?? throw new InvalidOperationException("The row's preparation ended with neither a result nor a write to make."))
-                        with { ServicedNote = servicedNote });
+                    var endedRow = ended ?? throw new InvalidOperationException("The row's preparation ended with neither a result nor a write to make.");
+                    results.Add(endedRow with { ServicedNote = servicedNote });
                     continue;
                 }
 
