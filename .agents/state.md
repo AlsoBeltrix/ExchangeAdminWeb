@@ -1805,6 +1805,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   servicer entry as "protected" (disclosures). OWNER'S DEV CHECKS: a single add and remove and a bulk batch;
   the same on a group renamed between Load Members and the write; `Set-ADGroup -Identity <objectGUID>` with
   `-Server <the group's domain>` writes a cross-domain member.
+  (by) THE SIX PAGES' NOT-CONFIGURED NOTICE MERGED b8f1a139 (module code only, app stays 2.37.53; Comms-10k
+  1.4.30, Defender for Endpoint Devices 1.6.24, Intune Devices 1.6.15, MFA Reset 1.6.16, Risky Users 1.6.15,
+  Service Health 1.3.7). All six had the defect of (bw), each shown by a failing test first ("A frame of type
+  'Element' was left unclosed"), each fixed with an `if`/`else`; Comms-10k and MFA Reset also show the result of
+  a refused action beside the notice. SUPERVISOR-GATED at 6695a780 (the branch merged with master 5bec43fc by
+  the supervisor): build 19 warnings; 12233 xUnit = 12219 + 14; format; diff-check; ASCII; merged tree identical
+  outside `.agents`. A repair: NOT reviewed (spend rule). No other `return;` inside an open element was found
+  in those six pages. OWNER'S DEV CHECK: open one module that is not configured and see its notice.
+  (bz) SELF-SERVICE GROUPS HANDED BACK at 41874ce7 (1.14.11; agent-gated 12255 = 12219 + 36): the same shape as
+  AD Group Management, finding 9 repaired there too (write by objectGUID; the shared read-back; its own
+  `IsMemberOfGroup` removed), `NoteFor` replaced. The supervisor merged master into it (bffc061b) and its gate is
+  running. NOT DONE by that agent, IN FLIGHT with a fresh Opus agent (branch `fix/recheck-before-write-2g3` from
+  41874ce7, worktree `d2g3`, scratchpad `brief-d2g3.md`): Licensing Updates (finding 10) and Account Lockout
+  Remediation. SUPERVISOR'S DECISION for Licensing, asked by the agent: the write and its read-back go to ONE
+  domain controller, through a shared locator that already exists (`Services/DomainControllerLocator.cs`, or
+  Emergency Disable's) or, failing that, AD Attribute Editor's `PinDomainController` moved to a shared place
+  unchanged - not the domain-name route, which would intermittently read "not confirmed" for rows that worked.
+  ALSO IN FLIGHT: the shared-piece slice of review finding G1 (branch `fix/recheck-binds-to-the-account`,
+  worktree `s1`, scratchpad `brief-s1.md`): a `WritePermission` remembers the account of its first ask and
+  refuses a later ask by another account.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
