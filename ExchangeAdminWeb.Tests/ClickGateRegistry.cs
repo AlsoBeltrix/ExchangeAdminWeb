@@ -3567,9 +3567,6 @@ public static class ClickGateRegistry
                 "the banner's model. It is non-null for the whole time an outcome is on screen, so "
                 + "folding it in would deaden the page after every operation until the operator "
                 + "dismissed it - and the dismiss at 452 is the one control that would still work"),
-            new ExcludedField("authSnapshot", "nothing; it is stamped onto submitted jobs",
-                "the off-circuit authorization capture, set once in OnInitializedAsync and never "
-                + "nulled. A nullable that is only ever raised is the inverse of an in-flight flag"),
             new ExcludedField("_disposed", "nothing; it suppresses render after teardown",
                 "set true in Dispose and never cleared. A mechanical 'OR the bools together' pass "
                 + "would sweep it up and it means the opposite of busy"),
@@ -3866,7 +3863,7 @@ public static class ClickGateRegistry
                 + "stop as refused with no refusal said - a refusal wearing the wrong reason, which "
                 + "is worse than no refusal because the operator escalates it."),
 
-            new ForbiddenGuardSite("EnqueueConferenceRoomJob", ["ApplyFinderCsv", "ApplyTypeCsv"],
+            new ForbiddenGuardSite("SubmitConferenceRoomJobAsync", ["ApplyFinderCsv", "ApplyTypeCsv"],
                 "Called by both Apply handlers while busy. It is the only thing that submits a "
                 + "bulk job; a guard here would leave both handlers reporting 'Submitted N room(s) "
                 + "as a background job' with nothing enqueued."),

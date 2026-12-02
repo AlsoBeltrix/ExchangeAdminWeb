@@ -1066,8 +1066,8 @@ public static class ProgressRegistry
         Page = "ConferenceRooms.razor",
         Reports =
         [
-            new("ApplyFinderCsv", "EnqueueConferenceRoomJob"),
-            new("ApplyTypeCsv", "EnqueueConferenceRoomJob"),
+            new("ApplyFinderCsv", "SubmitConferenceRoomJobAsync"),
+            new("ApplyTypeCsv", "SubmitConferenceRoomJobAsync"),
             new("SetSingleRoomType",
                 [
                     "Tickets.CheckAsync(",

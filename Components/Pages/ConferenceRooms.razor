@@ -693,10 +693,6 @@
 
     private RoomOperationResult? result;
 
-    // Off-circuit authorization snapshot (option a): captured once at page load from the live
-    // principal, stamped onto every job this operator submits so the runner can re-check per row.
-    private ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot? authSnapshot;
-
     // Bulk jobs view (durable, server-side — survives closing this tab). Refreshed from the store
     // on load and whenever any job changes (subscribed to BulkJobService.JobChanged).
     private IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJob> activeJobs = new List<ExchangeAdminWeb.Services.Jobs.BulkJob>();
@@ -724,12 +720,6 @@
         clientIpAddress = ClientInfo.IpAddress != "Unknown"
             ? ClientInfo.IpAddress
             : ClientInfo.GetIpForUser(currentUser);
-
-        // Capture the authorization DECISION now, while the live principal is present (records which
-        // allowed groups the user actually satisfied, via claims or Windows token roles), for
-        // off-circuit re-check on every bulk job this operator submits (option a).
-        authSnapshot = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-            user, "ConferenceRooms", SectionAccess.GetGroupsForSection("ConferenceRooms"));
 
         // Dispose can run DURING the awaits above, on a circuit that went away while
         // authentication was still resolving. Its -= would find nothing subscribed, unsubscribe
@@ -1392,7 +1382,9 @@
                 return;
             }
             WriteRefusal? refused = null;
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal)) is null)
+            // The operation's first ask, kept before the rows are counted so a refused operator is refused first, as before.
+            // The submission asks the same permission again as its last step, immediately before the enqueue.
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal)) is not { } permission)
             {
                 // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
                 completed = new RoomOperationResult { Success = false, Message = refused!.Message };
@@ -1411,7 +1403,7 @@
                 return;
             }
 
-            var jobId = EnqueueConferenceRoomJob(
+            var (jobId, submitRefused) = await SubmitConferenceRoomJobAsync(permission,
                 ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload.FinderJobType,
                 new ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload
                 {
@@ -1419,6 +1411,13 @@
                     FinderRows = rows
                 },
                 ticket);
+            if (submitRefused is not null)
+            {
+                // Refused at the submission's ask: nothing was queued.
+                result = completed = new RoomOperationResult { Success = false, Message = submitRefused.Message };
+                AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, submitRefused);
+                return;
+            }
 
             finderApplied = true;
             var skipNote = skipped > 0 ? $" ({skipped} unresolved row(s) were not submitted.)" : "";
@@ -1757,7 +1756,9 @@
                 return;
             }
             WriteRefusal? refused = null;
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal)) is null)
+            // The operation's first ask, kept before the rows are counted so a refused operator is refused first, as before.
+            // The submission asks the same permission again as its last step, immediately before the enqueue.
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal)) is not { } permission)
             {
                 // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
                 completed = new RoomOperationResult { Success = false, Message = refused!.Message };
@@ -1775,7 +1776,7 @@
                 return;
             }
 
-            var jobId = EnqueueConferenceRoomJob(
+            var (jobId, submitRefused) = await SubmitConferenceRoomJobAsync(permission,
                 ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload.TypeJobType,
                 new ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload
                 {
@@ -1783,6 +1784,13 @@
                     TypeRows = rows
                 },
                 ticket);
+            if (submitRefused is not null)
+            {
+                // Refused at the submission's ask: nothing was queued.
+                result = completed = new RoomOperationResult { Success = false, Message = submitRefused.Message };
+                AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, submitRefused);
+                return;
+            }
 
             typeApplied = true;
             var skipNote = skipped > 0 ? $" ({skipped} unresolved row(s) were not submitted.)" : "";
@@ -1821,24 +1829,50 @@
         }
     }
 
-    // Builds a BulkJob from the captured submission context and enqueues it. Returns the job id.
-    private string EnqueueConferenceRoomJob(string jobType, ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload payload, string ticket)
+    /// <summary>
+    /// The job's submission, the last step of a CSV apply: everything the job carries is built first, then the module's
+    /// permission is asked once more, afresh, with the circuit's revocation mark read again immediately before the enqueue.
+    /// The job is completed in that ask, of the operator as read there: its owner and its authorization snapshot, which
+    /// the runner re-checks before every row. An account with no usable name, or a section store that cannot be read
+    /// there, is an ask that could not be made, and nothing is queued. Answers the job id, or the refusal.
+    /// </summary>
+    private async Task<(string? JobId, WriteRefusal? Refusal)> SubmitConferenceRoomJobAsync(WritePermission permission, string jobType,
+        ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload payload, string ticket)
     {
-        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            ModuleId = ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.ModuleName,
-            JobType = jobType,
-            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
-            SubmittedBy = currentUser,
-            SubmittedByDisplay = currentUser,
-            SubmittedIp = clientIpAddress,
-            Ticket = ticket,
-            AuthSnapshotJson = authSnapshot?.ToJson(),
-            PayloadJson = System.Text.Json.JsonSerializer.Serialize(payload),
-            SubmittedAtUtc = DateTime.UtcNow
-        };
-        return BulkJobs.Enqueue(job);
+        var jobId = Guid.NewGuid().ToString("N");
+        var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload);
+        var submittedAt = DateTime.UtcNow;
+        var submittedIp = clientIpAddress;
+        ExchangeAdminWeb.Services.Jobs.BulkJob? job = null;
+        var authority = permission
+            .Also(ask =>
+            {
+                if (ask.Operator.Identity?.Name is not { } name || string.IsNullOrWhiteSpace(name)
+                    || !SectionAccess.TryGetGroupsForSection("ConferenceRooms", out var grantedGroups))
+                    return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
+
+                job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+                {
+                    Id = jobId,
+                    ModuleId = ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.ModuleName,
+                    JobType = jobType,
+                    Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
+                    SubmittedBy = name,
+                    SubmittedByDisplay = name,
+                    SubmittedIp = submittedIp,
+                    Ticket = ticket,
+                    AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
+                        ask.Operator, "ConferenceRooms", grantedGroups).ToJson(),
+                    PayloadJson = payloadJson,
+                    SubmittedAtUtc = submittedAt,
+                };
+                return Task.FromResult<WriteRefusal?>(null);
+            })
+            .ForTarget(TargetProtection.NotAPrincipal("a conference room job submission writes no principal; Conference Rooms runs no protected-principal check (owner rulings 2026-10-26, 2026-11-03)"));
+
+        var sent = await AuthorizationRecheck.SendAsync(authority, Logger, "a conference room job submission",
+            () => Task.FromResult(BulkJobs.Enqueue(job!)));
+        return sent.Refusal is { } refusal ? (null, refusal) : (sent.Result, null);
     }
 
     // =========================================================================
