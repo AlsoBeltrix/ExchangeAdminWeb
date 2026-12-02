@@ -668,7 +668,8 @@ public sealed class AccountLockoutRemediationService
             // row may say a logoff succeeded before it was sent.
             if (servicedNote is not null)
             {
-                servicedProtection?.Add(user, protection);            }
+                servicedProtection?.Add(user, protection);
+            }
 
             allowedUsers.Add(user);
             approved[user] = secondResolution.principal;
