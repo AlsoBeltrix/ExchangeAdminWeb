@@ -565,8 +565,9 @@
                 var applied = opResult.AppliedRights ?? [];
                 if (applied.Count > 0)
                 {
-                    // A Send As side that was already as asked is not news to them: only what this run changed is told.
-                    var notifyPerm = string.Join("+", MailboxPermissionService.RightsToTellPeopleOf(applied, opResult, isAdd));
+                    // A right Exchange answered as changing nothing, or a Send As side that was already as asked, is not news to
+                    // them: only what this run changed is told, as the on-premises change tells it.
+                    var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);
                     step = PermissionChangeFailure.TellingTheGrantee;
                     try
                     {

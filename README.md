@@ -11,8 +11,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   both are confirmed (see "Send As on a synced mailbox" below)
 - Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
-- When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied; a
-  bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
+- When user notifications are on, the grantee and the mailbox owner are emailed for each right that was applied and
+  changed something - none for a right Exchange reports as no change, on either side; a bulk upload sends each person
+  one email for the whole file
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
@@ -22,10 +23,19 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Remove calendar permissions
 - Automatic calendar folder detection (supports international/localized folder names)
 - A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add that Exchange refuses is reported as the Add's
+- A grant is read back on the side it was written (`Get-MailboxFolderPermission` for that grantee on that folder) and
+  is done only when the entry holds the level asked; otherwise it is "not confirmed" (filed `Undetermined`), saying that
+  Exchange accepted the command and what the read-back showed. A grant of the level the entry already holds, which
+  Exchange answers as changing nothing, is "No change" in the banner, the record and the CSV row, and mails neither the
+  grantee nor the owner (assumption, unverified: Exchange answers a level set by its name with that name)
+- When user notifications are on, the grantee and the calendar's owner are emailed: a Set is told by the level the
+  entry was left at ("Calendar Access Changed", "set to the level below: Calendar None"), never as access granted,
+  since None or a lower level takes access away; a bulk upload's email lists each row's level; a removal is told as removed
 - Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
-  removed by its SID (see "The grantee a permission write names" below)
+  removed by its SID, and no grantee is mailed for it - only the owner, the administrators' mail saying why (see "The
+  grantee a permission write names" below)
 - On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
 
 ### Exchange Migration (`/migration`)
@@ -538,22 +548,30 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   `Children`) lets nobody send as the mailbox, so it is neither "already in place" nor a confirmation.
 - **Result**: Send As is applied only when every side it needs is written and confirmed. Otherwise that right has
   FAILED, and the message names the side that was written and the side that was not, for example "Send As was granted
-  in Exchange Online but NOT on-premises: ... On-premises senders will be refused until this is fixed." The Exchange
+  in Exchange Online but NOT on-premises: ... On-premises senders may be refused until this is fixed." The Exchange
   Online half is left in place; nothing is rolled back. If the Exchange Online half fails, the on-premises half is not
   attempted. A half a side accepted and whose read-back does not confirm - not shown, or left in doubt by a Deny -
-  is "NOT confirmed" on either side, never "FAILED": nothing refused it, the entry was written, and the message
-  says so and what to check. Its row is filed Failed with `sendAsSideState` `NotConfirmed`, as the on-premises
-  side's always was, and the other half is then not attempted, whichever side came first. On a cloud-only mailbox
+  is "NOT confirmed" on either side, never "FAILED": nothing refused it. The message says only what Exchange
+  established - "The command was accepted", or, when Exchange answered so, that nothing changed - and what the
+  read-back showed, and what to check; never that an entry was written. Its row is filed Failed with `sendAsSideState` `NotConfirmed`, as the on-premises
+  side's always was. When the side written first is not confirmed, the other half is not attempted, whichever side
+  that is; when the second is not confirmed, the first is left as it was written. On a cloud-only mailbox
   the change's own row carries that one side. Each side is said as it came out: a side that was already in place (or already absent, for a removal)
   is said as that, in the message and in the administrators' follow-up email, never as granted, removed or confirmed
   by this change.
 - **Removal**: mirrors the grant. An entry that was not there on a side is "nothing changed" for that side, not a
-  failure, so a mailbox that was put right by hand can be cleaned up. An inherited entry is not the removal's to take
-  away: when one still grants Send As on a side after the removal, the message says so for that side, and the
-  removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
-  "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox",
-  with the side when only one has such an entry - never only "removed"; the administrators' email and the row
-  carry the side's note, on a cloud-only mailbox too. An inherited entry beside a Deny that may override it - an
+  failure, so a mailbox that was put right by hand can be cleaned up. Whether the grantee's own named entry is gone
+  decides the removal; an entry it does not take - an inherited one, or on-premises an allow of full control of the
+  account or of every extended right on it - is read back beside it, and when one still grants Send As on a side the
+  message says so for that side ("an entry giving full control or every extended right still grants Send As"), and
+  the removal is not failed for it. The grantee and the mailbox owner are told the same - their email names the right
+  "SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox" -
+  once when every side says the same, and side by side ("... (in Exchange Online), and an inherited entry may still
+  allow sending as this mailbox (on-premises)") when the sides differ or only one has such an entry - never only
+  "removed"; the administrators' email and the row carry the side's note, on a cloud-only mailbox too. When the
+  other side is then not settled, the message ("The Send As entry was removed in Exchange Online ... Note: ...") and
+  all three follow-up emails say the entry was removed on the first side and that the grantee can, or may, still
+  send from there - never that their access there has been removed. An entry beside a Deny that may override it - an
   inherited Deny, or one whose inheritance is not reported - is said as the doubt it is: "an inherited entry may
   still grant Send As (an inherited Deny may override it)", and the people are told it "may still allow" sending.
 - **Grantee with no on-premises account**: an on-premises entry cannot name them and they do not need one to send
@@ -584,16 +602,17 @@ mailbox; "A mailbox that lives on-premises" after them gives the same rules with
   (refused, or never sent): "NOT completed", the change recorded as failed, complete it by hand or run the change
   again. Outcome not known (the write was sent and its answer or its read-back never came): "is NOT known", the
   change recorded as undetermined, check that side's entries before anything else - the mail never says it failed
-  and never says to run the change again. Written and not confirmed (accepted; not shown yet, or left in doubt by a
-  Deny): "it was written ... where it is NOT confirmed", check the entries against the reason, and the grantee and
-  the owner are told that part "has been written as well, and IT is checking that it is in effect". The change's
-  own message follows the same three: senders "will be refused until this is fixed" only when nothing was written;
+  and never says to run the change again. Accepted and not confirmed (not shown yet, or left in doubt by a
+  Deny): "the write was accepted ... where it is NOT confirmed", check the entries against the reason, and the grantee and
+  the owner are told that part "has been accepted as well, and IT is checking that it is in effect". The change's
+  own message follows the same three: senders "may be refused until this is fixed" when nothing was written;
   otherwise they "may be refused until this is checked".
 - **Exchange Online done, on-premises not**: the change is still reported and recorded as failed. The administrators
   also get a separate follow-up email naming the mailbox, the grantee and the reason, and the grantee and the mailbox
-  owner are emailed that the right works from cloud mailboxes now and that sending from an on-premises mailbox will
-  not work until IT completes it (for a removal: that an on-premises entry may still allow it until IT completes the
-  removal). A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
+  owner are emailed what was observed: the entry for the grantee is in place in Exchange Online, for sending from a
+  cloud mailbox, and sending from an on-premises mailbox may not work until IT completes it (for a removal: that an
+  on-premises entry may still allow it until IT completes the removal). No mail says sending works or will be
+  refused: a Deny on a group is not read, and an entry may already be there. A CSV run sends these per row, after its digest. When the on-premises outcome is unknown, or the
   Exchange Online half was already in place (already absent, for a removal), only the administrators' follow-up
   goes, and it says which of those it was. Nothing is sent when the Exchange Online half is not confirmed.
 
@@ -2584,7 +2603,7 @@ Null fields are omitted. `error` appears on every result but `Success`.
 |---|---|
 | `Success` | The operation succeeded. |
 | `Failed` | The operation failed or was refused. A refusal is a `Failed` row too; see the conventions below to tell one from a write that failed. |
-| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made (Send As, an on-premises Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
+| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made or did not show the change (Send As, a calendar permission grant, an on-premises Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
 | `Cancelled` | The operator cancelled - a change stopped before its write was sent (nothing written; a Conference Rooms bulk job's row stopped by the job's cancel included), or a read cancelled (Message Analysis, Recipient Lookup). |
 | `Ineligible` | Migration eligibility checks only (`CheckMigrationEligibility`): the check found the mailbox not eligible. |
 
@@ -2649,7 +2668,9 @@ response and on some transient server errors. So an answer that says the state a
 exists" on an add, "no existing permission entry" on a removal - can follow a change the module's own first send
 made. Such an answer tells what Exchange holds now, not that this attempt changed nothing, and the app's message says
 only that: a calendar removal answered "no existing permission entry" is `Failed` in Exchange's words, followed by
-"Exchange reports no permission entry for <user> on this calendar now." Send As is read back instead.
+"Exchange reports no permission entry for <user> on this calendar now." A removal in Exchange Online of an entry typed
+by its SID, as the folder showed it, answered so is `Undetermined` instead ("could not be confirmed"), with the same
+words: the folder held that entry, so the module's own first send may have removed it. Send As is read back instead.
 
 Some writes are also read back once Exchange or the directory
 accepted them (Send As, an on-premises Out of Office change, a Conference Rooms directory write): a read-back that

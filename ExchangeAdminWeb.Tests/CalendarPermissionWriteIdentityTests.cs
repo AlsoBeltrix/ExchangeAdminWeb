@@ -139,6 +139,28 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")); // asked once the reads were done
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOnPremisesChange_WhosePermissionIsWithdrawnBeforeItsCommand_SendsNothing_AndIsRefusedAtAuthorization(bool set)
+    {
+        TheTrusteeHoldsAnEntry();
+        static Task<string?> Withdrawn() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
+        var service = new OnPremService(_h);
+
+        var result = set
+            ? await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee, Withdrawn)
+            : await service.RemoveCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, BoundTrustee, Withdrawn);
+
+        Assert.False(result.Success);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
+        Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Invoke-Command")); // the folder read alone was sent on the session
+        Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")); // asked once the read was done
+    }
+
     [Fact]
     public async Task ASetThatFallsBackToAdd_AddsOnTheValidatedMailboxsCalendar()
     {
@@ -219,9 +241,11 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         var result = await new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.True(result.Success, result.Message);
-        // Sweep item 23: the folder read from the validated mailbox, then the Set on that folder - two commands, each one.
+        // Sweep item 23: the folder read from the validated mailbox, then the Set on that folder, then the entry read back
+        // there - three commands, each one.
         var sent = _h.CallsTo("Invoke-Command");
-        Assert.Equal(2, sent.Count);
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(Folder(Checked), ExchangeWriteHarness.Argument(sent[2], 0));
         Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Argument(sent[0], 0));
         Assert.Equal(Checked.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")), "Identity"));
         Assert.Equal(Folder(Checked), ExchangeWriteHarness.Argument(sent[1], 0));
@@ -229,11 +253,93 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    private Task<PermissionResult> SetReviewer(bool onPrem) => onPrem
+        ? new OnPremService(_h).SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee)
+        : Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
+
+    // A Set that returns normally and leaves the entry as it was is not called done: the entry is read back, on either side,
+    // and what the read-back showed is said beside the command's acceptance.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACalendarSetThatReturnsNormally_AndLeavesTheEntryAsItWas_IsNotConfirmed_AndSaysWhatTheReadBackShowed(bool onPrem)
+    {
+        TheTrusteeHoldsAnEntry();
+        _h.LostWrites["Set-MailboxFolderPermission"] = true;
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed);
+        Assert.StartsWith($"Exchange accepted the change of {Trustee} to Reviewer on ", result.Message);
+        Assert.EndsWith(", but the entry read back holds None. The change is not confirmed. Check the permissions before trying again.", result.Message);
+    }
+
+    // Re-applying the level an entry already holds is a no change, on either side: Exchange's warning that nothing changed,
+    // and the entry read back at that level.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACalendarSetToTheLevelTheEntryAlreadyHolds_IsANoChange_OnEitherSide(bool onPrem)
+    {
+        TheTrusteeHoldsAnEntry();
+        _h.Warnings["Set-MailboxFolderPermission"] = $"The command completed successfully but no settings of '{Folder(Checked)}' have been modified.";
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.True(result.Success, result.Message);
+        Assert.True(CalendarPermissionService.ChangedNothing(result));
+        Assert.StartsWith($"No change: {Trustee} already had Reviewer on ", result.Message);
+        Assert.EndsWith(" (Exchange reported nothing to set).", result.Message);
+    }
+
+    // The entry a Set left is read by each right's own text, however the row comes back: deserialized, as an on-premises
+    // read through remoting hands it back, or live, with its rights as strings, wrapped strings or one text.
+    [Theory]
+    [InlineData(false, "deserialized")]
+    [InlineData(true, "deserialized")]
+    [InlineData(false, "strings")]
+    [InlineData(true, "strings")]
+    [InlineData(false, "wrapped")]
+    [InlineData(true, "wrapped")]
+    [InlineData(false, "text")]
+    [InlineData(true, "text")]
+    public async Task ACalendarSetReadBackAtTheLevelAsked_IsConfirmed_WhateverShapeTheRowComesBackIn(bool onPrem, string shape)
+    {
+        TheTrusteeHoldsAnEntry();
+        _h.FolderPermissionReadBackRow.Add(CalendarAccessRightsReadingTests.Row(shape, "Reviewer"));
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Unconfirmed);
+    }
+
+    // A row whose rights are an empty collection shows none: the Set is not confirmed, on either side.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACalendarSetReadBackWithNoRights_IsNotConfirmed(bool onPrem)
+    {
+        TheTrusteeHoldsAnEntry();
+        _h.FolderPermissionReadBackRow.Add(CalendarAccessRightsReadingTests.Row("deserialized"));
+
+        var result = await SetReviewer(onPrem);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed);
+        Assert.EndsWith(", but the read-back showed no access rights on their entry. The change is not confirmed. Check the permissions before trying again.", result.Message);
+    }
+
     // ---- no write names the grantee as typed -----------------------------------------------------------------------
 
     private const string TrusteeAccount = "6b6b6b6b-eeee-4fff-8aaa-bbbbbbbbbbbb";
     private const string EntrySid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
     private static readonly OnPremGrantee BoundTrustee = OnPremGrantee.Bound(TrusteeAccount);
+
+    /// <summary>A folder permission write a stand-in recorded: a Set, an Add or a Remove - not the read-back after a Set.</summary>
+    private static bool Writes(System.Collections.Hashtable call) =>
+        ((string)call["__Command"]!) is var command && command.EndsWith("-MailboxFolderPermission", StringComparison.Ordinal) && !command.StartsWith("Get-", StringComparison.Ordinal);
 
     private const string OnPremOnlyForAnAccount =
         $"Refused: '{Typed}' lives on-premises, where a calendar permission can be written only for a grantee's on-premises account, and ";
@@ -254,7 +360,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
             : await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, "Reviewer", TestContext.Current.CancellationToken, BoundTrustee);
 
         Assert.True(result.Success, result.Message);
-        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(call => ((string)call["__Command"]!).EndsWith("-MailboxFolderPermission", StringComparison.Ordinal)).ToList();
+        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(Writes).ToList();
         Assert.Equal(write == "add" ? 2 : 1, writes.Count);
         Assert.All(writes, call => Assert.Equal(TrusteeAccount, ExchangeWriteHarness.Bound(call, "User")?.ToString()));
         Assert.Contains(Trustee, result.Message, StringComparison.Ordinal); // the message still names the grantee as typed
@@ -345,6 +451,33 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Equal(EntrySid, result.WrittenGrantee);
     }
 
+    // An entry typed by its SID, as the folder showed it, that Exchange Online answers it holds no entry for may have been
+    // removed by the module's own earlier send of this removal, whose answer was lost: the removal is not confirmed, not
+    // failed - whatever shape the answer comes in. A user typed by name answered so stays the plain failure.
+    [Theory]
+    [InlineData("NT User:" + EntrySid, true)]
+    [InlineData(EntrySid, true)]
+    [InlineData("NT User:" + EntrySid, false)]
+    public async Task ACloudRemovalByAnEntrysSid_AnsweredNoEntry_IsNotConfirmed_NotFailed(string shown, bool recordedShape)
+    {
+        if (!recordedShape)
+            _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{shown}"] = ExchangeWriteHarness.Refused(
+                $"There is no existing permission entry found for user: {shown}.", System.Management.Automation.ErrorCategory.ObjectNotFound);
+
+        var result = await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), shown, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.True(result.Unconfirmed, result.Message);
+        Assert.StartsWith($"Whether the calendar permission of {shown} on the calendar of shared@contoso.test was removed could not be confirmed: ", result.Message);
+        Assert.Contains($"Exchange reports no permission entry for {shown} on this calendar now.", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Remove-MailboxFolderPermission"));
+
+        _h.FolderPermissionRefusals.Clear();
+        var named = await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken);
+        Assert.False(named.Success);
+        Assert.False(named.Unconfirmed, named.Message);
+    }
+
     [Theory]
     [InlineData("NT User:S-1-5-32-544")] // a system principal's SID, not an account's
     [InlineData("NT User:")]
@@ -418,7 +551,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
             : await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "jdoe", CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
-        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(call => ((string)call["__Command"]!).EndsWith("-MailboxFolderPermission", StringComparison.Ordinal)).ToList();
+        var writes = _h.Calls.Cast<System.Collections.Hashtable>().Where(Writes).ToList();
         Assert.Equal(write == "add" ? 2 : 1, writes.Count);
         Assert.All(writes, call => Assert.Equal(recipient.ToString("D"), ExchangeWriteHarness.Bound(call, "User")?.ToString()));
         Assert.Equal("jdoe", ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
@@ -492,7 +625,8 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         var sent = _h.CallsTo("Invoke-Command");
-        Assert.Equal(3, sent.Count);
+        Assert.Equal(4, sent.Count); // and the entry read back, in a command of its own
+        Assert.Contains("Get-MailboxFolderPermission", (string)sent[3]["Script"]!, StringComparison.Ordinal);
         Assert.Contains("Set-MailboxFolderPermission", (string)sent[1]["Script"]!, StringComparison.Ordinal);
         Assert.DoesNotContain("Add-MailboxFolderPermission", (string)sent[1]["Script"]!, StringComparison.Ordinal);
         Assert.Contains("Add-MailboxFolderPermission", (string)sent[2]["Script"]!, StringComparison.Ordinal);
@@ -576,7 +710,7 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
             : await service.SetCalendarPermissionOnPremAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, "Reviewer", TestContext.Current.CancellationToken);
 
         Assert.True(result.Success, result.Message);
-        var sent = Assert.Single(_h.Calls.Cast<System.Collections.Hashtable>(), call => ((string)call["__Command"]!).EndsWith("-MailboxFolderPermission", StringComparison.Ordinal));
+        var sent = Assert.Single(_h.Calls.Cast<System.Collections.Hashtable>(), Writes);
         Assert.Equal(write == "remove" ? "Remove-MailboxFolderPermission" : "Set-MailboxFolderPermission", (string)sent["__Command"]!);
         Assert.Equal(entry, ExchangeWriteHarness.Bound(sent, "User")?.ToString());
         Assert.Null(result.WrittenGrantee); // an entry of the folder, not an identity bound for the change

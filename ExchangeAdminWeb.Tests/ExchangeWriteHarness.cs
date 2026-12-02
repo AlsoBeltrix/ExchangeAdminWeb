@@ -275,6 +275,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable FolderPermissionRights { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// A row, when this holds one, that <c>Get-MailboxFolderPermission -User</c> answers as it is for any user who holds an
+    /// entry, in place of the row the folder keeps: a test's way of handing back a row in a shape the stand-ins do not
+    /// make, such as one deserialized as remoting hands it back.
+    /// </summary>
+    public IList FolderPermissionReadBackRow { get; } = ArrayList.Synchronized(new ArrayList());
+
+    /// <summary>
     /// Sweep item 21. Command name to warning text: that stand-in records its call, then writes the text as a warning and
     /// carries on - as Exchange answers a permission write that changed nothing.
     /// </summary>
@@ -313,9 +320,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form whose read also answers an inherited allowing entry for the grantee -
-    /// one no removal takes away.
+    /// one no removal takes away. On-premises, the value <see cref="InheritedFullControl"/> makes it an inherited allow
+    /// of full control of the account, naming no extended right.
     /// </summary>
     public Hashtable SendAsInherited { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The value of an on-premises <see cref="SendAsInherited"/> key whose inherited allow is full control of the account.</summary>
+    public const string InheritedFullControl = "full control";
 
     /// <summary>
     /// Keys of <see cref="SendAsEntries"/>' form, on-premises: the account's read also answers an allowing entry of the
@@ -1438,6 +1449,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("FolderPermissionRefusals", FolderPermissionRefusals);
         rs.SessionStateProxy.SetVariable("FolderPermissionsWithNoEntry", FolderPermissionsWithNoEntry);
         rs.SessionStateProxy.SetVariable("FolderPermissionRights", FolderPermissionRights);
+        rs.SessionStateProxy.SetVariable("FolderPermissionReadBackRow", FolderPermissionReadBackRow);
         rs.SessionStateProxy.SetVariable("FolderPermissionDisplayNames", FolderPermissionDisplayNames);
         rs.SessionStateProxy.SetVariable("FolderPermissionFolders", FolderPermissionFolders);
         rs.SessionStateProxy.SetVariable("NewRecordedRefusal", new Func<string, ErrorRecord>(message => RecordedRefusal(message)));
@@ -1713,6 +1725,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($PSBoundParameters.ContainsKey('User')) {
                 if (Write-StandInFolderPermissionRefusal 'Get-MailboxFolderPermission' $User) { return }
                 if (-not (Test-StandInFolderEntry $folder $User)) { Stop-StandInFolderPermission 'There is no existing permission entry found for user:' $User }
+                if ($global:FolderPermissionReadBackRow.Count -gt 0) { $global:FolderPermissionReadBackRow[0]; return }
                 [pscustomobject]@{ User = "$User"; AccessRights = @(Get-StandInFolderRights $folder $User) }
                 return
             }
@@ -2036,7 +2049,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
                 elseif ($global:SendAsDenies["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $true; IsInherited = ($deny -eq 'inherited'); ExtendedRights = @('Send-As') }
                 }
-                if ($global:SendAsInherited["AD|$Identity|$User"]) {
+                if ("$($global:SendAsInherited["AD|$Identity|$User"])" -eq 'full control') {
+                    [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; AccessRights = @('GenericAll'); ExtendedRights = $null }
+                }
+                elseif ($global:SendAsInherited["AD|$Identity|$User"]) {
                     [pscustomobject]@{ Identity = "$Identity"; User = "$User"; Deny = $false; IsInherited = $true; ExtendedRights = @('Send-As') }
                 }
                 if ($global:SendAsOfUnreportedInheritance["AD|$Identity|$User"]) {

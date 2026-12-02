@@ -761,6 +761,23 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
     }
 
+    // A cloud right Exchange answers as changing nothing - the entry already present - is not news to the grantee or the
+    // owner: the single change mails neither, as the on-premises change does not.
+    [Fact]
+    public async Task ACloudMailboxRightExchangeAnswersAsUnchanged_MailsNeitherTheGranteeNorTheOwner()
+    {
+        _h.Warnings["Add-MailboxPermission"] =
+            "The appropriate access control entry is already present on the object \"CN=shared\" for account \"other\".";
+        var email = EmailWhere(null);
+
+        var (result, _) = await Submit(MailboxPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, email: email);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess"], result.UnchangedRights); // Exchange's answer was read as changing nothing
+        await email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
+        await email.DidNotReceiveWithAnyArgs().SendOwnerNotificationAsync(default!, default!, default!, default!, default);
+    }
+
     [Theory]
     [MemberData(nameof(Pages))]
     public async Task AWrittenChange_WhenItsRecordThrows_StandsAsWritten(string page)

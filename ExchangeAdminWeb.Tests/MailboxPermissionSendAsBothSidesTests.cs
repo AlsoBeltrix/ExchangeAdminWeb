@@ -299,7 +299,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(result.AppliedRights ?? []);
         Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: on-premises Exchange refused the write: ", result.Message, StringComparison.Ordinal);
         Assert.Contains("Access is denied for the stand-in", result.Message, StringComparison.Ordinal);
-        Assert.Contains("On-premises senders will be refused until this is fixed. The Exchange Online grant was left in place", result.Message, StringComparison.Ordinal);
+        Assert.Contains("On-premises senders may be refused until this is fixed. The Exchange Online grant was left in place", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Partial", result.Message, StringComparison.Ordinal);
         Assert.Empty(_h.CallsTo("Remove-RecipientPermission"));
         Assert.True(_h.SendAsEntries.ContainsKey(ExoEntry));
@@ -824,16 +824,18 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(result.Success);
         Assert.False(result.Unconfirmed);
         Assert.Empty(result.AppliedRights ?? []);
-        var written = grant ? "The grant was written: " : "The removal was written: ";
+        // What Exchange established - the command was accepted - and what the read-back showed; never that an entry was
+        // written, which the stand-in that drops the write shows is not known.
         Assert.Contains(grant ? "Exchange Online accepted the grant, but " : "Exchange Online accepted the removal, but ", result.Message, StringComparison.Ordinal);
-        Assert.Contains(written + how switch
+        Assert.Contains("The command was accepted and " + how switch
         {
-            "a Deny" => "it is in effect only once that Deny entry is removed.",
-            "in doubt" => "check the Deny entry that puts it in doubt.",
+            "a Deny" => "the read-back shows the Deny: Send As is in effect only once that Deny entry is removed.",
+            "in doubt" => "the read-back leaves it in doubt: check the Deny entry that puts it in doubt.",
             _ => grant
-                ? "check the mailbox's Send As entries in Exchange Online, where it may yet show."
-                : "check the mailbox's Send As entries in Exchange Online, where the entry may yet go.",
+                ? "the entry does not show: check the mailbox's Send As entries in Exchange Online, where it may yet show."
+                : "the entry still shows: check the mailbox's Send As entries in Exchange Online, where the entry may yet go.",
         }, result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(grant ? "The grant was written" : "The removal was written", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("refused", result.Message, StringComparison.OrdinalIgnoreCase);
 
         var cloud = Side(result, SendAsSide.ExchangeOnline);
@@ -864,6 +866,26 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("NotConfirmed", row.GetProperty(MailboxPermissionService.SendAsSideStateAuditKey).GetString());
         Assert.StartsWith("SendAs (Send As - Exchange Online: NOT confirmed (Exchange Online accepted the ", MailboxPermissionService.RightsWithSendAsSides("SendAs", result, grant),
             StringComparison.Ordinal);
+    }
+
+    // A grant Exchange Online answers as changing nothing - the entry already there - beside a Deny that overrides it:
+    // Exchange's answer is kept, and nothing is said to have been accepted as a change or written.
+    [Fact]
+    public async Task AnExchangeOnlineGrantAnsweredAsChangingNothing_BesideADeny_KeepsThatAnswer_AndIsNotConfirmed()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsDenies[ExoEntry] = true;
+        _h.Warnings["Add-RecipientPermission"] = "The appropriate access control entry is already present on the object.";
+
+        var result = await Change(new Service(_h), grant: true, CloudOnly(), onPrem: null);
+
+        Assert.False(result.Success);
+        Assert.Contains("Exchange Online answered that the grant changed nothing, but a Deny entry for the grantee is on the mailbox and overrides it, so Send As is NOT confirmed "
+            + "in Exchange Online. Exchange answered that nothing changed and the read-back shows the Deny: Send As is in effect only once that Deny entry is removed.",
+            result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("accepted the grant", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("was written", result.Message, StringComparison.Ordinal);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.ExchangeOnline).State);
     }
 
     // A Deny need not name Send As to deny it: one that denies full control of the account, or every extended right on
@@ -1047,6 +1069,92 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             Assert.EndsWith($"Note: {doubt} in Exchange Online, so {Trustee} may still be able to send as this mailbox.", result.Message, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("still grants", result.Message, StringComparison.Ordinal);
+    }
+
+    // Full control of the account lets its holder send as the mailbox. A removal of the named entry does not take it,
+    // and whether the named entry is gone is what decides the removal: what still grants is said beside it.
+    [Fact]
+    public async Task ARemovalOnPremises_ThatLeavesAnInheritedFullControlAllow_IsASuccess_AndSaysTheGranteeCanStillSend()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = ExchangeWriteHarness.InheritedFullControl;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_h.CallsTo("Remove-ADPermission"));
+        var onPrem = Side(result, SendAsSide.OnPremises);
+        Assert.Equal((SendAsSideState.Confirmed, SendAsInherited.StillGrants, MailboxPermissionService.WiderRightStillGrants), (onPrem.State, onPrem.Inherited, onPrem.Note));
+        Assert.Contains($"on-premises: removed and confirmed, but {MailboxPermissionService.WiderRightStillGrants}.", result.Message, StringComparison.Ordinal);
+        Assert.Equal(["SendAs - the entry on the mailbox was removed, but an entry giving wider rights still allows sending as this mailbox (on-premises)"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+    }
+
+    // Two sides that leave different things are told apart: one where the grantee can still send, one where they may.
+    [Fact]
+    public async Task ARemoval_WhoseSidesLeaveDifferentInheritedOutcomes_TellsEachSideItsOwn()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.SendAsInherited[OnPremEntry] = true;
+        _h.SendAsDenies[OnPremEntry] = ExchangeWriteHarness.InheritedDeny;
+
+        var result = await Change(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["SendAs - the entry on the mailbox was removed, but an inherited entry still allows sending as this mailbox (in Exchange Online), "
+            + "and an inherited entry may still allow sending as this mailbox (on-premises)"],
+            MailboxPermissionService.RightsToTellPeopleOf(result.ChangedRights, result, grant: false));
+    }
+
+    // A removal confirmed on the first side that leaves an inherited entry there, and is not confirmed on the second:
+    // nobody is told the access ended on the first side. The result, the follow-up and both people's mails say the
+    // entry went and the grantee can still send from there.
+    [Fact]
+    public async Task ARemoval_ThatLeavesAnInheritedEntryOnTheFirstSide_AndIsNotConfirmedOnTheSecond_NeverSaysTheFirstSideRemovedTheAccess()
+    {
+        _h.SendAsEntries[ExoEntry] = true;
+        _h.SendAsInherited[ExoEntry] = true;
+        _h.SendAsEntries[OnPremEntry] = true;
+        _h.LostWrites["Remove-ADPermission"] = true;
+
+        var (email, result) = await Notified(new Service(_h), grant: false, Synced(), Bound());
+
+        Assert.False(result.Success);
+        Assert.Equal(SendAsSideState.NotConfirmed, Side(result, SendAsSide.OnPremises).State);
+        Assert.Contains("The Send As entry was removed in Exchange Online but is NOT confirmed on-premises: ", result.Message, StringComparison.Ordinal);
+        Assert.Contains($"Note: {MailboxPermissionService.InheritedEntryStillGrants} in Exchange Online, so {Trustee} can still send as this mailbox from Exchange Online.",
+            result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Send As was removed", result.Message, StringComparison.Ordinal);
+
+        Assert.Equal(HalfAppliedMails, Sent(email));
+        var followUp = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendHalfOwedAdminNotificationAsync").GetArguments();
+        Assert.Equal(SendAsInherited.StillGrants, followUp[12]);
+        await email.Received(1).SendHalfAppliedUserNotificationAsync(Trustee, Typed, ExchangeWriteHarness.OperatorLogonName, false, false, true, SendAsInherited.StillGrants);
+        await email.Received(1).SendHalfAppliedOwnerNotificationAsync(Typed, Trustee, ExchangeWriteHarness.OperatorLogonName, false, false, true, SendAsInherited.StillGrants);
+
+        var (adminSubject, adminBody) = EmailService.HalfOwedAdminMail("CONTOSO\\operator", "10.0.0.5", "shared@contoso.test", "jdoe@contoso.test", false,
+            "on-premises: NOT confirmed", "INC100", owed: SendAsOwed.WrittenNotConfirmed, settledSideStillAllows: SendAsInherited.StillGrants);
+        var (userSubject, userBody) = EmailService.HalfAppliedUserMail("shared@contoso.test", "CONTOSO\\operator", false, false, true, SendAsInherited.StillGrants);
+        var (ownerSubject, ownerBody) = EmailService.HalfAppliedOwnerMail("jdoe@contoso.test", "CONTOSO\\operator", false, false, true, SendAsInherited.StillGrants);
+        Assert.Contains("Send As entry removed in Exchange Online and still allowed there", adminSubject, StringComparison.Ordinal);
+        Assert.Contains("for jdoe@contoso.test had its own entry removed in Exchange Online and confirmed,", adminBody, StringComparison.Ordinal);
+        Assert.Contains("An entry the removal does not take - inherited, or for a wider right - still lets jdoe@contoso.test send as the mailbox from a cloud mailbox.",
+            adminBody, StringComparison.Ordinal);
+        Assert.Contains("Your own Send As entry on the mailbox below has been removed in Exchange Online, but another entry there still allows you to send as this mailbox "
+            + "from a cloud (Exchange Online) mailbox.", userBody, StringComparison.Ordinal);
+        Assert.Contains("The Send As entry for jdoe@contoso.test on your mailbox has been removed in Exchange Online, but another entry there still lets them send as your "
+            + "mailbox from a cloud (Exchange Online) mailbox.", ownerBody, StringComparison.Ordinal);
+        Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>
+        {
+            Assert.DoesNotContain("Send As access to the mailbox below has been removed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("Send As on your mailbox has been removed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("was removed in Exchange Online and confirmed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("Access to Your Mailbox Has Been Removed", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("Mailbox Access Removed", said, StringComparison.Ordinal);
+        });
     }
 
     [Fact]
@@ -1497,7 +1605,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(SendAsSideState.Failed, Side(result, SendAsSide.OnPremises).State);
         Assert.EndsWith(grant
             ? "SendAs: Send As was already in place in Exchange Online but was NOT granted on-premises: on-premises Exchange refused the write: Access is denied for the stand-in. "
-              + "On-premises senders will be refused until this is fixed. The Exchange Online entry was left as it was"
+              + "On-premises senders may be refused until this is fixed. The Exchange Online entry was left as it was"
             : "SendAs: Send As was already absent in Exchange Online but was NOT removed on-premises: on-premises Exchange refused the write: Access is denied for the stand-in. "
               + $"An on-premises entry that is still there lets {Trustee} send as this mailbox from on-premises until it is removed. Nothing was changed in Exchange Online",
             result.Message, StringComparison.Ordinal);
@@ -1651,24 +1759,32 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         Assert.Equal($"[Exchange Admin] FOLLOW-UP - Send As {(grant ? "granted" : "removed")} in Exchange Online, on-premises half owed - shared@contoso.test - Ticket #INC100", adminSubject);
         Assert.Contains(grant
-            ? "Send As on shared@contoso.test for jdoe@contoso.test was granted in Exchange Online and confirmed, but it was NOT completed on-premises. jdoe@contoso.test can send as the mailbox from a cloud mailbox now; sending from an on-premises mailbox will not work until the on-premises entry is added."
+            ? "Send As on shared@contoso.test for jdoe@contoso.test was granted in Exchange Online and confirmed, but it was NOT completed on-premises. An entry naming jdoe@contoso.test "
+              + "(a Deny on a group they belong to is not read) is in place in Exchange Online; nothing was written on-premises (the reason below says why), so sending from an "
+              + "on-premises mailbox may not work until the on-premises entry is added."
             : "Send As on shared@contoso.test for jdoe@contoso.test was removed in Exchange Online and confirmed, but the removal was NOT completed on-premises. An on-premises entry may still let jdoe@contoso.test send as the mailbox from an on-premises mailbox until it is removed.",
             adminBody, StringComparison.Ordinal);
         Assert.Contains("<td>Reason</td><td>on-premises: FAILED (Access is denied)</td>", adminBody, StringComparison.Ordinal);
         Assert.Contains("The change is recorded as failed.", adminBody, StringComparison.Ordinal);
 
-        Assert.Equal(grant ? "Mailbox Access Granted - works from cloud mailboxes now, on-premises pending" : "Mailbox Access Removed - on-premises removal pending", userSubject);
+        Assert.Equal(grant ? "Mailbox Access Granted - in place for cloud mailboxes, on-premises pending" : "Mailbox Access Removed - on-premises removal pending", userSubject);
         Assert.Contains(grant
-            ? "It works now when you send from a cloud (Exchange Online) mailbox. Sending as this mailbox from an on-premises mailbox will not work until IT completes the on-premises part."
+            ? "The entry for you is in place in Exchange Online, for sending from a cloud (Exchange Online) mailbox. Sending as this mailbox from an on-premises mailbox may not work until IT completes the on-premises part."
             : "An on-premises entry may still allow sending as this mailbox from an on-premises mailbox until IT completes the removal.",
             userBody, StringComparison.Ordinal);
 
         Assert.Equal(grant ? "Access to Your Mailbox Has Been Granted - on-premises part pending" : "Access to Your Mailbox Has Been Removed - on-premises removal pending", ownerSubject);
         Assert.Contains(grant
-            ? "jdoe@contoso.test has been granted Send As on your mailbox. It works now when they send from a cloud (Exchange Online) mailbox. Sending as your mailbox from an on-premises mailbox will not work until IT completes the on-premises part."
+            ? "jdoe@contoso.test has been granted Send As on your mailbox. The entry for them is in place in Exchange Online, for sending from a cloud (Exchange Online) mailbox. Sending as your mailbox from an on-premises mailbox may not work until IT completes the on-premises part."
             : "Send As on your mailbox has been removed for jdoe@contoso.test in Exchange Online. An on-premises entry may still let them send as your mailbox from an on-premises mailbox until IT completes the removal.",
             ownerBody, StringComparison.Ordinal);
         Assert.All(new[] { adminBody, userBody, ownerBody }, body => Assert.All(body, c => Assert.True(c < 128, "the new mails are plain ASCII")));
+
+        // What was observed - the entry on the side that has it, what the other side answered - never that sending works
+        // or will be refused: a Deny on a group the grantee belongs to is not read, and an entry may already be there.
+        Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>
+            Assert.All(new[] { "It works now", "works now", "can send as the mailbox from", "will not work", "will be refused" },
+                wrong => Assert.DoesNotContain(wrong, said, StringComparison.Ordinal)));
     }
 
     // ---- the half that is not settled is said as what is known of it: not written, not known, written and not confirmed --
@@ -1718,16 +1834,16 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var (owed, owedWhere) = exchangeOnlineOwed ? ("Exchange Online", "in Exchange Online") : ("on-premises", "on-premises");
         Assert.Contains($", {owed} half written, not confirmed - shared@contoso.test", adminSubject, StringComparison.Ordinal);
         Assert.Contains(grant
-            ? $"and it was written {owedWhere} as well, where it is NOT confirmed: the reason below says why."
-            : $"and the removal was written {owedWhere} as well, where it is NOT confirmed: the reason below says why.", adminBody, StringComparison.Ordinal);
+            ? $"and the write was accepted {owedWhere} as well, where it is NOT confirmed: the reason below says why."
+            : $"and the removal was accepted {owedWhere} as well, where it is NOT confirmed: the reason below says why.", adminBody, StringComparison.Ordinal);
         Assert.Contains($"The change is recorded as failed, with the {owed} side marked not confirmed: the {owed} write was accepted. Check the {owed} entries for the grantee against the reason below",
             adminBody, StringComparison.Ordinal);
-        Assert.Contains($"The grantee and the mailbox owner have been told that the {owed} part was written and is being checked.", adminBody, StringComparison.Ordinal);
+        Assert.Contains($"The grantee and the mailbox owner have been told that the {owed} part was accepted and is being checked.", adminBody, StringComparison.Ordinal);
 
         Assert.EndsWith(grant ? $"{owed} being checked" : $"{owed} removal being checked", userSubject, StringComparison.Ordinal);
         Assert.EndsWith(grant ? $"{owed} part being checked" : $"{owed} removal being checked", ownerSubject, StringComparison.Ordinal);
         Assert.All(new[] { userBody, ownerBody }, body => Assert.Contains(
-            grant ? $"The {owed} part has been written as well, and IT is checking that it is in effect: until then, sending as " : $"The {owed} removal has been written as well, and IT is checking that it is in effect: until then, an {owed} entry may still ",
+            grant ? $"The {owed} part has been accepted as well, and IT is checking that it is in effect: until then, sending as " : $"The {owed} removal has been accepted as well, and IT is checking that it is in effect: until then, an {owed} entry may still ",
             body, StringComparison.Ordinal));
 
         Assert.All(new[] { adminSubject, adminBody, userSubject, userBody, ownerSubject, ownerBody }, said =>
@@ -1769,7 +1885,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
         // And the change's own message: a sender is refused for certain only when nothing was written.
         Assert.Contains(owed == SendAsOwed.NotWritten
-            ? "On-premises senders will be refused until this is fixed."
+            ? "On-premises senders may be refused until this is fixed."
             : "On-premises senders may be refused until this is checked.", result.Message, StringComparison.Ordinal);
     }
 
@@ -2675,6 +2791,30 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[3]);
     }
 
+    // A CSV removal on a cloud-only mailbox with no entry of the grantee's own to remove, and an inherited entry that
+    // still grants Send As: the row and the run's administrators' mail say both - never that the grantee did not have it.
+    [Fact]
+    public async Task ACsvRemovalOnACloudOnlyMailbox_WithNothingToRemove_AndAnInheritedEntry_SaysBothFacts_InTheRowAndTheRunMail()
+    {
+        var validator = HybridValidator();
+        var grantee = (Guid)((Hashtable)_h.Mailboxes[CloudGrantee]!)["Guid"]!;
+        _h.SendAsInherited[$"EXO|{CloudBoxGuid:D}|{grantee:D}"] = true;
+        _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{CloudBox},{CloudGrantee},False,True,False\n")),
+            isAdd: false, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        var still = $"Note: {MailboxPermissionService.InheritedEntryStillGrants} in Exchange Online, so {CloudGrantee} can still send as this mailbox.";
+        Assert.Equal($"No change: {CloudGrantee} had no SendAs entry of their own on {CloudBox} to remove (Exchange reported nothing to remove). {still}", entry.Message);
+        var mail = bulk.AdminMailDetail();
+        Assert.NotNull(mail);
+        Assert.Contains($"STILL ALLOWED - data row 1: {CloudBox} / {CloudGrantee} ({entry.Permission}): {still}", mail.Split('\n'));
+    }
+
     [Fact]
     public async Task ACsvRowWhoseAuditRowsWereNotWritten_SaysSoInItsEntry_AndItsResultStands()
     {
@@ -2744,6 +2884,45 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
         Assert.Empty(_h.CallsTo("Add-ADPermission"));
         Assert.Equal(Enumerable.Repeat("MailboxPermissions", 5), run.PoliciesAsked);
+    }
+
+    // The cloud branch of a CSV row's Send As: the module's permission, refused immediately before the on-premises side
+    // of a synced cloud mailbox, is the run's refusal - a later row is refused in its words, with nothing sent and the
+    // permission not asked again, though the store would now answer that it is held.
+    [Fact]
+    public async Task ACsvRunsPermissionRefusedAtACloudRowsOnPremisesSide_IsTheRunsRefusal_AndALaterRowIsRefusedInItsWords()
+    {
+        var validator = HybridValidator();
+        _h.AddOnPremAccount((await validator.ValidateTargetMailboxAsync(SyncedBox, _h.Operator, "MailboxPermissions")).Mailbox!.DirectoryObjectGuid!);
+        _h.Calls.Clear();
+        var asked = 0;
+        var askedAtTheRefusal = 0;
+        var refusedOnce = false;
+
+        // Held until the row's Exchange Online side is written, refused once immediately after it, held again from then on.
+        Task<string?> Reauthorize()
+        {
+            Interlocked.Increment(ref asked);
+            if (refusedOnce || _h.CallsTo("Add-RecipientPermission").Count == 0)
+                return Task.FromResult<string?>(null);
+            refusedOnce = true;
+            askedAtTheRefusal = asked;
+            return Task.FromResult<string?>(Denied);
+        }
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n{SyncedBox},{SyncedGrantee},True,False,False\n")),
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: Reauthorize);
+
+        Assert.True(refusedOnce);
+        Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization was refused before the on-premises write",
+            bulk.Entries[0].Message, StringComparison.Ordinal); // the first side's own outcome is kept
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(Denied, bulk.Entries[1].Message);
+        Assert.Empty(_h.CallsTo("Add-MailboxPermission")); // the later row sent nothing
+        Assert.Equal(askedAtTheRefusal, asked); // nothing more was asked after the refusal
     }
 
     // ---- the page hands the service what the on-premises half needs ------------------------------------------------

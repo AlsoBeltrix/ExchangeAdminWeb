@@ -1539,6 +1539,33 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   6-9 (P8; P9/P11; the cloud single-change notice from changed rights; three missing tests). Part C queued.
   (be) TEST TEMP FIX IN FLIGHT: branch `fix/test-temp-cleanup`, worktree `tmpfix`, Opus agent (scratchpad
   `brief-tmpfix.md`): a run removes what it made and sweeps what earlier runs left; test project only, no bump.
+  (bf) PERMISSIONS PART B MERGED 150d0912 (app 2.37.46 at 4dc1cbc2; Mailbox Permissions 1.9.3, Calendar
+  Permissions 1.5.3). Agents `r9` (cut by the disk incident), `r9b`, `r9c`, one commit per item with a guard
+  proof. SUPERVISOR-GATED at cebb9c0b (the branch merged with master 7382b6e9; master moved by records only
+  since): build 19 warnings; 11916 xUnit = 11872 + 44; format; diff-check; ASCII; merged tree identical outside
+  `.agents`. The held defect of (bd) was PROVEN by a serialization test and fixed (a91aef02:
+  `CalendarPermissionService.AccessRightsOf` reads each right by the element's own text). Done: P2/P3/P6, P4,
+  P7, P5 (a CSV Send As removal with only an inherited entry says both facts, and the run mail lists it STILL
+  ALLOWED), P10/P12 (a calendar Set or Add is read back on the side it was written; the level asked = done,
+  anything else or a failed read = not confirmed; re-setting the level held = no change, administrators only),
+  P8 (a calendar level set is mailed as "set to the level", never "granted"), P9 (an orphaned entry removed by
+  SID mails no grantee), P11 (a cloud removal by SID answered "no entry" is filed Undetermined), the cloud
+  single Mailbox Permissions change notifies on CHANGED rights, three missing tests. Repair range NOT re-reviewed
+  (spend rule). ASSUMPTION, UNVERIFIED, on which the read-back rests: Exchange answers a level set by its name
+  with that name alone in `AccessRights` - if it lists individual rights instead, every calendar grant reads
+  "not confirmed". NOTICED, NOT CHANGED (queued with part C): the cloud single Mailbox Permissions BANNER still
+  says "has been granted" for a right Exchange answered unchanged; Conference Rooms' `FolderRights` would read a
+  single deserialized non-string value as empty. OWNER'S DEV CHECKS: a calendar Set to Reviewer on a cloud and
+  on an on-premises mailbox says granted, not "not confirmed" (also for Default, and to None); re-setting the
+  same level says "No change" and mails only administrators; Default set to None mails the owner "Access to
+  Your Calendar Has Been Changed"; a removal by `NT User:<SID>` sends no grantee mail; a cloud Full Access that
+  already exists sends no mails; a CSV Send As removal where only an inherited entry exists shows the two-fact
+  row and the STILL ALLOWED line.
+  (bg) TEST TEMP FIX: Codex's one review BLOCKED the branch at 51cad915 (1 CRITICAL, 2 HIGH, 4 MEDIUM, 3 LOW;
+  `.agents/review/test-temp-cleanup-codex-2026-12-01.md`; triage in `reviewer-comparison.md`). NOT merged. The
+  same Opus agent is on a bounded repair list (scratchpad `brief-tmpfix-2.md`): a trusted location or nothing,
+  exact shapes only, a lease so a live run is never swept. No further Codex pass; the supervisor reads the
+  delete guard and its tests before merging.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1605,7 +1632,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.45). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.46). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
