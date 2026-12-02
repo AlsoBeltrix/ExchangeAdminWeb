@@ -273,6 +273,47 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-ADAccountPassword|", StringComparison.Ordinal));
         var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
         Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(closing, "refusedAt"));
+
+        // The disable was written: the refusal names the write it withheld, and never says that nothing was written.
+        var refusal = Assert.Single(result.Steps, row => row.Step == EmergencyDisableService.RefusedStep).Detail!;
+        Assert.Contains("the password reset was not sent, nor any write after it", refusal, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing was written", refusal, StringComparison.OrdinalIgnoreCase);
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.DoesNotContain("nothing was written", notice.Details[EmergencyDisableService.RefusedStep], StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Refused after the on-premises disable of a synced account: the skipped cloud disable's row says what the disable
+    // came to - made, or not confirmed - never "the on-premises disable was NOT made" beside a disable that was.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RefusedAfterTheDisable_TheSkippedCloudDisableSaysWhatTheDisableCameTo(bool disableNotConfirmed)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        if (disableNotConfirmed)
+        {
+            _disableEndsInAnError = "made";
+            _readBackCannotBeMade = true;
+        }
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "ResetPassword")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal(disableNotConfirmed ? ReadBackText.NotConfirmed : "OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        var expected = disableNotConfirmed
+            ? EmergencyDisableService.SyncedCloudDisableSkipped(false, disableNotConfirmed: true)
+            : EmergencyDisableService.SyncedCloudDisableSkipped(true);
+        Assert.Equal(new DisableStepResult("DisableEntra", "SKIPPED", expected), Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("disable was NOT made", StringComparison.Ordinal));
+
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Equal($"SKIPPED - {expected}", notice.Details["DisableEntra"]);
     }
 
     // The four directory writes in the order they are issued, each on a worker of its own.

@@ -1657,6 +1657,10 @@ public class EmergencyDisableService
         {
             var notMade = NotMadeBecause(refused);
             _operationTrace.Step(refused.RefusedAt, "Failed", details: new Dictionary<string, object?> { ["reason"] = refused.Message, ["afterAWrite"] = run.Sent });
+
+            // The rows below are built from what the disable came to, as the run's other rows are.
+            disabledOnPremises = adEnabledAfterTheDisable == false;
+            disableNotConfirmed = disableAdResult.Status == ReadBackText.NotConfirmed;
             if (!steps.Any(step => step.Step == "DisableAD"))
                 steps.Add(disableAdResult = new DisableStepResult("DisableAD", NotMadeStatus, notMade));
             if (!steps.Any(step => step.Step == "ResetPassword"))
@@ -1677,7 +1681,8 @@ public class EmergencyDisableService
                     steps.Add(disableEntraResult = syncStopped
                         ? new DisableStepResult("DisableEntra", NotMadeStatus, CloudLookupText.NoLongerSyncedAtTheRevoke)
                         : isSynced
-                        ? new DisableStepResult("DisableEntra", "SKIPPED", SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName))
+                        ? new DisableStepResult("DisableEntra", "SKIPPED", SyncedCloudDisableSkipped(
+                            disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName, disableNotConfirmed))
                         : new DisableStepResult("DisableEntra", NotMadeStatus, notMade));
                 if (!steps.Any(step => step.Step == "RevokeEntraSessions"))
                     steps.Add(revokeResult = new DisableStepResult("RevokeEntraSessions", NotMadeStatus, notMade));
@@ -1953,8 +1958,10 @@ public class EmergencyDisableService
     internal const string ChangedInTheDirectoryStep = "ChangedInTheDirectory";
 
     /// <summary>What a write's read at issue says of an account that changed in the directory since its protection was checked.</summary>
-    internal static string ChangedInTheDirectory(string why) =>
-        $"The account changed in the directory since it was checked ({why.Trim().TrimEnd('.')}); nothing was written.";
+    /// <param name="withheld">The write not sent, once an earlier write of the run was: then only it and those after it were not written.</param>
+    internal static string ChangedInTheDirectory(string why, string? withheld = null) => withheld is null
+        ? $"The account changed in the directory since it was checked ({why.Trim().TrimEnd('.')}); nothing was written."
+        : $"The account changed in the directory since it was checked ({why.Trim().TrimEnd('.')}): the {withheld} was not sent, nor any write after it.";
 
     /// <summary>Why a write was not made, in its row: the refusal, in the module's words for it.</summary>
     internal static string NotMadeBecause(WriteRefusal refusal) =>
@@ -2932,7 +2939,7 @@ public class EmergencyDisableService
                     // Not where, or not what, its protection was checked on: not written, and nothing after it is.
                     var now = ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server);
                     if (now.Changed is { } why)
-                        return (run.Refused("DisableAD", ChangedRefusal(why)), (bool?)(now.Enabled ?? enabledBefore));
+                        return (run.Refused("DisableAD", ChangedRefusal(why, run, "on-premises disable")), (bool?)(now.Enabled ?? enabledBefore));
 
                     var ps = write.Shell;
                     writeSent = true;
@@ -3078,7 +3085,7 @@ public class EmergencyDisableService
             {
                 // Not where, or not what, its protection was checked on: not moved, and nothing after it is written.
                 if (ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server).Changed is { } why)
-                    return run.Refused("LockdownMove", ChangedRefusal(why));
+                    return run.Refused("LockdownMove", ChangedRefusal(why, run, "lockdown move"));
 
                 var ps = write.Shell;
                 moveSent = true;
@@ -3232,7 +3239,7 @@ public class EmergencyDisableService
         var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown stamp", () =>
         {
             if (ReadAtIssue(session.Reader, target, movedDn, session.Credential, server).Changed is { } why)
-                return ((LockdownStampOutcome?)null, run.Refused("LockdownStamp", ChangedRefusal(why)).Detail!);
+                return ((LockdownStampOutcome?)null, run.Refused("LockdownStamp", ChangedRefusal(why, run, "lockdown stamp")).Detail!);
 
             run.Went();
             return IssueStamp(session.Shell, target, session.Credential, server, before!, written!, previousParentDn);
@@ -3432,7 +3439,7 @@ public class EmergencyDisableService
             {
                 // Not where, or not what, its protection was checked on: not reset, and nothing after it is written.
                 if (ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server).Changed is { } why)
-                    return run.Refused("ResetPassword", ChangedRefusal(why));
+                    return run.Refused("ResetPassword", ChangedRefusal(why, run, "password reset"));
 
                 var ps = write.Shell;
                 resetSent = true;
@@ -5038,7 +5045,9 @@ public class EmergencyDisableService
     }
 
     /// <summary>The refusal of a write whose account changed in the directory since its protection was checked.</summary>
-    private static WriteRefusal ChangedRefusal(string why) => new(ChangedInTheDirectory(why), ChangedInTheDirectoryStep, AtRecheck: true);
+    /// <remarks>"Nothing was written" only for a run that has sent nothing; after a write, it names the write withheld.</remarks>
+    private static WriteRefusal ChangedRefusal(string why, DisableRunAuthority run, string write) =>
+        new(ChangedInTheDirectory(why, run.Sent ? write : null), ChangedInTheDirectoryStep, AtRecheck: true);
 
     /// <summary>Sends the command just added to one domain controller, when one is named; with none, to whichever answers.</summary>
     private static void OnServer(PowerShell ps, string? server)
