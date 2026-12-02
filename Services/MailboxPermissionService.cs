@@ -1353,8 +1353,9 @@ public class MailboxPermissionService : ExchangeServiceBase
         "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -User $Trustee -ErrorAction Stop";
 
     // The same read with no trustee named: every entry on the account, for a caller that asks who holds Send As on it.
+    // $Trustee is sent empty and not used.
     internal const string OnPremSendAsHoldersReadScript =
-        "param($Identity) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
+        "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
 
     // The same removal and read on a mailbox that lives on-premises, bound by its mailbox GUID through Get-Mailbox, as every
     // on-premises mailbox write here is.
@@ -1555,15 +1556,13 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// and to nothing typed. A write is sent as the on-premises mailbox writes are, so a session that breaks once it is
     /// sent is read as such; a read stops on a remote failure, as the other on-premises reads do.
     /// </summary>
-    private static void AddOnPremSendAsCommand(PowerShell ps, object? session, string script, string mailboxObjectGuid, string granteeObjectGuid, bool read) =>
-        AddOnPremSendAsCommand(ps, session, script, [mailboxObjectGuid, granteeObjectGuid], read);
-
-    private static void AddOnPremSendAsCommand(PowerShell ps, object? session, string script, object[] arguments, bool read)
+    /// <param name="granteeObjectGuid">Null only for the read of every entry on the account, whose script names no trustee.</param>
+    private static void AddOnPremSendAsCommand(PowerShell ps, object? session, string script, string mailboxObjectGuid, string? granteeObjectGuid, bool read)
     {
         ps.AddCommand("Invoke-Command")
           .AddParameter("Session", session)
           .AddParameter("ScriptBlock", ScriptBlock.Create(script))
-          .AddParameter("ArgumentList", arguments);
+          .AddParameter("ArgumentList", new object[] { mailboxObjectGuid, granteeObjectGuid });
         if (read)
             ps.AddParameter("ErrorAction", "Stop");
     }
@@ -1577,7 +1576,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal static IReadOnlyList<OnPremSendAsHolder> ReadOnPremSendAsHolders(PowerShell ps, object? session, string mailboxObjectGuid)
     {
-        AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, [mailboxObjectGuid], read: true);
+        AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, mailboxObjectGuid, granteeObjectGuid: null, read: true);
         try
         {
             return OnPremSendAsHolders(Invoke(ps, new ConnectionErrorTracker()));
