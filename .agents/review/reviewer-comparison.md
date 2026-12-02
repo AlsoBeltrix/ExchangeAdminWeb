@@ -1603,3 +1603,58 @@ Repairs: G2, G3, G4, G5 by the family A2 agent as four commits on `fix/recheck-b
 `brief-d2a-repairs.md`); by the spend rule they are verified by gates and guard proofs, no further pass. The
 lessons (a reshaped send keeps the old outcome; test what the administrator sees; do not overstate what is
 re-read; drive the real mark) are in `brief-d2-common.md` for the families still to come.
+
+## Hybrid slice 8, branch at 337f1009 (NOT merged) - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 3f3d504f .. head
+337f1009; 2026-12-02; capability proof passed. Verbatim: `.agents/review/hybrid-8-codex-2026-12-02.md`.
+
+Result: defects; 4 HIGH, 8 MEDIUM, 1 LOW. Found sound: the on-premises command is bound to the AD object GUID,
+never the typed address; no fallback to Mailbox Permissions' secret; Mailbox Permissions unchanged; a
+cloud-only mailbox opens nothing; a thrown remote error reaches "could not be read"; the sentence is withheld
+on failed, partial-read-back and no-change results. Triage by the supervisor (2026-12-02):
+
+Delegation Report (new in this slice):
+- 1 (reviewer HIGH; supervisor MEDIUM, ADMITTED in part): the page asks its policy at load only, so an open
+  page still reads after the module is disabled. Older than the slice for the cloud read; the slice adds a
+  privileged on-premises read to it. Repair: the report asks its policy on submission, fail closed, before any
+  read. DECLINED: a second ask before the session opens (a read, seconds later).
+- 2 (reviewer HIGH; supervisor LOW, ADMITTED conditionally): the two sides are resolved separately from the
+  typed address, so an alias moved between the reads mixes two mailboxes. A rename race inside one report run on
+  a read-only page; repaired only if the binder's resolved identity can be handed to the cloud reads with a
+  small change, otherwise recorded and left.
+- 3 (MEDIUM, ADMITTED): the binder (shared directory-read credentials, Graph and the global catalog) runs
+  before the module's own configuration is checked; README's prerequisites omit those credentials; the secret
+  test replaces the whole binder. Repair: synced-or-not first, then the module's configuration, then the
+  binding; README names the shared credentials; one test with the production binder and recording backends.
+- 4 (MEDIUM, ADMITTED): a binding failure can be reported as "not configured", and the configuration is read
+  twice, so a failed second read becomes "secret not set". Repair follows 3's order; one configuration snapshot.
+- 5 (reviewer MEDIUM; supervisor LOW, ADMITTED in part): the credential is fetched before the throttle wait.
+  Repair: fetched once the slot is held. DECLINED: a module-enabled check before connecting.
+- 6 (MEDIUM, ADMITTED in part): a `Get-User` stage that yields nothing without an error would read as "no
+  entries". Repair: the read establishes that the account resolved before an empty list is believed.
+  DECLINED: rows missing `ExtendedRights` or `Deny` (shapes not shown to occur; the reader is Mailbox
+  Permissions' and stays as it is).
+- 7 (MEDIUM, ADMITTED): the cloud column drops Allow/Deny (older than the slice), so a denied trustee reads as
+  a holder beside the new on-premises column. Repair: the cloud entry carries it; the note says "entry".
+- 8 (MEDIUM, ADMITTED): README says every report is audited; a pool time-out leaves no row (older catch path).
+  Repair: the failed lookup is recorded in the catch.
+
+The sync sentence (new in this slice):
+- 12 (MEDIUM, ADMITTED): "if <the object> is synced" does not establish that THIS change syncs (an attribute
+  outside the mappings, a member out of scope). Repair: one plain sentence, true either way, no subject.
+- 13 (LOW, ADMITTED): a mixed batch says "10 member(s) added" when one was added and nine were already there
+  (older count); the changed count is used and the already-satisfied rows said apart.
+- 11 (MEDIUM, DECLINED): a Licensing run with one protected row skipped and one updated shows the sentence. It
+  is true of the row updated, and the banner counts the protected row.
+
+Older defects the review found beside the slice, NOT the slice's - ADMITTED and ROUTED to re-check family G
+(which reshapes those writes anyway), each a misreported or misdirected write:
+- 9 (HIGH): both group modules' removal read-back filters by the group's DN and reads "no row" as "not a
+  member", so a group renamed after the pre-check makes a failed removal read as done. Bind the write and the
+  read-back to the group's GUID; establish the group was read.
+- 10 (HIGH): Licensing checks the account by GUID and then writes by distinguished name with no read-back, so a
+  DN reassigned in between gets the attribute. Write and read back by the verified GUID.
+
+Repairs to the slice: a fresh Opus agent on the branch (scratchpad `brief-h8-repairs.md`); verified by gates
+and guard proofs, no further Codex pass (spend rule). Not part of the like-for-like tally.

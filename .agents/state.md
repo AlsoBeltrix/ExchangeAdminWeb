@@ -1667,6 +1667,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   named location created, updated and deleted against the real Graph app (the create reads its id through the
   new send); a DHCP authorize and deauthorize; in each, one refusal by removing the operator's section access
   mid-flow.
+  (bp) HYBRID SLICE 8, SECOND HALF HANDED BACK at 3a2f5d23 (Delegation Report 1.1.3: for a mailbox with an
+  on-premises account, Send As is listed for Exchange Online and on-premises apart, read through Mailbox
+  Permissions' shared read with the module's OWN new setting "On-Prem Exchange Delinea Secret ID"; not
+  configured or unreadable is said, never an empty list; agent-gated 12012 = 11971 + 32 + 9). The supervisor
+  merged master into the branch (337f1009) and its gate is running. CODEX'S ONE REVIEW of the whole slice:
+  DEFECTS, 4 HIGH / 8 MEDIUM / 1 LOW (`.agents/review/hybrid-8-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). NOT merged. Repairs by a fresh Opus agent on the branch (scratchpad
+  `brief-h8-repairs.md`): the report asks its policy on submission; the module's configuration is settled from
+  one snapshot before any directory work; credential after the throttle slot; an empty list only when the
+  account was found; the cloud column keeps Allow/Deny; a report that fails early is still audited; the sync
+  sentence becomes "This change was made in on-premises Active Directory only. If your directory sync covers
+  it, the cloud shows it after the next sync."; a mixed bulk batch counts what changed. TWO OLDER DEFECTS FOUND
+  BESIDE THE SLICE, ROUTED TO RE-CHECK FAMILY G (must be in its brief): (9) both group modules' removal
+  read-back filters by the group's DN and reads "no row" as "not a member" - a group renamed after the
+  pre-check makes a failed removal read as done; (10) Licensing checks the account by GUID, then writes by
+  distinguished name with no read-back. OWNER SET-UP for the dev deploy: Module Config, Delegation Report, "On-Prem
+  Exchange Delinea Secret ID" (the same id as Mailbox Permissions' is allowed).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
