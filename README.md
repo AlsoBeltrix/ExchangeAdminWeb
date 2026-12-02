@@ -264,7 +264,9 @@ a failed lookup with the reason.
 - **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
   directory-synced, then this module's on-premises configuration is read; only when it is configured is a synced
   mailbox bound to its on-premises account by the on-premises SID Microsoft Graph reports for it, as Mailbox
-  Permissions binds a grantee, and only then is the on-premises session opened. The Send As section then lists the
+  Permissions binds a grantee, and only then is the on-premises session opened. Exchange Online is asked who the
+  address is once: a mailbox with an on-premises account is read in Exchange Online by that recipient's mailbox GUID,
+  the recipient its account is bound from, so both columns describe one mailbox. The Send As section then lists the
   entries of "Exchange Online" and "On-premises" apart, so an entry on one side only - such as a grant whose other half
   is missing - shows as such. Each entry is marked Allow or Deny on both sides (in Exchange Online as
   `Get-RecipientPermission` reports its `AccessControlType`, "(not reported)" when it does not), so a Deny is never

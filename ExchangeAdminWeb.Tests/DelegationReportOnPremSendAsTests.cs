@@ -32,6 +32,10 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
 {
     private const string Mailbox = "synced.person@contoso.test";
     private static readonly Guid MailboxRecipient = new("0d6b2f1e-7a3c-4c58-9e21-5b4f8a7c3d90");
+    private static readonly Guid MailboxGuid = new("5e8a1c3d-2b4f-4a6e-8c0d-9f7b6a5e4d32");
+
+    /// <summary>The Exchange Online lookup the last <see cref="Build"/> gave the production binder.</summary>
+    private IIdentityResolver? _resolver;
     private const int OwnSecret = 41;
     private const int MailboxPermissionsSecret = 42;
 
@@ -94,6 +98,23 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Equal([AccountGuid], service.AccountsRead.ToArray());
         Assert.Equal(1, service.SessionsOpened);
         Assert.Equal([OwnSecret], _vault.SecretsRequested.ToArray());
+    }
+
+    [Theory]
+    [InlineData("synced")]
+    [InlineData("cloud only")]
+    public async Task TheMailboxIsResolvedOnce_AndBothColumnsAreReadForThatOneMailbox(string mailbox)
+    {
+        // Exchange Online is asked who the address is once. A mailbox with an on-premises account is then read in
+        // Exchange Online by the mailbox GUID of that recipient - the one its account is bound from - so an address
+        // that moves to another mailbox between the reads cannot put two mailboxes in one report.
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"], mailbox: mailbox);
+
+        await service.GetMailboxDelegationAsync(Mailbox);
+
+        await _resolver!.Received(1).ResolveRecipientAsync(Mailbox);
+        var askedFor = mailbox == "synced" ? MailboxGuid.ToString("D") : Mailbox;
+        Assert.Equal([askedFor, askedFor], CloudReads.ToArray());
     }
 
     [Fact]
@@ -534,13 +555,14 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
                 break;
             default:
                 resolver.ResolveRecipientAsync(Mailbox).Returns(new ResolvedRecipient(Mailbox, "ext-" + Mailbox, "UserMailbox",
-                    ExistsOnPrem: mailbox != "cloud only", ExchangeGuid: Guid.NewGuid(), RecipientGuid: MailboxRecipient));
+                    ExistsOnPrem: mailbox != "cloud only", ExchangeGuid: MailboxGuid, RecipientGuid: MailboxRecipient));
                 break;
         }
         if (mailbox == "synced")
             _h.GraphSids["ext-" + Mailbox] = _account.Sid;
         else if (mailbox == "no sid")
             _h.GraphSids["ext-" + Mailbox] = null;
+        _resolver = resolver;
         var validator = _h.ProtectedValidator(resolver, new ProtectedPrincipalConfig());
 
         return new StandInService(pool, delinea, config, credentials, trace, validator, AccountGuid);

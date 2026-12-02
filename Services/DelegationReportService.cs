@@ -45,10 +45,34 @@ public class DelegationReportService : ExchangeServiceBase
 
     public async Task<DelegationReportResult> GetMailboxDelegationAsync(string emailAddress)
     {
-        var result = await ReadExchangeOnlineAsync(emailAddress);
+        // Who the mailbox is, asked once. A mailbox with an on-premises account is read in Exchange Online by the mailbox
+        // GUID of the very recipient its on-premises account is bound from, so both Send As columns describe one mailbox
+        // even if the address typed moves to another between the reads.
+        var mailbox = await LookUpMailboxAsync(emailAddress);
+        var cloudIdentity = mailbox.Recipient?.ExchangeGuid is { } mailboxGuid ? mailboxGuid.ToString("D") : emailAddress;
+
+        var result = await ReadExchangeOnlineAsync(emailAddress, cloudIdentity);
         if (result.Error is null)
-            await ReadOnPremSendAsAsync(result, emailAddress);
+            await ReadOnPremSendAsAsync(result, emailAddress, mailbox);
         return result;
+    }
+
+    /// <summary>Whether the mailbox has an on-premises account, as Exchange Online answers it, or why it could not be asked.</summary>
+    private readonly record struct MailboxLookup(OnPremGrantee? Settled, ResolvedRecipient? Recipient, string? Failure);
+
+    private async Task<MailboxLookup> LookUpMailboxAsync(string emailAddress)
+    {
+        try
+        {
+            var (settled, recipient) = await _lookUpMailbox(emailAddress);
+            return new MailboxLookup(settled, recipient, null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Whether {Email} has an on-premises account could not be read", emailAddress);
+            return new MailboxLookup(null, null,
+                $"the mailbox's on-premises account could not be identified ({ex.Message.Split(Environment.NewLine)[0].Trim().TrimEnd('.')})");
+        }
     }
 
     /// <summary>
@@ -63,7 +87,7 @@ public class DelegationReportService : ExchangeServiceBase
     /// and the directory under the shared directory-read credentials; then the session. A step that could not be made says
     /// "could not be read" and why, never "not configured".
     /// </remarks>
-    private async Task ReadOnPremSendAsAsync(DelegationReportResult result, string emailAddress)
+    private async Task ReadOnPremSendAsAsync(DelegationReportResult result, string emailAddress, MailboxLookup mailbox)
     {
         void Unreadable(string why)
         {
@@ -80,19 +104,13 @@ public class DelegationReportService : ExchangeServiceBase
 
         static string FirstLine(Exception ex) => ex.Message.Split(Environment.NewLine)[0].Trim().TrimEnd('.');
 
-        OnPremGrantee? settled;
-        ResolvedRecipient? recipient;
-        try
+        if (mailbox.Failure is { } failure)
         {
-            (settled, recipient) = await _lookUpMailbox(emailAddress);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Whether {Email} has an on-premises account could not be read", emailAddress);
-            Unreadable($"the mailbox's on-premises account could not be identified ({FirstLine(ex)})");
+            Unreadable(failure);
             return;
         }
 
+        var (settled, recipient, _) = mailbox;
         if (settled is { CloudOnly: true })
             return;
         if (settled is not null || recipient is null)
@@ -236,7 +254,9 @@ public class DelegationReportService : ExchangeServiceBase
                 }
             });
 
-    private async Task<DelegationReportResult> ReadExchangeOnlineAsync(string emailAddress)
+    /// <param name="emailAddress">The address typed: what the report is labelled and logged by.</param>
+    /// <param name="identity">What Exchange Online is asked for: the mailbox GUID of a mailbox with an on-premises account, else the address.</param>
+    private async Task<DelegationReportResult> ReadExchangeOnlineAsync(string emailAddress, string identity)
     {
         // Read-only: safe to retry on a dead pooled session.
         return await RunPooledQueryAsync((ps, tracker) =>
@@ -247,7 +267,7 @@ public class DelegationReportService : ExchangeServiceBase
             {
                 // Full Access
                 ps.AddCommand("Get-MailboxPermission")
-                  .AddParameter("Identity", emailAddress)
+                  .AddParameter("Identity", identity)
                   .AddParameter("ErrorAction", "Stop");
                 var perms = Invoke(ps, tracker);
                 foreach (var perm in perms)
@@ -264,7 +284,7 @@ public class DelegationReportService : ExchangeServiceBase
 
                 // Send As
                 ps.AddCommand("Get-RecipientPermission")
-                  .AddParameter("Identity", emailAddress)
+                  .AddParameter("Identity", identity)
                   .AddParameter("ErrorAction", "Stop");
                 var recipPerms = Invoke(ps, tracker);
                 foreach (var perm in recipPerms)
@@ -284,7 +304,7 @@ public class DelegationReportService : ExchangeServiceBase
                 // Calendar
                 try
                 {
-                    var calendarPath = GetCalendarFolderName(ps, emailAddress);
+                    var calendarPath = GetCalendarFolderName(ps, identity);
                     ps.AddCommand("Get-MailboxFolderPermission")
                       .AddParameter("Identity", calendarPath)
                       .AddParameter("ErrorAction", "Stop");
