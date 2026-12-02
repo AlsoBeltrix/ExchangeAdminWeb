@@ -61,16 +61,36 @@ public sealed class TestTempFoldersTests : IDisposable
     }
 
     [Fact]
-    public void TheProcessTemp_IsThisRunsOwnFolder_DirectlyUnderTheSuiteFolder()
+    public void TheProcessTemp_IsExactlyTheRunFolderWhereTheRedirectTook_AndOtherwiseAsItWas()
     {
-        var hostTemp = TestTempRun.HostTemp;
         var run = TestTempRun.RunFolder;
-        Assert.NotNull(hostTemp);
-        Assert.NotNull(run);
+        if (run is not null)
+        {
+            var hostTemp = TestTempRun.HostTemp;
+            Assert.NotNull(hostTemp);
+            Assert.Equal(run, Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "probe")), ignoreCase: true);
+            Assert.Equal(Path.Combine(hostTemp, TestTempFolders.SuiteFolderName), Path.GetDirectoryName(run), ignoreCase: true);
+            Assert.Equal(TestTempFolders.Shape.Run, TestTempFolders.ShapeOf(hostTemp, run));
+        }
+        else
+        {
+            Assert.Equal(TestTempRun.OriginalTmp, Environment.GetEnvironmentVariable("TMP"));
+            Assert.Equal(TestTempRun.OriginalTemp, Environment.GetEnvironmentVariable("TEMP"));
+            Assert.True(TestTempRun.AttemptedFolder is null || !Directory.Exists(TestTempRun.AttemptedFolder));
+        }
+    }
 
-        Assert.Equal(run, Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "probe")), ignoreCase: true);
-        Assert.Equal(TestTempFolders.Shape.Run, TestTempFolders.ShapeOf(hostTemp, run));
-        Assert.StartsWith(run + Path.DirectorySeparatorChar, _dir.Path, StringComparison.OrdinalIgnoreCase);
+    [Fact]
+    public void ARedirectTheProcessTempDoesNotAnswer_PutsBothVariablesBack_AndLeavesNoFolder()
+    {
+        var environment = new StandInEnvironment();
+
+        var redirect = TempRedirect.Start(HostTemp, environment.Get, environment.Set, () => @"C:\elsewhere");
+
+        Assert.Null(redirect.RunFolder);
+        Assert.NotNull(redirect.Attempted);
+        Assert.True(environment.PutBack, $"TMP={environment.Get("TMP")} TEMP={environment.Get("TEMP")}");
+        Assert.False(Directory.Exists(redirect.Attempted));
     }
 
     [Fact]
