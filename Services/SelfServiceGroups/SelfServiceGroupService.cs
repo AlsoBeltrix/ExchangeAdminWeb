@@ -211,7 +211,7 @@ public class SelfServiceGroupService
     /// <see cref="GetOwnedGroupsAsync"/>).</param>
     /// <param name="groupObjectGuid">The immutable objectGUID of the target group (from a
     /// <see cref="ManageableGroup"/> the caller loaded).</param>
-    public async Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(
+    public virtual async Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(
         string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid)
     {
         if (string.IsNullOrWhiteSpace(callerSid))
@@ -418,7 +418,7 @@ public class SelfServiceGroupService
     /// refuses. This does NOT replace <paramref name="callerSid"/>: ownership and eligibility still
     /// key on the SID, so the servicer grant cannot become a second, weaker route to those checks.
     /// </param>
-    public async Task<MembershipChangeResult> ChangeMemberAsync(
+    public virtual async Task<MembershipChangeResult> ChangeMemberAsync(
         string callerSid, string groupObjectGuid, string memberIdentity, MembershipOperation operation,
         ClaimsPrincipal? actingUser)
     {
@@ -696,7 +696,7 @@ public class SelfServiceGroupService
     /// object whose partition does not exist there. Optional: a caller without a DN keeps today's
     /// home-domain lookup, which still BLOCKS on no match.
     /// </summary>
-    public async Task<MembershipChangeResult> RemoveListedMemberAsync(
+    public virtual async Task<MembershipChangeResult> RemoveListedMemberAsync(
         string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser,
         string? memberDn = null)
     {

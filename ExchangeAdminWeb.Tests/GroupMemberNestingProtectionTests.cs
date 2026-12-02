@@ -178,7 +178,7 @@ public class GroupMemberNestingProtectionTests
     {
         var text = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
-        var start = text.IndexOf("public async Task<MembershipChangeResult> ChangeMemberAsync(", StringComparison.Ordinal);
+        var start = text.IndexOf("public virtual async Task<MembershipChangeResult> ChangeMemberAsync(", StringComparison.Ordinal);
         Assert.True(start >= 0, "ChangeMemberAsync signature not found - tripwire is stale.");
         var end = text.IndexOf(
             "return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser);",
@@ -202,7 +202,7 @@ public class GroupMemberNestingProtectionTests
         // gmn-5: whole-file Contains stayed green with the denial return deleted. Bound the
         // method and assert the ORDER: resolve -> gate -> denial return -> executor.
         var text = SelfServiceText();
-        var start = text.IndexOf("public async Task<MembershipChangeResult> RemoveListedMemberAsync(", StringComparison.Ordinal);
+        var start = text.IndexOf("public virtual async Task<MembershipChangeResult> RemoveListedMemberAsync(", StringComparison.Ordinal);
         Assert.True(start >= 0, "RemoveListedMemberAsync signature not found - tripwire is stale.");
         var end = text.IndexOf("private static ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound RemoveListedMemberAsync - update the tripwire.");
@@ -589,7 +589,7 @@ public class GroupMemberNestingProtectionTests
         var text = SelfServiceText();
         var start = text.IndexOf("private async Task<MembershipChangeResult> ApplyMembershipChangeAsync(", StringComparison.Ordinal);
         Assert.True(start >= 0, "ApplyMembershipChangeAsync not found - tripwire is stale.");
-        var end = text.IndexOf("public async Task<MembershipChangeResult> RemoveListedMemberAsync(", start, StringComparison.Ordinal);
+        var end = text.IndexOf("public virtual async Task<MembershipChangeResult> RemoveListedMemberAsync(", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound ApplyMembershipChangeAsync - update the tripwire.");
         var body = text[start..end];
 

@@ -17,7 +17,7 @@
 <div class="container-fluid mt-4">
     <div class="alert alert-info py-2 mb-3"><small>All lookups are logged for audit purposes.</small></div>
     <h2>Mailbox Delegation Report<ModuleVersion /></h2>
-    <p class="text-muted">View Full Access, Send As, and Calendar permissions for a mailbox</p>
+    <p class="text-muted">View Full Access, Send As and Calendar permissions for a mailbox. For a mailbox with an on-premises account, the Send As entries of Exchange Online and on-premises are listed apart, each marked Allow or Deny, so an entry on one side only shows.</p>
 
     <div class="card">
         <div class="card-body">
@@ -62,21 +62,77 @@
                 }
 
                 <h5 class="mt-3">Send As</h5>
-                @if (result.SendAs.Any())
+                @if (result.OnPremSendAs == OnPremSendAsState.NotApplicable)
                 {
-                    <table class="table table-sm table-striped">
-                        <thead><tr><th>User</th></tr></thead>
-                        <tbody>
-                            @foreach (var entry in result.SendAs)
-                            {
-                                <tr><td>@entry.User</td></tr>
-                            }
-                        </tbody>
-                    </table>
+                    @if (result.SendAs.Any())
+                    {
+                        <table class="table table-sm table-striped">
+                            <thead><tr><th>User</th></tr></thead>
+                            <tbody>
+                                @foreach (var entry in result.SendAs)
+                                {
+                                    <tr><td>@entry.User</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                    else
+                    {
+                        <p class="text-muted">No Send As delegates.</p>
+                    }
                 }
                 else
                 {
-                    <p class="text-muted">No Send As delegates.</p>
+                    @* The mailbox has an on-premises account: each side's entries under its own heading, so a holder
+                       on one side only shows as such. A side not read says why, never "none". *@
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h6>Exchange Online</h6>
+                            @if (result.SendAs.Any())
+                            {
+                                <table class="table table-sm table-striped">
+                                    <thead><tr><th>User</th><th>Entry</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var entry in result.SendAs)
+                                        {
+                                            <tr><td>@entry.User</td><td>@entry.Kind</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <p class="text-muted">No Send As entries in Exchange Online.</p>
+                            }
+                        </div>
+                        <div class="col-md-6">
+                            <h6>On-premises</h6>
+                            @if (result.OnPremSendAs == OnPremSendAsState.NotConfigured)
+                            {
+                                <div class="alert alert-secondary py-2">@result.OnPremSendAsNote</div>
+                            }
+                            else if (result.OnPremSendAs == OnPremSendAsState.Unreadable)
+                            {
+                                <div class="alert alert-warning py-2">@result.OnPremSendAsNote</div>
+                            }
+                            else if (result.OnPremSendAsEntries.Any())
+                            {
+                                <table class="table table-sm table-striped">
+                                    <thead><tr><th>User</th><th>Entry</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var entry in result.OnPremSendAsEntries)
+                                        {
+                                            <tr><td>@entry.User</td><td>@entry.Kind</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
+                            else
+                            {
+                                <p class="text-muted">No Send As entries on-premises.</p>
+                            }
+                        </div>
+                    </div>
                 }
 
                 <h5 class="mt-3">Calendar</h5>
@@ -159,11 +215,24 @@
         isLoading = true;
         result = null;
 
+        // The page being open is not the permission: the module may since have been disabled, or the operator's
+        // section access removed. Asked afresh here, before anything is read and before an activity is opened for a
+        // read; an answer that could not be had refuses. The ask never throws.
+        if (await ReportRefusalAsync() is { } refusal)
+        {
+            result = new DelegationReportResult { EmailAddress = target, Error = refusal };
+            isLoading = false;
+            Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, false, refusal,
+                extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
+            return;
+        }
+
         // Three nested permission loops per recipient, so this is one of the slowest reads in
         // the app. Indeterminate: the recipient count is not known until it is walked.
         using var activity = Progress.Begin(
             "Delegation Report", $"Reading delegation for {target}", ActivitySize.Unknown);
 
+        var audited = false;
         try
         {
             result = await DelegationService.GetMailboxDelegationAsync(target);
@@ -171,18 +240,62 @@
             // A18: a report missing a section it could not read is not a successful report.
             // It used to audit as a clean success, so a read that silently returned nothing
             // looked identical to a mailbox that genuinely has no delegates.
-            var problem = result.Error ?? result.CalendarError;
+            // And the on-premises Send As entries, when they could not be read: their note is the reason, as the calendar's is.
+            var problem = result.Error ?? JoinedOrNull(result.CalendarError,
+                result.OnPremSendAs == OnPremSendAsState.Unreadable ? result.OnPremSendAsNote : null);
             activity.Complete(problem == null, problem);
+            audited = true;
             Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, problem == null, problem);
         }
         catch (Exception ex)
         {
             activity.Complete(false, ex.Message);
             result = new DelegationReportResult { EmailAddress = target, Error = ex.Message };
+
+            // A report that failed before its reads - the Exchange Online pool busy, for one - is recorded all the same,
+            // once: not when the row above was the step that failed.
+            if (!audited)
+            {
+                try
+                {
+                    Audit.LogLookupAction(currentUser, clientIpAddress, "DelegationReport", target, false, ex.Message);
+                }
+                catch (Exception)
+                {
+                    // Nowhere left to record it; the page still shows the failure.
+                }
+            }
         }
         finally
         {
             isLoading = false;
         }
     }
+
+    /// <summary>What a report refused at its own permission check is shown and recorded with.</summary>
+    internal const string ReportDenied = "Authorization denied. You may no longer run the Delegation Report, so nothing was read.";
+
+    /// <summary>What a report is refused with when whether the operator may run it could not be read.</summary>
+    internal const string PermissionUnreadable = "Your permission to run the Delegation Report could not be checked, so nothing was read. Try again.";
+
+    // Null when the operator may run the report now, otherwise the refusal. A store that could not be read, and an ask
+    // that throws, refuse: an answer that could not be had is not a yes.
+    private async Task<string?> ReportRefusalAsync()
+    {
+        try
+        {
+            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            var auth = await AuthorizationService.AuthorizeAsync(authState.User, "DelegationReport");
+            if (auth.Succeeded)
+                return null;
+            return ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable.IsWhy(auth) ? PermissionUnreadable : ReportDenied;
+        }
+        catch (Exception)
+        {
+            return PermissionUnreadable;
+        }
+    }
+
+    private static string? JoinedOrNull(params string?[] problems) =>
+        problems.Where(problem => problem != null).ToList() is { Count: > 0 } some ? string.Join(" ", some) : null;
 }

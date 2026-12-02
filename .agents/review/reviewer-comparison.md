@@ -1697,3 +1697,8 @@ cannot run the queued command; the new revocation tests drive the real mark. Tri
 Repairs: a fresh Opus agent, branch `fix/recheck-before-write-2-repairs` (scratchpad
 `brief-d2a-repairs-2.md`), ten commits and the sweep; verified by gates and guard proofs, no further Codex pass
 (spend rule). The lessons are item 11 of `brief-d2-common.md` and were sent to the family B agent in flight.
+
+OUTCOME, hybrid slice 8 (2026-12-02): the ten admitted items repaired on the branch by one Opus agent (item 2
+included: one recipient for both columns), supervisor-gated at 08eb5264 (12109 xUnit) and MERGED f6a0834b, app
+2.37.51. No further Codex pass (spend rule): the repair range 337f1009..08eb5264 is recorded UNREVIEWED, not
+clean. Findings 9 and 10 remain routed to re-check family G.

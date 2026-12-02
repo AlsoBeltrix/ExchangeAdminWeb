@@ -1717,6 +1717,33 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   OWNER'S DEV CHECKS: a cloud and an on-premises auto-reply set and disable still succeed and read back; removing
   the Out of Office permission while an on-premises write waits for its session refuses with nothing changed; a
   serviced protected mailbox still writes (the note parse against the real validator).
+  (bs) HYBRID SLICE 8 MERGED f6a0834b (app 2.37.51 at 84c35468) - THE HYBRID PLAN'S EIGHT SLICES ARE ALL ON
+  MASTER (`docs/HybridCompleteness-Plan.md` status set to Implemented, not deployed). Versions: AD Group
+  Management 2.16.14, Self-Service Groups 1.14.10, AD Attribute Editor 1.7.25, Licensing Updates 1.1.19,
+  Delegation Report 1.1.4. SUPERVISOR-GATED at 08eb5264 (the branch merged with master ebc5faa0-era, no master
+  code change since): build 19 warnings; 12109 xUnit = 12040 + 69; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. All ten admitted review items repaired by one Opus agent (one commit each, guard
+  proofs), item 2 included (both columns are read for the one recipient, by its ExchangeGuid). Repair range NOT
+  re-reviewed (spend rule). The sentence is now "This change was made in on-premises Active Directory only. If
+  your directory sync covers it, the cloud shows it after the next sync." Shared code changed:
+  `ModuleCredentialService.LookupCredentialsAsync` reads the configuration once (every module's credential
+  lookup goes through it), `PermissionValidator.BindGranteeOnPremAsync` split in place, `BulkIdentityList`
+  counts. OWNER SET-UP AND DEV CHECKS: Module Config, Delegation Report, "On-Prem Exchange Delinea Secret ID"
+  (the same id as Mailbox Permissions' is allowed; the read also needs `OnPremExchange:ServerUri` and the
+  Protected Principals directory-read credentials already in use); a synced mailbox shows both columns with
+  Allow or Deny; a cloud-only mailbox shows the old single list; the secret cleared shows the "not shown" note;
+  the module disabled while the page is open, then Check, is refused; a mixed bulk add on both group pages
+  reads "N added, M already member(s)"; a credential lookup still works in a few other modules. ONLY A REAL
+  TENANT SHOWS: `Get-RecipientPermission` returns `AccessControlType`; the three Exchange Online reads accept
+  the mailbox GUID as identity; `Get-User` by objectGUID answers one object on-premises. STILL ROUTED TO FAMILY
+  G: the group removal read-back by DN (9) and Licensing's write by distinguished name (10).
+  (bt) REVIEW OF CLOUD PASSWORD RESET AND OUT OF OFFICE (008f7a53..ebc5faa0): no CRITICAL; triage in
+  `reviewer-comparison.md`. Repairs IN FLIGHT: a fresh Opus agent, branch `fix/recheck-before-write-2-repairs`,
+  worktree `d2r`, scratchpad `brief-d2a-repairs-2.md` (ten commits and a report-only sweep of every page for a
+  `return;` inside an open element). QUEUED AS ITS OWN SMALL SHARED-PIECE SLICE (review finding G1):
+  `WritePermission` binds to the account of its first ask and refuses a later ask by another account.
+  QUEUED under the owner's go item 6: the Graph client factory names an unreadable configuration apart from an
+  unset secret. FAMILY B still in flight.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1783,7 +1810,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.50). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.51). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

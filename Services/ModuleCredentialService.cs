@@ -64,7 +64,8 @@ public class ModuleCredentialService
         // succeeded and wrote a success audit row. The vault call throws on a cancelled token (kd-37); these return before it.
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_moduleConfig.IsModuleCorrupt(moduleId))
+        var (failure, configured) = ReadSecretId(moduleId);
+        if (failure == ModuleCredentialFailure.ConfigUnreadable)
         {
             // kd-69. The read above is synchronous and takes as long as the store does, so a cancel that arrives while it runs
             // is first seen here: without this the failure it found was returned, the caller read it as a read it could not
@@ -75,7 +76,7 @@ public class ModuleCredentialService
             return new ModuleCredentialLookup(null, ModuleCredentialFailure.ConfigUnreadable);
         }
 
-        if (_moduleConfig.GetSecretId(moduleId, "DelineaSecretId") is not { } secretId)
+        if (configured is not { } secretId)
         {
             cancellationToken.ThrowIfCancellationRequested(); // kd-69: the same, for the read above
             _logger.LogError("Cannot retrieve credentials for {Module}: {SecretIdField} is not configured. Purpose: {Purpose}", moduleId, SecretIdFieldName, purpose);
@@ -85,6 +86,22 @@ public class ModuleCredentialService
         var credentials = await _delineaService.GetCredentialsBySecretIdAsync(secretId, cancellationToken); // kd-37: a cancelled token throws there
         return new ModuleCredentialLookup(
             credentials, credentials is null ? ModuleCredentialFailure.NotReturned : ModuleCredentialFailure.None);
+    }
+
+    /// <summary>
+    /// The module's credential secret ID as one read of its configuration answers it, asking the vault nothing: the ID
+    /// (<see cref="ModuleCredentialFailure.None"/>), <see cref="ModuleCredentialFailure.SecretIdNotSet"/>, or
+    /// <see cref="ModuleCredentialFailure.ConfigUnreadable"/> - from the same read, so a store that fails between two reads
+    /// cannot make an unreadable configuration look like an unset one.
+    /// </summary>
+    public (ModuleCredentialFailure Failure, int? SecretId) ReadSecretId(string moduleId)
+    {
+        if (!_moduleConfig.TryGetModuleConfig(moduleId, out var values))
+            return (ModuleCredentialFailure.ConfigUnreadable, null);
+
+        return _moduleConfig.GetSecretId(values, "DelineaSecretId") is { } secretId
+            ? (ModuleCredentialFailure.None, secretId)
+            : (ModuleCredentialFailure.SecretIdNotSet, null);
     }
 }
 
