@@ -205,6 +205,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         _h.UserIsProtected = true;
         _h.SetServicers(Policy, ServicerGroup);
         var page = PageFor(2);
+        var activities = WatchTheActivity(page);
         AtTheReRead(1, () => _h.SetServicers(Policy));
 
         await Call(page, "RunApply");
@@ -219,7 +220,31 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
             AssertRefusalRow(row, "ProtectedPrincipalCheck", foundAtRecheck: true);
         }
         Assert.DoesNotContain(rows, row => Text(row, "target")!.Contains(LicensingUpdatesService.NotAttemptedStatus, StringComparison.Ordinal));
-        Assert.Contains(ProtectedRefusal, RenderedText(page), StringComparison.Ordinal);
+        var shown = RenderedText(page);
+        Assert.Contains(ProtectedRefusal, shown, StringComparison.Ordinal);
+        // Every write was refused: the run is no success - not on the page, not in the activity, not in the mail.
+        Assert.Contains("2 protected account(s) refused before the write", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Completed:", shown, StringComparison.Ordinal);
+        Assert.Equal([false], activities);
+        var mail = Assert.Single(_h.AdminNotices());
+        Assert.False(mail.Success);
+        Assert.Contains("refused before the write", mail.Error, StringComparison.Ordinal);
+    }
+
+    // The outcome each activity the page begins is completed with.
+    private static List<bool> WatchTheActivity(Page page)
+    {
+        var outcomes = new List<bool>();
+        var progress = Substitute.For<ExchangeAdminWeb.Services.Progress.IActivityProgress>();
+        progress.Begin(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ExchangeAdminWeb.Services.Progress.ActivitySize>())
+            .Returns(_ =>
+            {
+                var handle = Substitute.For<ExchangeAdminWeb.Services.Progress.IActivityHandle>();
+                handle.When(h => h.Complete(Arg.Any<bool>(), Arg.Any<string?>())).Do(call => outcomes.Add(call.ArgAt<bool>(0)));
+                return handle;
+            });
+        SetProperty(page, "Progress", progress);
+        return outcomes;
     }
 
     // The grant holds at the send: the write goes, and its row carries the note of the grant that held there.

@@ -248,8 +248,13 @@ public class LicensingUpdatesService
             }
         }
 
-        var overallSuccess = checkFailedCount == 0 && failed == 0;
-        scope.Complete(overallSuccess, !overallSuccess ? $"{checkFailedCount} check failures, {failed} errors" : null);
+        // A protected account refused at the ask before its write - its servicer grant gone - wrote nothing: the run goes on
+        // to the next account, but is no success.
+        var refusedAtTheSend = results.Count(r => r.Status == "Protected" && r.Refusal is not null);
+        var overallSuccess = checkFailedCount == 0 && failed == 0 /* MUTATION && refusedAtTheSend == 0 */;
+        scope.Complete(overallSuccess, !overallSuccess
+            ? $"{checkFailedCount} check failures, {failed} errors, {refusedAtTheSend} refused before the write"
+            : null);
 
         string? error;
         if (run.StoppedBy is { } stoppedBy)
@@ -265,7 +270,10 @@ public class LicensingUpdatesService
         }
         else
         {
-            error = checkFailedCount > 0 ? "Protection system unavailable for some targets." : (failed > 0 ? $"{failed} row(s) failed." : null);
+            error = checkFailedCount > 0 ? "Protection system unavailable for some targets."
+                : failed > 0 ? $"{failed} row(s) failed."
+                : refusedAtTheSend > 0 ? $"{refusedAtTheSend} protected account(s) refused before the write: nothing was written to them - see the results table."
+                : null;
         }
 
         return new(overallSuccess, error,
