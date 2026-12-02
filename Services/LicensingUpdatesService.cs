@@ -58,6 +58,15 @@ public sealed record LicenseBulkResult(
 
     /// <summary>The run was stopped by <see cref="StoppedBy"/> before any account's write was sent: nothing was written.</summary>
     public bool StoppedBeforeAnyWrite { get; init; }
+
+    /// <summary>Accounts whose write was sent and whose outcome is not known: counted apart from <see cref="Failed"/>.</summary>
+    public int NotConfirmed { get; init; }
+
+    /// <summary>
+    /// The run is not a success and every account not done is one whose outcome is not known: recorded Undetermined and
+    /// mailed as an outcome not known, never as failed.
+    /// </summary>
+    public bool OutcomeUnknown { get; init; }
 }
 
 public class LicensingUpdatesService
@@ -87,6 +96,9 @@ public class LicensingUpdatesService
     internal const string NotAttemptedStatus = "NotAttempted";
 
     internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped at a refusal of your permission.";
+
+    /// <summary>The refusal of an account that, read again by its objectGUID before the write, is not where its protection check was made.</summary>
+    internal static readonly string ChangedSinceChecked = GroupManagementService.ChangedSinceChecked("account", then: null);
 
     internal const string NoObjectGuid =
         "The account's objectGUID was not read, so the account to write cannot be established. Nothing was written.";
@@ -214,9 +226,10 @@ public class LicensingUpdatesService
         var unchanged = results.Count(r => r.Status == "Unchanged");
         var protectedCount = results.Count(r => r.Status == "Protected");
         var checkFailedCount = results.Count(r => r.Status == "CheckFailed");
-        // Every row that is not done fails the run: an error, a write the read-back did not show, a refusal of the
-        // operator's permission and the rows it left not attempted.
-        var failed = results.Count(r => r.Status is "Error" or NotConfirmedStatus or RefusedStatus or NotAttemptedStatus);
+        // Every row that is not done fails the run: an error, a refusal of the operator's permission and the rows it left
+        // not attempted - and a write whose outcome is not known, counted apart.
+        var failed = results.Count(r => r.Status is "Error" or RefusedStatus or NotAttemptedStatus);
+        var notConfirmed = results.Count(r => r.Status == NotConfirmedStatus);
 
         foreach (var row in results)
         {
@@ -230,6 +243,9 @@ public class LicensingUpdatesService
                     ?? (row.Status == NotAttemptedStatus
                         ? new Dictionary<string, object?> { ["mutationAttempted"] = false }
                         : ProtectedPrincipalServicing.Extra(row.ServicedNote));
+                // An updated row whose write reported an error keeps that diagnostic: the error field is not written on success.
+                if (row.Status == "Success" && row.Error is not null)
+                    (extra ??= [])["writeDiagnostic"] = row.Error;
 
                 _audit.LogModuleAction(performedBy, ip, "LicensingUpdates_Update",
                     "LicensingUpdates",
@@ -237,7 +253,8 @@ public class LicensingUpdatesService
                     row.Status == "Success" || row.Status == "Unchanged",
                     ticketNumber: ticket,
                     errorDetail: row.Refusal?.Recorded ?? row.Error,
-                    extra: extra);
+                    extra: extra,
+                    filedAs: row.Status == NotConfirmedStatus ? AuditResult.Undetermined : null);
             }
             catch (Exception auditEx)
             {
@@ -245,24 +262,39 @@ public class LicensingUpdatesService
             }
         }
 
-        var overallSuccess = checkFailedCount == 0 && failed == 0;
-        scope.Complete(overallSuccess, !overallSuccess ? $"{checkFailedCount} check failures, {failed} errors" : null);
+        // A protected account refused at the ask before its write - its servicer grant gone - wrote nothing: the run goes on
+        // to the next account, but is no success.
+        var refusedAtTheSend = results.Count(r => r.Status == "Protected" && r.Refusal is not null);
+        var overallSuccess = checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0 && notConfirmed == 0;
+        // Every account not done is one whose outcome is not known: an outcome not known, never a failure.
+        var outcomeUnknown = !overallSuccess && notConfirmed > 0 && checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0;
+        scope.Complete(overallSuccess, !overallSuccess
+            ? $"{checkFailedCount} check failures, {failed} errors, {notConfirmed} not confirmed, {refusedAtTheSend} refused before the write"
+            : null);
 
         string? error;
         if (run.StoppedBy is { } stoppedBy)
         {
             // Refused before any account's write was sent: the refusal itself. After one was sent, never "nothing was
-            // written": what was updated and what was not attempted.
+            // written": what was updated, the account it stopped at - refused, so not written - and those after it, which
+            // were not attempted.
             error = run.StoppedBeforeAnyWrite
                 ? stoppedBy.Message
                 : $"Stopped part-way: your permission to update licences could no longer be confirmed " +
                   $"({(stoppedBy.CouldNotBeMade ? AuthorizationRecheck.Unreadable : stoppedBy.Message)}). " +
-                  $"{succeeded} of {preview.Rows.Count} account(s) updated; " +
+                  $"{succeeded} of {preview.Rows.Count} account(s) updated" +
+                  $"{(notConfirmed > 0 ? $", {notConfirmed} not confirmed" : "")}; 1 refused, " +
                   $"{results.Count(r => r.Status == NotAttemptedStatus)} not attempted - see the results table.";
         }
         else
         {
-            error = checkFailedCount > 0 ? "Protection system unavailable for some targets." : (failed > 0 ? $"{failed} row(s) failed." : null);
+            error = checkFailedCount > 0 ? "Protection system unavailable for some targets."
+                : failed > 0 && notConfirmed > 0 ? $"{failed} row(s) failed and {notConfirmed} could not be confirmed - see the results table."
+                : failed > 0 ? $"{failed} row(s) failed."
+                : refusedAtTheSend > 0 && notConfirmed > 0 ? $"{refusedAtTheSend} protected account(s) refused before the write and {notConfirmed} could not be confirmed - see the results table."
+                : notConfirmed > 0 ? $"{notConfirmed} account(s) could not be confirmed: the write was sent and the read-back did not show the value - see the results table."
+                : refusedAtTheSend > 0 ? $"{refusedAtTheSend} protected account(s) refused before the write: nothing was written to them - see the results table."
+                : null;
         }
 
         return new(overallSuccess, error,
@@ -270,6 +302,8 @@ public class LicensingUpdatesService
         {
             StoppedBy = run.StoppedBy,
             StoppedBeforeAnyWrite = run.StoppedBeforeAnyWrite,
+            NotConfirmed = notConfirmed,
+            OutcomeUnknown = outcomeUnknown,
         };
     }
 
@@ -510,30 +544,50 @@ public class LicensingUpdatesService
         if (!Guid.TryParse(principal.ObjectGuid, out var objectGuid))
             return (Ended("Error", null, null, NoObjectGuid), null);
 
-        var (controller, notLocated) = LocateWritableController(ps, principal.DistinguishedName);
+        // One writable controller of the account's own domain, as the shared locator names it now.
+        var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, principal.DistinguishedName);
         if (controller is null)
         {
             return (Ended("Error", null, null,
                 $"No writable domain controller of the account's domain could be located ({notLocated}). Nothing was written."), null);
         }
 
-        ps.AddCommand("Get-ADUser")
-          .AddParameter("Identity", principal.DistinguishedName)
-          .AddParameter("Properties", new[] { TargetAttribute, "ObjectGUID" })
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop")
-          .AddParameter("Server", controller);
-        var reRead = ps.Invoke();
-        ps.Commands.Clear();
+        // Re-read by the objectGUID the write goes by, on the controller it goes to, so the check and the write name one
+        // object. An account that cannot be read there, or is not where its protection check was made - moved, into a
+        // protected container among others, or renamed - is refused: that check is not made again, and the write by
+        // objectGUID would reach it on its earlier clearance.
+        PSObject? reRead;
+        try
+        {
+            ps.AddCommand("Get-ADUser")
+              .AddParameter("Identity", objectGuid.ToString())
+              .AddParameter("Properties", new[] { TargetAttribute, "ObjectGUID", "DistinguishedName" })
+              .AddParameter("Credential", credential)
+              .AddParameter("ErrorAction", "Stop")
+              .AddParameter("Server", controller);
+            var found = ps.Invoke();
+            reRead = ps.HadErrors || found.Count != 1 ? null : found[0];
+        }
+        catch (Exception)
+        {
+            reRead = null;
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
 
-        if (reRead.Count == 0)
-            return (Ended("Error", null, null, "Object no longer exists."), null);
+        var freshGuid = reRead?.Properties["ObjectGUID"]?.Value?.ToString();
+        if (reRead is null
+            || !Guid.TryParse(freshGuid, out var readGuid) || readGuid != objectGuid
+            || !GroupManagementService.SameName(reRead.Properties["DistinguishedName"]?.Value?.ToString(), principal.DistinguishedName))
+        {
+            var changed = new WriteRefusal(ChangedSinceChecked, GroupManagementService.ChangedSinceCheckedStep);
+            return (Ended("Error", null, null, ChangedSinceChecked) with { Refusal = changed }, null);
+        }
 
-        var freshGuid = reRead[0].Properties["ObjectGUID"]?.Value?.ToString();
-        if (!string.Equals(freshGuid, principal.ObjectGuid, StringComparison.OrdinalIgnoreCase))
-            return (Ended("Error", null, null, $"Bound-object mismatch: expected {principal.ObjectGuid}, found {freshGuid}."), null);
-
-        var freshValue = reRead[0].Properties[TargetAttribute]?.Value?.ToString();
+        var freshValue = reRead.Properties[TargetAttribute]?.Value?.ToString();
 
         if (string.Equals(freshValue, licenseType, StringComparison.OrdinalIgnoreCase))
             return (Ended("Unchanged", freshValue, licenseType, null), null);
@@ -549,45 +603,11 @@ public class LicensingUpdatesService
     }
 
     /// <summary>
-    /// One writable domain controller of the account's own domain - the domain read from its distinguished name - as the
-    /// locator names it now (<see cref="DomainControllerLocator.DiscoveryParameters"/>, on this session), or null with
-    /// the reason. Never named or configured. It never throws.
-    /// </summary>
-    private static (string? Controller, string? NotLocated) LocateWritableController(PowerShell ps, string? distinguishedName)
-    {
-        var domain = GroupManagementService.ServerFromDn(distinguishedName);
-        if (domain is null)
-            return (null, "the account's distinguished name names no domain");
-
-        try
-        {
-            ps.AddCommand(DomainControllerLocator.Command);
-            foreach (var (name, value) in DomainControllerLocator.DiscoveryParameters(domain, writable: true, rediscover: false))
-                ps.AddParameter(name, value);
-            var found = ps.Invoke();
-            if (ps.HadErrors || found.Count == 0)
-                return (null, ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the locator named no domain controller");
-
-            var host = DomainControllerLocator.HostNameOf(new ExchangeAdminWeb.Authorization.DirectoryObject(
-                new Dictionary<string, object?> { ["HostName"] = found[0]?.Properties["HostName"]?.Value }));
-            return host is null ? (null, "the locator named no domain controller") : (host, null);
-        }
-        catch (Exception ex)
-        {
-            return (null, ex.Message);
-        }
-        finally
-        {
-            ps.Commands.Clear();
-            ps.Streams.Error.Clear();
-        }
-    }
-
-    /// <summary>
     /// The second half, issued on the pool by the thread that claimed the write: the write built by
-    /// <see cref="PrepareRow"/>, and its read-back by the same objectGUID on the same controller. The write's own error
-    /// fails the row as it always has; a write that returned cleanly counts as updated only when the read-back shows the
-    /// value, and is otherwise not confirmed - a read-back that failed included. Only the write sits inside its try.
+    /// <see cref="PrepareRow"/>, and its read-back by the same objectGUID on the same controller, whether or not the write
+    /// ended in an error. A row counts as updated only when the read-back shows the value (a write error kept in its
+    /// detail); a write error the read-back does not show fails the row; a clean write it does not show, and any read-back
+    /// that failed, is not confirmed. Only the write sits inside its try.
     /// </summary>
     private LicenseApplyRow ConfirmRow(
         PowerShell ps, PSCredential credential, LicensePreviewRow row, PreparedLicenceWrite prepared, string licenseType)
@@ -607,18 +627,24 @@ public class LicensingUpdatesService
             ps.Commands.Clear();
         }
 
+        // A write that ended in an error may still have been applied - a controller can commit the attribute and lose the
+        // reply - so it is read back like any other, its error kept as the row's diagnostic.
+        string? writeDiagnostic = null;
+        var previous = prepared.FreshValue;
         if (writeError is not null)
         {
             AuthorizationRecheck.Report(() => _logger.LogWarning(writeError, "Failed to apply license for {Identity}", row.InputIdentity));
-            return new(row.InputIdentity, principal.UserPrincipalName, "Error", row.CurrentValue, null, writeError.Message);
+            writeDiagnostic = writeError.Message;
+            previous = row.CurrentValue;
         }
-
-        if (ps.HadErrors)
+        else if (ps.HadErrors)
         {
-            var err = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser failed.";
-            ps.Streams.Error.Clear();
-            return new(row.InputIdentity, principal.UserPrincipalName, "Error", prepared.FreshValue, null, err);
+            writeDiagnostic = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser failed.";
         }
+        ps.Streams.Error.Clear();
+        var notReadBack = writeDiagnostic is null
+            ? $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write."
+            : $"Not confirmed: the write reported an error ({writeDiagnostic}) and the account could not be read back by its objectGUID on {prepared.Controller}.";
 
         string? readBack;
         try
@@ -631,26 +657,33 @@ public class LicensingUpdatesService
               .AddParameter("Server", prepared.Controller);
             var after = ps.Invoke();
             if (ps.HadErrors || after.Count != 1)
-            {
-                return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
-                    $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write.");
-            }
+                return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, previous, null, notReadBack);
             readBack = after[0].Properties[TargetAttribute]?.Value?.ToString();
         }
         catch (Exception ex)
         {
             AuthorizationRecheck.Report(() => _logger.LogWarning(ex, "The licence read-back failed for {Identity}", row.InputIdentity));
-            return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
-                $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write.");
+            return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, previous, null, notReadBack);
         }
         finally
         {
             ps.Commands.Clear();
+            ps.Streams.Error.Clear();
         }
 
-        return string.Equals(readBack, licenseType, StringComparison.OrdinalIgnoreCase)
-            ? new(row.InputIdentity, principal.UserPrincipalName, "Success", prepared.FreshValue, licenseType, null)
-            : new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
+        if (string.Equals(readBack, licenseType, StringComparison.OrdinalIgnoreCase))
+        {
+            // Updated: the read-back shows the value. A write that reported an error keeps its diagnostic in the detail.
+            return new(row.InputIdentity, principal.UserPrincipalName, "Success", previous, licenseType,
+                writeDiagnostic is null ? null
+                    : $"The write reported an error ({writeDiagnostic}), but the account read back by its objectGUID on {prepared.Controller} shows the value.");
+        }
+
+        // A write that reported an error and does not show is the failure it reported; one that returned cleanly and does
+        // not show is not confirmed.
+        return writeDiagnostic is not null
+            ? new(row.InputIdentity, principal.UserPrincipalName, "Error", previous, null, writeDiagnostic)
+            : new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, previous, null,
                 $"Not confirmed: the account read back by its objectGUID on {prepared.Controller} shows {readBack ?? "no value"}, not {licenseType}.");
     }
 

@@ -1290,13 +1290,23 @@ Bulk update Exchange licensing SKU assignments (extensionAttribute11) via CSV up
   the servicer entry; a removal from a directory group is detected by the next successful session re-check (Session
   Revalidation). A check that refuses writes nothing and is recorded; one that could not be made is told and recorded
   as "Authorization could not be re-checked", never as a denial. A refusal of the permission stops the run: the result
-  and the admin email say how many accounts were updated and how many were not attempted ("Stopped part-way: ..."),
-  and each row is recorded, the rows not attempted included. A refusal before any account was written is the
-  refusal itself, recorded and not mailed
-- Each account is written on one writable domain controller of its own domain, located at run time, addressed by
-  the objectGUID the re-read verified, and read back by that objectGUID on the same controller: it counts as updated
-  only when the read-back shows the value, and is otherwise `NotConfirmed`. With no controller located, the row is
-  refused and nothing is written
+  and the admin email say how many accounts were updated, that the account it stopped at was refused and how many
+  after it were not attempted ("Stopped part-way: ... X of N account(s) updated; 1 refused, M not attempted"), and
+  each row is recorded, the rows not attempted included. A refusal before any account was written is the refusal
+  itself, recorded and not mailed. A protected account whose servicer grant is gone at its send is that account's
+  refusal: the run goes on to the next account, but is not a success, and the result and the mail say how many
+  protected accounts were refused before the write
+- Each account is written on one writable domain controller of its own domain, located at run time, addressed by its
+  objectGUID. Before the write the account is read again by that objectGUID on that controller; one that cannot be
+  read there, or whose distinguished name is not the one its protection check was made on (moved - into a protected
+  container among others - or renamed), is refused: "The account changed in the directory since it was checked;
+  nothing was written." With no controller located, the row is refused and nothing is written
+- Every write is read back by the objectGUID on the same controller, a write that reported an error included (a
+  controller can apply the attribute and lose the reply): the read-back shows the value - updated, the write's error
+  kept in the row's detail; it does not - failed when the write reported an error, otherwise not confirmed; it cannot be
+  read - not confirmed. A row not confirmed is recorded `Undetermined`, counted apart ("not confirmed"), shown "Not
+  confirmed" in the results table, and a run whose only unfinished rows are not confirmed is mailed as an outcome not
+  known, never as failed
 - Section access key: `LicensingUpdates`
 
 ### Conference Rooms (`/conference-rooms`)
@@ -1644,6 +1654,18 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
     done), names no on-premises disable it did not confirm, and leaves what is still owed to the follow-up's notice.
     The authorization re-check and the protected-principal check
     still refuse before anything is written
+- **Each write asks the operator's permission.** The page asks before anything is read; the run asks again at the
+  protection check, before it goes on record, and as the last step before each of its up to six writes (Sign out
+  again: before its revoke). An ask reads the app's own stores afresh - the module enabled, section access, the
+  servicer entry for a protected account - and the circuit's revocation mark; it does not re-read directory group
+  membership: a removal from a directory group is detected by the next SUCCESSFUL session re-check (see Session
+  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. A
+  refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
+  begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
+  the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,
+  each write not sent is `NOT MADE` with the cause, what is owed is said, and the row (`refusedAt`, `foundAtRecheck`)
+  and the notice are written. A write whose account the directory now answers under another name than the one its
+  protection was checked on is not sent either (`ChangedInTheDirectory`).
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
@@ -2093,9 +2115,12 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
 - Scoped sweep: log accounts off every machine in an OU/computer list (with a
   `MaxSweepTargets` cap and a WinRM fan-out throttle)
 - Dry-run by default; execution requires a ticket number and typed "LOG OFF" confirmation
-- An execute request is checked for its ticket and for the `Logoff` permission before any credential is
-  fetched or directory read. Administrators are mailed for every execute request - one refused for the
-  permission included - except one refused for a missing ticket; a dry run mails nobody
+- An execute request asks the operator's `Access` and `Logoff` permission first, through the same shared permission
+  the send asks again, then is checked for its ticket - all before any credential is fetched or directory read. The
+  operation is bound to the signed-in account that first ask read: it is audited and mailed under that account, and
+  a circuit that comes to carry another account before the send sends nothing. Administrators are mailed for every
+  execute request - one refused for the permission included - except one refused for a missing ticket; a dry run
+  mails nobody
 - Targets are re-resolved through Protected Principals with an immutable-GUID re-check
   immediately before logoff; all paths audited and traced
 - The remote logoff - one command over every machine - asks the operator's permission again as the last step before
@@ -2104,7 +2129,11 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
   protected user being serviced, the servicer entry; a removal from a directory group is detected by the next
   successful session re-check (Session Revalidation). A refusal sends nothing and is recorded; one that could not be
   made is told and recorded as "Authorization could not be re-checked", never as a denial, and a servicer entry that
-  cannot be read blocks that user in those words
+  cannot be read blocks that user in those words. The servicer grants asked again are those of the protected users
+  the command is sent for; a user the SID step removed is not logged off and its grant decides nothing
+- Every user blocked before the send keeps its row in the result, beside the users logged off, and is counted in the
+  failures the summary audit row and the mail report. A serviced protected user's own audit row is written after the
+  command was sent - its outcome, with the note of the grant that held at the send - never before it
 - Granular `Logoff` permission gates execution separately from `Access`
 - **Requires:** module-scoped AD credential (`DelineaSecretId`) with rights to read lockout
   events, query sessions, and log off sessions; WinRM to target machines

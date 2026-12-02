@@ -39,8 +39,12 @@ public class RefusalAuditTests
             body, @"return new EmergencyDisableResult\(false,");
         Assert.True(refusals.Count >= 6, $"Expected the refusal returns; found {refusals.Count}.");
 
+        // A run whose first write's ask refused has written its begun row: it is closed by its own closing row, which
+        // records that nothing was attempted, and not by a refusal row beside it.
         var audited = System.Text.RegularExpressions.Regex.Matches(body, @"LogRefusal\(target,");
-        Assert.Equal(refusals.Count, audited.Count);
+        var closedWithNothingAttempted = System.Text.RegularExpressions.Regex.Matches(body, @"LogClosedWithNothingWritten\(target,");
+        Assert.Single(closedWithNothingAttempted);
+        Assert.Equal(refusals.Count, audited.Count + closedWithNothingAttempted.Count);
     }
 
     // aud-a26b moved SaveAsync's body, refusals included, into SaveAndAuditAsync; public SaveAsync
@@ -80,7 +84,8 @@ public class RefusalAuditTests
                 continue;
 
             var window = lines.Skip(Math.Max(0, i - 6)).Take(i - Math.Max(0, i - 6));
-            if (!window.Any(l => l.Contains("LogRefusal(", StringComparison.Ordinal)))
+            // An Emergency Disable run whose first write's ask refused is on record already: its own closing row closes it.
+            if (!window.Any(l => l.Contains("LogRefusal(", StringComparison.Ordinal) || l.Contains("LogClosedWithNothingWritten(", StringComparison.Ordinal)))
                 unlogged.Add($"line {i + 1}: {lines[i].Trim()}");
         }
 

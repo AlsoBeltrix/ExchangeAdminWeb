@@ -2179,6 +2179,76 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   failure branch. NOT repaired: review 8 (the plan states it; slice 3's notice); review 10 routed to Mailbox
   Permissions as its own small repair (QUEUED); the servicer grant on the directory's answer (QUEUED). No
   further Codex pass on these repairs (spend rule): they will be recorded UNREVIEWED, not clean.
+  (cy) LICENSING UPDATES AND ACCOUNT LOCKOUT REMEDIATION, THE 2bg REVIEW'S REPAIRS (RB) MERGED 50a08f00
+  (Licensing Updates 1.1.21, Account Lockout Remediation 1.3.12; no base bump - no app-wide code changed).
+  SUPERVISOR-GATED at 3ee6d7b5 (master 2.37.62 merged in): build 17 warnings; 12653 xUnit = 12645 + 8; format;
+  diff-check; ASCII; merged tree identical outside `.agents`. All ten items, none disputed. Licensing: its
+  private controller locate replaced by the shared one (Emergency Disable's copy left - not behaviour-identical);
+  a write that ended in an error is read back by objectGUID on the same controller before it is called anything
+  (shows the value - updated, the error kept in the row detail and the audit `writeDiagnostic`; does not - the
+  error; unreadable - not confirmed); protected rows refused at the send fail the run, which goes on; an account
+  re-read by objectGUID whose name is not where its protection check was made is refused (`ChangedSinceChecked`,
+  `mutationAttempted` false); a stopped run counts "X of N updated; 1 refused, M not attempted"; "Not confirmed"
+  is its own count, audit filing (`Undetermined`) and mail (outcome unknown when nothing else failed). Account
+  Lockout: the execute request's first ask is the PAGE's, through the shared permission (module access and the
+  logoff permission), its answer handed to the service in `AccountLockoutOperatorContext.FirstAsk` - the
+  operation is audited and mailed as the account that ask read, an execute request without one is refused before
+  any lookup; the guard's blocked rows are carried into every later result; the servicer grants asked at the
+  send are those of the users still in the command; a serviced protected user's row is written AFTER the send
+  with its own outcome. VISIBLE CHANGE: a logoff denial is now told before "configuration corrupt" and "ticket
+  required". HISTORY NOTE: 169c4cb8 was committed with a guard-proof mutation in place (restored by 9566c5dc)
+  and d75b3c43 fails the tripwire `NoServiceAsksAPermissionOnItsOwn` (repaired by 684a3b92) - bisect must skip
+  them. No review pass (repair): UNREVIEWED, not clean. OWNER'S DEV CHECKS: Licensing - a real `Set-ADUser`
+  that errors but commits shows updated with the error in its detail; the objectGUID re-read returns the
+  distinguished name in the form the preview stored (if not, EVERY row is refused as changed - safe, visible);
+  Account Lockout (module disabled today) - the operator named in audit and mail is the first ask's
+  `Identity.Name`; a serviced protected user's row is matched to the session rows by SamAccountName as the
+  remote script labels them (if the labels differ the row reads failed, "see the session rows").
+  (cz) RE-CHECK BATCH 2, FAMILY E, EMERGENCY DISABLE MERGED 2e98398a (app 2.37.63 at 27fe426b - the shared Graph
+  write client gained the additive `PreparedWrite.AttemptAsync`; Emergency Disable 1.9.1). SUPERVISOR-GATED at
+  ffc80127 (master 50a08f00 merged in): build 17 warnings; 12676 xUnit = 12653 + 23; format; diff-check; ASCII;
+  merged tree identical outside `.agents`. The page's three checks go through the shared permission and the run
+  is recorded under the account that ask read; the lookup gate reads the servicer answer as three states
+  (`Servicing`, not `NoteFor`). The service asks: at the protection check (the servicer decision), before the
+  snapshot and the begun row (a refusal there is the ordinary `EmergencyDisable_Refused` row - no begun row),
+  and before EACH write - the four directory writes with the session open, the account re-read and the command
+  built first, then the ask, then `SendOnPoolAsync` (the move and the stamp share one session across both
+  asks); the two Graph writes with the token taken and the request built first, then `SendAsync` through
+  `AttemptAsync`. A full six-write disable makes 9 asks. A REFUSAL AT THE FIRST WRITE: the run's own closing
+  row (`LogClosedWithNothingWritten`; every write NOT MADE with the cause, `mutationAttempted` false), no
+  notice; the page says nothing was written and the account is still enabled. A REFUSAL AFTER A WRITE: the
+  existing stopped-part-way path with the refusal as a cause - what was done stands, each unsent write NOT MADE,
+  the cautious owed decision kept, the notice sent. Sign out again: asked at the protection check and before the
+  revoke; a refusal is `EmergencyDisable_SecondSignOut_Refused`, mails nobody, says the sign-out is still owed.
+  LEFT: the private controller locate (not behaviour-identical to the shared one: a host name that is neither
+  text nor a list reads "not located" here; a throwing locator call is logged here). SUPERVISOR'S NOTE: the
+  added distinguished-name comparison in the pre-write re-read reads the account BY that name, so it catches
+  only a difference of form; an account moved since its check still surfaces as the read failing, as before.
+  TRIPWIRES LOOSENED AND STILL BITING: `RefusalAuditTests` accepts exactly one `LogClosedWithNothingWritten`
+  as a refusal's record. HISTORY NOTE: 70b4e42f alone fails one test (the module-version pin landed a commit
+  before the bump, 616b4599) - bisect must skip it. REVIEW RUNNING: Codex general pass and narrow write pass on
+  282e4b4b..2e98398a. OWNER'S DEV CHECKS: one directory session held across two asks (move then stamp) against a
+  real controller; the name comparison does not refuse a normal run; a real revoke's answer through
+  `AttemptAsync`.
+  (da) CONFERENCE ROOMS: the second agent brought Room Type (each write of its pooled run, and a synced room's
+  on-premises mail tip and tag), the room list steps (cloud and on-premises) and both CSV job submissions to
+  the rule (commits 4592c6d7, 3669cd62, 872fdf2e on `fix/recheck-before-write-2d`; gates green at 12688 on the
+  tree merged with 1db5ed43). Cancel: established NOT a defect - the page cancels only a job object the server
+  built from this module's own list. A THIRD Opus agent (`brief-d2d3.md`) is doing the last group: a lost reply
+  on the Room Finder apply's five Exchange Online sends read as "not confirmed", and the assessment of the
+  module's own controller rediscovery. Merge, then its one review (general and narrow), after that hand-back.
+  (db) EMERGENCY DISABLE's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 5 HIGH / 5 MEDIUM / 2 LOW, write
+  pass 4 HIGH / 4 MEDIUM, mostly the same defects; verbatim `.agents/review/recheck-2e-codex-2026-12-02.md`,
+  triage in `reviewer-comparison.md`). MASTER 2.37.63 CARRIES THESE DEFECTS UNTIL THE REPAIR MERGES - do not
+  treat Emergency Disable 1.9.1 as ready for the dev deployment before it does. The worst: a directory write is
+  named by the account's distinguished name and sent after the awaited ask, so an account renamed during the ask
+  with its name reused is written in the checked account's place; a moved account ends its step FAILED and the
+  run walks on; a refusal part-way can state what is owed wrongly (a sync already seen stopped; a cloud account
+  already disabled ending "not needed"; "the on-premises disable was NOT made" beside a disable that was).
+  REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2e-repairs`, worktree `d2er`, `brief-d2e-repairs.md`,
+  twelve items. DECLINED (fifth time): the hop between the ask's answer and the queued worker. QUEUED, older
+  than the range: the begun row's audit write is not checked; a locator failure still permits writes not pinned
+  to a controller. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2245,7 +2315,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.62). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.63). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

@@ -1022,7 +1022,12 @@ and Calendar Permissions (each cloud and on-premises Set, Add and removal, singl
 command through `CommandRecheck`; its target from `PermissionValidator.ProtectionForRecheck`) and Mailbox Permissions
 (Full Access, Send As and each side of a Send As on a synced mailbox, cloud and on-premises, single change and CSV
 row, each asked at its own command through `CommandRecheck`; a refusal after a write of the same change leaves that
-write standing and said, never "nothing was written"; its target as Calendar Permissions') and Conference
+write standing and said, never "nothing was written"; its target as Calendar Permissions') and Emergency Disable
+(each of a disable's up to six writes - the on-premises disable, the password reset, the lockdown move, the stamp,
+the cloud disable and the revoke - asked as its last step, with one more ask before the run goes on record; a refusal
+at the first write closes the run's begun row with its own closing row, nothing attempted and no notice, and one after
+a write ends the run as every run that wrote ends, the writes not sent shown not made with the cause; Sign out
+again's revoke asked the same way) and Conference
 Rooms (the page's first ask of every click, which is the only ask of a job's cancel and removal, nothing awaited between it and the write; the single-room Room Finder apply's Set-Place, City/State/Country,
 time zone, working hours and its room list's create and add (cloud or on-premises), and the single-room Room Type apply's every write - each Exchange Online write of its
 pooled run, a synced room's mail tip on-premises and its tag - each asked at its own command through `CommandRecheck`,
