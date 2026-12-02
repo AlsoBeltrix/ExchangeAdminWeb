@@ -801,10 +801,17 @@ public abstract class ExchangeServiceBase
     /// </summary>
     /// <remarks>
     /// No recipient, more than one, one with no GUID, and a read that could not be made each throw the refusal, before
-    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named.
+    /// anything is written. A removal's refusal says how an entry whose holder is not found can still be named. Text that
+    /// names a listed Windows principal (<see cref="WellKnown"/>) is refused before anything is asked: Exchange Online holds
+    /// no recipient for one, so no recipient it answered with could be what the text names.
     /// </remarks>
     protected static string BindGranteeByName(PowerShell ps, ConnectionErrorTracker tracker, string identity, bool removal)
     {
+        if (WellKnown(identity) is { } principal)
+            throw new InvalidOperationException(
+                $"Refused: '{identity.Trim()}' names the Windows principal {principal.Name} ({principal.Sid}), and Exchange Online holds no recipient for one: "
+                + $"one can be named only on a mailbox that lives on-premises. {NothingWritten}");
+
         ps.AddCommand("Get-Recipient")
           .AddParameter("Identity", identity)
           .AddParameter("ErrorAction", "Stop");
@@ -821,6 +828,11 @@ public abstract class ExchangeServiceBase
         }
 
         var bound = found.Count == 1 ? ExchangeIdentityResolver.ReadGuid(found[0], "Guid") : null;
+        // ASSUMPTION, unverified (no live call): a recipient's SID, where Exchange Online's answer carries one, is its Sid
+        // property. One that is a listed Windows principal the text does not spell is refused; an answer with none is not
+        // checked here.
+        if (bound is not null && WindowsPrincipalSelectedBy(identity, found[0].Properties["Sid"]?.Value?.ToString()) is { } windowsPrincipal)
+            throw new InvalidOperationException($"Refused: {windowsPrincipal}. {NothingWritten}");
         if (bound is { } recipient)
             return recipient.ToString("D");
 
@@ -828,7 +840,7 @@ public abstract class ExchangeServiceBase
             : found.Count > 1 ? $"'{identity}' matches {found.Count} recipients in Exchange Online, so none was taken"
             : $"Exchange Online gave no object GUID for '{identity}' to write for";
         throw new InvalidOperationException($"Refused: {problem}. {NothingWritten}{(removal ? " " + RemovalBySidHint : "")}"
-            + (found.Count == 0 ? WellKnownSpellingHint(identity) : ""));
+            + (found.Count == 0 ? WellKnownSpellingHint(identity, onPremises: false) : ""));
     }
 
     /// <summary>
@@ -887,21 +899,49 @@ public abstract class ExchangeServiceBase
             || (p.Name.Contains('\\') && string.Equals(p.Name, typed, StringComparison.OrdinalIgnoreCase)));
     }
 
+    /// <summary>The listed Windows principal whose SID <paramref name="sid"/> is, in any form, or null.</summary>
+    internal static WellKnownPrincipal? WellKnownBySid(string? sid) =>
+        ProtectedPrincipalIdEntry.CanonicalSid(sid) is { } canonical
+            ? WellKnownPrincipals.FirstOrDefault(p => string.Equals(p.Sid, canonical, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    /// <summary>
+    /// Why a binding of <paramref name="typed"/> is refused when the object it found - by <paramref name="boundSid"/>, its
+    /// SID - is a listed Windows principal the text does not name by its SID or its full name: what the text resolved to,
+    /// and how to type that principal deliberately. Null for every other binding, and for text that names one itself.
+    /// </summary>
+    internal static string? WindowsPrincipalSelectedBy(string typed, string? boundSid) =>
+        WellKnown(typed) is null && WellKnownBySid(boundSid) is { } principal
+            ? $"'{typed.Trim()}' resolved to the Windows principal {principal.Name} ({principal.Sid}), not to an account, and a "
+              + $"name that does not spell such a principal never selects one: to name it deliberately, type its SID ({principal.Sid})"
+              + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})" : "")
+            : null;
+
     /// <summary>
     /// What a refusal of a grantee that was bound to no one adds when the text typed is a well-known principal's name
     /// without its authority half (or its whole name, for one that has none): how to type the principal instead.
-    /// Empty for any other text.
+    /// Empty for any other text. What it says is what holds for the operation: on-premises, how to type the principal and,
+    /// for a grant, that Prevent Self-Grant refuses one when it is on; in Exchange Online, that no recipient stands for
+    /// such a principal there; where the side is not known, both.
     /// </summary>
-    internal static string WellKnownSpellingHint(string? grantee)
+    /// <param name="onPremises">The side the change is written on: true on-premises, false Exchange Online, null not known.</param>
+    /// <param name="grant">Whether the change is a grant, which Prevent Self-Grant reads; a removal is not.</param>
+    internal static string WellKnownSpellingHint(string? grantee, bool? onPremises = true, bool grant = true)
     {
         var typed = grantee?.Trim();
         if (string.IsNullOrEmpty(typed))
             return "";
         var principal = WellKnownPrincipals.FirstOrDefault(p =>
             string.Equals(p.Name[(p.Name.IndexOf('\\') + 1)..], typed, StringComparison.OrdinalIgnoreCase));
-        return principal is null ? ""
-            : $" To name the Windows principal {principal.Name} rather than an account, type its SID ({principal.Sid})"
-              + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})." : ".");
+        if (principal is null)
+            return "";
+
+        if (onPremises == false)
+            return $" Exchange Online holds no recipient for the Windows principal {principal.Name}: one can be named only on a mailbox that lives on-premises.";
+        var typeIt = $" To name the Windows principal {principal.Name} rather than an account, type its SID ({principal.Sid})"
+            + (principal.Name.Contains('\\') ? $" or its full name ({principal.Name})" : "");
+        var where = onPremises is null ? ", on a mailbox that lives on-premises (Exchange Online holds no recipient for one)" : "";
+        return typeIt + where + (grant ? "; with Prevent Self-Grant on, a grant to it is refused." : ".");
     }
 
     /// <summary>What a removal's refusal adds when its grantee could not be found: the entry can be named by its SID.</summary>
@@ -914,14 +954,17 @@ public abstract class ExchangeServiceBase
     /// <summary>
     /// What an on-premises command names a grantee by, or the refusal when there is nothing to name them by: the
     /// objectGUID of the account bound for the change (<see cref="PermissionValidator.BindGranteeInForestAsync"/>) - or,
-    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its own name
-    /// (<see cref="WellKnown"/>). Never the name typed. Asked before a credential is fetched or a session opened.
+    /// for a removal typed as a SID, that SID (<see cref="TypedSid"/>); for a well-known principal, its SID when it was
+    /// typed by it, its own full name otherwise (<see cref="WellKnown"/>). Never a name the text was resolved from. Asked before a credential is fetched or a session opened.
     /// </summary>
     /// <param name="rights">What is being written, as the refusal says it: "Full Access", "a calendar permission".</param>
     internal static (string? Identity, string? Refusal) OnPremGranteeIdentity(string target, string user, string rights, OnPremGrantee? bound, bool removal)
     {
+        // A principal typed by its SID is named by that SID, which is the same on every domain whatever its account is
+        // called there; one typed by its full name is named by that name. ASSUMPTION, unverified (no live call): that the
+        // on-premises -User of the MailboxPermission, ADPermission and MailboxFolderPermission commands takes a SID.
         if (WellKnown(user) is { } wellKnown)
-            return (wellKnown.Name, null);
+            return (string.Equals(user.Trim(), wellKnown.Sid, StringComparison.OrdinalIgnoreCase) ? wellKnown.Sid : wellKnown.Name, null);
         if (removal && TypedSid(user) is { } sid)
             return (sid, null);
         if (!string.IsNullOrWhiteSpace(bound?.DirectoryObjectGuid))
@@ -929,7 +972,7 @@ public abstract class ExchangeServiceBase
 
         var problem = bound is null ? GranteeNotBoundForThisChange
             : bound.Problem ?? $"'{user}' has none (Exchange Online reports it as not directory-synced)";
-        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + WellKnownSpellingHint(user));
+        return (null, OnPremGranteeNotBound(target, rights, problem, removal) + (bound?.SelectedAWindowsPrincipal == true ? "" : WellKnownSpellingHint(user, onPremises: true, grant: !removal)));
     }
 
     /// <summary>The refusal of an on-premises change whose grantee was bound to no one on-premises account. Nothing is written.</summary>
@@ -1248,6 +1291,9 @@ public abstract class ExchangeServiceBase
     {
         private string? _refusal;
 
+        /// <summary>The refusal the run already holds, asking nothing: a row arriving after it is refused at its entry, before anything is looked up for it.</summary>
+        internal string? Held => _refusal;
+
         /// <summary>Null while the operator may still make the change; otherwise the refusal, for this row and every later one.</summary>
         internal async Task<string?> RefusalAsync()
         {
@@ -1257,6 +1303,26 @@ public abstract class ExchangeServiceBase
             return _refusal;
         }
     }
+
+    /// <summary>
+    /// A caller's re-check asked once: null when the operator may still make the change, otherwise the refusal. A CSV run's
+    /// own check (<see cref="CsvRunPermission"/>) is bounded and remembers a refusal for every later row, so it is asked as
+    /// it is and its answer is the run's; any other delegate is asked bounded and fail closed.
+    /// </summary>
+    internal static Task<string?> RefusalOfTheRecheck(Func<Task<string?>> reauthorize, ILogger logger, string write) =>
+        reauthorize.Target is CsvRunPermission run ? run.RefusalAsync() : AuthorizationRecheck.RefusalAsync(reauthorize, logger, write);
+
+    /// <summary>
+    /// The module's permission asked once more on the thread that issues a write, immediately before its first command -
+    /// after the location read, the binding and every wait for a connection, a session or a throttle slot: null when the
+    /// write may go, otherwise the refusal, and nothing is sent. Null when the caller handed no re-check.
+    /// </summary>
+    protected static string? RefusalAtTheCommand(CommandRecheck? recheck) =>
+        recheck is null ? null : recheck.AskAsync().GetAwaiter().GetResult() ?? recheck.AtTheCommand();
+
+    /// <summary>The last check of a write for <paramref name="reauthorize"/>, or none when the caller handed none.</summary>
+    protected CommandRecheck? RecheckAtTheCommand(Func<Task<string?>>? reauthorize, string write) =>
+        reauthorize is null ? null : new CommandRecheck(reauthorize, _logger, write);
 
     /// <summary>
     /// Routes one CSV row as a single change is routed: the module's permission is asked through
@@ -1337,7 +1403,7 @@ public abstract class ExchangeServiceBase
     /// </summary>
     internal static PermissionResult RefusedAtBindingIf(bool refusedAtBinding, PermissionResult result) =>
         refusedAtBinding && !result.Success && !result.Unconfirmed && result.RefusedBeforeWrite is null
-            ? RefusedAt(IdentityBindingRefusalStep, result.Message)
+            ? new PermissionResult { Success = false, Message = result.Message, Detail = result.Detail, RefusedBeforeWrite = IdentityBindingRefusalStep } // the errors beside the first kept
             : result;
 
     // kd-58 A2. The caller's cancel ends the read while it waits for a pool connection, or before Get-Mailbox is sent - never

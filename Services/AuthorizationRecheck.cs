@@ -212,13 +212,26 @@ public readonly record struct SentWrite<T>(WriteRefusal? Refusal, T? Result)
 public sealed class CommandRecheck(WriteAuthority? authority, ILogger logger, string write)
 {
     private WriteRefusal? _refusal;
+    private readonly Func<Task<string?>>? _reauthorize;
+
+    /// <summary>
+    /// The same last check for a caller that re-checks through a delegate of its own: the delegate is asked, bounded and
+    /// fail closed (<see cref="ExchangeServiceBase.RefusalOfTheRecheck"/>), and there is no circuit mark to read at the
+    /// command.
+    /// </summary>
+    public CommandRecheck(Func<Task<string?>> reauthorize, ILogger logger, string write) : this(authority: null, logger, write) =>
+        _reauthorize = reauthorize;
 
     /// <summary>The refusal of the last attempt's check; null while none refused.</summary>
     public WriteRefusal? Refusal => Volatile.Read(ref _refusal);
 
     internal async Task<string?> AskAsync()
     {
-        var refusal = await AuthorizationRecheck.RefusalAsync(authority, logger, write);
+        var refusal = _reauthorize is { } reauthorize
+            ? await ExchangeServiceBase.RefusalOfTheRecheck(reauthorize, logger, write) is { } said
+                ? new WriteRefusal(said, WriteRefusal.AuthorizationStep, AtRecheck: true)
+                : null
+            : await AuthorizationRecheck.RefusalAsync(authority, logger, write);
         Volatile.Write(ref _refusal, refusal);
         return refusal?.Message;
     }

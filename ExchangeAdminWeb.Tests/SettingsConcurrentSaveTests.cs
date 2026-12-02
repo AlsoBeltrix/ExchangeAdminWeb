@@ -197,6 +197,30 @@ public sealed class SettingsConcurrentSaveTests : IDisposable
     }
 
     [Fact]
+    public async Task ModuleConfig_AGrantMadeElsewhereOnALiveAliasThePageLoadedAndDidNotEdit_SurvivesTheSave()
+    {
+        // Group Management's two permissions are both live, so the page loads both: a save that wrote every loaded alias
+        // back from its stale snapshot would lose the grant made elsewhere.
+        const string module = "GroupManagement", onPrem = "GroupManagementOnPrem";
+        new SectionAccessRepository(TestConfigStore.Create(_h.Root)).SaveAll(new Dictionary<string, string[]> { [module] = [GroupA, GroupB], [onPrem] = [] });
+        var page = _h.OpenModuleConfig(module);
+        Assert.Equal(new[] { GroupA, GroupB }, AccessList(page, module).Order());
+        Assert.Empty(AccessList(page, onPrem)); // loaded, as it stood
+        OtherInstanceGrants(onPrem, GroupC);
+        Assert.True(AccessList(page, module).Remove(GroupB));
+
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        var stored = StoredAccess();
+        Assert.Equal(new[] { GroupA }, stored.GetValueOrDefault(module) ?? []);
+        Assert.Equal(new[] { GroupC }, stored.GetValueOrDefault(onPrem) ?? []);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal(module, Text(record, "section"));
+        Assert.Equal(new[] { GroupB }, Names(record, "removed"));
+    }
+
+    // A retired alias's row - the old Mailbox Permissions on-premises permission - which the page no longer loads, kept.
+    [Fact]
     public async Task ModuleConfig_AGrantMadeElsewhereOnAnAliasThePageDidNotEdit_SurvivesTheSave()
     {
         SeedAccess([GroupA, GroupB], onPrem: []);

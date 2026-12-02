@@ -15,7 +15,7 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
-- On-premises mailbox support for authorized power users (see below)
+- On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -26,7 +26,7 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
-- On-premises mailbox support for authorized power users (see below)
+- On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
 
 ### Exchange Migration (`/migration`)
 
@@ -343,9 +343,10 @@ What a run does, row by row:
   for it. A location that cannot be read, or a mailbox neither side holds, refuses that row with nothing written; a
   row is never taken for a cloud mailbox because the read failed.
 - **Permission, per row**: the module's permission is asked before each row is sent to Exchange, cloud and
-  on-premises rows alike. A row it refuses, or one it cannot be asked for, is refused with nothing sent (`refusedAt`
-  `Authorization`, `mutationAttempted` false), and every later row of the run is refused in the same words without
-  being sent or asked again.
+  on-premises rows alike, and again immediately before the row's first command - after the location read, the binding
+  and any wait for a connection, a session or a throttle slot; a single change is asked there too. A row it refuses, or one it cannot be asked for, is refused with nothing sent (`refusedAt`
+  `Authorization`, `mutationAttempted` false), and every later row of the run is refused in the same words at its
+  entry - before its target is validated or anything is looked up for it - without being sent or asked again.
 - **On-premises rows**: there is no per-row confirmation prompt: uploading the file is the confirmation. The row runs the single on-premises write itself, for the grantee's bound
   on-premises account - for Mailbox Permissions including auto-mapping and, on a directory-synced mailbox, Send As
   on both sides with read-back.
@@ -433,19 +434,39 @@ is refused with nothing written.
   typed (the folder's own name for it) and the row records the SID. Those two prefixes are an assumption, not
   documented: Microsoft's page for `Get-MailboxFolderPermission` lists the forms `-User` takes and says nothing of
   how an orphaned entry is shown. Which form Exchange accepts is a dev check.
-- **Well-known principals** - `Everyone`, `NT AUTHORITY\SELF`, `NT AUTHORITY\Authenticated Users`, `NT AUTHORITY\SYSTEM`
-  and the other `NT AUTHORITY\` principals, the `BUILTIN\` groups, `CREATOR OWNER` - are recognised from a fixed list,
-  typed by their SID (`S-1-5-11`) or their full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
+- **Well-known principals** are recognised from a fixed list, exactly these: `Everyone` (`S-1-1-0`), `CREATOR OWNER`
+  (`S-1-3-0`), `NT AUTHORITY\NETWORK` (`S-1-5-2`), `NT AUTHORITY\INTERACTIVE` (`S-1-5-4`), `NT AUTHORITY\ANONYMOUS LOGON`
+  (`S-1-5-7`), `NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS` (`S-1-5-9`), `NT AUTHORITY\SELF` (`S-1-5-10`),
+  `NT AUTHORITY\Authenticated Users` (`S-1-5-11`), `NT AUTHORITY\SYSTEM` (`S-1-5-18`), `NT AUTHORITY\LOCAL SERVICE`
+  (`S-1-5-19`), `NT AUTHORITY\NETWORK SERVICE` (`S-1-5-20`), `BUILTIN\Administrators` (`S-1-5-32-544`), `BUILTIN\Users`
+  (`S-1-5-32-545`), `BUILTIN\Account Operators` (`S-1-5-32-548`), `BUILTIN\Server Operators` (`S-1-5-32-549`) and
+  `BUILTIN\Pre-Windows 2000 Compatible Access` (`S-1-5-32-554`); any other `BUILTIN\` group is no such principal. Each is
+  typed by its SID (`S-1-5-11`) or its full name with its `NT AUTHORITY\` / `BUILTIN\` half; `Everyone` (`S-1-1-0`)
   and `CREATOR OWNER` (`S-1-3-0`), which have no such half, by their SID alone. A bare word such as `network`, `Users`
   or `Everyone` is bound as any grantee is, since an account or a group may carry that name; when it binds no one, the
-  refusal says how to type the principal. They
-  are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by their
-  full name, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
+  refusal says what holds for the change: on-premises, how to type the principal and, for a grant, that Prevent
+  Self-Grant refuses one when it is on; in Exchange Online, that it holds no recipient for one. When the object a name binds - in the forest or in Exchange Online, by the
+  SID the directory, Microsoft Graph or Exchange reports for it - is one of these principals itself (the directory's
+  own built-in `Users` group for `Users`), the change is refused before anything is sent, saying what the name resolved
+  to (its full name and SID) and how to type it; an account or group that only carries the name, under a domain SID,
+  is bound and written as itself. They
+  are no accounts of the forest: nothing is bound or looked up for them, the on-premises command names them by the
+  SID when one was typed (the same on every domain, whatever the principal is called there; that `-User` takes a SID
+  is an assumption, not tested live) and by their full name otherwise, the row keeps the user as typed and records no directory object, and no grantee notice is sent. On a
   mailbox that lives on-premises, and on a calendar there, a grant to one and a removal of one are written as any
-  change; a Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), and a Send As
-  removal on one is written on-premises alone, as a removal typed as a SID is. With Prevent Self-Grant on, a grant to
+  change. On a calendar what is tested is the stand-in only: a Set of an entry one already holds, and a first grant -
+  the Set answered "no entry", then an Add naming the principal - which Exchange may refuse for a principal with no
+  mailbox (an answer such as "... is either not valid SMTP address, or there is no matching information", reported
+  as failed in Exchange's words); whether Exchange accepts a first grant to one is a dev check. A Send As grant on a synced mailbox is refused (Exchange Online holds no recipient for them), as is one on a
+  mailbox whose sync state could not be read, and a Send As
+  removal on one is written on-premises alone, as a removal typed as a SID is. A Send As removal of one is read before
+  and back after, as a synced mailbox's side is (see Removal below): an entry that was not there is "nothing changed",
+  and an inherited entry it leaves is said. With Prevent Self-Grant on, a grant to
   one is refused, saying why: it stands for many accounts, or for the mailbox's own, so the right is granted to you
-  through it. In Exchange Online they are refused as any name Exchange Online holds no recipient for.
+  through it. A name the directory resolves to such a principal by its SID (a distinguished name, say) is refused by
+  that check too, whatever its membership answers, saying what it resolved to and how to type it. In Exchange Online a change typed as one is refused before anything is looked up ("... names the
+  Windows principal ..., and Exchange Online holds no recipient for one"), so no recipient that happens to answer
+  the text is written for, recorded or told.
 - **A calendar's built-in entries**: exactly the names `Default` and `Anonymous` (in any letter case, white space
   round them aside; on Calendar Permissions only) name no account, so nothing is bound or looked up for them. On
   either side - a mailbox in Exchange Online or one that lives on-premises, single change or CSV row - the command
@@ -461,6 +482,9 @@ is refused with nothing written.
   `writtenGrantee` (the recipient's GUID) on a row written in Exchange Online, `writtenGranteeDirectoryObject` (the
   account's objectGUID, or the SID a removal was typed as) on a row written on-premises - Full Access, Send As and
   calendar rows alike. A change refused before anything was sent names nobody as written.
+- **Nothing changed on-premises**: a Full Access or Send As right on-premises Exchange answers with its warning that
+  nothing changed (already in place, already absent) is said as "No change" in the banner and the row, never as
+  granted or removed; its record carries `nothingChanged`, and nobody is mailed for it.
 - **Not proven by tests**: that on-premises Exchange takes an account's objectGUID as `-User` on
   `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
   `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and

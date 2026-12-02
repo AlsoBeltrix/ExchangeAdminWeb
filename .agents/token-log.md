@@ -620,3 +620,6 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 check-on-action plan: Fable xhigh 403K tokens; one Codex review dispatched.
 - 2026-12-01 re-check repairs, second round: Opus agent; merged, app 2.37.42; no further review pass (repair).
 - 2026-12-01 Codex review of the check-on-action plan: 3.58M in (3.42M cached), 16.6K out; not ready; one revision (Fable xhigh), to be verified by the supervisor.
+- 2026-12-01 permissions r7: Opus 445K tokens; merged, app 2.37.43; supervisor-gated on the trial merge; no further review pass (repair).
+- 2026-12-01 check-on-action plan revision 2: Fable xhigh 484K tokens; verified by the supervisor, no further review pass; put to the owner.
+- 2026-12-01 permissions r8 (part A rest): Opus agent; merged, app 2.37.44; no further review pass (repair).

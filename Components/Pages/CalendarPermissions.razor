@@ -54,7 +54,7 @@
                             <RecipientAutocomplete @bind-Value="affectedUser"
                                                    Placeholder="user@domain.com or SamAccountName"
                                                    Disabled="@IsBusy" />
-                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal on an on-premises mailbox by its SID or full name (S-1-1-0 for Everyone), a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
+                            <div class="form-text">SMTP, UPN, or SamAccountName accepted, a well-known principal on an on-premises mailbox by its SID or full name (S-1-1-0 for Everyone; Exchange may refuse a first grant to one), a SID (alone or as the calendar shows it, NT User:S-1-5-21-...) to remove an entry whose holder cannot be found, and Default or Anonymous for the calendar's built-in entries (set one to None to take its access away; Prevent Self-Grant does not apply to them).</div>
                         </div>
 
                         <div class="mb-3">
@@ -484,13 +484,13 @@
                 step = PermissionChangeFailure.TheWrite; // kd-81: the activity's token, the one the navigation guard cancels, to the change below - looked at as it starts and once its connection is held, before its first write command
                 if (isSet)
                 {
-                    opResult = await CalendarService.SetCalendarPermissionAsync(target, validation.Mailbox, user, access, activity.CancellationToken);
+                    opResult = await CalendarService.SetCalendarPermissionAsync(target, validation.Mailbox, user, access, activity.CancellationToken, ReauthorizeAsync);
                     action = "SetCalendar";
                     level = access.ToString();
                 }
                 else
                 {
-                    opResult = await CalendarService.RemoveCalendarPermissionAsync(target, validation.Mailbox, user, activity.CancellationToken);
+                    opResult = await CalendarService.RemoveCalendarPermissionAsync(target, validation.Mailbox, user, activity.CancellationToken, ReauthorizeAsync);
                     action = "RemoveCalendar";
                     level = null;
                 }
@@ -823,9 +823,9 @@
             step = PermissionChangeFailure.TheWrite;
             PermissionResult opResult;
             if (isSet) // kd-59, kd-58 A7: the activity's token, the one the navigation guard cancels, to every step before the write's command - its credential fetch, the server's queue, the session's open and the connect
-                opResult = await CalendarService.SetCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, access.ToString(), onPremActivity.CancellationToken, onPremGrantee);
+                opResult = await CalendarService.SetCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, access.ToString(), onPremActivity.CancellationToken, onPremGrantee, ReauthorizeAsync);
             else
-                opResult = await CalendarService.RemoveCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, onPremActivity.CancellationToken, onPremGrantee);
+                opResult = await CalendarService.RemoveCalendarPermissionOnPremAsync(target, onPremValidation.Mailbox, user, onPremActivity.CancellationToken, onPremGrantee, ReauthorizeAsync);
             step = PermissionChangeFailure.AfterTheWrite;
             written = opResult;
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(

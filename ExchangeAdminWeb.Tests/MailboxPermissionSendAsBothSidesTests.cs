@@ -325,14 +325,17 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.False(Side(result, SendAsSide.OnPremises).Attempted);
     }
 
-    [Fact]
-    public async Task TheOnPremisesSecretUnset_IsRefused_WithThatReason_BeforeAnythingIsWrittenOnEitherSide()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheOnPremisesSecretUnset_IsRefused_WithThatReason_BeforeAnythingIsWrittenOnEitherSide_AndRecordedAtTheCredentialStep(bool grant)
     {
         var service = new Service(_h) { SecretUnset = true };
 
-        var result = await Change(service, grant: true, Synced(), Bound());
+        var result = await Change(service, grant, Synced(), Bound());
 
         Assert.False(result.Success);
+        Assert.Equal(ExchangeServiceBase.OnPremCredentialRefusalStep, result.RefusedBeforeWrite);
         Assert.Equal(MailboxPermissionService.SendAsOnPremNotReady(Typed,
             $"{ExchangeServiceBase.OnPremCredentialsUnavailable} (check that the module's on-premises secret is set)"), result.Message);
         Assert.EndsWith("Nothing was written.", result.Message, StringComparison.Ordinal);
@@ -2728,9 +2731,10 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         _h.Calls.Clear();
 
         // The operator may use the module as the run starts, as the row is routed and as its Exchange Online side is
-        // written, and no longer when its on-premises side is about to be: the page's own re-check, run through its code.
+        // written (and immediately before its first command), and no longer when its on-premises side is about to be: the
+        // page's own re-check, run through its code.
         var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, new Service(_h), validator, Mail(), grant: true,
-            (policy, before) => policy != "MailboxPermissions" || before < 3,
+            (policy, before) => policy != "MailboxPermissions" || before < 4,
             $"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n");
 
         var entry = Assert.Single(run.Bulk!.Entries);
@@ -2739,7 +2743,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             + $"({SelfGrantRefusalRecord.ReauthorizationDenied.TrimEnd('.')}). Nothing was written on-premises.", entry.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
         Assert.Empty(_h.CallsTo("Add-ADPermission"));
-        Assert.Equal(["MailboxPermissions", "MailboxPermissions", "MailboxPermissions", "MailboxPermissions"], run.PoliciesAsked);
+        Assert.Equal(Enumerable.Repeat("MailboxPermissions", 5), run.PoliciesAsked);
     }
 
     // ---- the page hands the service what the on-premises half needs ------------------------------------------------
@@ -2750,10 +2754,10 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var page = File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Pages", "MailboxPermissions.razor"));
 
         var bind = page.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))", StringComparison.Ordinal);
-        var write = page.IndexOf("await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem)", StringComparison.Ordinal);
+        var write = page.IndexOf("await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)", StringComparison.Ordinal);
         Assert.True(bind > 0 && write > bind, "the grantee is bound to its on-premises account before the grant is written");
         Assert.Contains("sendAs && validation.Mailbox?.Synced == true", page, StringComparison.Ordinal);
-        Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem)", page, StringComparison.Ordinal);
+        Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd)", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);

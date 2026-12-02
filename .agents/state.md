@@ -1456,6 +1456,60 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `sed -i`. Not in scope, noted: MFA's delete catch does not use `ProvablyNotSent`; Blocked Senders' command is
   still built after the claim. DEV CHECKS: `Set-ADUser -Identity <objectGUID>`; real Graph error bodies; the
   NOT CONFIRMED mails; the Intune lost-reply wipe screen.
+  (ay) PERMISSIONS `r7` MERGED - app 2.37.43 (2026-12-01): branch `fix/hybrid-review-repairs-7` at 304bad49. THE
+  FAIL-OPEN HIGH LEFT ON MASTER AFTER 2.37.40 IS CLOSED: after any binding the bound object's SID is checked
+  against the listed Windows principals; one reached by a word that does not spell it is refused before
+  anything is sent, naming what it resolved to (forest binders, the Graph SID path, the Exchange Online
+  write-time binder). Also: a CSV row's Send As side asks the run's remembered permission; the module's
+  permission is asked again immediately before the first write command of every mailbox and calendar write
+  (after the location read, the binding and any wait); a row after a refusal is refused at entry; the hint for a
+  bare principal name; a Send As removal of a well-known principal is read back; a one-sided grant needs a
+  mailbox known not to be synced. Mailbox Permissions 1.9.1, Calendar Permissions 1.5.1. SUPERVISOR-GATED on the
+  trial merge f096b736, whose tree is the merge's: build 19 warnings; 11546 xUnit (11520 + 26); format;
+  diff-check; ASCII. No further Codex pass (a repair). NO KNOWN FAIL-OPEN FINDING IS OPEN ON MASTER NOW. Not done,
+  to a fresh agent: the rest of part A (G3, G4, G6, W3, G8, G7, G9, G10 of the second permissions review), part B
+  (P2-P12), part C. Tests the agent says are missing: the cloud twin of the Send As side refusal, the calendar
+  on-premises single change at the command, the calendar loop's refusal at entry. DEV CHECKS: a bare `Users`
+  really resolves to `CN=Users,CN=Builtin` and is refused; whether Exchange Online's `Get-Recipient` carries a
+  `Sid` (where it does not, the cloud write-time check does nothing - an unverified assumption); a permission
+  withdrawn mid-change is refused at the command.
+  (az) THE CHECK-ON-ACTION PLAN, REVISION 2: commit bdd14caa on `plan/session-check-on-action` (733 lines; exec
+  summary 40 lines; four slices). All fourteen findings of its one Codex review confirmed and answered; the
+  SUPERVISOR VERIFIED the design sections (5.1-5.10, 6, 7) against them on 2026-12-01 - no further review pass
+  (rule (av)). Where the check lives now: one rule (`OperatorAccessCheck`) asked at the page request and a new
+  tab's open check (both as today), at EVERY POLICY DECISION in `GroupAuthorizationHandler` (so "could not be
+  verified" is the existing explicit `AuthorizationStoreUnreadable` refusal - no anonymous principal), and for
+  everything the browser sends on an open tab in `CircuitRevocationGate` (all messages alike - no click
+  classifier, no hub filter). Removed by it: the timer, the two-in-a-row count, the fallback, the settlement at
+  the bound. Kept: the hold on a new tab, the 60-second bound, the controller retry and its discovery sharing,
+  the off switch, the interval setting. Stated limits: work already started is refused only when it next asks
+  (six pages and the permission CSVs ask before every write; the rest are the re-check work still owed); a
+  queued job runs from its submission; an untouched tab that the server is repainting is checked at most once
+  per interval; Self-Service Groups' access-list groups are not compared; an account holding none of the app's
+  groups is not read. The timer is removed in the LAST slice, gated on dev showing an idle tab starts no check.
+  Its exec summary was PUT TO THE OWNER for approval on 2026-12-01; NOT approved yet; no code.
+  (ba) PERMISSIONS `r8` MERGED - app 2.37.44 (2026-12-01): branch `fix/hybrid-review-repairs-8` at f920e863 -
+  the rest of part A of the second permissions review, one commit each with a guard proof: G3 (a Windows
+  principal named on a cloud change is refused before any lookup), G4 (the self-grant check refuses whatever
+  resolves to a listed principal), G6 (a principal typed by SID is sent by SID - an unverified assumption that
+  on-premises `-User` accepts one, labelled), W3 (an on-premises "nothing changed" is "No change", nobody
+  mailed), G8 = W4, G7, G9, G10. Mailbox Permissions 1.9.2, Calendar Permissions 1.5.2. AGENT-GATED on f920e863,
+  whose tree is the merge's apart from records: build 19 warnings; 11568 xUnit (11546 + 22); format; diff-check;
+  ASCII. No further Codex pass (a repair). NOT DONE, to a fresh agent (`r9`): part B (P2-P12) and three missing
+  tests. Noted, not changed: the cloud single-change path in `MailboxPermissions.razor` still decides notices
+  from applied rather than changed rights. Part C of the earlier list stays queued.
+  (bb) INCIDENT 2026-12-01 ~19:00: DRIVE C: OF THIS HOST (which serves production) WAS FULL - about 100 MB free of
+  256 GB. Cause: the xUnit suite's temp root `%TEMP%\ExchangeAdminWebTests` held 243,064 leftover folders, from
+  every test run since 2026-11-13 (`ExchangeAdminWeb.Tests/TempDir.cs` deletes best-effort; many are never
+  deleted), and the day's several dozen full runs filled the disk. Both running agents (Emergency Disable round
+  2b, permissions `r9`) stopped when their runs failed for lack of space and deleted nothing. The supervisor,
+  with no test running, deleted that one folder (the tests' own; nothing else was touched; no process was
+  stopped) and changed the slot script `gated.ps1` (old scratchpad): before any `dotnet test` it removes that
+  root's folders older than two hours and REFUSES to start (exit 99) when C: has under 5 GB free. Told to the
+  owner. OWED, as a small repo fix (a defect of the test suite, not of the app): the tests clean their own temp
+  root - one sub-folder per run, removed when the run ends, and a sweep of old ones at start. STOPPED MID-WORK by
+  the incident: Emergency Disable at 8ba456d3 with item 13 (G8) uncommitted in the worktree `h7`, no closing
+  gates; permissions `r9` at c2a83365 with item 4 (P5) uncommitted, items 5-9 not done.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1522,7 +1576,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.42). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.44). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

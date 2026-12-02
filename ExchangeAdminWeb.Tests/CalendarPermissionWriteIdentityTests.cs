@@ -60,6 +60,85 @@ public sealed class CalendarPermissionWriteIdentityTests : IDisposable
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudSet_ForARecipientWhoseSidIsAListedWindowsPrincipal_IsRefusedBeforeTheWrite_AndAnOrdinaryRecipientIsSet(bool builtIn)
+    {
+        var users = Guid.Parse("3f3f3f3f-1111-4222-8333-444444444444");
+        _h.AddRecipient("users@contoso.test", users, aliases: "Users");
+        ((System.Collections.Hashtable)_h.Mailboxes["Users"]!)["Sid"] = builtIn ? "S-1-5-32-545" : "S-1-5-21-1111111111-2222222222-3333333333-4545";
+        _h.HoldsACalendarEntry("Users", users.ToString("D"));
+
+        var result = await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), "Users", CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken);
+
+        Assert.Equal(!builtIn, result.Success);
+        if (builtIn)
+        {
+            Assert.Equal(@"Refused: 'Users' resolved to the Windows principal BUILTIN\Users (S-1-5-32-545), not to an account, and a name that does not "
+                + @"spell such a principal never selects one: to name it deliberately, type its SID (S-1-5-32-545) or its full name (BUILTIN\Users). Nothing was written.", result.Message);
+            Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+            Assert.Empty(_h.CallsTo("Set-MailboxFolderPermission"));
+        }
+        else
+        {
+            Assert.Equal(users.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-MailboxFolderPermission")), "User")?.ToString());
+        }
+    }
+
+    [Fact]
+    public void ABindingRefusal_KeepsTheResultsDetail_TheErrorsBesideTheFirst()
+    {
+        var refused = ExchangeServiceBase.RefusedAtBindingIf(true, PermissionResult.Fail("The mailbox could not be read.", "A second error. A third error."));
+
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, refused.RefusedBeforeWrite);
+        Assert.Equal("The mailbox could not be read.", refused.Message);
+        Assert.Equal("A second error. A third error.", refused.Detail);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudChange_TypedAsAListedWindowsPrincipal_IsRefusedBeforeAnythingIsAsked_EvenWhereARecipientAnswersTheText(bool set)
+    {
+        const string typed = @"NT AUTHORITY\NETWORK";
+        var lookalike = Guid.Parse("3f3f3f3f-1111-4222-8333-555555555555");
+        _h.AddRecipient("lookalike@contoso.test", lookalike, aliases: typed);
+        _h.HoldsACalendarEntry(typed, lookalike.ToString("D"));
+
+        var result = set
+            ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), typed, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.Equal(@"Refused: 'NT AUTHORITY\NETWORK' names the Windows principal NT AUTHORITY\NETWORK (S-1-5-2), and Exchange Online holds no "
+            + "recipient for one: one can be named only on a mailbox that lives on-premises. Nothing was written.", result.Message);
+        Assert.Equal(ExchangeServiceBase.IdentityBindingRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo("Get-Recipient"));
+        Assert.Empty(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACloudChange_WhosePermissionIsWithdrawnBeforeItsCommand_SendsNothing_AndIsRefusedAtAuthorization(bool set)
+    {
+        TheTrusteeHoldsAnEntry();
+        static Task<string?> Withdrawn() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
+
+        var result = set
+            ? await Service().SetCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, CalendarAccessRight.Reviewer, TestContext.Current.CancellationToken, Withdrawn)
+            : await Service().RemoveCalendarPermissionAsync(Typed, ExchangeWriteHarness.Validated(Checked), Trustee, TestContext.Current.CancellationToken, Withdrawn);
+
+        Assert.False(result.Success);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, result.Message);
+        Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, result.RefusedBeforeWrite);
+        Assert.Null(result.WrittenGrantee);
+        Assert.Empty(_h.CallsTo(set ? "Set-MailboxFolderPermission" : "Remove-MailboxFolderPermission"));
+        Assert.Single(_h.CallsTo("Get-MailboxFolderStatistics")); // asked once the reads were done
+    }
+
     [Fact]
     public async Task ASetThatFallsBackToAdd_AddsOnTheValidatedMailboxsCalendar()
     {
