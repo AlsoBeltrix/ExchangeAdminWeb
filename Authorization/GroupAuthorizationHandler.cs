@@ -1,3 +1,4 @@
+using ExchangeAdminWeb.Middleware;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -27,9 +28,9 @@ public class GroupAuthorizationRequirement : IAuthorizationRequirement
 }
 
 /// <summary>
-/// Why a requirement failed when the store that decides it could not be read. It is a failure like any other - nothing
-/// is granted on it - and it is not a refusal of the operator: nothing is known of their access. A caller that tells
-/// the two apart says "could not be checked" where it would have said "denied".
+/// Why a requirement failed when the store that decides it could not be read, or the directory could not confirm it. It
+/// is a failure like any other - nothing is granted on it - and it is not a refusal of the operator: nothing is known of
+/// their access. A caller that tells the two apart says "could not be checked" where it would have said "denied".
 /// </summary>
 public sealed class AuthorizationStoreUnreadable(IAuthorizationHandler handler, string message)
     : AuthorizationFailureReason(handler, message)
@@ -39,14 +40,56 @@ public sealed class AuthorizationStoreUnreadable(IAuthorizationHandler handler, 
         result.Failure?.FailureReasons.Any(reason => reason is AuthorizationStoreUnreadable) == true;
 }
 
+/// <summary>
+/// Decides every policy the catalog generates: the module is enabled, the stores can be read, the sign-in is in one of
+/// the policy's groups - and, where those would grant, the directory agrees (<see cref="OperatorAccessCheck"/>).
+/// </summary>
+/// <remarks>
+/// <para>
+/// A sign-in the module's enablement, the stores or its groups refuse is refused as it always was, and costs no lookup.
+/// Where they would grant, a module's policy is granted only while the account's answer shows it enabled and in at least
+/// one of the policy's groups - with a usable answer recorded, decided in memory, in this call, with no directory call
+/// and no thread hop - and an admin policy (the static group list) only on the session comparison with nothing captured,
+/// as a page request makes it. The directory saying no is a denial; a check that could not be made fails with
+/// <see cref="AuthorizationStoreUnreadable"/>, never a grant and never a denial of the operator.
+/// </para>
+/// <para>
+/// Not applied with <see cref="CircuitRevalidationOptions.Enabled"/> off, and not to the evaluation of a page's own
+/// policy for its HTTP request (the resource is the request, and its endpoint renders a page): the page-request check
+/// that follows in that request makes the whole comparison and answers a refusal with its own page and audit line.
+/// </para>
+/// </remarks>
 public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorizationRequirement>
 {
+    private static readonly IReadOnlySet<AuthorizationGrant> NothingCaptured = new HashSet<AuthorizationGrant>();
+
     private readonly ILogger<GroupAuthorizationHandler> _logger;
     private readonly SectionAccessService _sectionAccessService;
     private readonly ModuleCatalog _catalog;
     private readonly ModuleEnablementService _enablement;
 
+    // Null when the rule is off: revalidation switched off, or a handler built for a test of the stores alone.
+    private readonly OperatorAccessCheck? _accessCheck;
+
     public GroupAuthorizationHandler(
+        ILogger<GroupAuthorizationHandler> logger,
+        SectionAccessService sectionAccessService,
+        ModuleCatalog catalog,
+        ModuleEnablementService enablement,
+        OperatorAccessCheck accessCheck,
+        CircuitRevalidationOptions revalidation)
+        : this(logger, sectionAccessService, catalog, enablement)
+    {
+        ArgumentNullException.ThrowIfNull(accessCheck);
+        ArgumentNullException.ThrowIfNull(revalidation);
+        _accessCheck = revalidation.Enabled ? accessCheck : null;
+    }
+
+    /// <summary>
+    /// A handler that decides from the sign-in and the stores alone, as one does with revalidation switched off: for the
+    /// tests of what the stores decide, which ask no directory. Internal, so the container never builds it.
+    /// </summary>
+    internal GroupAuthorizationHandler(
         ILogger<GroupAuthorizationHandler> logger,
         SectionAccessService sectionAccessService,
         ModuleCatalog catalog,
@@ -158,9 +201,8 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         // only exists on a circuit - a job worker has only the captured claims.
         if (GroupMembershipChecker.IsMemberOfAny(groupClaims, usableGroups))
         {
-            _logger.LogInformation("User {User} authorized via a section-access group claim", userName);
-            context.Succeed(requirement);
-            return Task.CompletedTask;
+            return GrantIfTheDirectoryAgrees(context, requirement, usableGroups,
+                () => _logger.LogInformation("User {User} authorized via a section-access group claim", userName));
         }
 
         foreach (var allowedGroup in usableGroups)
@@ -170,9 +212,8 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
             // indistinguishable.
             if (user.IsInRole(allowedGroup))
             {
-                _logger.LogInformation("User {User} authorized via group {Group}", userName, allowedGroup);
-                context.Succeed(requirement);
-                return Task.CompletedTask;
+                return GrantIfTheDirectoryAgrees(context, requirement, usableGroups,
+                    () => _logger.LogInformation("User {User} authorized via group {Group}", userName, allowedGroup));
             }
         }
 
@@ -182,4 +223,171 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         context.Fail(new AuthorizationFailureReason(this, $"User {userName} is not a member of any allowed group for {requirement.SectionName}"));
         return Task.CompletedTask;
     }
+
+    // Everything before this granted. The policy is granted now only if the directory agrees, where the rule applies.
+    private Task GrantIfTheDirectoryAgrees(
+        AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement, IReadOnlyList<string> policyGroups,
+        Action logGranted)
+    {
+        if (_accessCheck is null || IsAPageRequestsOwnEvaluation(context))
+        {
+            Grant(context, requirement, logGranted);
+            return Task.CompletedTask;
+        }
+
+        var user = context.User;
+        var userName = user.Identity?.Name ?? "Unknown";
+        if (!requirement.ResolveDynamically)
+            return DecideOnTheSessionComparisonAsync(_accessCheck, context, requirement, userName, logGranted);
+
+        // The account SID is a claim beside the group claims already read; the name is the one already logged.
+        var userSid = user.FindFirst(ClaimTypes.PrimarySid)?.Value;
+        if (!OperatorAccessCheck.IsAccountSid(userSid))
+        {
+            FailUnverified(context, requirement, userName, "The signed-in principal carries no usable account SID.");
+            return Task.CompletedTask;
+        }
+
+        Task<AccountAnswerResult> answering;
+        try
+        {
+            answering = _accessCheck.AnswerAsync(userSid!, user.Identity?.Name, AskedBy(requirement), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            FailUnverified(context, requirement, userName, $"The access check could not be completed: {ex.Message}");
+            return Task.CompletedTask;
+        }
+
+        // A usable answer recorded: decided here, in this call - no directory call, no name translation, no thread hop.
+        if (answering.IsCompletedSuccessfully)
+        {
+            DecideOnTheAnswer(context, requirement, policyGroups, userName, answering.Result, logGranted);
+            return Task.CompletedTask;
+        }
+
+        return DecideWhenAnsweredAsync(answering, context, requirement, policyGroups, userName, logGranted);
+    }
+
+    private async Task DecideWhenAnsweredAsync(
+        Task<AccountAnswerResult> answering, AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement,
+        IReadOnlyList<string> policyGroups, string userName, Action logGranted)
+    {
+        AccountAnswerResult answer;
+        try
+        {
+            answer = await answering.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            FailUnverified(context, requirement, userName, $"The access check could not be completed: {ex.Message}");
+            return;
+        }
+
+        DecideOnTheAnswer(context, requirement, policyGroups, userName, answer, logGranted);
+    }
+
+    // A module's policy: the account's answer shows it enabled and in at least one of the policy's groups.
+    private void DecideOnTheAnswer(
+        AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement, IReadOnlyList<string> policyGroups,
+        string userName, AccountAnswerResult result, Action logGranted)
+    {
+        if (result.Answer is not { } answer)
+        {
+            FailUnverified(context, requirement, userName, result.Detail);
+            return;
+        }
+
+        var membership = answer.Membership;
+        if (!membership.AccountEnabled)
+        {
+            Deny(context, requirement, userName, $"The directory says the account of {userName} is disabled.");
+            return;
+        }
+
+        if (!policyGroups.Any(group => Holds(membership.GroupSids, group)))
+        {
+            Deny(context, requirement, userName,
+                $"The directory says {userName} is not in any allowed group for {requirement.SectionName}.");
+            return;
+        }
+
+        Grant(context, requirement, logGranted);
+    }
+
+    // An admin policy: the session comparison with nothing captured, as a page request makes it - the translation of the
+    // static list's names, and the rule for a static group the directory cannot attest to, with it.
+    private async Task DecideOnTheSessionComparisonAsync(
+        OperatorAccessCheck accessCheck, AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement,
+        string userName, Action logGranted)
+    {
+        AccessCheckResult result;
+        try
+        {
+            result = await accessCheck.CheckAsync(context.User, NothingCaptured, AskedBy(requirement), CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            result = AccessCheckResult.Unverified($"The access check could not be completed: {ex.Message}");
+        }
+
+        switch (result.Outcome)
+        {
+            case AccessCheckOutcome.Confirmed when !result.NothingToConfirm:
+                Grant(context, requirement, logGranted);
+                break;
+            case AccessCheckOutcome.Refused:
+                Deny(context, requirement, userName, $"The directory says no: {result.Detail}");
+                break;
+            default:
+                // "Nothing to confirm" is not an answer: the group that granted is not one the directory was asked about.
+                FailUnverified(context, requirement, userName, result.NothingToConfirm
+                    ? "The group this access came through is not one the directory can be asked about."
+                    : result.Detail);
+                break;
+        }
+    }
+
+    private static void Grant(AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement, Action logGranted)
+    {
+        logGranted();
+        context.Succeed(requirement);
+    }
+
+    private void Deny(AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement, string userName, string why)
+    {
+        _logger.LogWarning("User {User} denied access to {Section} - {Why}", userName, requirement.SectionName, why);
+        context.Fail(new AuthorizationFailureReason(this, why));
+    }
+
+    // Never a grant, and never a denial of the operator: nothing is known of their access.
+    private void FailUnverified(AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement, string userName, string detail)
+    {
+        _logger.LogWarning("User {User} denied access to {Section} - the directory could not confirm it: {Detail}",
+            userName, requirement.SectionName, detail);
+        context.Fail(new AuthorizationStoreUnreadable(this,
+            $"Whether {userName} still holds {requirement.SectionName} could not be confirmed with the directory. {detail}"));
+    }
+
+    private static bool Holds(IReadOnlySet<string> groupSids, string group)
+    {
+        if (groupSids.Contains(group))
+            return true;
+
+        foreach (var sid in groupSids)
+        {
+            if (string.Equals(sid, group, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string AskedBy(GroupAuthorizationRequirement requirement) => $"Policy {requirement.SectionName}";
+
+    // The framework's evaluation of a page's own policy for its HTTP request: the page-request check that follows makes the
+    // whole comparison, and answers a refusal with its own page and audit line.
+    internal static bool IsAPageRequestsOwnEvaluation(AuthorizationHandlerContext context) =>
+        context.Resource is HttpContext http && PageRequestRevalidationMiddleware.RendersAPage(http);
 }
