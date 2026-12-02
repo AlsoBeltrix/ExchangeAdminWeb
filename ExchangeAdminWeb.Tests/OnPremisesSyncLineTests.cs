@@ -157,8 +157,13 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         return page;
     }
 
-    private sealed class GmGroups(PermissionResult answer) : GroupManagementService(null!, null!, null!, NullLogger<GroupManagementService>.Instance)
+    /// <summary>Answers each write with the next of <paramref name="answers"/>, the last one again once they run out.</summary>
+    private sealed class GmGroups(params PermissionResult[] answers) : GroupManagementService(null!, null!, null!, NullLogger<GroupManagementService>.Instance)
     {
+        private int _writes;
+
+        private PermissionResult NextAnswer => answers[Math.Min(Interlocked.Increment(ref _writes) - 1, answers.Length - 1)];
+
         public override Task<List<GroupInfo>> SearchGroupsAsync(string searchTerm) => Task.FromResult(new List<GroupInfo>());
 
         public override Task<TargetProtectionCheck> CheckTargetProtectionAsync(
@@ -169,10 +174,10 @@ public sealed class OnPremisesSyncLineTests : IDisposable
             Task.FromResult(new GroupMemberList { GroupName = "refreshed", Members = [Jo] });
 
         public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null) =>
-            Task.FromResult(answer);
+            Task.FromResult(NextAnswer);
 
         public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null) =>
-            Task.FromResult(answer);
+            Task.FromResult(NextAnswer);
     }
 
     // ---- Self-Service Groups ----------------------------------------------------------------
@@ -242,6 +247,107 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         Assert.DoesNotContain("directory sync", shown.Message, StringComparison.Ordinal);
     }
 
+    // ---- A batch counts what changed --------------------------------------------------------
+
+    // "mixed": one row changed and two were already as asked; "changed": all three changed; "already": none needed to.
+    public static TheoryData<string, string> Batches() => new()
+    {
+        { "AddResolvedAsync", "mixed" }, { "AddResolvedAsync", "changed" }, { "AddResolvedAsync", "already" },
+        { "RemoveSelectedAsync", "mixed" }, { "RemoveSelectedAsync", "changed" }, { "RemoveSelectedAsync", "already" },
+    };
+
+    private static (int Changed, int Already) Counts(string batch) => batch switch
+    {
+        "mixed" => (1, 2),
+        "changed" => (3, 0),
+        _ => (0, 3),
+    };
+
+    // What the banner and the table title say of a batch of three: the rows that changed, and those already as asked apart.
+    private static (string Banner, string Title) Expected(string write, string batch)
+    {
+        var (changed, already) = Counts(batch);
+        var add = write == "AddResolvedAsync";
+        var apart = already > 0 ? $", {already} {(add ? "already member(s)" : "already absent")}" : "";
+        var banner = $"{changed} member(s) {(add ? "added to" : "removed from")} Finance Team{apart}." + (changed > 0 ? " " + GroupLine : "");
+        var title = $"{(add ? "Add resolved" : "Remove selected")}: {changed} of 3 {(add ? "added" : "removed")}{apart}";
+        return (banner, title);
+    }
+
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task Gm_ABatch_CountsTheRowsThatChanged_AndSaysTheAlreadySatisfiedApart(string write, string batch)
+    {
+        var (changed, already) = Counts(batch);
+        var answers = Enumerable.Repeat(PermissionResult.Ok("Changed (on-premises)."), changed)
+            .Concat(Enumerable.Repeat(PermissionResult.NoChange("Already as asked (on-premises)."), already)).ToArray();
+        var page = await GmPageFor(new GmGroups(answers));
+        var members = Three(i => new GroupMemberInfo
+        {
+            DisplayName = $"Member {i}",
+            Email = $"member{i}@contoso.test",
+            ObjectGuid = $"3c4d5e6f-7081-92a3-b4c5-d6e7f8091a2{i}",
+            DistinguishedName = $"CN=Member {i},OU=Users,DC=contoso,DC=test",
+            MemberKind = "User",
+        });
+        SetField(page, "ticketNumber", Ticket);
+        SetField(page, "memberList", new GroupMemberList { GroupName = Finance.Name, Members = members });
+        foreach (var member in members)
+            Field<HashSet<string>>(page, "selectedGuids")!.Add(member.ObjectGuid);
+        SetField(page, "resolution", members.Select((member, i) => new BulkIdentityList.Resolution(
+            new BulkIdentityList.Line(i + 1, $"member{i}"), BulkIdentityList.Status.Resolved,
+            new BulkIdentityList.Candidate(member.DistinguishedName, "user", $"member{i}", member.DisplayName,
+                member.Email, $"member{i}", member.Email, member.ObjectGuid),
+            "")).ToList());
+
+        await Invoke(page, write);
+
+        var (banner, title) = Expected(write, batch);
+        var shown = Field<PermissionResult>(page, "opResult")!;
+        Assert.True(shown.Success);
+        Assert.Equal(banner, shown.Message);
+        Assert.Equal(title, Field<string>(page, "bulkOutcomeTitle"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task Ssg_ABatch_CountsTheRowsThatChanged_AndSaysTheAlreadySatisfiedApart(string write, string batch)
+    {
+        var (changed, already) = Counts(batch);
+        MembershipChangeResult Answer(bool membershipChanged) => new(
+            PermissionResult.Ok(membershipChanged ? "Changed." : "Already as asked."), "member@contoso.test", "Member",
+            IsSecurityGroup: false, MembershipChanged: membershipChanged);
+        var page = SsgPageFor(new SsgGroups([.. Enumerable.Repeat(Answer(true), changed), .. Enumerable.Repeat(Answer(false), already)]));
+        var members = Three(i => new GroupMember
+        {
+            ObjectGuid = $"1f2e3d4c-5b6a-7980-a1b2-c3d4e5f6071{i}",
+            DistinguishedName = $"CN=Member {i},OU=Users,DC=contoso,DC=test",
+            DisplayName = $"Member {i}",
+            Identity = $"member{i}",
+            Kind = "User",
+            IsRemovable = true,
+        });
+        SetField(page, "selected", Owned);
+        SetField(page, "groupMembers", members);
+        foreach (var member in members)
+            Field<HashSet<string>>(page, "selectedGuids")!.Add(member.ObjectGuid);
+        SetField(page, "resolution", members.Select((member, i) => new BulkIdentityList.Resolution(
+            new BulkIdentityList.Line(i + 1, member.Identity), BulkIdentityList.Status.Resolved,
+            new BulkIdentityList.Candidate(member.DistinguishedName, "user", member.Identity, member.DisplayName,
+                $"{member.Identity}@contoso.test", member.Identity, $"{member.Identity}@contoso.test", member.ObjectGuid),
+            "")).ToList());
+
+        await Invoke(page, write);
+
+        var (banner, title) = Expected(write, batch);
+        var shown = Field<PermissionResult>(page, "changeResult")!;
+        Assert.True(shown.Success);
+        Assert.Equal(banner, shown.Message);
+        Assert.Equal(title, Field<string>(page, "bulkOutcomeTitle"));
+    }
+
+    private static List<T> Three<T>(Func<int, T> member) => [.. Enumerable.Range(0, 3).Select(member)];
+
     private static Task RunSsg(SsgPage page, string write)
     {
         SetField(page, "selected", Owned);
@@ -279,19 +385,24 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         return page;
     }
 
-    private sealed class SsgGroups(MembershipChangeResult answer) : SelfServiceGroupService(null!, null!, null!, NullLogger<SelfServiceGroupService>.Instance)
+    /// <summary>Answers each write with the next of <paramref name="answers"/>, the last one again once they run out.</summary>
+    private sealed class SsgGroups(params MembershipChangeResult[] answers) : SelfServiceGroupService(null!, null!, null!, NullLogger<SelfServiceGroupService>.Instance)
     {
+        private int _writes;
+
+        private MembershipChangeResult NextAnswer => answers[Math.Min(Interlocked.Increment(ref _writes) - 1, answers.Length - 1)];
+
         public override Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(
             string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid) =>
             Task.FromResult<IReadOnlyList<GroupMember>>([OwnedMember]);
 
         public override Task<MembershipChangeResult> ChangeMemberAsync(
             string callerSid, string groupObjectGuid, string memberIdentity, MembershipOperation operation, ClaimsPrincipal? actingUser) =>
-            Task.FromResult(answer);
+            Task.FromResult(NextAnswer);
 
         public override Task<MembershipChangeResult> RemoveListedMemberAsync(
             string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser, string? memberDn = null) =>
-            Task.FromResult(answer);
+            Task.FromResult(NextAnswer);
     }
 
     // ---- AD Attribute Editor ----------------------------------------------------------------

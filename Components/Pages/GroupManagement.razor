@@ -1178,10 +1178,11 @@
             {
                 selectedGuids.Clear();
                 bulkOutcome = outcomes;
-                bulkOutcomeTitle = $"Remove selected: {summary.Done} of {summary.Requested} removed";
+                bulkOutcomeTitle = $"Remove selected: {summary.ChangedCount} of {summary.Requested} removed{summary.AlreadyNote("already absent")}";
             }
+            // ChangedCount, not Done: a row already absent was not removed, and is said apart.
             opResult = completed = summary.Success
-                ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) removed from {group.Name}.", summary.ChangedCount > 0))
+                ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
                 : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table.");
 
             // One refresh for the whole batch, only if the operator is still looking at this group -
@@ -1341,10 +1342,11 @@
             if (IsCurrentSelection(group, current))
             {
                 bulkOutcome = outcomes;
-                bulkOutcomeTitle = $"Add resolved: {summary.Done} of {summary.Requested} added";
+                bulkOutcomeTitle = $"Add resolved: {summary.ChangedCount} of {summary.Requested} added{summary.AlreadyNote("already member(s)")}";
             }
+            // ChangedCount, not Done: a row already a member was not added, and is said apart.
             opResult = completed = summary.Success
-                ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) added to {group.Name}.", summary.ChangedCount > 0))
+                ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
                 : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table.");
             if (summary.Success)
             {

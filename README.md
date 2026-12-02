@@ -951,7 +951,9 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   "Add resolved" adds the lines that resolved to exactly one object. Every member still
   runs the single-member path (per-row authorization, protection, read-back, audit), a
   per-row outcome table shows Done / Not done with the reason, and each batch writes one
-  summary audit event (success only when every row succeeded) and one summary admin email
+  summary audit event (success only when every row succeeded) and one summary admin email.
+  The result and the table title count the members actually added or removed, and say apart
+  those already as asked ("1 member(s) added to Finance, 9 already member(s).")
 - An on-prem AD add or remove that changed membership - single, or a batch in which every row succeeded - ends its
   result with "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud
   shows it after the next sync." The app does not know whether a group, or a member added to it, is in the sync's
@@ -983,7 +985,8 @@ module previously had no README entry.)
   path (per-row authorization, eligibility, protection, read-back, audit, affected-member
   notification), a per-row outcome table shows Done / Not done with the reason, and each
   batch writes one summary audit event (success only when every row succeeded) and one
-  summary admin email
+  summary admin email. The result and the table title count the members actually added or
+  removed, and say apart those already as asked ("1 member(s) removed from Finance, 9 already absent.")
 - An add or remove that changed membership - single, or a batch in which every row succeeded - ends its result with
   "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud shows it
   after the next sync." The app does not know whether a group, or a member added to it, is in the sync's scope, so
