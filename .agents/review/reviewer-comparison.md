@@ -1864,3 +1864,7 @@ CALENDAR AND MAILBOX PERMISSIONS
 Repairs: two Opus agents - Migration (`brief-d2cf-rd.md`) and the permissions modules (`brief-d2cf-re.md`,
 which also takes the takeover agent's two stated gaps where they are small). Verified by gates and guard
 proofs; no further Codex pass (spend rule). New lessons added to `brief-d2-common.md` as item 13.
+
+OUTCOME, session check slice 1 review (2026-12-02): the seven admitted items repaired by one Opus agent,
+supervisor-gated at f3c100f6 (12445 xUnit), MERGED 22d4b924, app 2.37.58. No further Codex pass (spend rule):
+the repair range is recorded UNREVIEWED, not clean. Slice 2 is built on it and gets its own one review.
