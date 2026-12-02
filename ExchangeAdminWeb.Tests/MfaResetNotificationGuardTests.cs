@@ -86,7 +86,7 @@ public sealed class MfaResetNotificationGuardTests : IDisposable
                 return notificationSent.Task;
             });
 
-        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\operator")], "TestAuth"));
+        var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "TestAuth"));
         var authState = Substitute.For<AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(user));
         var authorization = Substitute.For<IAuthorizationService>();

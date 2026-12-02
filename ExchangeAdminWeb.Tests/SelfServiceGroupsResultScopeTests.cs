@@ -213,7 +213,7 @@ public sealed class SelfServiceGroupsResultScopeTests : IDisposable
         var page = new Page();
         var authState = Substitute.For<AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"))));
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"))));
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(_ =>

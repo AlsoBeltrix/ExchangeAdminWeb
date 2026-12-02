@@ -576,7 +576,7 @@ public sealed class CircuitMembershipRevalidator
             state.Report.Begun ? $"{detail} {state.Report.Describe()}" : detail);
     }
 
-    private static bool IsAccountSid(string? value)
+    internal static bool IsAccountSid(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return false;

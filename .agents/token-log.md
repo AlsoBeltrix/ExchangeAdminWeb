@@ -643,3 +643,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-02 six pages' not-configured notice: Opus 203K tokens; merged b8f1a139, app stays 2.37.53 (module code only); supervisor-gated at 6695a780 (12233); no review pass (repair).
 - 2026-12-02 re-check batch 2, Self-Service Groups: Opus 428K tokens; on its branch, supervisor's gate running.
 - 2026-12-02 re-check batch 2, Self-Service Groups merged d2c5bbf4, app 2.37.54; supervisor-gated at bffc061b (12269); Codex review owed with family B and the rest of G.
+- 2026-12-02 the account binding in the shared re-check (review finding G1): Opus 222K tokens; merged 8466efaf, app 2.37.55; agent-gated (12277); no review pass (repair).

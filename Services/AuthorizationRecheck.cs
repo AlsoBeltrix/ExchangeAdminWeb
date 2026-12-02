@@ -32,6 +32,9 @@ public static class AuthorizationRecheck
     /// <summary>The refusal a write that had sent nothing gives when the re-check could not be made.</summary>
     public const string UnreadableNothingWritten = Unreadable + " Nothing was written.";
 
+    /// <summary>The refusal of an ask that read a different signed-in account from the one the operation's first ask read.</summary>
+    public const string AccountChanged = "The signed-in account changed while this operation was running.";
+
     /// <summary>
     /// How long a re-check may take. It decides from the operator's token and reads of the section-access store, so a
     /// healthy one answers in milliseconds; a service asks it holding what the write needs - a throttle slot, an open
@@ -266,6 +269,9 @@ public sealed record WriteRefusal(string Message, string RefusedAt, string? Audi
     /// <summary>The step of a protected target the operator may not service.</summary>
     public const string ProtectedPrincipalStep = "ProtectedPrincipalCheck";
 
+    /// <summary>The step of an ask that read a different signed-in account from the one the operation's first ask read.</summary>
+    public const string AccountChangedStep = "AccountChanged";
+
     /// <summary>The row field that says a refusal was found at the re-check rather than at the write's first check.</summary>
     public const string AtRecheckKey = "foundAtRecheck";
 
@@ -335,11 +341,17 @@ public sealed class WritePermission
     private sealed record Policy(string Name, string Denied, string? AuditDetail);
 
     // Counted across a permission and everything built from it: the first ask is the write's check, each later one a re-check.
+    // Every ask is also held to the signed-in account the first ask read: one operation runs on one account's authority.
     private sealed class AskCounter
     {
         private int _count;
+        private string? _account;
 
         public bool NextIsARecheck() => Interlocked.Increment(ref _count) > 1;
+
+        // Set once, by the first ask that read an account; true when account is that one.
+        public bool IsTheOperationsAccount(string account) =>
+            string.Equals(Interlocked.CompareExchange(ref _account, account, null) ?? account, account, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <param name="authState">The circuit's authentication state, read afresh at every ask.</param>
@@ -402,7 +414,7 @@ public sealed class WritePermission
         if (!made)
             return new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck));
 
-        return answer.Refusal is { } refusal
+        return (AccountChangedRefusal(answer.Account) ?? answer.Refusal) is { } refusal
             ? new OperatorRecheck(null, refusal with { AtRecheck = atRecheck })
             : new OperatorRecheck(answer.Operator, null);
     }
@@ -419,14 +431,17 @@ public sealed class WritePermission
         var (made, answer) = await AuthorizationRecheck.AskAsync(async () =>
         {
             if (_revocation.IsRevoked)
-                return (false, default(T));
+                return (false, default(T), (string?)null);
 
             var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
-            return (true, await question(new WriteAsk(operatorNow, policy => HoldsAsync(operatorNow, policy))));
+            var account = AccountOf(operatorNow);
+            return (true, await question(new WriteAsk(operatorNow, policy => HoldsAsync(operatorNow, policy))), account);
         }, _logger, _write, Bound);
 
         if (!made)
             return (default, WriteRefusal.NotMade(atRecheck: false));
+        if (AccountChangedRefusal(answer.Item3) is { } changed)
+            return (default, changed);
         return answer.Item1 ? (answer.Item2, null) : (default, PolicyRefusal(_policies[0]));
     }
 
@@ -449,10 +464,38 @@ public sealed class WritePermission
     {
         var atRecheck = _asks.NextIsARecheck();
         var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(target), _logger, _write, Bound);
+        if (made && AccountChangedRefusal(answer.Account) is { } changed)
+            answer = new Decision(null, null, changed);
         return (made, answer, atRecheck);
     }
 
-    internal readonly record struct Decision(ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal);
+    /// <param name="Account">The signed-in account the ask read; null when it read none.</param>
+    internal readonly record struct Decision(ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal, string? Account = null);
+
+    // The account of a signed-in operator: its account SID, the one the session revalidation checks. Null for a principal
+    // that is not signed in, which its policies refuse. A signed-in principal without one cannot be held to an account, so
+    // the ask cannot be made.
+    private static string? AccountOf(ClaimsPrincipal operatorNow)
+    {
+        if (operatorNow.Identity?.IsAuthenticated != true)
+            return null;
+
+        var sid = operatorNow.FindFirst(ClaimTypes.PrimarySid)?.Value;
+        return CircuitMembershipRevalidator.IsAccountSid(sid)
+            ? sid
+            : throw new InvalidOperationException("The signed-in principal carries no usable account SID.");
+    }
+
+    // Null while the account read is the operation's, or none was read; otherwise the refusal. Taken by the caller that
+    // waited, never by the ask itself: one abandoned at the bound must not bind the operation late.
+    private WriteRefusal? AccountChangedRefusal(string? account)
+    {
+        if (account is null || _asks.IsTheOperationsAccount(account))
+            return null;
+
+        AuthorizationRecheck.Report(() => _logger.LogWarning("The signed-in account changed before {Write} - refusing", _write));
+        return new WriteRefusal(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep);
+    }
 
     // One ask, all of it, of the operator as read here. Reads only: it may be abandoned at the bound and finish late.
     private async Task<Decision> DecideAsync(TargetProtection? target)
@@ -462,10 +505,12 @@ public sealed class WritePermission
 
         // A circuit marked revoked keeps its principal until the revocation has been logged and audited. The mark is
         // read first, and again last for a revocation that lands while this ask runs.
+        string? account = null;
         if (_revocation.IsRevoked)
             return Refused(_policies[0]);
 
         var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
+        account = AccountOf(operatorNow);
         foreach (var policy in _policies)
         {
             if (!await HoldsAsync(operatorNow, policy.Name))
@@ -476,7 +521,7 @@ public sealed class WritePermission
         foreach (var requirement in _also)
         {
             if (await requirement(ask) is { } refusal)
-                return new Decision(null, null, refusal);
+                return new Decision(null, null, refusal, account);
         }
 
         string? servicedNote = null;
@@ -484,13 +529,13 @@ public sealed class WritePermission
         {
             var (note, refusal) = target.Decide(operatorNow);
             if (refusal is not null)
-                return new Decision(null, null, refusal);
+                return new Decision(null, null, refusal, account);
             servicedNote = note;
         }
 
-        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null);
+        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null, account);
 
-        static Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy));
+        Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy), account);
     }
 
     private static WriteRefusal PolicyRefusal(Policy policy) =>

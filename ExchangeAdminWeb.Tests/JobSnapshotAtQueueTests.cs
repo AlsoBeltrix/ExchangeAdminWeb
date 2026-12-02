@@ -46,7 +46,7 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
     public void Dispose() => _temp.Dispose();
 
     private static ClaimsPrincipal Operator(string groupSid) => new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
+        [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
 
     private BulkJob QueueMessageTraceExport(JobAuthorizationStores stores, ClaimsPrincipal? principal)
     {

@@ -1833,6 +1833,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Lockout have merged: base 0d81722f. OWNER'S DEV CHECKS: a single and a bulk add and remove succeed and say so;
   `Set-ADGroup -Identity <objectGUID>` with `-Server` the group's domain for a group in another domain of the
   forest and a nested cross-domain member; section access withdrawn between clicks refuses with an audit row.
+  (cb) THE ACCOUNT BINDING MERGED 8466efaf (app 2.37.55 at 97666396; no module version). Review finding G1 of
+  2026-12-02 repaired in the shared piece: a `WritePermission` remembers the account of its first ask (the
+  `ClaimTypes.PrimarySid` account SID, checked by the revalidator's own `IsAccountSid`, now internal) in its
+  per-permission counter object, shared by everything built from it; a later ask that reads a different account
+  refuses with "The signed-in account changed while this operation was running." (`refusedAt` `AccountChanged`,
+  told apart from a denial, an unreadable store and a protected target). AGENT-GATED at 7f25460b on the branch
+  merged with master 9498a560 (no master change since): build 19 warnings; 12277 xUnit = 12269 + 8; format;
+  diff-check; ASCII; merged tree identical outside `.agents`. A repair: NOT reviewed (spend rule). NEW FAIL-CLOSED
+  CASE, for the dev check: a signed-in principal with NO account SID now has every write through the piece
+  refused as "Authorization could not be re-checked" (under Negotiate the claim is present; the revalidator
+  already ends such a session when revalidation is on). Every module builds a fresh `WritePermission` per click
+  (checked by the agent), so the binding cannot outlive an operation. 337 test stand-ins were given a SID.
+  OWNER'S DEV CHECK: ordinary writes in two or three modules still go through; a browser reconnect by the same
+  operator mid-operation still writes.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1899,7 +1913,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.54). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.55). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

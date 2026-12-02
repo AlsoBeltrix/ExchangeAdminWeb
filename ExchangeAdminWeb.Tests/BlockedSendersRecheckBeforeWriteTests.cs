@@ -60,7 +60,8 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
     /// is revoked.
     /// </summary>
     private ClaimsPrincipal _operator = new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.Role, ServicerSid), new Claim(ClaimTypes.Role, OtherServicerSid)],
+        [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid),
+            new Claim(ClaimTypes.Role, ServicerSid), new Claim(ClaimTypes.Role, OtherServicerSid)],
         "Negotiate"));
 
     /// <summary>Whether the protection rules protect the sender.</summary>

@@ -155,7 +155,7 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
     }
 
     private static ClaimsPrincipal Operator(string groupSid) => new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
+        [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
 
     /// <summary>
     /// The page as it stands once opened by <paramref name="pageLoad"/> (the signed-in operator when not given), one found

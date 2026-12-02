@@ -157,7 +157,7 @@ internal sealed class AttributeEditorHarness : IDisposable
     /// <summary>An authenticated operator holding <paramref name="groupSids"/> (default: the module's access group).</summary>
     public static ClaimsPrincipal Operator(params string[] groupSids)
     {
-        var claims = new List<Claim> { new(ClaimTypes.Name, "EXAMPLE\\operator") };
+        var claims = new List<Claim> { new(ClaimTypes.Name, "EXAMPLE\\operator"), new(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid) };
         var groups = groupSids.Length == 0 ? new[] { OperatorSid } : groupSids;
         claims.AddRange(groups.Select(sid => new Claim(ClaimTypes.Role, sid)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth"));

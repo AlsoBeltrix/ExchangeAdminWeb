@@ -422,7 +422,7 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
     // ---- the fixture --------------------------------------------------------------------------------------------------
 
     private static ClaimsPrincipal Operator(string name, string groupSid) => new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
+        [new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test"));
 
     /// <summary>The trace page as <paramref name="user"/> opens it, holding one found message, selected, and a filled form.</summary>
     private async Task<TracePage> OpenTracePage(ClaimsPrincipal user)

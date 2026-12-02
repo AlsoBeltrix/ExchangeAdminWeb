@@ -294,7 +294,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
     private AuthenticationStateProvider Authentication(bool holdFirstCall)
     {
         var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+            [new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test")));
         var calls = 0;
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(_ =>
