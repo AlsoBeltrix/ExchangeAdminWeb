@@ -110,7 +110,7 @@ public class GroupMemberNestingProtectionTests
         // no membership read of its own.
         var selfService = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
-        Assert.Contains("GroupManagementService.IsDirectMemberOf(", selfService, StringComparison.Ordinal);
+        Assert.Contains("GroupManagementService.ReadDirectMembership(", selfService, StringComparison.Ordinal);
         Assert.DoesNotContain("IsMemberOfGroup(", selfService, StringComparison.Ordinal);
 
         var text = AdminServiceText();
@@ -577,12 +577,19 @@ public class GroupMemberNestingProtectionTests
             Assert.True(end > start, $"{label}: could not bound the membership probe - update the tripwire.");
             var body = text[start..end];
 
-            Assert.Contains(label == "admin" ? "BuildDirectMembershipFilter(groupGuid, memberDn)" : "BuildDirectMembershipFilter(groupDn, memberDn)",
-                body, StringComparison.Ordinal);
-            var iServer = body.IndexOf("ServerFromDn(groupDn)", StringComparison.Ordinal);
-            var iApply = body.IndexOf("AddParameter(\"Server\", server)", StringComparison.Ordinal);
-            Assert.True(iServer >= 0, $"{label}: the probe no longer routes to the group's own domain.");
-            Assert.True(iApply > iServer, $"{label}: -Server must be applied from the group's DN.");
+            // One observation, based at the group itself by the name it has now, read by its objectGUID: a missing group is
+            // an error, not "not a member". The alternative form of a name is never put in a search base or a filter.
+            Assert.Contains("ReadDnByGuid(ps, credential, memberGuid, memberServer)", body, StringComparison.Ordinal);
+            Assert.Contains("ReadDnByGuid(ps, credential, groupGuid, server)", body, StringComparison.Ordinal);
+            Assert.Contains("AddParameter(\"SearchBase\", groupDn)", body, StringComparison.Ordinal);
+            Assert.Contains("AddParameter(\"SearchScope\", \"Base\")", body, StringComparison.Ordinal);
+            Assert.Contains("BuildMemberLinkFilter(memberDn)", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("MemberBinding(", body, StringComparison.Ordinal);
+            Assert.Single(Regex.Matches(body, Regex.Escape("AddCommand(\"Get-ADObject\")")));
+            // The probe asks the operation's one located controller of the group's domain, which its caller names.
+            Assert.Contains("string server, string memberServer)", body, StringComparison.Ordinal);
+            Assert.Contains("AddParameter(\"Server\", server)", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("ServerFromDn(", body, StringComparison.Ordinal);
             // The back-link shape reported a real cross-domain membership as absent, which turned
             // a removal into a silent no-op ("is not a member") - Known Failure Class #2.
             Assert.DoesNotContain("memberOf=", body, StringComparison.Ordinal);
@@ -599,10 +606,10 @@ public class GroupMemberNestingProtectionTests
         Assert.True(end > start, "Could not bound ApplyMembershipChangeAsync - update the tripwire.");
         var body = text[start..end];
 
-        var iAdd = body.IndexOf("AddParameter(\"Add\", GroupManagementService.BuildMemberAttributeWrite(memberDn))", StringComparison.Ordinal);
-        var iRemove = body.IndexOf("AddParameter(\"Remove\", GroupManagementService.BuildMemberAttributeWrite(memberDn))", StringComparison.Ordinal);
-        var iServer = body.IndexOf("var writeServer = GroupManagementService.ServerFromDn(groupDn);", StringComparison.Ordinal);
-        var iApply = body.IndexOf("AddParameter(\"Server\", writeServer)", StringComparison.Ordinal);
+        var iAdd = body.IndexOf("AddParameter(\"Add\", GroupManagementService.BuildMemberAttributeWrite(memberGuid))", StringComparison.Ordinal);
+        var iRemove = body.IndexOf("AddParameter(\"Remove\", GroupManagementService.BuildMemberAttributeWrite(memberGuid))", StringComparison.Ordinal);
+        var iServer = body.IndexOf("GroupManagementService.LocateWritableControllerOf(", StringComparison.Ordinal);
+        var iApply = body.IndexOf("ps.AddParameter(\"Server\", controller)", StringComparison.Ordinal);
 
         Assert.True(iAdd >= 0 && iRemove > iAdd, "Both member-attribute writes must stay in the shared executor.");
         Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddCommand(\"Set-ADGroup\")")).Count);
@@ -613,15 +620,15 @@ public class GroupMemberNestingProtectionTests
         Assert.DoesNotContain("AddCommand(\"Remove-ADGroupMember\")", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AddParameter(\"Members\"", body, StringComparison.Ordinal);
         // The write, the pre-check and the read-back must speak about the SAME group - by its objectGUID - and the same
-        // member DN string, or a successful remove cannot be confirmed (Known Failure Class #2).
+        // member - by its objectGUID too - or a successful remove cannot be confirmed (Known Failure Class #2).
         Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddParameter(\"Identity\", groupGuid.ToString())")).Count);
-        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, groupDn, memberDn)", body, StringComparison.Ordinal);
-        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, groupDn, memberDn)", body, StringComparison.Ordinal);
+        Assert.Contains("GroupManagementService.ReadDirectMembership(ps, credential, groupGuid, memberGuid, controller, memberController)", body, StringComparison.Ordinal);
+        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller, memberController)", body, StringComparison.Ordinal);
         Assert.Contains("prepared.Write.ReadBack(", body, StringComparison.Ordinal);
-        // The write acts on the GROUP object, so it is routed by the GROUP's DN - the member may
-        // well live elsewhere. Same rule as the admin module's writes (fsr-1).
-        Assert.True(iServer > iRemove, "The write server must be derived from the group's DN.");
-        Assert.True(iApply > iServer, "-Server must be applied to whichever write was composed.");
+        // The write acts on the GROUP object, so it goes to the controller located for the GROUP's domain before any
+        // other read - the member may well live elsewhere. Same rule as the admin module's writes.
+        Assert.True(iServer >= 0 && iServer < iAdd, "The controller must be located from the group before the write is built.");
+        Assert.True(iApply > iRemove, "-Server must be applied to whichever write was composed.");
     }
 
     private static string AdminServiceText() => File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
@@ -646,9 +653,9 @@ public class GroupMemberNestingProtectionTests
         Assert.True(iResolve >= 0 && iDenial > iResolve, "Gate region not found - tripwire is stale.");
         Assert.DoesNotContain("if (resolvedMember.IsGroup)", body[iResolve..iDenial], StringComparison.Ordinal);
         var iSelf = body.IndexOf("IsSelfNest(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
-        var iCycle = body.IndexOf("BuildCycleProbeFilter(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
+        var iCycle = body.IndexOf("BuildCycleProbeFilter(groupGuid, candidateNow)", StringComparison.Ordinal);
         var iFailClosed = body.IndexOf("The nesting check could not be completed.", StringComparison.Ordinal);
-        var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateDn))", StringComparison.Ordinal);
+        var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateGuid))", StringComparison.Ordinal);
         // The read-back is the issued write's own (ConfirmAdd), by the group's objectGUID.
         var iReadback = body.IndexOf("prepared.ReadBack(_logger, \"Post-add\", member)", StringComparison.Ordinal);
 
@@ -686,7 +693,7 @@ public class GroupMemberNestingProtectionTests
         var iResolve = body.IndexOf("ResolveMemberForWrite(creds.Value, member, memberDn: memberDnHint, memberObjectGuid)", StringComparison.Ordinal);
         var iGate = body.IndexOf("CheckResolvedMemberAsync(resolvedMember.Principal!, actingUser)", StringComparison.Ordinal);
         var iDenial = body.IndexOf("return resolvedGate.Denial;", StringComparison.Ordinal);
-        var iWrite = body.IndexOf("AddParameter(\"Remove\", BuildMemberAttributeWrite(memberDnResolved))", StringComparison.Ordinal);
+        var iWrite = body.IndexOf("AddParameter(\"Remove\", BuildMemberAttributeWrite(memberGuid))", StringComparison.Ordinal);
         // The read-back is the issued write's own (ConfirmRemove), by the group's objectGUID.
         var iReadback = body.IndexOf("prepared.ReadBack(_logger, \"Post-remove\", member)", StringComparison.Ordinal);
 
@@ -719,7 +726,7 @@ public class GroupMemberNestingProtectionTests
 
         // The Remove button used to pass member.Email - the empty string for every group
         // (S5a's mislabelled listing) and a driftable identity for users.
-        Assert.Contains("RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission)", text, StringComparison.Ordinal);
+        Assert.Contains("RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission, boundGroup)", text, StringComparison.Ordinal);
         Assert.DoesNotContain("RemoveMember(member.Email)", text, StringComparison.Ordinal);
     }
 
@@ -740,7 +747,7 @@ public class GroupMemberNestingProtectionTests
         // GroupBulkActions S3 the single Add hands its held DN to AddOneAsync as memberDn, and
         // AddOneAsync is the one place the service add is called with it.
         Assert.Contains("AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true,", text, StringComparison.Ordinal);
-        Assert.Contains("AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission)", text, StringComparison.Ordinal);
+        Assert.Contains("AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission, boundGroup)", text, StringComparison.Ordinal);
 
         // Typed input has no DN: the ValueChanged handler must clear the held selection so a
         // stale DN from a previous pick cannot survive a retype.

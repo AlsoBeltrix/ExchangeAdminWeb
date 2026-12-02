@@ -401,7 +401,10 @@ public class GroupManagementService
         return new(gate.ServicedNote is not null, null, gate.ServicedNote);
     }
 
-    public virtual async Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null)
+    /// <param name="groupObjectGuid">A batch's group, bound once (<see cref="BindGroupAsync"/>): the list read after the
+    /// batch is that group's, read by its objectGUID in the domain <paramref name="groupIdentity"/> names. Null reads by
+    /// <paramref name="groupIdentity"/> as before.</param>
+    public virtual async Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null)
     {
         var creds = await GetCredentialsAsync("on-prem AD group membership lookup");
         if (creds is null)
@@ -434,7 +437,7 @@ public class GroupManagementService
             // shared error stream, so HadErrors below reports THIS read only.
             ps.Streams.Error.Clear();
             ps.AddCommand("Get-ADGroup")
-              .AddParameter("Identity", resolvedDn)
+              .AddParameter("Identity", groupObjectGuid is { } bound ? bound.ToString() : resolvedDn)
               .AddParameter("Properties", new[] { "member", "mail", "objectSid" })
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
@@ -453,6 +456,10 @@ public class GroupManagementService
                 result.Error = "The group's membership could not be read.";
                 return result;
             }
+            // A bound group is wherever it is now: everything below goes by the name it was read with.
+            if (groupObjectGuid is not null
+                && groupWithMembers.Properties["DistinguishedName"]?.Value?.ToString() is { Length: > 0 } boundDn)
+                resolvedDn = boundDn;
 
             // Query-time protection (owner ruling 2026-08-31): a protected target group reveals
             // its members only to an authorised servicer for this module - the operator learns
@@ -620,7 +627,10 @@ public class GroupManagementService
     /// What the write needs of its operator, from the page that holds the operator: asked again, with the member's and
     /// the group's servicer grants, as the last thing awaited before the write. None refuses.
     /// </param>
-    public virtual async Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null)
+    /// <param name="groupObjectGuid">The group's objectGUID a batch bound once, before its first row
+    /// (<see cref="BindGroupAsync"/>): the group is resolved by it, never again by its name, so every row writes the same
+    /// group. Null for a single change, which resolves the group as it always has.</param>
+    public virtual async Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
     {
         // kd-88: the add's two protection gates - the typed identity's below, the resolved principal's after it - are one
         // protected-principal check: one directory-read credential fetch, one timing line.
@@ -678,7 +688,9 @@ public class GroupManagementService
         try
         {
             resolvedGroup = await ThrottledAdAsync(async () => await Task.Run(
-                () => ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
+                () => groupObjectGuid is { } bound
+                    ? ResolveBoundGroupForWrite(creds.Value, bound, groupIdentity)
+                    : ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
         }
         catch (Exception ex)
         {
@@ -718,9 +730,12 @@ public class GroupManagementService
         (string username, string password, string domain) creds, ResolvedDirectoryPrincipal group, ResolvedMember resolvedMember,
         string member, string groupIdentity, string? combinedNote)
     {
-        // The write and its read-back are bound to the group's objectGUID, which a rename or a move does not change.
+        // The write and its read-back are bound to the group's objectGUID and the member's, which a rename or a move does
+        // not change.
         if (!Guid.TryParse(group.ObjectGuid, out var groupGuid))
             return (PermissionResult.Fail(GroupGuidUnread).WithServicedNote(combinedNote), null);
+        if (!Guid.TryParse(resolvedMember.Principal!.ObjectGuid, out var candidateGuid))
+            return (PermissionResult.Fail(MemberGuidUnread).WithServicedNote(combinedNote), null);
 
         Runspace? runspace = CreateDirectoryRunspace();
         PowerShell? ps = null;
@@ -737,9 +752,26 @@ public class GroupManagementService
             var resolvedGroupDn = group.DistinguishedName!;
             var candidateDn = resolvedMember.Principal!.DistinguishedName!;
 
+            // Every read of this operation and its write go to one writable controller of the group's domain.
+            var (controller, notLocated) = LocateWritableControllerOf(ps, resolvedGroupDn);
+            if (controller is null)
+                return (NoWritableControllerRefusal(notLocated).WithServicedNote(combinedNote), null);
+
+            // The member is read on a writable controller of its own domain: this one, or one located the same way.
+            var (memberController, memberNotLocated) = MemberControllerOf(ps, controller, resolvedGroupDn, candidateDn);
+            if (memberController is null)
+                return (memberNotLocated!.WithServicedNote(combinedNote), null);
+
+            // The group and the member, read again by objectGUID, must still be where their checks were made.
+            if (ChangedSinceItsChecks(ps, credential, controller, groupGuid, resolvedGroupDn, candidateGuid, candidateDn, memberController) is { } changed)
+                return (changed.WithServicedNote(combinedNote), null);
+
             // Idempotent desired-state (AC11b): an add whose member is already present succeeds
             // as a no-op - and is therefore never misreported as a cycle by the guard below.
-            if (IsDirectMemberOf(ps, credential, groupGuid, resolvedGroupDn, candidateDn))
+            var present = ReadDirectMembership(ps, credential, groupGuid, candidateGuid, controller, memberController);
+            if (present == DirectMembership.Unreadable)
+                return (MembershipUnreadRefusal().WithServicedNote(combinedNote), null);
+            if (present == DirectMembership.Member)
                 return (PermissionResult.NoChange($"{member} is already a member of {groupIdentity} (on-premises).", combinedNote), null);
 
             if (resolvedMember.IsGroup)
@@ -755,15 +787,17 @@ public class GroupManagementService
                 // transitively) - adding CANDIDATE under TARGET would then close a loop. The
                 // subject of the query is TARGET and the group searched is CANDIDATE; the
                 // mirror question ("is CANDIDATE inside TARGET?") is the benign
-                // already-a-member case handled above, never a cycle (gmn-2).
+                // already-a-member case handled above, never a cycle (gmn-2). TARGET is named by its objectGUID;
+                // CANDIDATE by the name it has now, read by its objectGUID on its own domain's controller immediately
+                // before the probe. A candidate that cannot be read is refused: the probe cannot be asked.
+                var candidateNow = ReadDnByGuid(ps, credential, candidateGuid, memberController);
+                if (candidateNow is null)
+                    return (PermissionResult.Fail(CandidateUnreadForCycle).WithServicedNote(combinedNote), null);
                 ps.AddCommand("Get-ADGroup")
-                  .AddParameter("LDAPFilter", BuildCycleProbeFilter(resolvedGroupDn, candidateDn))
+                  .AddParameter("LDAPFilter", BuildCycleProbeFilter(groupGuid, candidateNow))
                   .AddParameter("Credential", credential)
-                  .AddParameter("ErrorAction", "Stop");
-                // fsr-1: probe in the target group's own domain.
-                var cycleServer = ServerFromDn(resolvedGroupDn);
-                if (cycleServer is not null)
-                    ps.AddParameter("Server", cycleServer);
+                  .AddParameter("ErrorAction", "Stop")
+                  .AddParameter("Server", controller);
                 var cycle = ps.Invoke();
                 ps.Commands.Clear();
                 if (ps.HadErrors)
@@ -772,6 +806,10 @@ public class GroupManagementService
                     ps.Streams.Error.Clear();
                     return (PermissionResult.Fail("The nesting check could not be completed. Please try again shortly.").WithServicedNote(combinedNote), null);
                 }
+                // The probe named the candidate by the name it had when read: one renamed, or whose name another took,
+                // before the probe answered was not the one asked about.
+                if (!SameName(ReadDnByGuid(ps, credential, candidateGuid, memberController), candidateNow))
+                    return (PermissionResult.Fail(CandidateUnreadForCycle).WithServicedNote(combinedNote), null);
                 if (cycle.Count > 0)
                     return (PermissionResult.Fail($"Refused: '{member}' already contains this group (directly or through nesting), so adding it would create a membership cycle.").WithServicedNote(combinedNote), null);
             }
@@ -780,18 +818,16 @@ public class GroupManagementService
             // verbatim through the read-back failure rather than being pre-empted by a local rule that would drift from
             // AD's (AC12). The group's forward member link is written DIRECTLY (2026-09-03): the Add-ADGroupMember form made
             // the cmdlet resolve the member against this same -Server, which cannot see a member from another forest
-            // domain - see BuildMemberAttributeWrite.
+            // domain - see BuildMemberAttributeWrite. The member is named by its objectGUID, so the link written is to the
+            // member checked, whatever its name is when the write lands.
             ps.AddCommand("Set-ADGroup")
               .AddParameter("Identity", groupGuid.ToString())
-              .AddParameter("Add", BuildMemberAttributeWrite(candidateDn))
+              .AddParameter("Add", BuildMemberAttributeWrite(candidateGuid))
               .AddParameter("Credential", credential)
-              .AddParameter("ErrorAction", "Stop");
-            // fsr-1: the write operates on the group object - route to its owning domain.
-            var addServer = ServerFromDn(resolvedGroupDn);
-            if (addServer is not null)
-                ps.AddParameter("Server", addServer);
+              .AddParameter("ErrorAction", "Stop")
+              .AddParameter("Server", controller);
 
-            var prepared = new PreparedMembershipWrite(runspace, ps, credential, groupGuid, resolvedGroupDn, candidateDn);
+            var prepared = new PreparedMembershipWrite(runspace, ps, credential, groupGuid, candidateGuid, controller, memberController);
             runspace = null;
             ps = null;
             return (null, prepared);
@@ -812,7 +848,7 @@ public class GroupManagementService
 
         var after = prepared.ReadBack(_logger, "Post-add", member);
         if (after == DirectMembership.Unreadable)
-            return PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note);
+            return NotConfirmed(ChangeNotConfirmed).WithServicedNote(note);
         if (after != DirectMembership.Member)
         {
             // pgwt-7: every post-override failure carries the note - see WithServicedNote.
@@ -827,15 +863,149 @@ public class GroupManagementService
     private const string ChangeNotConfirmed =
         "The change could not be confirmed after writing. Reload the member list to check the current membership.";
 
+    /// <summary>What a not-confirmed membership change names as unconfirmed (<see cref="PermissionResult.UnconfirmedRights"/>).</summary>
+    internal const string MembershipChange = "Membership";
+
+    /// <summary>
+    /// A membership write that was sent and whose read-back could not be made: whether it took is not known, so it is
+    /// neither done nor failed (<see cref="PermissionResult.Unconfirmed"/>) - shown "Not confirmed", audited Undetermined,
+    /// mailed as an outcome not known. Both group modules.
+    /// </summary>
+    internal static PermissionResult NotConfirmed(string message) =>
+        new() { Success = false, Message = message, UnconfirmedRights = [MembershipChange] };
+
     internal const string GroupGuidUnread =
         "The group's objectGUID could not be read, so the change cannot be bound to it. Nothing was written.";
 
+    internal const string MemberGuidUnread =
+        "The member's objectGUID could not be read, so the change cannot be bound to it. Nothing was written.";
+
     /// <summary>
-    /// A membership write built in full, and the session it is issued on: the group by its objectGUID, routed to the
-    /// domain its distinguished name names, and the member by its distinguished name. Both group modules' writes.
+    /// One writable controller of the domain <paramref name="distinguishedName"/> names, located on <paramref name="ps"/>
+    /// (<see cref="DomainControllerLocator.LocateWritable"/>), or null with the reason. Every read of one membership
+    /// operation and its write name it, so each is answered by the controller that took the others. Both group modules.
+    /// </summary>
+    internal static (string? Controller, string? NotLocated) LocateWritableControllerOf(PowerShell ps, string? distinguishedName)
+    {
+        var domain = ServerFromDn(distinguishedName);
+        return domain is null
+            ? (null, "its distinguished name names no domain")
+            : DomainControllerLocator.LocateWritable(ps, domain);
+    }
+
+    /// <summary>The refusal of a membership operation for which no writable controller of the group's domain was located.</summary>
+    internal static string NoWritableController(string? notLocated) =>
+        $"No writable domain controller of the group's domain could be located ({notLocated}): the membership was not read and nothing was written.";
+
+    /// <summary>The step a membership operation is refused at when no writable controller was located: nothing was sent.</summary>
+    internal const string ControllerLocationStep = "DomainControllerLocation";
+
+    /// <summary>The step a membership operation is refused at when its group or member is not where it was checked.</summary>
+    internal const string ChangedSinceCheckedStep = "ChangedSinceChecked";
+
+    /// <summary>A membership operation refused before anything was sent, at <paramref name="step"/>: its record says so.</summary>
+    internal static PermissionResult RefusedBeforeWrite(string message, string step) =>
+        new() { Success = false, Message = message, RefusedBeforeWrite = step };
+
+    /// <summary>The refusal of a membership operation for which no writable controller was located, recorded as nothing sent.</summary>
+    internal static PermissionResult NoWritableControllerRefusal(string? notLocated) =>
+        RefusedBeforeWrite(NoWritableController(notLocated), ControllerLocationStep);
+
+    /// <summary>The refusal of a group or member read again by its objectGUID that is not where its checks were made.</summary>
+    internal static string ChangedSinceChecked(string what) =>
+        $"The {what} changed in the directory since it was checked; nothing was written; load the group again.";
+
+    /// <summary>
+    /// The refusal of a membership write whose group or member, read again by its objectGUID at the write's preparation,
+    /// is not where its protection check and target gate were made - its distinguished name is not the one they were
+    /// made on, or it cannot be read. The checks are not made again at the send, and the write goes by objectGUID, so an
+    /// object moved since - into a protected container among others - would be written on its earlier clearance. A
+    /// harmless rename is refused too; the administrator loads the group again. Null when both are where they were
+    /// checked. The member is read on <paramref name="memberController"/> (<see cref="MemberControllerOf"/>). Both group
+    /// modules; a module that checks no group passes null for it.
+    /// </summary>
+    internal static PermissionResult? ChangedSinceItsChecks(
+        PowerShell ps, PSCredential credential, string controller,
+        Guid? groupGuid, string? checkedGroupDn, Guid memberGuid, string checkedMemberDn, string memberController)
+    {
+        if (groupGuid is { } group && !SameName(ReadDnByGuid(ps, credential, group, controller), checkedGroupDn))
+            return RefusedBeforeWrite(ChangedSinceChecked("group"), ChangedSinceCheckedStep);
+
+        return SameName(ReadDnByGuid(ps, credential, memberGuid, memberController), checkedMemberDn)
+            ? null
+            : RefusedBeforeWrite(ChangedSinceChecked("member"), ChangedSinceCheckedStep);
+    }
+
+    /// <summary>
+    /// The writable controller a membership operation reads its member on, located once for the operation:
+    /// <paramref name="controller"/> when the member is in the group's domain, otherwise one writable controller of the
+    /// member's own domain located the same way; or, when none was located, the refusal (nothing sent). Both group modules.
+    /// </summary>
+    internal static (string? Controller, PermissionResult? NotLocated) MemberControllerOf(
+        PowerShell ps, string controller, string? groupDn, string memberDn)
+    {
+        var memberDomain = ServerFromDn(memberDn);
+        if (groupDn is null || memberDomain is null
+            || string.Equals(memberDomain, ServerFromDn(groupDn), StringComparison.OrdinalIgnoreCase))
+            return (controller, null);
+
+        var (located, notLocated) = DomainControllerLocator.LocateWritable(ps, memberDomain);
+        return located is null
+            ? (null, RefusedBeforeWrite(
+                $"No writable domain controller of the member's domain could be located ({notLocated}): nothing was written.",
+                ControllerLocationStep))
+            : (located, null);
+    }
+
+    /// <summary>
+    /// The refusal of a group add whose group being added could not be read for the nesting-cycle probe, or was renamed
+    /// while the probe was asked.
+    /// </summary>
+    internal const string CandidateUnreadForCycle =
+        "The group being added could not be read, so the nesting check could not be made. Nothing was written.";
+
+    /// <summary>The step a membership operation is refused at when its membership could not be read before the write.</summary>
+    internal const string MembershipUnreadStep = "MembershipRead";
+
+    /// <summary>
+    /// The refusal of a membership operation whose membership, read before the write, could not be established - the group
+    /// or the member could not be read, or changed while it was read: recorded as nothing sent.
+    /// </summary>
+    internal static PermissionResult MembershipUnreadRefusal() =>
+        RefusedBeforeWrite("The group's membership could not be read, so nothing was written; load the group again.", MembershipUnreadStep);
+
+    private static bool SameName(string? now, string? checkedDn) =>
+        now is not null && checkedDn is not null && string.Equals(now, checkedDn, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The distinguished name an object has now, read by its objectGUID on <paramref name="server"/>; null when it cannot be read.</summary>
+    private static string? ReadDnByGuid(PowerShell ps, PSCredential credential, Guid id, string server)
+    {
+        ps.Streams.Error.Clear();
+        ps.AddCommand("Get-ADObject")
+          .AddParameter("Identity", id.ToString())
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop")
+          .AddParameter("Server", server);
+        PSObject? found;
+        try { found = ps.Invoke().FirstOrDefault(o => o is not null); }
+        catch (Exception) { found = null; }
+        finally { ps.Commands.Clear(); }
+        if (found is null || ps.HadErrors)
+        {
+            ps.Streams.Error.Clear();
+            return null;
+        }
+        return found.Properties["DistinguishedName"]?.Value?.ToString();
+    }
+
+    /// <summary>
+    /// A membership write built in full, and the session it is issued on: the group and the member each by its objectGUID,
+    /// on the one controller every read of the operation went to (the member read on its own domain's,
+    /// <paramref name="memberController"/>). Both group modules' writes.
     /// </summary>
     internal sealed class PreparedMembershipWrite(
-        Runspace runspace, PowerShell ps, PSCredential credential, Guid groupGuid, string groupDn, string memberDn) : IDisposable
+        Runspace runspace, PowerShell ps, PSCredential credential, Guid groupGuid, Guid memberGuid, string controller,
+        string memberController) : IDisposable
     {
         /// <summary>Issues the write built: the error it ended with, or null. Only the command sits inside the try.</summary>
         public Exception? Issue()
@@ -852,7 +1022,7 @@ public class GroupManagementService
         {
             try
             {
-                return ReadDirectMembership(ps, credential, groupGuid, groupDn, memberDn);
+                return ReadDirectMembership(ps, credential, groupGuid, memberGuid, controller, memberController);
             }
             catch (Exception ex)
             {
@@ -916,7 +1086,8 @@ public class GroupManagementService
     /// the identity key, the DN only routes the lookup to the owning domain's server - a
     /// foreign-domain member's partition does not exist on the local domain's DCs.</param>
     /// <param name="permission">See <see cref="AddMemberAsync"/>: asked again as the last thing awaited before the write; none refuses.</param>
-    public virtual async Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null)
+    /// <param name="groupObjectGuid">See <see cref="AddMemberAsync"/>: a batch's group, bound once.</param>
+    public virtual async Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
     {
         // lst-1: a listed row whose immutable identity could not be resolved is INERT. The page
         // sends the row's ObjectGuid verbatim, so a blank (non-null) GUID means exactly that
@@ -971,7 +1142,9 @@ public class GroupManagementService
         try
         {
             resolvedGroup = await ThrottledAdAsync(async () => await Task.Run(
-                () => ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
+                () => groupObjectGuid is { } bound
+                    ? ResolveBoundGroupForWrite(creds.Value, bound, groupIdentity)
+                    : ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
         }
         catch (Exception ex)
         {
@@ -1009,9 +1182,12 @@ public class GroupManagementService
         (string username, string password, string domain) creds, ResolvedDirectoryPrincipal group, ResolvedMember resolvedMember,
         string member, string groupIdentity, string? combinedNote)
     {
-        // The write and its read-back are bound to the group's objectGUID, which a rename or a move does not change.
+        // The write and its read-back are bound to the group's objectGUID and the member's, which a rename or a move does
+        // not change.
         if (!Guid.TryParse(group.ObjectGuid, out var groupGuid))
             return (PermissionResult.Fail(GroupGuidUnread).WithServicedNote(combinedNote), null);
+        if (!Guid.TryParse(resolvedMember.Principal!.ObjectGuid, out var memberGuid))
+            return (PermissionResult.Fail(MemberGuidUnread).WithServicedNote(combinedNote), null);
 
         Runspace? runspace = CreateDirectoryRunspace();
         PowerShell? ps = null;
@@ -1026,28 +1202,42 @@ public class GroupManagementService
             var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
             // pgwt T2: the DN comes from the SAME snapshot the target gate cleared.
             var resolvedGroupDn = group.DistinguishedName!;
-            var memberDnResolved = resolvedMember.Principal!.DistinguishedName!;
+
+            // Every read of this operation and its write go to one writable controller of the group's domain.
+            var (controller, notLocated) = LocateWritableControllerOf(ps, resolvedGroupDn);
+            if (controller is null)
+                return (NoWritableControllerRefusal(notLocated).WithServicedNote(combinedNote), null);
+
+            // The member is read on a writable controller of its own domain: this one, or one located the same way.
+            var memberDn = resolvedMember.Principal!.DistinguishedName!;
+            var (memberController, memberNotLocated) = MemberControllerOf(ps, controller, resolvedGroupDn, memberDn);
+            if (memberController is null)
+                return (memberNotLocated!.WithServicedNote(combinedNote), null);
+
+            // The group and the member, read again by objectGUID, must still be where their checks were made.
+            if (ChangedSinceItsChecks(ps, credential, controller, groupGuid, resolvedGroupDn, memberGuid, memberDn, memberController) is { } changed)
+                return (changed.WithServicedNote(combinedNote), null);
 
             // Idempotent desired-state: removing a member that is not present is a no-op.
-            if (!IsDirectMemberOf(ps, credential, groupGuid, resolvedGroupDn, memberDnResolved))
+            var present = ReadDirectMembership(ps, credential, groupGuid, memberGuid, controller, memberController);
+            if (present == DirectMembership.Unreadable)
+                return (MembershipUnreadRefusal().WithServicedNote(combinedNote), null);
+            if (present == DirectMembership.NotMember)
                 return (PermissionResult.NoChange($"{member} is not a member of {groupIdentity} (on-premises).", combinedNote), null);
 
             // Same member-attribute write as the add path (2026-09-03): Remove-ADGroupMember
             // resolved the member on the group's DC and failed on a cross-domain nested member -
             // see BuildMemberAttributeWrite. -Confirm stays false so no host preference can
-            // turn this write into a prompt. Built in full before the ask.
+            // turn this write into a prompt. Built in full before the ask, the member named by its objectGUID.
             ps.AddCommand("Set-ADGroup")
               .AddParameter("Identity", groupGuid.ToString())
-              .AddParameter("Remove", BuildMemberAttributeWrite(memberDnResolved))
+              .AddParameter("Remove", BuildMemberAttributeWrite(memberGuid))
               .AddParameter("Credential", credential)
               .AddParameter("Confirm", false)
-              .AddParameter("ErrorAction", "Stop");
-            // fsr-1: the write operates on the group object - route to its owning domain.
-            var removeServer = ServerFromDn(resolvedGroupDn);
-            if (removeServer is not null)
-                ps.AddParameter("Server", removeServer);
+              .AddParameter("ErrorAction", "Stop")
+              .AddParameter("Server", controller);
 
-            var prepared = new PreparedMembershipWrite(runspace, ps, credential, groupGuid, resolvedGroupDn, memberDnResolved);
+            var prepared = new PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller, memberController);
             runspace = null;
             ps = null;
             return (null, prepared);
@@ -1069,7 +1259,7 @@ public class GroupManagementService
 
         var after = prepared.ReadBack(_logger, "Post-remove", member);
         if (after == DirectMembership.Unreadable)
-            return PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note);
+            return NotConfirmed(ChangeNotConfirmed).WithServicedNote(note);
         if (after != DirectMembership.NotMember)
         {
             // pgwt-7: every post-override failure carries the note - see WithServicedNote.
@@ -1211,6 +1401,14 @@ public class GroupManagementService
     }
 
     /// <summary>
+    /// The cycle probe of the write path: <see cref="BuildCycleProbeFilter(string, string)"/> with TARGET named by its
+    /// objectGUID - the identity the write goes by - and CANDIDATE by the distinguished name it has now
+    /// (<paramref name="candidateDnNow"/>, read by its objectGUID immediately before the probe), escaped. Pure.
+    /// </summary>
+    internal static string BuildCycleProbeFilter(Guid targetGroupGuid, string candidateDnNow) =>
+        $"(&{VerifyFilters.AnyGuid([targetGroupGuid.ToString()])}(memberOf:1.2.840.113556.1.4.1941:={ProtectedPrincipalService.EscapeLdapFilter(candidateDnNow)}))";
+
+    /// <summary>
     /// DIRECT-membership probe for the idempotency pre-checks and post-write read-backs, shared by
     /// both group modules (2026-09-02). The SUBJECT is the GROUP and the match is on its forward
     /// <c>member</c> link, so the query must run against the GROUP's own domain
@@ -1240,6 +1438,22 @@ public class GroupManagementService
     }
 
     /// <summary>
+    /// The filter of the membership read based at the group itself (<see cref="ReadDirectMembership"/>): the group's
+    /// forward <c>member</c> link holds the member named by the distinguished name it has now (read by its objectGUID
+    /// immediately before), escaped. Pure.
+    /// </summary>
+    internal static string BuildMemberLinkFilter(string memberDnNow) =>
+        $"(member={ProtectedPrincipalService.EscapeLdapFilter(memberDnNow)})";
+
+    /// <summary>
+    /// A member named by its objectGUID in Active Directory's alternative form of a distinguished name,
+    /// <c>&lt;GUID=...&gt;</c>, for the member VALUE of a membership write only: [MS-ADTS] 3.1.1.3.1.2.4 states the form
+    /// is accepted as an attribute value in a modify. It is never put in a filter or a search base, where the
+    /// specification does not state it; there an object is named by the name it has now, read by its objectGUID. Pure.
+    /// </summary>
+    internal static string MemberBinding(Guid memberGuid) => $"<GUID={memberGuid}>";
+
+    /// <summary>
     /// The <c>member</c>-attribute payload for a membership WRITE, shared by both group modules
     /// (2026-09-03). <c>Add-ADGroupMember</c>/<c>Remove-ADGroupMember</c> make the CMDLET resolve
     /// every -Members value, and it resolves them against the -Server the write is routed to -
@@ -1257,6 +1471,14 @@ public class GroupManagementService
     /// </summary>
     internal static System.Collections.Hashtable BuildMemberAttributeWrite(string memberDn)
         => new(StringComparer.OrdinalIgnoreCase) { { "member", memberDn } };
+
+    /// <summary>
+    /// The membership write of both group modules: <see cref="BuildMemberAttributeWrite(string)"/> with the member named
+    /// by its objectGUID (<see cref="MemberBinding"/>), so the link written is to the object whose protection was checked
+    /// even when it was renamed, or another took its name, while the write waited. Pure.
+    /// </summary>
+    internal static System.Collections.Hashtable BuildMemberAttributeWrite(Guid memberGuid)
+        => BuildMemberAttributeWrite(MemberBinding(memberGuid));
 
     /// <summary>
     /// Derives the owning domain's DNS name from a distinguished name's DC components
@@ -1457,22 +1679,6 @@ public class GroupManagementService
         }
     }
 
-    /// <summary>
-    /// Direct-membership read used by the idempotency pre-checks and the post-write read-backs
-    /// (S5b, mirroring the self-service module). Class-agnostic; throws on a read error so an
-    /// unverifiable outcome fails closed rather than reading as success. Asks the GROUP object, in
-    /// the GROUP's own domain, for its forward <c>member</c> link - see
-    /// <see cref="BuildDirectMembershipFilter"/> for why the member-side back-link cannot answer
-    /// this question across domains (2026-09-02). Both group modules' pre-checks.
-    /// </summary>
-    internal static bool IsDirectMemberOf(PowerShell ps, PSCredential credential, Guid groupGuid, string groupDn, string memberDn) =>
-        ReadDirectMembership(ps, credential, groupGuid, groupDn, memberDn) switch
-        {
-            DirectMembership.Member => true,
-            DirectMembership.NotMember => false,
-            _ => throw new InvalidOperationException("Could not read the group's membership."),
-        };
-
     /// <summary>What a read of a group's direct membership established.</summary>
     internal enum DirectMembership
     {
@@ -1487,39 +1693,33 @@ public class GroupManagementService
     }
 
     /// <summary>
-    /// The direct-membership read of both group modules' pre-checks and read-backs, bound to the GROUP's objectGUID - which
-    /// a rename or a move does not change - in the group's own domain (<see cref="ServerFromDn"/>). The group itself is
-    /// read first: only a group that was read can say a member is not in it, so a group that cannot be read - gone,
-    /// moved out of reach, or a read that failed - is <see cref="DirectMembership.Unreadable"/>, never "not a member".
-    /// Then the group's forward <c>member</c> link is matched (<see cref="BuildDirectMembershipFilter(Guid, string)"/>).
+    /// The direct-membership read of both group modules' pre-checks and read-backs, bound to the GROUP's objectGUID and the
+    /// MEMBER's - which a rename or a move does not change. The member is read by its objectGUID on
+    /// <paramref name="memberServer"/> (its own domain's writable controller) and the group by its objectGUID on the
+    /// operation's one writable controller of the group's domain (<paramref name="server"/>), each for the name it has
+    /// now; then ONE search based at the group's current name, base scope, whose filter matches the group's forward
+    /// <c>member</c> link to the member's current name (<see cref="BuildMemberLinkFilter"/>). Either object that cannot be
+    /// read, a group moved or gone since its read (the base search's error, not an empty answer), a member whose name is
+    /// not the one the filter used when it is read again after the search, and a read that failed are
+    /// <see cref="DirectMembership.Unreadable"/>, never "not a member"; only the group's own row (its objectGUID
+    /// checked) is "member". The filter is decided by the controller, so a group with very many members is answered the
+    /// same way.
     /// </summary>
-    internal static DirectMembership ReadDirectMembership(PowerShell ps, PSCredential credential, Guid groupGuid, string groupDn, string memberDn)
+    internal static DirectMembership ReadDirectMembership(
+        PowerShell ps, PSCredential credential, Guid groupGuid, Guid memberGuid, string server, string memberServer)
     {
-        var server = ServerFromDn(groupDn);
+        if (ReadDnByGuid(ps, credential, memberGuid, memberServer) is not { } memberDn
+            || ReadDnByGuid(ps, credential, groupGuid, server) is not { } groupDn)
+            return DirectMembership.Unreadable;
 
         ps.Streams.Error.Clear();
         ps.AddCommand("Get-ADObject")
-          .AddParameter("Identity", groupGuid.ToString())
+          .AddParameter("SearchBase", groupDn)
+          .AddParameter("SearchScope", "Base")
+          .AddParameter("LDAPFilter", BuildMemberLinkFilter(memberDn))
           .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop");
-        if (server is not null)
-            ps.AddParameter("Server", server);
-        PSObject? group;
-        try { group = ps.Invoke().FirstOrDefault(o => o is not null); }
-        catch (Exception) { group = null; }
-        finally { ps.Commands.Clear(); }
-        if (group is null || ps.HadErrors)
-        {
-            ps.Streams.Error.Clear();
-            return DirectMembership.Unreadable;
-        }
-
-        ps.AddCommand("Get-ADObject")
-          .AddParameter("LDAPFilter", BuildDirectMembershipFilter(groupGuid, memberDn))
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop");
-        if (server is not null)
-            ps.AddParameter("Server", server);
+          .AddParameter("ErrorAction", "Stop")
+          .AddParameter("Server", server);
         System.Collections.ObjectModel.Collection<PSObject>? found;
         try { found = ps.Invoke(); }
         catch (Exception) { found = null; }
@@ -1530,7 +1730,18 @@ public class GroupManagementService
             return DirectMembership.Unreadable;
         }
 
-        return found.Any(o => o is not null) ? DirectMembership.Member : DirectMembership.NotMember;
+        // The filter named the member by the name it had when read: a member renamed, or whose name another took, before
+        // the search answered was not the one asked about, so the answer says nothing of it.
+        if (!SameName(ReadDnByGuid(ps, credential, memberGuid, memberServer), memberDn))
+            return DirectMembership.Unreadable;
+
+        var rows = found.Where(o => o is not null).ToList();
+        if (rows.Count == 0)
+            return DirectMembership.NotMember;
+        // Only the group itself can answer: a row that is not it says nothing of this membership.
+        return rows.Count == 1 && Guid.TryParse(rows[0].Properties["ObjectGUID"]?.Value?.ToString(), out var answered) && answered == groupGuid
+            ? DirectMembership.Member
+            : DirectMembership.Unreadable;
     }
 
     // Internal virtual as a TEST SEAM (this project exposes internals to the test assembly):
@@ -1752,6 +1963,85 @@ public class GroupManagementService
         }
 
         return ResolvedMember.Failed($"AD group not found. Tried: {string.Join(", ", candidates)}");
+    }
+
+    /// <summary>
+    /// The group a batch bound before its first row, resolved again for one row's write by that objectGUID - never by
+    /// its name, which another group can have taken since - into the same full snapshot <see cref="ResolveGroupForWrite"/>
+    /// builds, read in the domain the selection's distinguished name (<paramref name="groupIdentity"/>) names. A group
+    /// that cannot be read by it is refused. Internal virtual as a TEST SEAM, like ResolveGroupForWrite.
+    /// </summary>
+    internal virtual ResolvedMember ResolveBoundGroupForWrite(
+        (string username, string password, string domain) creds, Guid groupObjectGuid, string groupIdentity)
+    {
+        using var runspace = CreateDirectoryRunspace();
+        runspace.Open();
+        using var ps = PowerShell.Create();
+        ps.Runspace = runspace;
+        ActiveDirectoryModuleImport.Import(ps);
+
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
+        ps.Streams.Error.Clear();
+        ps.AddCommand("Get-ADGroup")
+          .AddParameter("Identity", groupObjectGuid.ToString())
+          .AddParameter("Properties", new[] { "mail", "objectSid" })
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop");
+        var server = ServerFromDn(groupIdentity);
+        if (server is not null)
+            ps.AddParameter("Server", server);
+        PSObject? g;
+        try { g = ps.Invoke().FirstOrDefault(o => o is not null); }
+        catch (Exception) { g = null; }
+        finally { ps.Commands.Clear(); }
+        var dn = g?.Properties["DistinguishedName"]?.Value?.ToString();
+        if (g is null || ps.HadErrors || string.IsNullOrWhiteSpace(dn)
+            || !Guid.TryParse(g.Properties["ObjectGUID"]?.Value?.ToString(), out var read) || read != groupObjectGuid)
+        {
+            ps.Streams.Error.Clear();
+            return ResolvedMember.Failed(BoundGroupUnread);
+        }
+
+        return new ResolvedMember(new ResolvedDirectoryPrincipal(
+            Source: "GroupManagementService-AD",
+            DisplayName: g.Properties["Name"]?.Value?.ToString() ?? dn,
+            UserPrincipalName: string.Empty,
+            SamAccountName: g.Properties["SamAccountName"]?.Value?.ToString(),
+            PrimarySmtpAddress: g.Properties["mail"]?.Value?.ToString(),
+            DistinguishedName: dn,
+            ObjectGuid: groupObjectGuid.ToString(),
+            EntraObjectId: null,
+            ObjectSid: ProtectedPrincipalService.ObjectSidOf(g)), IsGroup: true, Error: null);
+    }
+
+    internal const string BoundGroupUnread =
+        "The group this batch began on could not be read by its objectGUID, so nothing was written for this member. Load the group again.";
+
+    /// <summary>
+    /// The objectGUID of the group a batch is about to change, resolved once - before its first row - exactly as a
+    /// single change resolves it; every row and the member list read after the batch then go by it
+    /// (<see cref="AddMemberAsync"/>'s groupObjectGuid). Null with the reason when it cannot be resolved.
+    /// </summary>
+    public virtual async Task<(Guid? Guid, string? Error)> BindGroupAsync(GroupInfo group)
+    {
+        var creds = await GetCredentialsAsync("on-prem AD group binding for a batch");
+        if (creds is null)
+            return (null, "AD credentials unavailable.");
+        try
+        {
+            var resolved = await ThrottledAdAsync(async () => await Task.Run(
+                () => ResolveGroupForWrite(creds.Value, group.SamAccountName, group.Identity)));
+            if (resolved.Error is not null)
+                return (null, resolved.Error);
+            return Guid.TryParse(resolved.Principal?.ObjectGuid, out var id)
+                ? (id, null)
+                : (null, GroupGuidUnread);
+        }
+        catch (Exception ex)
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(ex, "Could not bind group {Group} for a batch", group.Identity));
+            return (null, "The group could not be resolved right now. Please try again shortly.");
+        }
     }
 
     /// <summary>
