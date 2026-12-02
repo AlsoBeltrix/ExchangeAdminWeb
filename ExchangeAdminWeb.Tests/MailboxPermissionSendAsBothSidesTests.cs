@@ -2791,6 +2791,30 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal("Every row's outcome is in the run's report (Download Full Report, on the page) and in the audit log.", lines[3]);
     }
 
+    // A CSV removal on a cloud-only mailbox with no entry of the grantee's own to remove, and an inherited entry that
+    // still grants Send As: the row and the run's administrators' mail say both - never that the grantee did not have it.
+    [Fact]
+    public async Task ACsvRemovalOnACloudOnlyMailbox_WithNothingToRemove_AndAnInheritedEntry_SaysBothFacts_InTheRowAndTheRunMail()
+    {
+        var validator = HybridValidator();
+        var grantee = (Guid)((Hashtable)_h.Mailboxes[CloudGrantee]!)["Guid"]!;
+        _h.SendAsInherited[$"EXO|{CloudBoxGuid:D}|{grantee:D}"] = true;
+        _h.Warnings["Remove-RecipientPermission"] = "Can't remove the access control entry on the object because the ACE isn't present.";
+
+        var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
+            new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{CloudBox},{CloudGrantee},False,True,False\n")),
+            isAdd: false, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
+            reauthorize: () => Task.FromResult<string?>(null));
+
+        var entry = Assert.Single(bulk.Entries);
+        Assert.Equal("SUCCESS", entry.Status);
+        var still = $"Note: {MailboxPermissionService.InheritedEntryStillGrants} in Exchange Online, so {CloudGrantee} can still send as this mailbox.";
+        Assert.Equal($"No change: {CloudGrantee} had no SendAs entry of their own on {CloudBox} to remove (Exchange reported nothing to remove). {still}", entry.Message);
+        var mail = bulk.AdminMailDetail();
+        Assert.NotNull(mail);
+        Assert.Contains($"STILL ALLOWED - data row 1: {CloudBox} / {CloudGrantee} ({entry.Permission}): {still}", mail.Split('\n'));
+    }
+
     [Fact]
     public async Task ACsvRowWhoseAuditRowsWereNotWritten_SaysSoInItsEntry_AndItsResultStands()
     {

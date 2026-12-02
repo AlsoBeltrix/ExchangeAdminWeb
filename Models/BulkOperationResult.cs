@@ -35,7 +35,8 @@ public class BulkOperationResult
     /// </summary>
     /// <remarks>
     /// After the failed rows, and when there are none: the rows that succeeded and whose audit row could not be written,
-    /// each by its number, target, user and right. A run with neither kind of row has nothing to say, and the mail
+    /// each by its number, target, user and right; then the rows that changed a built-in calendar entry, and the
+    /// removal rows that leave the grantee able to send. A run with none of these rows has nothing to say, and the mail
     /// reports success alone.
     /// Bounded, so one mail stays one mail for a file of any size: at most <see cref="AdminMailRowLimit"/> rows of each
     /// kind are named and each reason is cut at <see cref="AdminMailReasonLimit"/> characters. What is left out is counted, and
@@ -59,7 +60,8 @@ public class BulkOperationResult
         var failed = rows.Where(row => row.Entry.Status != "SUCCESS").ToList();
         var notRecorded = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.AuditRowNotWritten).ToList();
         var noGrantee = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.NoGranteeNotified is not null).ToList();
-        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0)
+        var stillAllowed = rows.Where(row => row.Entry.Status == "SUCCESS" && row.Entry.StillAllowed is not null).ToList();
+        if (failed.Count == 0 && notRecorded.Count == 0 && noGrantee.Count == 0 && stillAllowed.Count == 0)
             return null;
 
         var lines = new List<string>();
@@ -100,6 +102,13 @@ public class BulkOperationResult
             lines.Add($"NO GRANTEE NOTIFIED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {entry.NoGranteeNotified}");
         if (noGrantee.Count > AdminMailRowLimit)
             lines.Add($"... and {noGrantee.Count - AdminMailRowLimit} more such row(s), not listed here.");
+
+        // A removal that succeeded and leaves the grantee able to send: the entry it was for is gone, and what still
+        // grants the right is said, so nobody reads the run as having taken the right away.
+        foreach (var (entry, row) in stillAllowed.Take(AdminMailRowLimit))
+            lines.Add($"STILL ALLOWED - data row {row}: {entry.Target} / {entry.User} ({entry.Permission}): {entry.StillAllowed}");
+        if (stillAllowed.Count > AdminMailRowLimit)
+            lines.Add($"... and {stillAllowed.Count - AdminMailRowLimit} more such row(s), not listed here.");
 
         lines.Add(DataRowNumbering);
         lines.Add(notRecorded.Count > 0
@@ -168,6 +177,12 @@ public class BulkOperationEntry
     /// run's administrator mail names such a row.
     /// </summary>
     public string? NoGranteeNotified { get; init; }
+
+    /// <summary>
+    /// For a removal row that succeeded and leaves an entry that still lets the grantee send - inherited, or for a wider
+    /// right - what still grants it; null for every other row. The run's administrator mail names such a row.
+    /// </summary>
+    public string? StillAllowed { get; init; }
 }
 
 public class MailboxPermissionCsvRow

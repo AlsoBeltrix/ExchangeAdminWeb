@@ -2063,6 +2063,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                         Status = "SUCCESS",
                         Message = BulkRowMessage(result, row.User, row.Target, isAdd) + notRecorded,
                         AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
+                        StillAllowed = isAdd ? null : StillSendsAfterRemoval(result, row.User), // and so is a removal that leaves the grantee able to send
                     });
                     successCount++;
                 }
@@ -2249,13 +2250,34 @@ public class MailboxPermissionService : ExchangeServiceBase
                 ? $"{result.Message} ({rights}: already in place, nothing changed.)"
                 : $"{result.Message} ({rights}: already absent, nothing changed.)";
 
+        // A removal that had nothing to remove and leaves an entry that still grants Send As says both: there was no
+        // entry of the grantee's own to remove, and what still lets them send - never that they did not have the right.
+        var left = isAdd || !answered.Contains("SendAs") ? null : result.SendAsSides?.FirstOrDefault(side => side.Settled && side.Inherited != SendAsInherited.None);
         var noChange = isAdd
             ? $"No change: {user} already had {rights} on {target} (Exchange reported nothing to grant)."
+            : left is not null
+            ? $"No change: {user} had no {rights} entry of their own on {target} to remove (Exchange reported nothing to remove). {StillSendsSaid(left, user)}"
             : $"No change: {user} did not have {rights} on {target} (Exchange reported nothing to remove).";
         return found is null
             ? noChange
             : $"{noChange} {MailboxPermissionOutcome.FoundAfterError("SendAs", user, target, found.Note ?? "")}";
     }
+
+    /// <summary>
+    /// What a settled removal side that leaves an allowing entry says of it, for a row and the run's administrators'
+    /// mail: "Note: an inherited entry still grants Send As in Exchange Online, so jdoe can still send as this mailbox."
+    /// </summary>
+    internal static string StillSendsSaid(SendAsSide side, string user) =>
+        $"Note: {LeftBehind(side)} {SendAsSide.In(side.Side)}, so {user} {(side.Inherited == SendAsInherited.StillGrants ? "can still" : "may still be able to")} send as this mailbox.";
+
+    /// <summary>
+    /// For a removal row that succeeded: what still lets the grantee send - each settled side that leaves an allowing
+    /// entry, said by <see cref="StillSendsSaid"/> - or null when no side does. The run's administrators' mail names such a row.
+    /// </summary>
+    internal static string? StillSendsAfterRemoval(PermissionResult result, string user) =>
+        result.SendAsSides?.Where(side => side.Settled && side.Inherited != SendAsInherited.None).Select(side => StillSendsSaid(side, user)).ToList() is { Count: > 0 } said
+            ? string.Join(" ", said)
+            : null;
 
     // ---- a mailbox that lives on-premises ------------------------------------------------------------------------
 
