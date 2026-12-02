@@ -340,6 +340,69 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.True(SaysCouldNotBeRead(context));
     }
 
+    // ---- one account per decision -----------------------------------------------------------------------------------------
+
+    private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";
+
+    // Account A is the identity the name is read from; account B is a second identity carrying a SID and the module's group.
+    // The directory says A is disabled and B is enabled and in the group.
+    private ClaimsPrincipal TwoIdentities(bool theNamedOneCarriesItsSid)
+    {
+        _rig.Directory.AnswerFor[AccountSid] = new OperatorDirectoryMembership(new HashSet<string> { GroupSid }, AccountEnabled: false);
+        _rig.Directory.AnswerFor[OtherAccountSid] = Member(GroupSid);
+
+        var named = new List<Claim> { new(ClaimTypes.Name, "CONTOSO\\a") };
+        if (theNamedOneCarriesItsSid)
+            named.Add(new Claim(ClaimTypes.PrimarySid, AccountSid));
+        var other = new List<Claim>
+        {
+            new(ClaimTypes.Name, "CONTOSO\\b"),
+            new(ClaimTypes.PrimarySid, OtherAccountSid),
+            new(ClaimTypes.GroupSid, GroupSid),
+        };
+        return new ClaimsPrincipal([new ClaimsIdentity(named, "Negotiate"), new ClaimsIdentity(other, "Negotiate")]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APrincipalOfTwoIdentities_IsGrantedNothing_AndNothingIsWritten(bool theNamedOneCarriesItsSid)
+    {
+        var user = TwoIdentities(theNamedOneCarriesItsSid);
+
+        var context = await DecideAsync(ModulePolicy, user);
+        var sends = 0;
+        var sent = await AuthorizationRecheck.SendAsync(
+            Permission(user).ForTarget(TargetProtection.NotProtected), NullLogger.Instance, "a test write", () => Task.FromResult(++sends));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(context));
+        Assert.NotNull(sent.Refusal);
+        Assert.True(sent.Refusal.CouldNotBeMade);
+        Assert.Equal(0, sends);
+    }
+
+    [Fact]
+    public async Task TheSharedAsksAccountRead_RefusesAPrincipalOfTwoIdentities_AsCouldNotBeMade_WhateverThePoliciesSay()
+    {
+        var user = TwoIdentities(theNamedOneCarriesItsSid: false);
+        var grantsEverything = Substitute.For<IAuthorizationService>();
+        grantsEverything.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(AuthorizationResult.Success()));
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(user)));
+        var permission = new WritePermission(authState, grantsEverything, new CircuitRevocation(), NullLogger.Instance, "a test write")
+            .Requiring(Module, SelfGrantRefusalRecord.ReauthorizationDenied);
+        var sends = 0;
+
+        var sent = await AuthorizationRecheck.SendAsync(
+            permission.ForTarget(TargetProtection.NotProtected), NullLogger.Instance, "a test write", () => Task.FromResult(++sends));
+
+        Assert.NotNull(sent.Refusal);
+        Assert.True(sent.Refusal.CouldNotBeMade);
+        Assert.Equal(0, sends);
+    }
+
     // ---- the shared ask --------------------------------------------------------------------------------------------------
 
     private WritePermission Permission(ClaimsPrincipal user, CircuitRevocation? revocation = null)
@@ -552,6 +615,9 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         public volatile Exception? Failure;
         public volatile Task? Hold;
 
+        /// <summary>An answer for one account SID, ahead of <see cref="Answer"/>.</summary>
+        public ConcurrentDictionary<string, OperatorDirectoryMembership> AnswerFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public int Lookups => Volatile.Read(ref _lookups);
 
         public async Task<OperatorDirectoryMembership> GetMembershipAsync(string userSid, string? netBiosDomain, CancellationToken cancellationToken)
@@ -561,6 +627,8 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
                 await hold.WaitAsync(cancellationToken);
             if (Failure is { } failure)
                 throw failure;
+            if (AnswerFor.TryGetValue(userSid, out var answer))
+                return answer;
             return Answer ?? throw new DirectoryUnavailableException("the stand-in was given no answer");
         }
 

@@ -491,13 +491,13 @@ public sealed class WritePermission
 
     // The account of a signed-in operator: its account SID, the one the session revalidation checks. Null for a principal
     // that is not signed in, which its policies refuse. A signed-in principal without one cannot be held to an account, so
-    // the ask cannot be made.
+    // the ask cannot be made - as it cannot for one whose account cannot be read from the one identity its name is.
     private static string? AccountOf(ClaimsPrincipal operatorNow)
     {
         if (operatorNow.Identity?.IsAuthenticated != true)
             return null;
 
-        var sid = operatorNow.FindFirst(ClaimTypes.PrimarySid)?.Value;
+        var sid = OperatorAccessCheck.AccountSidOf(operatorNow);
         return CircuitMembershipRevalidator.IsAccountSid(sid)
             ? sid
             : throw new InvalidOperationException("The signed-in principal carries no usable account SID.");

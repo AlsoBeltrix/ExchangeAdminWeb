@@ -865,6 +865,43 @@ public sealed class OperatorAccessCheck
         return (null, Array.Empty<string>(), $"The account still holds all {held.Count} consulted group(s).");
     }
 
+    /// <summary>
+    /// The primary SID of the one identity <see cref="ClaimsPrincipal.Identity"/> is - the identity the name is read from -
+    /// when the principal's account and groups can be said to come from it alone. Null when that identity carries no primary
+    /// SID or two different ones, or when another identity of the principal carries a primary SID or a group claim: a
+    /// decision would then rest on one identity's name and another's account or groups. The app's own sign-in gives a
+    /// principal one identity; this is the fail-closed answer for any other shape.
+    /// </summary>
+    internal static string? AccountSidOf(ClaimsPrincipal user)
+    {
+        if (user.Identity is not ClaimsIdentity named)
+            return null;
+
+        string? sid = null;
+        foreach (var claim in named.FindAll(ClaimTypes.PrimarySid))
+        {
+            if (sid is not null && !string.Equals(sid, claim.Value, StringComparison.OrdinalIgnoreCase))
+                return null;
+            sid = claim.Value;
+        }
+
+        foreach (var other in user.Identities)
+        {
+            if (ReferenceEquals(other, named))
+                continue;
+
+            if (other.Claims.Any(claim =>
+                    string.Equals(claim.Type, ClaimTypes.PrimarySid, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(claim.Type, other.RoleClaimType, StringComparison.OrdinalIgnoreCase)
+                    || GroupMembershipChecker.GroupClaimTypes.Contains(claim.Type, StringComparer.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+        }
+
+        return sid;
+    }
+
     internal static bool IsAccountSid(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))

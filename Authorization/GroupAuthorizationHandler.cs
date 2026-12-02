@@ -235,16 +235,19 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
 
         var user = context.User;
         var userName = user.Identity?.Name ?? "Unknown";
-        if (!requirement.ResolveDynamically)
-            return DecideOnTheSessionComparisonAsync(_accessCheck, context, requirement, policyGroups, userName, logGranted);
 
-        // The account SID is a claim beside the group claims already read; the name is the one already logged.
-        var userSid = user.FindFirst(ClaimTypes.PrimarySid)?.Value;
+        // The account SID is a claim beside the group claims already read; the name is the one already logged. Both, and the
+        // groups, come from the one identity the name is read from, or the decision cannot be made.
+        var userSid = OperatorAccessCheck.AccountSidOf(user);
         if (!OperatorAccessCheck.IsAccountSid(userSid))
         {
-            FailUnverified(context, requirement, userName, "The signed-in principal carries no usable account SID.");
+            FailUnverified(context, requirement, userName,
+                "The signed-in principal carries no usable account SID, or its name, account and groups are not one identity's.");
             return Task.CompletedTask;
         }
+
+        if (!requirement.ResolveDynamically)
+            return DecideOnTheSessionComparisonAsync(_accessCheck, context, requirement, policyGroups, userName, logGranted);
 
         Task<AccountAnswerResult> answering;
         try
