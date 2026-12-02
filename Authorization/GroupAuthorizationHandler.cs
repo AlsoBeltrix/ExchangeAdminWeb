@@ -103,7 +103,27 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         AuthorizationHandlerContext context,
         GroupAuthorizationRequirement requirement)
     {
-        var user = context.User;
+        var local = DecideLocally(context.User, requirement);
+        if (local.Failure is { } failure)
+        {
+            context.Fail(failure);
+            return Task.CompletedTask;
+        }
+
+        return GrantIfTheDirectoryAgrees(context, requirement, local.PolicyGroups, local.LogGranted);
+    }
+
+    // What the module's enablement, the stores and the sign-in decide, read now: the failure they give, or the policy's
+    // groups when they would grant.
+    private sealed record LocalDecision(AuthorizationFailureReason? Failure, IReadOnlyList<string> PolicyGroups, Action LogGranted)
+    {
+        public static LocalDecision Refused(AuthorizationFailureReason failure) => new(failure, [], () => { });
+
+        public static LocalDecision Granting(IReadOnlyList<string> policyGroups, Action logGranted) => new(null, policyGroups, logGranted);
+    }
+
+    private LocalDecision DecideLocally(ClaimsPrincipal user, GroupAuthorizationRequirement requirement)
+    {
         var userName = user.Identity?.Name ?? "Unknown";
 
         if (requirement.ResolveDynamically)
@@ -123,15 +143,13 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
                 {
                     _logger.LogError("User {User} denied access to {Section} - the module enablement store could not be read",
                         userName, requirement.SectionName);
-                    context.Fail(new AuthorizationStoreUnreadable(this,
+                    return LocalDecision.Refused(new AuthorizationStoreUnreadable(this,
                         $"Whether module {module!.DisplayName} is enabled could not be read."));
-                    return Task.CompletedTask;
                 }
 
                 _logger.LogWarning("User {User} denied access to {Section} - module {Module} is disabled",
                     userName, requirement.SectionName, module!.Id);
-                context.Fail(new AuthorizationFailureReason(this, $"Module {module.DisplayName} is currently disabled."));
-                return Task.CompletedTask;
+                return LocalDecision.Refused(new AuthorizationFailureReason(this, $"Module {module.DisplayName} is currently disabled."));
             }
         }
 
@@ -155,17 +173,15 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
             {
                 _logger.LogError("User {User} denied access to {Section} - the section access store could not be read",
                     userName, requirement.SectionName);
-                context.Fail(new AuthorizationStoreUnreadable(this,
+                return LocalDecision.Refused(new AuthorizationStoreUnreadable(this,
                     $"The groups allowed for {requirement.SectionName} could not be read."));
-                return Task.CompletedTask;
             }
 
             if (requirement.SectionName == "Application")
                 _logger.LogError("Security:AllowedGroups is empty - denying all access until configured");
             else
                 _logger.LogError("SectionAccess:{Section} has no groups configured - denying all access", requirement.SectionName);
-            context.Fail(new AuthorizationFailureReason(this, $"No groups configured for {requirement.SectionName}. Contact your administrator."));
-            return Task.CompletedTask;
+            return LocalDecision.Refused(new AuthorizationFailureReason(this, $"No groups configured for {requirement.SectionName}. Contact your administrator."));
         }
 
         // SIDs only - but ONLY for the dynamic section_access store, which the SID migration
@@ -199,7 +215,7 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         // only exists on a circuit - a job worker has only the captured claims.
         if (GroupMembershipChecker.IsMemberOfAny(groupClaims, usableGroups))
         {
-            return GrantIfTheDirectoryAgrees(context, requirement, usableGroups,
+            return LocalDecision.Granting(usableGroups,
                 () => _logger.LogInformation("User {User} authorized via a section-access group claim", userName));
         }
 
@@ -210,7 +226,7 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
             // indistinguishable.
             if (user.IsInRole(allowedGroup))
             {
-                return GrantIfTheDirectoryAgrees(context, requirement, usableGroups,
+                return LocalDecision.Granting(usableGroups,
                     () => _logger.LogInformation("User {User} authorized via group {Group}", userName, allowedGroup));
             }
         }
@@ -218,8 +234,8 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
         _logger.LogWarning("User {User} denied access to {Section} - not in groups: {Groups}",
             userName, requirement.SectionName, string.Join(", ", groups));
 
-        context.Fail(new AuthorizationFailureReason(this, $"User {userName} is not a member of any allowed group for {requirement.SectionName}"));
-        return Task.CompletedTask;
+        return LocalDecision.Refused(
+            new AuthorizationFailureReason(this, $"User {userName} is not a member of any allowed group for {requirement.SectionName}"));
     }
 
     // Everything before this granted. The policy is granted now only if the directory agrees, where the rule applies.
@@ -267,12 +283,12 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
             return Task.CompletedTask;
         }
 
-        return DecideWhenAnsweredAsync(answering, context, requirement, policyGroups, userName, logGranted);
+        return DecideWhenAnsweredAsync(answering, context, requirement, userName);
     }
 
     private async Task DecideWhenAnsweredAsync(
         Task<AccountAnswerResult> answering, AuthorizationHandlerContext context, GroupAuthorizationRequirement requirement,
-        IReadOnlyList<string> policyGroups, string userName, Action logGranted)
+        string userName)
     {
         AccountAnswerResult answer;
         try
@@ -285,7 +301,16 @@ public class GroupAuthorizationHandler : AuthorizationHandler<GroupAuthorization
             return;
         }
 
-        DecideOnTheAnswer(context, requirement, policyGroups, userName, answer, logGranted);
+        // The decision waited for the directory, and the module's enablement and the section's groups read before the wait
+        // may have changed during it: they are read again, and the answer is compared with the groups as they are now.
+        var now = DecideLocally(context.User, requirement);
+        if (now.Failure is { } failure)
+        {
+            context.Fail(failure);
+            return;
+        }
+
+        DecideOnTheAnswer(context, requirement, now.PolicyGroups, userName, answer, now.LogGranted);
     }
 
     // A module's policy: the account's answer shows it enabled and in at least one of the policy's groups.

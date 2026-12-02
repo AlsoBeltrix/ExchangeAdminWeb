@@ -380,6 +380,46 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.Equal(!theOtherReadStartedLater, _rig.Check.UsableAnswerFor(AccountSid)!.Membership.AccountEnabled);
     }
 
+    // ---- settings read before a wait are read again after it ----------------------------------------------------------------
+
+    [Theory]
+    [InlineData("module disabled", false, false)]
+    [InlineData("the matching group removed", false, false)]
+    [InlineData("the store unreadable", false, true)]
+    [InlineData("the list changed and still granting", true, false)]
+    public async Task ASettingChangedWhileTheDecisionWaitedForTheDirectory_IsReadAgainBeforeItGrants(
+        string change, bool granted, bool couldNotBeRead)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _rig.Directory.Answer = Member(GroupSid);
+        _rig.Directory.Hold = release.Task;
+
+        var deciding = DecideAsync(ModulePolicy, SignIn(GroupSid));
+        await Until(() => _rig.Directory.Lookups == 1);
+        switch (change)
+        {
+            case "module disabled":
+                _rig.Enable(false);
+                break;
+            case "the matching group removed":
+                _rig.Allow(OtherGroupSid);
+                break;
+            case "the store unreadable":
+                _rig.SectionReads.ReadsFail = true;
+                break;
+            default:
+                _rig.Allow(OtherGroupSid, GroupSid);
+                break;
+        }
+
+        release.SetResult();
+        var context = await deciding;
+
+        Assert.Equal(granted, context.HasSucceeded);
+        Assert.Equal(!granted, context.HasFailed);
+        Assert.Equal(couldNotBeRead, SaysCouldNotBeRead(context));
+    }
+
     // ---- one account per decision -----------------------------------------------------------------------------------------
 
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";
@@ -748,7 +788,7 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check,
             new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60), Enabled: false));
 
-        public void Allow(string groupSid) => _sections.SaveAll(new Dictionary<string, string[]> { [Module] = [groupSid] });
+        public void Allow(params string[] groupSids) => _sections.SaveAll(new Dictionary<string, string[]> { [Module] = groupSids });
 
         public void Enable(bool module) => _enablement.SaveAll(new Dictionary<string, bool> { ["ExchangeOnline"] = true, [Module] = module });
 
