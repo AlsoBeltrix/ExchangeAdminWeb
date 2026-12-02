@@ -2027,6 +2027,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   ALSO IN FLIGHT: RC, the Graph modules' review repairs (branch `fix/recheck-2bg-repairs-graph`, worktree `rc`,
   scratchpad `brief-d2bg-rc.md`); the session-check slice 1 repairs (`sca1r`). NOT STARTED: RB (Licensing,
   Account Lockout - after RA merges, for the shared locator).
+  (co) CODEX REVIEW OF MIGRATION AND FAMILY F (4980e5f8..455a465c): no CRITICAL; general 3 HIGH / 8 MEDIUM / 2
+  LOW, narrow 3 HIGH / 5 MEDIUM (`.agents/review/recheck-2cf-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). All ADMITTED except the one-hop gap at the issue (declined a fourth time). The
+  ones that matter: Migration's create sends `Start-` and auto-complete by the typed batch NAME after a wait
+  (a batch deleted and its name reused is acted on); a completion time checked before the ask can be past when
+  sent, which Exchange takes as "complete at once"; a Send As whose cloud command is the change's first write
+  checks cancellation before the new ask, not after; both permission CSV loops nest one 30-second bound in
+  another, so a time-out of the operator's check does not stop the run. REPAIRS IN FLIGHT, two Opus agents,
+  verified by gates and guard proofs, no further Codex pass: RD Migration (branch
+  `fix/recheck-2cf-repairs-migration`, worktree `rd`, scratchpad `brief-d2cf-rd.md`, nine items); RE Calendar
+  and Mailbox Permissions (branch `fix/recheck-2cf-repairs-permissions`, worktree `re`, `brief-d2cf-re.md`,
+  seven items, the seventh the operator named on rows and mails from the first ask, Out of Office included).
+  The lessons are item 13 of `brief-d2-common.md`. QUEUED, not built: refusing a mailbox that changed between
+  its protection check and the write. RC was told to leave Migration alone (RD takes the export's holes).
+  AGENTS RUNNING NOW: sca1r (session-check slice 1 repairs), ra (the group repairs' correction), rc, rd, re.
+  NOT STARTED: RB (Licensing, Account Lockout); re-check families D Conference Rooms, E Emergency Disable, H
+  the admin pages; session-check slices 2 and 3.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
