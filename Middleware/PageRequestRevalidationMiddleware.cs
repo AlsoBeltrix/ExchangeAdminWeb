@@ -18,9 +18,10 @@ namespace ExchangeAdminWeb.Middleware;
 /// no page at all - <c>next</c> is never called, so no layout, router or page is rendered or initialized.
 /// </para>
 /// <para>
-/// The verdict is <see cref="CircuitMembershipRevalidator.RevalidatePageRequestAsync"/>, the circuit's
-/// check with nothing captured; it may confirm from a directory answer read within the revalidation
-/// interval, so an account already being read by its open tabs costs nothing more here.
+/// The result is <see cref="OperatorAccessCheck.CheckPageRequestAsync"/>: the session comparison with
+/// nothing captured, on the account's answer if one was read within the revalidation interval - so
+/// repeated page loads cost one directory read per account per interval - and read again when that
+/// answer would refuse.
 /// </para>
 /// <para>
 /// Only page renders are checked - endpoints carrying <see cref="ComponentTypeMetadata"/>, which
@@ -30,11 +31,11 @@ namespace ExchangeAdminWeb.Middleware;
 /// the circuit.
 /// </para>
 /// <para>
-/// Fail closed: any verdict that is not valid refuses - a directory that cannot be read, a store that
-/// cannot be read, a check that did not finish - and so does a failure the check did not anticipate.
-/// The refusal is a 403 with a short page that says why in plain words (no group is named), one
-/// warning and one audit line in the circuit's shape, trigger <c>PageRequest</c>, naming the page it
-/// refused (<see cref="AuditPath"/>, aud-a29i).
+/// Fail closed: only Confirmed renders. Refused, and Unverified - a directory that cannot be read, a
+/// store that cannot be read, a check that did not finish, and a failure the check did not anticipate -
+/// get a 403 with a short page that says why in plain words (no group is named), one warning and one
+/// audit line in the circuit's shape, trigger <c>PageRequest</c>, naming the page it refused
+/// (<see cref="AuditPath"/>, aud-a29i). Its reason is the refusal's, or <c>Unverified</c>.
 /// </para>
 /// <para>
 /// Registered after <c>UseAuthorization</c>, so a request the page's own policy denies costs no
@@ -56,12 +57,12 @@ public sealed class PageRequestRevalidationMiddleware
     public async Task InvokeAsync(
         HttpContext context,
         CircuitRevalidationOptions options,
-        CircuitMembershipRevalidator revalidator,
+        OperatorAccessCheck check,
         AuditService audit)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(revalidator);
+        ArgumentNullException.ThrowIfNull(check);
         ArgumentNullException.ThrowIfNull(audit);
 
         // The off-switch first, as on the circuit: off means nothing is read and nothing is refused.
@@ -71,10 +72,10 @@ public sealed class PageRequestRevalidationMiddleware
             return;
         }
 
-        MembershipRevalidationResult verdict;
+        AccessCheckResult result;
         try
         {
-            verdict = await revalidator.RevalidatePageRequestAsync(context.User, context.RequestAborted);
+            result = await check.CheckPageRequestAsync(context.User, context.RequestAborted);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -83,16 +84,16 @@ public sealed class PageRequestRevalidationMiddleware
         }
         catch (Exception ex)
         {
-            verdict = MembershipRevalidationResult.LookupFailed($"The access check failed unexpectedly: {ex.Message}");
+            result = AccessCheckResult.Unverified($"The access check failed unexpectedly: {ex.Message}");
         }
 
-        if (verdict.IsValid)
+        if (result.Outcome == AccessCheckOutcome.Confirmed)
         {
             await _next(context);
             return;
         }
 
-        await RefuseAsync(context, verdict, audit);
+        await RefuseAsync(context, result, audit);
     }
 
     /// <summary>True when the request's endpoint renders a Razor component page.</summary>
@@ -120,10 +121,10 @@ public sealed class PageRequestRevalidationMiddleware
     }
 
     /// <summary>The whole response a refused page request gets: a standalone page, no app markup.</summary>
-    internal static string RefusalPage(CircuitRevocationReason reason)
+    internal static string RefusalPage(string refusal)
     {
         var title = WebUtility.HtmlEncode(PageRequestRefusalMessages.Title);
-        var message = WebUtility.HtmlEncode(PageRequestRefusalMessages.For(reason));
+        var message = WebUtility.HtmlEncode(refusal);
         var advice = WebUtility.HtmlEncode(SessionEndedMessages.ReloadAdvice);
 
         return $"""
@@ -146,26 +147,26 @@ public sealed class PageRequestRevalidationMiddleware
             """;
     }
 
-    private async Task RefuseAsync(HttpContext context, MembershipRevalidationResult verdict, AuditService audit)
+    private async Task RefuseAsync(HttpContext context, AccessCheckResult result, AuditService audit)
     {
-        var reason = verdict.Reason ?? CircuitRevocationReason.LookupFailed;
+        var reason = result.AuditReason;
         var account = context.User.Identity?.Name;
         if (string.IsNullOrWhiteSpace(account))
             account = "Unknown";
 
         _logger.LogWarning(
             "Page request for {User} refused by access revalidation: {Reason}. {Detail}",
-            account, reason, verdict.Detail);
+            account, reason, result.Detail);
 
         MembershipRevalidatingAuthenticationStateProvider.WriteAuditLine(
-            audit, _logger, account, context.Connection.RemoteIpAddress?.ToString() ?? "Unknown", verdict,
-            MembershipRevalidatingAuthenticationStateProvider.TriggerPageRequest,
+            audit, _logger, account, context.Connection.RemoteIpAddress?.ToString() ?? "Unknown", reason,
+            result.RemovedGroupSids, result.Detail, MembershipRevalidatingAuthenticationStateProvider.TriggerPageRequest,
             requestPath: AuditPath(context.Request));
 
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.Headers.CacheControl = "no-store";
-        await context.Response.WriteAsync(RefusalPage(reason));
+        await context.Response.WriteAsync(RefusalPage(PageRequestRefusalMessages.For(result)));
     }
 }
 
@@ -176,6 +177,17 @@ public sealed class PageRequestRevalidationMiddleware
 public static class PageRequestRefusalMessages
 {
     public const string Title = "This page was not shown";
+
+    /// <summary>What a page request whose check could not be made is told.</summary>
+    public const string Unverified =
+        "Your access could not be confirmed against Active Directory just now, so this page was not shown.";
+
+    /// <summary>The words for a refused page request's result: its refusal reason's, or <see cref="Unverified"/>.</summary>
+    public static string For(AccessCheckResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return result.Outcome == AccessCheckOutcome.Refused && result.RefusalReason is { } reason ? For(reason) : Unverified;
+    }
 
     /// <summary>
     /// The reason in words. A page request captures no grant and holds nothing, so only a membership
@@ -189,7 +201,6 @@ public static class PageRequestRefusalMessages
         CircuitRevocationReason.AccountDisabled =>
             "Your access was checked against Active Directory before this page was shown, and your "
             + "account is disabled.",
-        _ =>
-            "Your access could not be confirmed against Active Directory just now, so this page was not shown.",
+        _ => Unverified,
     };
 }

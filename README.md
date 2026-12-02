@@ -2605,10 +2605,8 @@ rendered (aud-a29g).
   page load - and is compared exactly as a fresh one: it confirms, or it refuses for its own reason.
   Each such fallback is logged as a warning with a running count. Two failed lookups in a row end the
   session, whatever the interval (rev-b5, rev-e1). The count is the account's, not one tab's: a
-  failed read seen by an open tab's check, a new tab's first check, a page request or a reload all
-  charge the same count, so a reload whose read is the second failure in a row is refused ("This
-  page was not shown") rather than shown from the old answer, and a new tab does not start the
-  count again. A
+  failed read seen by an open tab's check or a new tab's first check charges the same count, and a
+  new tab does not start the count again. Page requests neither use nor charge it (below). A
   read the directory answers starts the count again. Tabs whose reads were already under way when a
   failure was counted, and fail with it, are that same failure and are not counted again; a read
   started after it is.
@@ -2627,14 +2625,16 @@ rendered (aud-a29g).
   request gets a short "This page was not shown" page (HTTP 403) instead of the page - nothing of
   the page, its menu or its initialization runs - with the reason and a Reload link, and writes one
   audit line (trigger `PageRequest`, `path` the page asked for - path base and path, never the query
-  string, at most 256 characters; aud-a29i). If the check cannot be completed, and no recent answer
-  stands in for it as above, the page is refused (fail closed); during a directory outage a page load waits for the lookup, at most 60 seconds, and the
-  status frame shows it loading. The directory is not read for every page: an answer read for the
-  same account within `RevalidationInterval` - by an earlier page request or by one of its open
-  tabs' checks - confirms the request (unless the account has already had two failed lookups in a
-  row, when the request reads again), while a refusal is always decided by a fresh read, so
-  restored access works at the next request. So page loads cost at most one extra directory read
-  per account per interval, made by the first page load after a quiet interval. An operator
+  string, at most 256 characters; aud-a29i). If the check cannot be made - the lookup fails or does
+  not answer within 60 seconds, or the access settings or the sign-in cannot be read - the page is
+  refused (fail closed) and the audit line's reason is `Unverified`; no older answer stands in for
+  it, no failure is counted, and nothing else changes. During a directory outage a page load waits
+  for the lookup, at most 60 seconds, and the status frame shows it loading. Page requests keep
+  their own answers, apart from the open tabs' checks: an answer whose lookup started less than
+  `RevalidationInterval` ago confirms the request without a read; when none does, one lookup is
+  made for the account, shared by every page request that needs it meanwhile. A refusal is always
+  decided by a fresh read, so restored access works at the next request. So page loads cost at most
+  one directory read per account per interval, beside the tabs' own checks. An operator
   removed from a group within one interval of their account's last check can therefore still have
   one page rendered; the tab it opens is ended by its own check on connect, and every later page
   request is refused. The off-switch turns this check off too.

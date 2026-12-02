@@ -339,7 +339,9 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
             "Session for {User} ended by access revalidation ({Trigger}): {Reason}. {Detail}",
             account, trigger, result.Reason, result.Detail);
 
-        WriteAuditLine(_audit, _logger, account, _clientInfo.IpAddress, result, trigger);
+        WriteAuditLine(
+            _audit, _logger, account, _clientInfo.IpAddress, (result.Reason ?? CircuitRevocationReason.LookupFailed).ToString(),
+            result.RemovedGroupSids, result.Detail, trigger);
     }
 
     // kd-90. The account a revocation names: the name in the principal's copy, or "Unknown" when there is none - never the
@@ -399,29 +401,31 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     /// Names the operator, the reason, what triggered the check and, for a membership change, the
     /// removed group SIDs - SIDs only, never a group name. A refused page request also names the page
     /// it asked for (<paramref name="requestPath"/>, aud-a29i); a circuit has no request and passes
-    /// none. An audit failure is logged and never undoes the refusal it records.
+    /// none. An audit failure is logged and never undoes the refusal it records. The reason is text, so
+    /// a check that could not be made is recorded under its own name
+    /// (<see cref="OperatorAccessCheck.UnverifiedReason"/>), never under one that means the directory said no.
     /// </remarks>
     internal static void WriteAuditLine(
-        AuditService audit, ILogger logger, string account, string ipAddress, MembershipRevalidationResult result, string trigger,
-        string? requestPath = null)
+        AuditService audit, ILogger logger, string account, string ipAddress, string reason,
+        IReadOnlyList<string> removedGroupSids, string detail, string trigger, string? requestPath = null)
     {
         try
         {
             var extra = new Dictionary<string, object?>
             {
-                ["reason"] = (result.Reason ?? CircuitRevocationReason.LookupFailed).ToString(),
+                ["reason"] = reason,
                 ["trigger"] = trigger,
             };
 
-            if (result.RemovedGroupSids.Count > 0)
-                extra["removedGroupSids"] = result.RemovedGroupSids.ToArray();
+            if (removedGroupSids.Count > 0)
+                extra["removedGroupSids"] = removedGroupSids.ToArray();
 
             if (requestPath is not null)
                 extra["path"] = requestPath;
 
             audit.LogModuleAction(
                 account, ipAddress, AuditAction, AuditCategory, account,
-                success: false, errorDetail: result.Detail, extra: extra);
+                success: false, errorDetail: detail, extra: extra);
         }
         catch (Exception ex)
         {
