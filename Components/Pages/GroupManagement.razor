@@ -1206,11 +1206,11 @@
 
             using var directoryRead = DirectoryReadOperation.Begin(); // kd-88: one directory-read credential fetch for the batch's checks
             // The group is bound once, by its objectGUID, before the first member: every row and the list read after go by it.
-            var bound = await GroupService.BindGroupAsync(group);
+            var bound = await GroupService.BindGroupAsync(group!);
             if (bound.Guid is not { } boundGroup)
             {
                 opResult = completed = PermissionResult.Fail(BatchNotBound(bound.Error));
-                AuditBatch(action, group, ticket, false, BatchNotBound(bound.Error), rows.Count, 0, 0, notAttempted, refusedAt: BatchBindingStep);
+                AuditBatch(action, group!, ticket, false, BatchNotBound(bound.Error), rows.Count, 0, 0, notAttempted, refusedAt: BatchBindingStep);
                 return;
             }
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.DisplayName,
