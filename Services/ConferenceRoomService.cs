@@ -2047,7 +2047,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 RoomTypeOnPremState.Unknown =>
                     $"Whether the room type was written on-premises is not known: {Sentence(tag.Reason ?? "the write's outcome could not be read")} Check the room's {RoomTypeAttribute} on-premises before re-running.",
                 RoomTypeOnPremState.NotAttempted => $"The room type was not written on-premises: {tag.Reason}",
-                _ =>$"The room type was NOT written on-premises: {Sentence(tag.Reason ?? "the write failed")}",
+                _ => $"The room type was NOT written on-premises: {Sentence(tag.Reason ?? "the write failed")}",
             };
         }
         result.OnPremRoomType = tag;
