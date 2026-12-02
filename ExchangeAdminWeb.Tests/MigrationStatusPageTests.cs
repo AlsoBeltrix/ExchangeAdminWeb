@@ -827,7 +827,7 @@ public class MigrationStatusPageTests
 
         // The executor acts on the plan's ELIGIBLE list only - nothing is sent for a skipped row.
         var exec = GetMethodBody("ExecuteBulkMailboxAction");
-        Assert.Contains("foreach (var email in plan.Eligible)", exec, StringComparison.Ordinal);
+        Assert.Contains("BulkOutcomeSummary.RunUntilRefusedAsync(plan.Eligible,", exec, StringComparison.Ordinal);
         Assert.Contains("actionOutcomes[skip.EmailAddress]", exec, StringComparison.Ordinal);
 
         // Per-item outcomes, never a blanket banner (Known Failure Class 2).

@@ -361,6 +361,12 @@ internal sealed class MigrationStubExchange : IDisposable
 
     private int _connects;
 
+    /// <summary>
+    /// Runs first in every connect of a pool built without its own <c>beforeConnect</c> - the service's own: where a test
+    /// withdraws the operator's permission once the page has asked it and before the service's write asks it again.
+    /// </summary>
+    public Action? WhileConnecting { get; set; }
+
     /// <param name="connects">False: opening the connection throws, before any cmdlet runs.</param>
     /// <param name="beforeConnect">kd-6. Runs first in every connect, so a test can hold a borrow there - before anything is sent.</param>
     public ExoConnectionPool Pool(bool connects = true, Action? beforeConnect = null)
@@ -368,7 +374,7 @@ internal sealed class MigrationStubExchange : IDisposable
         var pool = new ExoConnectionPool(_config, _moduleConfig, _enablement,
             NullLogger<ExoConnectionPool>.Instance, _trace, (_, generation, _) =>
             {
-                beforeConnect?.Invoke();
+                (beforeConnect ?? WhileConnecting)?.Invoke();
                 if (!connects || Interlocked.Increment(ref _connects) > (ConnectsAllowed ?? int.MaxValue))
                     throw ConnectFailure ?? new InvalidOperationException("the Exchange Online sign-in could not be completed");
                 return StandIn(generation);
@@ -826,7 +832,9 @@ internal sealed class MigrationStubExchange : IDisposable
     public RenderableMigration Page(MigrationService service, string? deny = null)
     {
         var page = new RenderableMigration();
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\operator")], "test"));
+        // Signed in with an account SID, as the Negotiate sign-in carries one: a write's permission is bound to it.
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test"));
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(principal));
         var authorization = Substitute.For<IAuthorizationService>();
@@ -837,11 +845,28 @@ internal sealed class MigrationStubExchange : IDisposable
         Set(page, "Email", new EmailService(_config, NullLogger<EmailService>.Instance));
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", authorization);
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "ReportStore", new MigrationReportStore(Environment));
         Set(page, "Logger", NullLogger<Migration>.Instance);
         Set(page, "Progress", new ExchangeAdminWeb.Services.Progress.ActivityProgressService());
         return page;
+    }
+
+    /// <summary>
+    /// An authority for a migration action whose every ask grants: the signed-in stand-in operator, every policy held,
+    /// a circuit never revoked. For a test that calls the service's write directly.
+    /// </summary>
+    public static WriteAuthority Granted()
+    {
+        var principal = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\operator", RecheckBeforeWriteHarness.OperatorSid);
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(principal)));
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(AuthorizationResult.Success());
+        return MigrationService.ManagePermission(auth, authorization, new ExchangeAdminWeb.Authorization.CircuitRevocation(),
+            NullLogger.Instance, "a test action").ForTarget(MigrationService.ActionTarget);
     }
 
     public static void Set(Migration page, string property, object? value) =>
@@ -895,8 +920,23 @@ internal sealed class MigrationStubExchange : IDisposable
 #pragma warning disable BL0006 // the page's compiled render tree is read directly; no renderer is involved
         public string RenderText()
         {
+            return RenderText(checkTheTree: false);
+        }
+
+        /// <summary>
+        /// The text, and the check the renderer itself makes of a component's output when <paramref name="checkTheTree"/>
+        /// is set: a tree left with an element open is refused, as the real renderer refuses it.
+        /// </summary>
+        public string RenderText(bool checkTheTree)
+        {
             using var builder = new RenderTreeBuilder();
             BuildRenderTree(builder);
+            if (checkTheTree)
+            {
+                (typeof(RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+                    .Invoke(builder, [this]);
+            }
             var frames = builder.GetFrames();
             return string.Concat(frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
             {

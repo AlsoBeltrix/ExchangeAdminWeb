@@ -208,7 +208,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
         else
         {
             Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Completed" } });
-            Func<string, Task<PermissionResult>> pause = email => service.StopMigrationUserAsync(email);
+            Func<string, WriteAuthority, Task<PermissionResult>> pause = (email, authority) => service.StopMigrationUserAsync(email, authority);
             await Call(page, handler, new MigrationUserActionPlan([], [new(Address, "Completed")]), pause,
                 "StopMigrationUser", "Migration_PauseSelected", "Paused", "INC0001");
             label = "Applying the bulk mailbox action";
@@ -228,7 +228,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                         _exchange.Failures["Stop-MigrationUser"] = Refused("the mailbox is not moving");
                     var service = _exchange.Service();
                     var page = Page(service, email);
-                    Func<Task<PermissionResult>> stop = () => service.StopMigrationUserAsync(Address);
+                    Func<WriteAuthority, Task<PermissionResult>> stop = authority => service.StopMigrationUserAsync(Address, authority);
                     await Call(page, handler, stop, "StopMigrationUser", Address, "INC0001");
                     return ($"StopMigrationUser on {Address}", Shown(page, "batchActionResult"));
                 }
@@ -261,7 +261,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                     var service = _exchange.Service();
                     var page = Page(service, email);
                     Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Syncing" } });
-                    Func<string, Task<PermissionResult>> pause = address => service.StopMigrationUserAsync(address);
+                    Func<string, WriteAuthority, Task<PermissionResult>> pause = (address, authority) => service.StopMigrationUserAsync(address, authority);
                     await Call(page, handler, new MigrationUserActionPlan([Address], []), pause,
                         "StopMigrationUser", "Migration_PauseSelected", "Paused", "INC0001");
                     return ("Applying the bulk mailbox action", Shown(page, "batchActionResult"));

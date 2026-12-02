@@ -56,6 +56,14 @@ Check migration eligibility and create move batches between Exchange Online and 
   completed for anyone while it is set), **several objects** (groups in several domains; the check excludes the members of
   each), or **could not verify**. **Remove now** takes that one comma entry out and keeps the others
 - Checks on-prem mailbox and archive size before cloud migrations. The `CloudQuotaGB` limit applies to the primary mailbox and the archive separately; their combined size is not a criterion
+- **A mailbox action asks your permission again immediately before it is sent.** Complete, Pause, Resume and Clear,
+  for one mailbox or a selection, ask the `MigrationManage` permission when you confirm and again for each mailbox
+  with its Exchange Online connection held, just before the command. Each ask reads the app's own access settings and
+  whether the session has been revoked; a removal from a directory group is detected by the next successful session
+  re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`;
+  one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
+  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve, the creates and
+  the batch actions are not yet asked again at each write
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
