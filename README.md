@@ -980,7 +980,9 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   next successful session re-check (Session Revalidation). A check that refuses writes nothing; one that could not be
   made is told and recorded as "Authorization could not be re-checked", never as a denial. In a batch the ask comes
   before each member, and a refusal of the permission stops the batch: the result, the summary audit event and the
-  admin email say how many were written and how many were not attempted ("Stopped part-way: ..."). The write and its
+  admin email say how many were written and how many were not attempted ("Stopped part-way: ..."). Each change locates
+  one writable domain controller of the group's domain at run time and sends every read, the write and the read-back
+  to it; when none can be located the change is refused before the membership is read. The write and its
   read-back address the group by its objectGUID, so a group renamed or moved meanwhile is still the group written, and
   a removal counts as done only when the group itself was read back without the member; a group that cannot be read
   back leaves the change "could not be confirmed"
@@ -1024,9 +1026,11 @@ module previously had no README entry.)
   successful session re-check (Session Revalidation). A check that refuses writes nothing; one that could not be made
   is told and recorded as "Authorization could not be re-checked", never as a denial. In a batch the ask comes before
   each member, and a refusal of the permission stops the batch: the result, the summary audit event and the admin
-  email say how many were written and how many were not attempted ("Stopped part-way: ..."). The write and its
-  read-back address the group by its objectGUID, so a group renamed or moved meanwhile is still the group written, and
-  a change counts as done only when the group itself was read back as asked; a group that cannot be read back leaves
+  email say how many were written and how many were not attempted ("Stopped part-way: ..."). Each change locates one
+  writable domain controller of the group's domain at run time and sends the group's access-list check, the membership
+  reads, the write and the read-back to it; when none can be located the change is refused before any of them. The
+  write and its read-back address the group by its objectGUID, so a group renamed or moved meanwhile is still the group
+  written, and a change counts as done only when the group itself was read back as asked; a group that cannot be read back leaves
   the change "could not be confirmed"
 - An add or remove that changed membership - single, or a batch in which every row succeeded - ends its result with
   "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud shows it

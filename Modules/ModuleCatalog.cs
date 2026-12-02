@@ -395,7 +395,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.16.15",
+            Version = "2.16.16",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
@@ -460,7 +460,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.14.11",
+            Version = "1.14.12",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
