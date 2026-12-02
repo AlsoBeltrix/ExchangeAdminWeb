@@ -900,7 +900,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
     /// <summary>A right of the change not sent, because the authorization asked again immediately before its write refused it.</summary>
     private static RightOutcome RefusedBeforeItsWrite(string right, WriteRefusal refusal) =>
-        RightOutcome.Failed(right, $"not sent: {RefusedBefore(refusal, "its write")}");
+        RightOutcome.Failed(right, $"not sent: {RefusedBefore(refusal, "its write")}") with { NotAttempted = true };
 
     /// <summary>
     /// <paramref name="recheck"/> asked immediately before a write that follows another write of the change: null when
@@ -1289,7 +1289,8 @@ public class MailboxPermissionService : ExchangeServiceBase
             FoundAfterError = cloud.Note is not null,
         }
         : new SendAsSide(SendAsSide.ExchangeOnline,
-            cloud.Unconfirmed ? SendAsSideState.Unknown : cloud.AcceptedNotConfirmed ? SendAsSideState.NotConfirmed : SendAsSideState.Failed, cloud.Error);
+            cloud.Unconfirmed ? SendAsSideState.Unknown : cloud.AcceptedNotConfirmed ? SendAsSideState.NotConfirmed
+                : cloud.NotAttempted ? SendAsSideState.NotAttempted : SendAsSideState.Failed, cloud.Error);
 
     /// <summary>The on-premises side of a grantee with no on-premises account: no entry there could name them.</summary>
     private static SendAsSide OnPremNotNeeded(string user) => new(SendAsSide.OnPremises, SendAsSideState.NotNeeded,

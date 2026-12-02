@@ -40,6 +40,12 @@ public sealed record RightOutcome(string Right, string? Error, bool Unconfirmed 
     /// </summary>
     public bool AcceptedNotConfirmed { get; init; }
 
+    /// <summary>
+    /// A failed right whose write the app withheld: its command was never sent, so nothing of Exchange's is in its error.
+    /// Its side, where it has one, is not attempted - never a side Exchange refused.
+    /// </summary>
+    public bool NotAttempted { get; init; }
+
     public static RightOutcome Ok(string right, bool unchanged = false) => new(right, null, Unchanged: unchanged);
     public static RightOutcome Failed(string right, string error) => new(right, error);
 
