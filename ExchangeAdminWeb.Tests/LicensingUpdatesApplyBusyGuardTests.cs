@@ -162,6 +162,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
         Set(page, "Email", _email);
         Set(page, "AuthStateProvider", Authentication());
         Set(page, "AuthorizationService", Authorization());
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", @"CONTOSO\operator");
@@ -180,7 +181,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
     private static AuthenticationStateProvider Authentication()
     {
         var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+            [new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test")));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

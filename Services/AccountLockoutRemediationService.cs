@@ -44,6 +44,7 @@ public sealed class AccountLockoutRemediationService
         _operationTrace = operationTrace;
         _logger = logger;
         SidReader = ReadObjectSid;
+        CredentialLookup = GetCredentialsAsync;
     }
 
     public async Task<AccountLockoutDiscoveryResult> DiscoverLockoutSourcesAsync(
@@ -381,7 +382,7 @@ public sealed class AccountLockoutRemediationService
                 }
             }
 
-            var credentials = await GetCredentialsAsync(execute ? "log off computer sessions" : "query computer sessions");
+            var credentials = await CredentialLookup(execute ? "log off computer sessions" : "query computer sessions");
             if (credentials == null)
             {
                 const string message = "Module credentials are not configured or unavailable.";
@@ -399,9 +400,12 @@ public sealed class AccountLockoutRemediationService
             // pretending the cross-check happened.
             Dictionary<string, ResolvedDirectoryPrincipal>? approvedPrincipals = null;
 
+            // The protected users a servicer may log off, by name: each one's grant is decided again at the send.
+            var servicedProtection = new Dictionary<string, ProtectedPrincipalResult>(StringComparer.OrdinalIgnoreCase);
+
             if (execute)
             {
-                var guard = await GuardTargetUsersAsync(realMachines, context, ticketNumber, action);
+                var guard = await GuardTargetUsersAsync(realMachines, context, ticketNumber, action, servicedProtection);
                 realMachines = guard.machineMap;
                 approvedPrincipals = guard.approved;
                 if (guard.rows.Count > 0 && realMachines.Count == 0)
@@ -410,15 +414,6 @@ public sealed class AccountLockoutRemediationService
                     var message = $"All target users were blocked before logoff. {blocked} blocked row(s).";
                     scope.Complete(false, message);
                     return new AccountLogoffResult(false, message, false, 0, 0, blocked, guard.rows);
-                }
-
-                var writeAuth = await _authorization.AuthorizeAsync(context.Principal, LogoffPolicy);
-                if (!writeAuth.Succeeded)
-                {
-                    AuditLogoff(context, action, "(multiple)", false, ticketNumber, "Authorization denied before remote logoff.", new Dictionary<string, object?> { ["execute"] = true });
-                    _operationTrace.Step("AuthorizeBeforeRemoteLogoff", "Failed", details: new Dictionary<string, object?> { ["policy"] = LogoffPolicy });
-                    scope.Complete(false, LogoffDeniedMessage);
-                    return EmptyLogoffResult(LogoffDeniedMessage);
                 }
             }
 
@@ -443,8 +438,40 @@ public sealed class AccountLockoutRemediationService
 
             _operationTrace.Step(execute ? "RemoteLogoff" : "RemoteSessionQuery", backend: "WinRM", command: execute ? "logoff.exe" : "quser.exe");
             var throttle = ClampThrottle(requestedThrottle <= 0 ? GetDefaultThrottleLimit() : requestedThrottle);
-            logoffAttempted = execute;
-            var rows = await Task.Run(() => QueryAndMaybeLogoff(realMachines, execute, throttle, credentials.Value, sidMapping.sidNames));
+            List<ComputerSessionActionRow> rows;
+            if (execute)
+            {
+                // The logoff is one remote command over every machine. Built in full first; then the operator's
+                // authorization asked once more - the policies, and each protected user's servicer grant decided again -
+                // as the last thing awaited before it is sent, on the pool thread that sends it.
+                var authority = LogoffAuthority(context.Permission, servicedProtection);
+                using var remote = BuildRemoteSessionCommand(realMachines, execute: true, throttle, credentials.Value, sidMapping.sidNames);
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a remote logoff", () =>
+                {
+                    logoffAttempted = true;
+                    return CollectRemoteSessionRows(remote);
+                });
+                if (sent.Refusal is { } refusal)
+                {
+                    var extra = refusal.Extra();
+                    extra["execute"] = true;
+                    AuditLogoff(context, action, "(multiple)", false, ticketNumber, refusal.Recorded, extra);
+                    _operationTrace.Step("AuthorizeBeforeRemoteLogoff", "Failed", details: new Dictionary<string, object?> { ["policy"] = LogoffPolicy });
+                    scope.Complete(false, refusal.Message);
+                    return EmptyLogoffResult(refusal.Message);
+                }
+
+                rows = sent.Result!;
+            }
+            else
+            {
+                rows = await Task.Run(() =>
+                {
+                    using var remote = BuildRemoteSessionCommand(realMachines, execute: false, throttle, credentials.Value, sidMapping.sidNames);
+                    return CollectRemoteSessionRows(remote);
+                });
+            }
+
             var allRows = rows.ToList();
             allRows.AddRange(sidMapping.rows);
 
@@ -492,7 +519,8 @@ public sealed class AccountLockoutRemediationService
         Dictionary<string, string[]> machineMap,
         AccountLockoutOperatorContext context,
         string ticketNumber,
-        string action)
+        string action,
+        Dictionary<string, ProtectedPrincipalResult>? servicedProtection = null)
     {
         var allUsers = machineMap.Values.SelectMany(x => x).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var allowedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -537,11 +565,21 @@ public sealed class AccountLockoutRemediationService
             //
             // context.Principal is the operator on the circuit, the same identity the module's own
             // authorization checks use, so a null principal cannot reach here to be serviced.
+            // A servicer entry that could not be read says nothing of the operator's grant: the user is blocked as a check
+            // that could not be made, never as a protected user.
             string? servicedNote = null;
             if (protection.IsProtected)
             {
-                servicedNote = ProtectedPrincipalServicing.NoteFor(
+                (servicedNote, var servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                     _servicers, context.Principal, ModuleId, protection.MatchedRules, qualifier: user);
+
+                if (servicedNote is null && servicerUnreadable)
+                {
+                    var refusal = ProtectedPrincipalServicing.ServicerUnreadableRefusal;
+                    rows.Add(BlockedUserRow(user, "servicer-unreadable", refusal.Message));
+                    AuditLogoff(context, action, user, false, ticketNumber, refusal.Recorded, refusal.Extra());
+                    continue;
+                }
 
                 if (servicedNote is null)
                 {
@@ -578,6 +616,7 @@ public sealed class AccountLockoutRemediationService
             {
                 AuditLogoff(context, action, user, true, ticketNumber, null,
                     ProtectedPrincipalServicing.Extra(servicedNote));
+                servicedProtection?.Add(user, protection);
             }
 
             allowedUsers.Add(user);
@@ -594,6 +633,46 @@ public sealed class AccountLockoutRemediationService
 
     private async Task<(string username, string password, string domain)?> GetCredentialsAsync(string purpose)
         => await _moduleCredentials.GetCredentialsAsync(ModuleId, purpose);
+
+    /// <summary>
+    /// TEST SEAM for <see cref="RunLogoffAsync"/>, as <see cref="SidReader"/> is: the module credential the session
+    /// step uses. Defaults to the real lookup; only tests replace it.
+    /// </summary>
+    internal Func<string, Task<(string username, string password, string domain)?>> CredentialLookup { get; set; } = null!;
+
+    /// <summary>
+    /// TEST SEAM: the PowerShell the remote session command runs in. Defaults to a new local one, from which
+    /// <c>Invoke-Command</c> reaches the machines; only tests replace it.
+    /// </summary>
+    internal Func<PowerShell> RemoteShell { get; set; } = PowerShell.Create;
+
+    /// <summary>
+    /// What the remote logoff is allowed on: the page's permission, and each protected user a servicer may log off with
+    /// its grant decided again at every ask, of the operator as read then. One command logs several users off, so each
+    /// protected one is a requirement of its own; none stated by the page refuses.
+    /// </summary>
+    private WriteAuthority? LogoffAuthority(WritePermission? permission, Dictionary<string, ProtectedPrincipalResult> servicedProtection)
+    {
+        var needed = permission;
+        foreach (var (user, check) in servicedProtection)
+            needed = needed?.Also(ask => Task.FromResult(ServicerRecheck(ask.Operator, user, check)));
+
+        return needed?.ForTarget(servicedProtection.Count == 0
+            ? TargetProtection.NotProtected
+            : TargetProtection.NotAPrincipal("one remote command logs several users off; each protected one is decided again by its own requirement"));
+    }
+
+    // A protected user's servicer grant, decided again of the operator as read at this ask.
+    private WriteRefusal? ServicerRecheck(System.Security.Claims.ClaimsPrincipal operatorNow, string user, ProtectedPrincipalResult check)
+    {
+        var (note, couldNotBeRead) = ProtectedPrincipalServicing.Servicing(_servicers, operatorNow, ModuleId, check.MatchedRules, qualifier: user);
+        if (note is not null)
+            return null;
+
+        return couldNotBeRead
+            ? ProtectedPrincipalServicing.ServicerUnreadableRefusal
+            : new WriteRefusal($"{user}: {check.Reason}", WriteRefusal.ProtectedPrincipalStep);
+    }
 
     private async Task<string[]> DiscoverPdcAsync((string username, string password, string domain) credentials)
     {
@@ -881,17 +960,18 @@ foreach ($event in $events) {
         _ => value.ToString(),
     };
 
-    private List<ComputerSessionActionRow> QueryAndMaybeLogoff(
+    /// <summary>
+    /// The remote session command - a query, or the logoff - built in full and not yet sent. The caller sends it with
+    /// <see cref="CollectRemoteSessionRows"/> and disposes it.
+    /// </summary>
+    private PowerShell BuildRemoteSessionCommand(
         Dictionary<string, string[]> machineMap,
         bool execute,
         int throttleLimit,
         (string username, string password, string domain) credentials,
         Dictionary<string, string> sidDisplayNames)
     {
-        if (machineMap.Count == 0)
-            return [];
-
-        using var ps = PowerShell.Create();
+        var ps = RemoteShell();
         ps.AddCommand("Invoke-Command")
           .AddParameter("ComputerName", machineMap.Keys.ToArray())
           .AddParameter("Credential", VaultCredential.ToPSCredential(credentials.username, credentials.password, credentials.domain))
@@ -899,7 +979,12 @@ foreach ($event in $events) {
           .AddParameter("ScriptBlock", ScriptBlock.Create(RemoteSessionScript))
           .AddParameter("ArgumentList", new object[] { machineMap, execute, sidDisplayNames })
           .AddParameter("ErrorAction", "Continue");
+        return ps;
+    }
 
+    /// <summary>Sends the command <see cref="BuildRemoteSessionCommand"/> built, blocking, and reads each machine's rows.</summary>
+    private static List<ComputerSessionActionRow> CollectRemoteSessionRows(PowerShell ps)
+    {
         var output = ps.Invoke();
         var rows = new List<ComputerSessionActionRow>();
 

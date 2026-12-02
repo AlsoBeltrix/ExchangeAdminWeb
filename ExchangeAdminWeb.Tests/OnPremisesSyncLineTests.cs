@@ -545,6 +545,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Allowing());
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<LicPage>.Instance);
         SetField(page, "currentUser", "CONTOSO\\operator");
@@ -563,7 +564,8 @@ public sealed class OnPremisesSyncLineTests : IDisposable
     private sealed class Licensing(LicenseBulkResult answer)
         : LicensingUpdatesService(null!, null!, null!, null!, null!, null!, NullLogger<LicensingUpdatesService>.Instance)
     {
-        public override Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser) =>
+        public override Task<LicenseBulkResult> ApplyCsvAsync(LicensePreviewResult preview, string ticket, string performedBy, string ip, ClaimsPrincipal? actingUser,
+            WritePermission? permission = null) =>
             Task.FromResult(answer);
     }
 
