@@ -2143,6 +2143,29 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   decision and its notice; `NoteFor` moved; stop-and-hand-back if the service needs more than the reference
   reshaping). Each is a NEW change: one Codex general + narrow pass after its merge. STILL TO START: H the
   admin pages; session-check slice 3 (after slice 2's review). STILL IN FLIGHT: RB, session-check slice 2.
+  (cw) SESSION CHECK ON ACTION, SLICE 2 MERGED 68fa4902 (app 2.37.62 at 237902a8; no module version).
+  SUPERVISOR-GATED at e2af7e25 (the agent merged master 25f91d00 itself and gated; the supervisor ran its own
+  gate because this slice sits in the one handler every policy decision passes through): build 18 warnings;
+  12645 xUnit = 12626 + 19; format; diff-check; ASCII; no residue; merged tree identical outside `.agents`.
+  Built as the plan's section 10 states. `GroupAuthorizationHandler`: the existing checks keep their order;
+  where they would grant, `GrantIfTheDirectoryAgrees` decides - a module policy on `OperatorAccessCheck.
+  AnswerAsync` (a usable answer is decided within the call: no lookup, no hop), an admin (static) policy on
+  `CheckAsync` (a thread-pool hop and a grant-inventory read on EVERY evaluation - the plan's design; watch it
+  where the admin policy is asked often, e.g. the menu); the directory saying no is an ordinary denial;
+  Unverified, a missing account SID or an exception is `AuthorizationStoreUnreadable`; the rule is not applied
+  with `RevalidationEnabled` off or to a page request's own endpoint evaluation (the middleware's check owns
+  that). `AuthorizationRecheck`: a could-not-be-made refusal once a write of the action was claimed reads
+  "Access could not be verified for the next change. Check the results before retrying." (`UnreadableAfterAWrite`;
+  `CouldNotBeMade` true of both). All five of the plan's must-fail mutations shown failing. PLAN VERSUS CODE:
+  every difference "moved only". Existing assertions changed for the second wording, and only those: two in
+  `MigrationRecheckBeforeWriteTests` (a batch row's audit error), one theory in
+  `PermissionCsvRowsByLocationTests` (the later rows of a CSV run stopped by a time-out). No module sentence
+  embeds the new wording mid-sentence (the agent searched). REVIEW RUNNING: Codex general pass on
+  25f91d00..68fa4902 with the fail-open lens. SLICE 3 (the browser's activity on an open tab is checked;
+  `CircuitRevocationGate`) starts after that review is triaged and any repairs merge. OWNER'S DEV CHECKS for
+  slice 2: "Directory lookup started for <account> (Policy <Section>)" at most once per account per interval;
+  a test account removed from a module's group is refused at its next click that asks the policy; Admin
+  Settings still opens for an admin; with the off switch no lookup lines for policy decisions.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2209,7 +2232,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.61). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.62). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
