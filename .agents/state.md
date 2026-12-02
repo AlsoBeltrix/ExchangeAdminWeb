@@ -2322,6 +2322,15 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `brief-sca3.md` - the plan's section 10 slice 3 (5.6 in `CircuitRevocationGate`, the notice of 5.7, audit as
   5.8); the timer is NOT touched. Its one review after the merge. Slice 4 does not start before the owner's dev
   deployment has shown an untouched tab that is sent nothing starts no check.
+  (dg) CONFERENCE ROOMS' REVIEW RETURNED AND TRIAGED (no CRITICAL; general 3 HIGH / 7 MEDIUM / 1 LOW, write
+  pass 2 HIGH / 4 MEDIUM / 1 LOW, mostly the same defects; verbatim
+  `.agents/review/recheck-2d-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER CARRIES THESE
+  UNTIL THE REPAIR MERGES - Conference Rooms 2.22.4 is not ready for the dev deployment before it does. The
+  worst: a Room Type apply refused part-way can record "no mutation attempted" and send no notice after a
+  calendar-permission removal command had gone out; a room-list add whose reply was lost can be filed failed
+  with advice to change AD attributes; a partial message can say City/State/Country "were set" when none were
+  sent. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2d-repairs`, worktree `d2dr`,
+  `brief-d2d-repairs.md`, twelve items. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
