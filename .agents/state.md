@@ -2009,6 +2009,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   D Conference Rooms, E Emergency Disable, H the admin pages; the families B and G review repairs RA (in
   flight), RB, RC. OWNER'S DEV CHECKS for the creates: with `MigrationCreate` removed during a create it is
   refused before the batch exists; a batch created and then refused before Start shows as created, not started.
+  (cn) THE GROUP MODULES' REVIEW REPAIRS (RA) HANDED BACK at ba5a6b13, items 1 to 10 all done (agent-gated on
+  master at 2.37.57: build 18 warnings by its count, 12474 xUnit = 12417 + 57; format; diff-check; ASCII) - NOT
+  MERGED, HELD BY THE SUPERVISOR FOR ONE CORRECTION. Items 3, 4 and 6 bind the member and the group with Active
+  Directory's alternative DN form `<GUID=...>`, which the agent said it could not verify. The supervisor read
+  Microsoft's specification ([MS-ADTS] 3.1.1.3.1.2.4, "Alternative Forms of DNs", fetched 2026-12-02): the
+  form is accepted "in requests sent to the DC, for example, as the baseObject in a SearchRequest or as an
+  AttributeValue in a ModifyRequest". So the member VALUE of `Set-ADGroup -Add/-Remove` is stated; a search
+  base is stated at the protocol level but the AD PowerShell module's pass-through is not established; and use
+  inside a FILTER (`(member=<GUID=...>)`, the cycle probe's chain value) is NOT stated - and a filter that does
+  not resolve the form matches nothing instead of failing: a cycle unseen, a failed removal read back as
+  removed. CORRECTION IN FLIGHT (a fresh Opus agent on the branch, scratchpad `brief-d2bg-ra3.md`): the form
+  stays only as the write's member value; every filter and search base names the object by its CURRENT
+  distinguished name read by objectGUID (`-Identity <guid>`) on the located controller immediately before; the
+  test stand-in rejects the form in a filter or a search base so it cannot come back. STILL A DEV CHECK after
+  it: `Set-ADGroup -Add @{member='<GUID=...>'}` through the AD module, same-domain and cross-domain.
+  ALSO IN FLIGHT: RC, the Graph modules' review repairs (branch `fix/recheck-2bg-repairs-graph`, worktree `rc`,
+  scratchpad `brief-d2bg-rc.md`); the session-check slice 1 repairs (`sca1r`). NOT STARTED: RB (Licensing,
+  Account Lockout - after RA merges, for the shared locator).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
