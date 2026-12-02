@@ -1938,6 +1938,13 @@ lines not marked otherwise were carried as they stood.
 
 ### Standing owner instructions recorded only here
 
+- **Chat scrollback does not reach the owner (2026-12-02, his words: "you're aware that anything you dump into
+  chat is gone by the time I'd see it because of other activity?").** Never point him at an earlier message
+  ("the plan summary", "as I said above"). Anything he is asked to decide is stated whole, in plain terms, in
+  the ONE message that asks, and that message names the file where the same text lives. Status lines must not
+  carry a standing "still open with you" pointer to something he cannot see. (The supervisor's reading of how
+  to apply it; the quoted words are his.)
+
 - **Do not probe Active Directory without a direct go** (owner, 2026-10-14).
 - **The Migration module is closed by owner order** (2026-09-29). Work on it only for a prod
   blocker the owner names; his two named exceptions were the `@key` checkbox fix and queue item
