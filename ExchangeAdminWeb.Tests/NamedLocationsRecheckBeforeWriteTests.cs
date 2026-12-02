@@ -87,6 +87,28 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The circuit's own revocation mark is set while the service gets its token, and the operator the circuit holds still
+    // passes the policy: only a page and a service that read the circuit's mark refuse. Nothing is sent.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task TheCircuitMarkedRevokedWhileTheServiceGotItsToken_SendsNothing_WhileTheOperatorStillPasses(string write)
+    {
+        var page = PageFor();
+        _h.Graph.OnTokenRequest = _h.MarkTheCircuitRevoked;
+
+        await Run(page, write);
+
+        Assert.Empty(_h.Graph.Requests);
+        Assert.True(_h.Permitted);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"NamedLocations_{write}", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("Authorization denied", Text(row, "error"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+        Assert.Equal("Authorization denied.", Shown(page).Message);
+    }
+
     // A permission that cannot be read is a refusal - nothing was sent - said as unreadable, not as a denial and not as
     // a failed write: one row, and no mail. At the page's ask or at the service's.
     [Theory]
