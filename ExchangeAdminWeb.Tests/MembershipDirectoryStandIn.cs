@@ -200,8 +200,7 @@ public sealed class MembershipDirectoryStandIn
                 foreach (var member in group.Members)
                 {
                     var memberDn = _objects[member].Dn;
-                    if (filter == GroupManagementService.BuildDirectMembershipFilter(id, member)
-                        || filter == GroupManagementService.BuildDirectMembershipFilter(id, memberDn)
+                    if (filter == GroupManagementService.BuildDirectMembershipFilter(id, memberDn)
                         || filter == GroupManagementService.BuildDirectMembershipFilter(group.Dn, memberDn))
                         return new Hashtable { ["Row"] = Row((id, group)) };
                 }

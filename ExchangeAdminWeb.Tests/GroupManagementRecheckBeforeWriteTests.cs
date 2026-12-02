@@ -454,6 +454,40 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains("would create a membership cycle", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // The group is gone by the time it is read back - a removal that did not take, or an add: the read-back is one
+    // observation of the group itself, so a group that is not there is "could not be confirmed", never "removed" or
+    // "already absent".
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AGroupGoneAtTheReadBack_LeavesTheChangeNotConfirmed_NeverDone(string write)
+    {
+        var page = PageFor(write);
+        _dir.WritesFail = write == "Remove";
+        VanishAtTheReadBack();
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.NotEqual("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to" : "removed from", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("not a member", shown, StringComparison.Ordinal);
+    }
+
+    // The group becomes unreadable at the first membership read after the write.
+    private void VanishAtTheReadBack()
+    {
+        var written = false;
+        _dir.Seen += call =>
+        {
+            if (call == MembershipDirectoryStandIn.WriteCall)
+                written = true;
+            else if (written && call == MembershipDirectoryStandIn.MembershipCall)
+                _dir.SetReadable(GroupGuid, false);
+        };
+    }
+
     // ---- one located controller -----------------------------------------------------------------------------------
 
     // One writable controller of the group's domain is located, and every call after it - the membership read, the

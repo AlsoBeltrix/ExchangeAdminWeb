@@ -400,6 +400,32 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         Assert.Contains("You are no longer permitted to manage this group's membership.", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // The group is gone by the time it is read back - a removal that did not take, or an add: the read-back is one
+    // observation of the group itself, so a group that is not there is "could not be confirmed", never done.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AGroupGoneAtTheReadBack_LeavesTheChangeNotConfirmed_NeverDone(string write)
+    {
+        var page = PageFor(write);
+        _dir.WritesFail = write != "Add";
+        var written = false;
+        _dir.Seen += call =>
+        {
+            if (call == MembershipDirectoryStandIn.WriteCall)
+                written = true;
+            else if (written && call == MembershipDirectoryStandIn.MembershipCall)
+                _dir.SetReadable(GroupGuid, false);
+        };
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.NotEqual("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", shown, StringComparison.Ordinal);
+    }
+
     // ---- the member bound by its objectGUID --------------------------------------------------------------------------
 
     // The member is renamed while the write waits for the operator's permission: the link written and the one read back

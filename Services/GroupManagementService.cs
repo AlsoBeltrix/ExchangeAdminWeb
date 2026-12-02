@@ -1362,16 +1362,15 @@ public class GroupManagementService
     }
 
     /// <summary>
-    /// <see cref="BuildDirectMembershipFilter(Guid, string)"/> with the MEMBER named by its objectGUID too
-    /// (<see cref="MemberBinding"/>), so the question is about the object checked, whatever its name is now. Pure.
+    /// The filter of the membership read based at the group itself (<see cref="ReadDirectMembership"/>): the group's
+    /// forward <c>member</c> link holds the member named by its objectGUID. Pure.
     /// </summary>
-    internal static string BuildDirectMembershipFilter(Guid groupGuid, Guid memberGuid) =>
-        $"(&{VerifyFilters.AnyGuid([groupGuid.ToString()])}(member={MemberBinding(memberGuid)}))";
+    internal static string BuildMemberLinkFilter(Guid memberGuid) => $"(member={MemberBinding(memberGuid)})";
 
     /// <summary>
-    /// A member named by its objectGUID in Active Directory's own extended form for a DN-valued attribute,
+    /// An object named by its objectGUID in Active Directory's own extended form for a distinguished name,
     /// <c>&lt;GUID=...&gt;</c>, which the directory resolves to the object that GUID is now - whatever its name - in a
-    /// written value and in a filter's assertion alike. Pure.
+    /// written member value, a filter's assertion and a search base alike. Pure.
     /// </summary>
     internal static string MemberBinding(Guid memberGuid) => $"<GUID={memberGuid}>";
 
@@ -1633,31 +1632,20 @@ public class GroupManagementService
     /// <summary>
     /// The direct-membership read of both group modules' pre-checks and read-backs, bound to the GROUP's objectGUID - which
     /// a rename or a move does not change - on the operation's one writable controller of the group's domain
-    /// (<paramref name="server"/>). The group itself is read first: only a group that was read can say a member is not in
-    /// it, so a group that cannot be read - gone, moved out of reach, or a read that failed - is
-    /// <see cref="DirectMembership.Unreadable"/>, never "not a member". Then the group's forward <c>member</c> link is
-    /// matched to the member by ITS objectGUID (<see cref="BuildDirectMembershipFilter(Guid, Guid)"/>).
+    /// (<paramref name="server"/>), as ONE observation: a search based at the group itself (<see cref="MemberBinding"/>
+    /// names it by objectGUID), base scope, whose filter matches the group's forward <c>member</c> link to the member by
+    /// ITS objectGUID (<see cref="BuildMemberLinkFilter"/>). A group that is not there - gone, moved out of reach - is the
+    /// search's error, not an empty answer, so it and a read that failed are <see cref="DirectMembership.Unreadable"/>,
+    /// never "not a member"; the group's answer is its own row or none. The filter is decided by the controller, so a
+    /// group with very many members is answered the same way.
     /// </summary>
     internal static DirectMembership ReadDirectMembership(PowerShell ps, PSCredential credential, Guid groupGuid, Guid memberGuid, string server)
     {
         ps.Streams.Error.Clear();
         ps.AddCommand("Get-ADObject")
-          .AddParameter("Identity", groupGuid.ToString())
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop")
-          .AddParameter("Server", server);
-        PSObject? group;
-        try { group = ps.Invoke().FirstOrDefault(o => o is not null); }
-        catch (Exception) { group = null; }
-        finally { ps.Commands.Clear(); }
-        if (group is null || ps.HadErrors)
-        {
-            ps.Streams.Error.Clear();
-            return DirectMembership.Unreadable;
-        }
-
-        ps.AddCommand("Get-ADObject")
-          .AddParameter("LDAPFilter", BuildDirectMembershipFilter(groupGuid, memberGuid))
+          .AddParameter("SearchBase", MemberBinding(groupGuid))
+          .AddParameter("SearchScope", "Base")
+          .AddParameter("LDAPFilter", BuildMemberLinkFilter(memberGuid))
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop")
           .AddParameter("Server", server);
@@ -1671,7 +1659,13 @@ public class GroupManagementService
             return DirectMembership.Unreadable;
         }
 
-        return found.Any(o => o is not null) ? DirectMembership.Member : DirectMembership.NotMember;
+        var rows = found.Where(o => o is not null).ToList();
+        if (rows.Count == 0)
+            return DirectMembership.NotMember;
+        // Only the group itself can answer: a row that is not it says nothing of this membership.
+        return rows.Count == 1 && Guid.TryParse(rows[0].Properties["ObjectGUID"]?.Value?.ToString(), out var answered) && answered == groupGuid
+            ? DirectMembership.Member
+            : DirectMembership.Unreadable;
     }
 
     // Internal virtual as a TEST SEAM (this project exposes internals to the test assembly):

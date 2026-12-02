@@ -577,8 +577,11 @@ public class GroupMemberNestingProtectionTests
             Assert.True(end > start, $"{label}: could not bound the membership probe - update the tripwire.");
             var body = text[start..end];
 
-            Assert.Contains(label == "admin" ? "BuildDirectMembershipFilter(groupGuid, memberGuid)" : "BuildDirectMembershipFilter(groupDn, memberDn)",
-                body, StringComparison.Ordinal);
+            // One observation, based at the group itself by its objectGUID: a missing group is an error, not "not a member".
+            Assert.Contains("AddParameter(\"SearchBase\", MemberBinding(groupGuid))", body, StringComparison.Ordinal);
+            Assert.Contains("AddParameter(\"SearchScope\", \"Base\")", body, StringComparison.Ordinal);
+            Assert.Contains("BuildMemberLinkFilter(memberGuid)", body, StringComparison.Ordinal);
+            Assert.Single(Regex.Matches(body, Regex.Escape("AddCommand(\"Get-ADObject\")")));
             // The probe asks the operation's one located controller of the group's domain, which its caller names.
             Assert.Contains(", string server)", body, StringComparison.Ordinal);
             Assert.Contains("AddParameter(\"Server\", server)", body, StringComparison.Ordinal);
