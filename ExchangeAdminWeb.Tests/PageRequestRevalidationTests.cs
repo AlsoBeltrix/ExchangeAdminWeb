@@ -336,16 +336,16 @@ public class PageRequestRevalidationTests
             Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)));
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        var refused = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var refused = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
 
         // Access restored inside the interval. The recorded answer would refuse, so it is read again.
         h.Clock.Advance(TimeSpan.FromSeconds(10));
-        var restored = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
-        var again = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var restored = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
+        var again = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
 
-        Assert.Equal(CircuitRevocationReason.MembershipChanged, refused.Reason);
-        Assert.True(restored.IsValid);
-        Assert.True(again.IsValid);
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, refused.RefusalReason);
+        Assert.True(restored.IsConfirmed);
+        Assert.True(again.IsConfirmed);
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
@@ -358,15 +358,15 @@ public class PageRequestRevalidationTests
 
         // The token still carries a group the directory no longer has, which no setting grants yet.
         var user = Operator(SectionGroupSid, LaterGrantedGroupSid, DomainUsersSid);
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
 
         // Granting it makes it consulted. An answer - not a verdict - was recorded, so the next request
         // compares the group too, and the refusal it leads to is a fresh read's.
         h.Grant("CalendarPermissions", LaterGrantedGroupSid);
         h.Clock.Advance(TimeSpan.FromSeconds(10));
-        var verdict = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var verdict = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
 
-        Assert.Equal(CircuitRevocationReason.MembershipChanged, verdict.Reason);
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, verdict.RefusalReason);
         Assert.Equal(new[] { LaterGrantedGroupSid }, verdict.RemovedGroupSids);
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
@@ -379,10 +379,10 @@ public class PageRequestRevalidationTests
         h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
 
         // aud-a29b's interval loop and aud-a29c's open check read the directory every time, however
-        // fresh the recorded answer is.
+        // fresh the recorded answer - here a page request's, which the two share - is.
         var revocation = new CircuitRevocation();
         using var provider = h.Provider(revocation);
         ((Microsoft.AspNetCore.Components.Authorization.IHostEnvironmentAuthenticationStateProvider)provider)
@@ -500,7 +500,7 @@ public class PageRequestRevalidationTests
             _ => throw new DirectoryUnavailableException("no domain controller answered"));
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
 
         // The directory stops answering; the tab's interval check finds out first, and keeps its session.
         var revocation = new CircuitRevocation();
@@ -511,7 +511,7 @@ public class PageRequestRevalidationTests
 
         // Inside the interval of the good answer, which was kept: the page is confirmed without a read.
         h.Clock.Advance(TimeSpan.FromSeconds(10));
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
@@ -568,16 +568,21 @@ public class PageRequestRevalidationTests
             _ => throw new DirectoryUnavailableException("no domain controller answered"));
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        var refused = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
-        Assert.Equal(CircuitRevocationReason.LookupFailed, refused.Reason);
+        var refused = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
+        Assert.Equal(AccessCheckOutcome.Unverified, refused.Outcome);
 
+        // The lookup's own bound runs from its creation, just after the caller's: the answer comes once that has ended too.
+        for (var i = 0; i < 500 && !h.AccessCheck.LookupEndedAndReadHeldFor(OperatorSid); i++)
+            await Task.Delay(10, Ct);
+        Assert.True(h.AccessCheck.LookupEndedAndReadHeldFor(OperatorSid), "The lookup did not end at its bound.");
         late.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
 
-        // The settled check published nothing, so the next page request is not confirmed from it: it reads, and the
-        // directory's failure refuses it.
-        Assert.Empty(h.Revalidator.RecordedAccountSids);
-        var next = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
-        Assert.Equal(CircuitRevocationReason.LookupFailed, next.Reason);
+        // The lookup ended at its bound and published nothing, so the next page request is not confirmed from it: it
+        // reads, and the directory's failure refuses it.
+        Assert.Empty(h.AccessCheck.RecordedAccountSids);
+        var next = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
+        Assert.Equal(AccessCheckOutcome.Unverified, next.Outcome);
+        Assert.Empty(h.AccessCheck.RecordedAccountSids);
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
@@ -832,7 +837,7 @@ public class PageRequestRevalidationTests
         // it and is answered by the other.
         StandInDomain.TakeDown(dc1);
         h.Clock.Advance(h.Options.Interval);
-        var recovered = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var recovered = await h.TabCheckAsync(user);
 
         Assert.True(recovered.IsValid);
         Assert.False(recovered.FromRecordedAnswer, "The recorded answer stood in for a read the second controller had answered.");
@@ -1039,18 +1044,19 @@ public class PageRequestRevalidationTests
             await Task.Delay(10, Ct);
 
         // Nothing changed: no further charge, and no fresh answer to confirm a page with. (A moment is given for a late
-        // answer that did get through to show itself.) The next page request reads, and a failed read there is the
-        // second in a row.
+        // answer that did get through to show itself.) The tab's next check reads, and a failed read there is the second
+        // in a row.
         for (var i = 0; i < 50 && h.Revalidator.FallbackCount == 1; i++)
             await Task.Delay(10, Ct);
         Assert.Equal(1, h.Revalidator.FallbackCount);
+        Assert.Null(h.AccessCheck.UsableAnswerFor(OperatorSid));
         dc1.AnswersWith = "A local error has occurred.";
         var before = domain.Calls.Count;
-        var page = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var page = await h.TabCheckAsync(user);
 
         Assert.Equal(CircuitRevocationReason.LookupFailed, page.Reason);
         Assert.Contains("could not be read for 2 access re-checks in a row", page.Detail, StringComparison.Ordinal);
-        Assert.True(domain.Calls.Count > before, "The page request was confirmed without a read.");
+        Assert.True(domain.Calls.Count > before, "The tab's check was decided without a read.");
     }
 
     [Fact(Timeout = 30000)]
@@ -1316,28 +1322,29 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
-    public async Task ReloadsWithAFreshReadBetweenTwoFailures_StartTheCountAgain()
+    public async Task ReloadsWithAFreshReadBetweenFailures_EachFailureIsUnverified_AndTheFreshReadConfirms()
     {
+        // A page request is never forgiven a failed lookup, and no failure is counted: each one is refused on its own.
         using var h = ThirtySecondIntervalSixtySecondTimeout();
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Answers(), Fails(), Fails());
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
         h.Clock.Advance(h.Options.Interval);
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).FromRecordedAnswer);   // failed, forgiven
+        Assert.Equal(AccessCheckOutcome.Unverified, (await h.AccessCheck.CheckPageRequestAsync(user, Ct)).Outcome);
         h.Clock.Advance(h.Options.Interval);
-        var fresh = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);                         // answered
-        Assert.True(fresh.IsValid);
-        Assert.False(fresh.FromRecordedAnswer);
+        var fresh = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
+        Assert.True(fresh.IsConfirmed);
         h.Clock.Advance(h.Options.Interval);
-        var again = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);                         // the first again
-        Assert.True(again.IsValid, again.Detail);
-        Assert.True(again.FromRecordedAnswer);
-        h.Clock.Advance(h.Options.Interval);
+        Assert.Equal(AccessCheckOutcome.Unverified, (await h.AccessCheck.CheckPageRequestAsync(user, Ct)).Outcome);
+        h.Clock.Advance(TimeSpan.FromSeconds(1));
 
-        var second = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);                        // and the second
-        Assert.Equal(CircuitRevocationReason.LookupFailed, second.Reason);
+        var second = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
+        Assert.Equal(AccessCheckOutcome.Unverified, second.Outcome);
+        Assert.DoesNotContain("in a row", second.Detail, StringComparison.Ordinal);
+        Assert.Same(fresh.Answer, h.AccessCheck.RecordedAnswerFor(OperatorSid));
+        _ = h.Directory.Received(5).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
     [Fact]
@@ -1370,20 +1377,24 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
-    public async Task APageRequestFailureThenACircuitFailure_EndsTheSession()
+    public async Task APageRequestFailureThenTwoCircuitFailures_EndsTheSessionOnTheSecondOfThose()
     {
+        // The page request's failed lookup is refused on its own and charged to no tab; the tab's own two in a row end it.
         using var h = ThirtySecondIntervalSixtySecondTimeout();
         h.Grant("MailboxPermissions", SectionGroupSid);
-        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Fails());
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Fails(), Fails());
         var user = Operator(SectionGroupSid, DomainUsersSid);
         var revocation = new CircuitRevocation();
         using var provider = h.Provider(revocation);
 
         Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
         h.Clock.Advance(h.Options.Interval);
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.Equal(AccessCheckOutcome.Unverified, (await h.AccessCheck.CheckPageRequestAsync(user, Ct)).Outcome);
         h.Clock.Advance(TimeSpan.FromSeconds(5));
 
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.False(revocation.IsRevoked);
+        h.Clock.Advance(TimeSpan.FromSeconds(5));
         Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
         Assert.Equal(CircuitRevocationReason.LookupFailed, revocation.Reason);
     }
@@ -1410,16 +1421,17 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
-    public async Task OnceTheSecondFailureRefused_AReloadIsNotConfirmedWithoutARead()
+    public async Task AfterTwoFailedTabReads_AReloadInsideTheAnswersInterval_IsConfirmedFromIt_WithoutARead()
     {
-        // rev-e1. The page shortcut (an answer read within the interval) must not confirm an account whose reads have already
-        // failed twice in a row: the reload reads, and the directory still not answering, is refused.
+        // The page request follows the one rule, which counts no failures: the tabs' two failed reads end their sessions
+        // under the circuit's own count, and change nothing recorded, so a reload inside the interval of the last answer
+        // is confirmed from it.
         using var h = ThirtySecondIntervalSixtySecondTimeout();
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Fails(), Fails());
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         using var tab = h.Provider(new CircuitRevocation());
         Assert.True(await tab.ValidateAsync(user, "Interval", Ct));
@@ -1428,10 +1440,10 @@ public class PageRequestRevalidationTests
         Assert.False(await newTab.ValidateAsync(user, "CircuitOpened", Ct));
         h.Clock.Advance(TimeSpan.FromSeconds(1));
 
-        var reload = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var reload = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
 
-        Assert.Equal(CircuitRevocationReason.LookupFailed, reload.Reason);
-        _ = h.Directory.Received(4).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+        Assert.True(reload.IsConfirmed, reload.Detail);
+        _ = h.Directory.Received(3).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
     [Fact]
@@ -1459,7 +1471,7 @@ public class PageRequestRevalidationTests
         Assert.True(await b);
         h.Clock.Advance(h.Options.Interval);
 
-        Assert.Equal(CircuitRevocationReason.LookupFailed, (await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).Reason);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, (await h.TabCheckAsync(user)).Reason);
     }
 
     [Fact]
@@ -1476,7 +1488,7 @@ public class PageRequestRevalidationTests
 
         Assert.True(await tab.ValidateAsync(user, "CircuitOpened", Ct));
         h.Clock.Advance(h.Options.Interval);
-        var early = h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var early = h.TabCheckAsync(user);
         await WaitForReadsAsync(h, 2);
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         Assert.True(await tab.ValidateAsync(user, "Interval", Ct));            // answered, after the slow read started
@@ -1501,9 +1513,9 @@ public class PageRequestRevalidationTests
         var user = Operator(SectionGroupSid, DomainUsersSid);
         using var tab = h.Provider(new CircuitRevocation());
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.TabCheckAsync(user)).IsValid);
         h.Clock.Advance(h.Options.Interval);
-        var early = h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var early = h.TabCheckAsync(user);
         await WaitForReadsAsync(h, 2);
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         Assert.True(await tab.ValidateAsync(user, "Interval", Ct));            // the first failed read
@@ -1512,7 +1524,7 @@ public class PageRequestRevalidationTests
         Assert.True((await early).IsValid);
         h.Clock.Advance(h.Options.Interval);
 
-        Assert.Equal(CircuitRevocationReason.LookupFailed, (await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).Reason);
+        Assert.Equal(CircuitRevocationReason.LookupFailed, (await h.TabCheckAsync(user)).Reason);
     }
 
     [Fact]
@@ -1547,9 +1559,9 @@ public class PageRequestRevalidationTests
             _ => throw new DirectoryUnavailableException("no domain controller answered"));
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        Assert.Equal(CircuitRevocationReason.MembershipChanged, (await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).Reason);
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, (await h.TabCheckAsync(user)).Reason);
         h.Clock.Advance(TimeSpan.FromSeconds(10));
-        var verdict = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var verdict = await h.TabCheckAsync(user);
 
         Assert.Equal(CircuitRevocationReason.MembershipChanged, verdict.Reason);
         Assert.True(verdict.FromRecordedAnswer);
@@ -1563,7 +1575,7 @@ public class PageRequestRevalidationTests
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
         var user = Operator(SectionGroupSid, DomainUsersSid);
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.TabCheckAsync(user)).IsValid);
 
         h.DropTable("section_access");
         var revocation = new CircuitRevocation();
@@ -1588,7 +1600,7 @@ public class PageRequestRevalidationTests
 
         // A page request's read starts; before it answers, the tab's interval check reads and finds the
         // operator removed.
-        var early = h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var early = h.AccessCheck.CheckPageRequestAsync(user, Ct);
         await WaitForReadsAsync(h, 1);
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         using var provider = h.Provider(new CircuitRevocation());
@@ -1597,14 +1609,14 @@ public class PageRequestRevalidationTests
         // The early read then answers with what the directory said before the removal. It confirms its
         // own request, but it must not displace the later answer.
         slow.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
-        Assert.True((await early).IsValid);
+        Assert.True((await early).IsConfirmed);
 
         // So the next page request is not confirmed by the stale answer: the later one would refuse, so
         // the request reads again, and is refused.
         h.Clock.Advance(TimeSpan.FromSeconds(1));
-        var next = await h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var next = await h.AccessCheck.CheckPageRequestAsync(user, Ct);
 
-        Assert.Equal(CircuitRevocationReason.MembershipChanged, next.Reason);
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, next.RefusalReason);
         _ = h.Directory.Received(3).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
@@ -1621,7 +1633,7 @@ public class PageRequestRevalidationTests
             _ => Task.FromResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid)));
         var user = Operator(SectionGroupSid, DomainUsersSid);
 
-        var early = h.Revalidator.RevalidatePageRequestAsync(user, Ct);
+        var early = h.TabCheckAsync(user);
         await WaitForReadsAsync(h, 1);
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         using var provider = h.Provider(new CircuitRevocation());
@@ -1635,7 +1647,7 @@ public class PageRequestRevalidationTests
         Assert.True(earlyVerdict.FromRecordedAnswer);
 
         h.Clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
@@ -1647,13 +1659,13 @@ public class PageRequestRevalidationTests
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(Operator(SectionGroupSid, DomainUsersSid), Ct)).IsValid);
+        Assert.True((await h.TabCheckAsync(Operator(SectionGroupSid, DomainUsersSid))).IsValid);
         Assert.Equal(new[] { OperatorSid }, h.Revalidator.RecordedAccountSids);
 
         // One fallback window after the operator's read started, a colleague's read is recorded.
         // sweep-c item 15: answers are kept to the fallback window, the longest any is used.
         h.Clock.Advance(h.Revalidator.FallbackWindow);
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(Colleague(SectionGroupSid, DomainUsersSid), Ct)).IsValid);
+        Assert.True((await h.TabCheckAsync(Colleague(SectionGroupSid, DomainUsersSid))).IsValid);
 
         Assert.Equal(new[] { ColleagueSid }, h.Revalidator.RecordedAccountSids);
     }
@@ -1665,14 +1677,14 @@ public class PageRequestRevalidationTests
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
 
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(Operator(SectionGroupSid, DomainUsersSid), Ct)).IsValid);
+        Assert.True((await h.TabCheckAsync(Operator(SectionGroupSid, DomainUsersSid))).IsValid);
         h.Clock.Advance(h.Options.Interval - TimeSpan.FromSeconds(1));
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(Colleague(SectionGroupSid, DomainUsersSid), Ct)).IsValid);
+        Assert.True((await h.TabCheckAsync(Colleague(SectionGroupSid, DomainUsersSid))).IsValid);
 
         Assert.Equal(new[] { OperatorSid, ColleagueSid }, h.Revalidator.RecordedAccountSids.Order(StringComparer.Ordinal));
 
         // And it still confirms the operator's next page without a read.
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(Operator(SectionGroupSid, DomainUsersSid), Ct)).IsValid);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(Operator(SectionGroupSid, DomainUsersSid), Ct)).IsConfirmed);
         _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
@@ -1921,6 +1933,10 @@ public class PageRequestRevalidationTests
 
         /// <summary>Set before the revalidator is first used, to see each settling path finish.</summary>
         public Action<CircuitMembershipRevalidator.SettlingPath>? AfterSettling { get; set; }
+
+        /// <summary>The circuit's own check, as an open tab makes it, with nothing captured.</summary>
+        public Task<MembershipRevalidationResult> TabCheckAsync(ClaimsPrincipal user) =>
+            Revalidator.RevalidateAsync(user, new HashSet<AuthorizationGrant>(), TestContext.Current.CancellationToken);
 
         public MembershipRevalidatingAuthenticationStateProvider Provider(CircuitRevocation revocation) =>
             new(NullLoggerFactory.Instance, Revalidator, revocation, Options, Audit, new ClientInfoService { IpAddress = "192.0.2.10" });

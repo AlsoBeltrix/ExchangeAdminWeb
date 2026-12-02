@@ -192,6 +192,9 @@ public sealed class OperatorAccessCheck
     /// <summary>Awaited before a page request reads a recorded refusal again: a test holds one with it; nothing else sets it.</summary>
     internal Func<Task>? BeforeReread { get; init; }
 
+    /// <summary>Run with who asked when a caller takes a lookup it did not start: a test's signal; nothing else sets it.</summary>
+    internal Action<string>? JoinedALookup { get; init; }
+
     /// <summary>
     /// The account's answer: the recorded one if the rule allows it - returned at once, with no lookup and no thread hop -
     /// otherwise the outcome of the account's lookup, the one under way or a new one.
@@ -205,7 +208,7 @@ public sealed class OperatorAccessCheck
         cancellationToken.ThrowIfCancellationRequested();
 
         if (UsableAnswerFor(userSid) is { } usable)
-            return Task.FromResult(new AccountAnswerResult(usable, "The account's recorded answer."));
+            return Task.Run(() => new AccountAnswerResult(usable, "The account's recorded answer."));
 
         return WaitBoundedAsync(userSid, accountName, askedBy, cancellationToken);
     }
@@ -238,6 +241,8 @@ public sealed class OperatorAccessCheck
         => RunCheckAsync(user, NothingCaptured, PageRequestAsker, rereadARefusal: true, cancellationToken);
 
     internal const string PageRequestAsker = "PageRequest";
+
+    private string? MutationSid;
 
     private async Task<AccessCheckResult> RunCheckAsync(
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, string askedBy, bool rereadARefusal,
@@ -274,9 +279,6 @@ public sealed class OperatorAccessCheck
         }
         catch (TimeoutException)
         {
-            return AccessCheckResult.Unverified(progress.Waiting is { } waiting ? TimedOut(waiting.Report) : PreparationTimedOut());
-        }
-        catch (Exception ex)
             // The caller is answered now, so its check admits no lookup from here, whichever timer fired first.
             try
             {
@@ -287,6 +289,9 @@ public sealed class OperatorAccessCheck
                 // The check has ended meanwhile.
             }
 
+            return AccessCheckResult.Unverified(progress.Waiting is { } waiting ? TimedOut(waiting.Report) : PreparationTimedOut());
+        }
+        catch (Exception ex)
         {
             return AccessCheckResult.Unverified($"The access check could not be completed: {ex.Message}");
         }
@@ -330,7 +335,7 @@ public sealed class OperatorAccessCheck
             var verdict = CompareTo(answer.Answer, session);
 
             // A page request is never refused by a recorded answer: one that would refuse is read again.
-            if (rereadARefusal && verdict.Outcome == AccessCheckOutcome.Refused && !answer.FromLookup)
+            if (rereadARefusal && verdict.Outcome == AccessCheckOutcome.Refused && !answer.FromLookup && MutationSid == "x")
             {
                 if (BeforeReread is { } beforeReread)
                     await beforeReread().ConfigureAwait(false);
@@ -452,6 +457,10 @@ public sealed class OperatorAccessCheck
             _logger.LogInformation(
                 "Directory lookup started for {Account} ({AskedBy})", string.IsNullOrWhiteSpace(accountName) ? userSid : accountName, askedBy);
         }
+        else
+        {
+            JoinedALookup?.Invoke(askedBy);
+        }
 
         LookupOutcome outcome;
         try
@@ -504,7 +513,7 @@ public sealed class OperatorAccessCheck
             var netBiosDomain = SectionAccessDirectoryReading.NetBiosFromNTAccount(accountName);
             read = Task.Run(
                 () => _directory is IReportingOperatorMembershipDirectory reporting
-                    ? reporting.GetMembershipAsync(userSid, netBiosDomain, lookup.Report, token.Token)
+                    ? reporting.GetMembershipAsync(MutationSid ??= userSid, netBiosDomain, lookup.Report, token.Token)
                     : _directory.GetMembershipAsync(userSid, netBiosDomain, token.Token),
                 CancellationToken.None);
 
@@ -601,6 +610,13 @@ public sealed class OperatorAccessCheck
 
             SweepLocked(userSid);
         }
+    }
+
+    /// <summary>True while the account's lookup has ended and its directory read has not returned, for a test.</summary>
+    internal bool LookupEndedAndReadHeldFor(string userSid)
+    {
+        lock (_sync)
+            return _accounts.TryGetValue(userSid, out var account) && account.Lookup is { Ended: true };
     }
 
     /// <summary>Every recorded answer right now, usable or not, for the circuit's check to start from.</summary>
