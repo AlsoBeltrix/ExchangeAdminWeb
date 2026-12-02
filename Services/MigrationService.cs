@@ -949,13 +949,14 @@ public class MigrationService : ExchangeServiceBase
             }
         }
 
-        // The ask before an option's write, once the batch was made: a refusal leaves that write and every one after it
-        // unsent, recorded as the step the create stopped at, with why.
-        bool StoppedBefore(BatchCreateStep step)
+        // The ask before an option's write, once the batch was made and that write's command built: a refusal leaves that
+        // write and every one after it unsent, recorded as the step the create stopped at, with why.
+        bool StoppedBefore(PowerShell ps, BatchCreateStep step)
         {
             if (RefusalAtTheCommand(recheck) is null)
                 return false;
 
+            ps.Commands.Clear();
             progress.FailedAt = step;
             progress.Reason = CreateStoppedBy(recheck.Refusal!);
             return true;
@@ -971,15 +972,7 @@ public class MigrationService : ExchangeServiceBase
             if (nameCheck.Stopped(batchName) is { } stopped)
                 throw new InvalidOperationException(stopped);
 
-            // The operator's permission asked again immediately before each write, on this thread, after the protection
-            // checks and the name check: a refusal sends that write and none after it. Only the command is built between
-            // this ask and the create.
-            if (RefusalAtTheCommand(recheck) is not null)
-                return;
-            servicedNotes.Clear();
-            servicedNotes.AddRange(serviced.Select(mailbox => notesNow[mailbox.Target]));
-
-            // Create CSV content in memory
+            // Create CSV content in memory, and the command, before the ask: the ask is the last step before the send.
             var csvContent = "EmailAddress\r\n" + string.Join("\r\n", allowedEmails);
             var csvBytes = Encoding.UTF8.GetBytes(csvContent);
 
@@ -1005,9 +998,34 @@ public class MigrationService : ExchangeServiceBase
                   .AddParameter("ErrorAction", "Stop");
             }
 
+            progress.SentAtUtc = UtcNow(); // read before the ask and the send: the time a batch this attempt creates is created at or after
+
+            // The operator's permission asked again immediately before each write, on this thread, after the protection
+            // checks, the name check and the command's building: a refusal sends that write and none after it.
+            if (RefusalAtTheCommand(recheck) is not null)
+            {
+                ps.Commands.Clear();
+                progress.SentAtUtc = null; // nothing was sent
+                return;
+            }
+
             submission.Submitting(); // the first write command is invoked next
-            progress.SentAtUtc = UtcNow(); // read before the send: the time a batch this attempt creates is created at or after
-            var made = CreateStep(ps, tracker, BatchCreateStep.Created, progress);
+            Collection<PSObject> made;
+            try
+            {
+                made = CreateStep(ps, tracker, BatchCreateStep.Created, progress);
+            }
+            finally
+            {
+                // The notes of the grants that held at the ask just made: the ones the create's record carries.
+                var heldAtTheAsk = serviced.Select(mailbox => notesNow.TryGetValue(mailbox.Target, out var note) ? note : null).ToList();
+                if (heldAtTheAsk.All(note => note is not null))
+                {
+                    servicedNotes.Clear();
+                    servicedNotes.AddRange(heldAtTheAsk!);
+                }
+            }
+
             if (!autoStart && !autoComplete)
                 return;
 
@@ -1025,21 +1043,18 @@ public class MigrationService : ExchangeServiceBase
             // Auto-start if requested
             if (autoStart)
             {
-                if (StoppedBefore(BatchCreateStep.Started))
-                    return;
-
                 ps.AddCommand("Start-MigrationBatch")
                   .AddParameter("Identity", madeIdentity)
                   .AddParameter("ErrorAction", "Stop");
+                if (StoppedBefore(ps, BatchCreateStep.Started))
+                    return;
+
                 CreateStep(ps, tracker, BatchCreateStep.Started, progress);
             }
 
             // Auto-complete if requested
             if (autoComplete)
             {
-                if (StoppedBefore(BatchCreateStep.AutoCompleteSet))
-                    return;
-
                 ps.AddCommand("Set-MigrationBatch")
                   .AddParameter("Identity", madeIdentity)
                   // A PAST time is the Exchange idiom for "finalise at the first opportunity".
@@ -1049,6 +1064,9 @@ public class MigrationService : ExchangeServiceBase
                   // CompleteAfter and refuses a past one.
                   .AddParameter("CompleteAfter", DateTime.Now.AddHours(-1))
                   .AddParameter("ErrorAction", "Stop");
+                if (StoppedBefore(ps, BatchCreateStep.AutoCompleteSet))
+                    return;
+
                 CreateStep(ps, tracker, BatchCreateStep.AutoCompleteSet, progress);
             }
 

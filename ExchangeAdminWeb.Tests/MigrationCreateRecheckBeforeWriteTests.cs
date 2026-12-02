@@ -173,6 +173,29 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
         AssertRendered(page, CreateDenied);
     }
 
+    // The circuit marked revoked while the create's payload is prepared - its time of attempt read: everything the create
+    // needs is prepared before its ask, so the ask sees the mark and nothing is sent.
+    [Theory]
+    [InlineData(SingleCreate)]
+    [InlineData(BulkCreate)]
+    public async Task ACreate_WhoseCircuitIsMarkedRevokedWhileItsPayloadIsPrepared_SendsNothing(string handler)
+    {
+        var service = _exchange.Service();
+        service.UtcNow = () =>
+        {
+            _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+            return DateTime.UtcNow;
+        };
+        var page = Page(service, handler, autoStart: true, autoComplete: false, Mailboxes(handler));
+
+        await Call(page, handler);
+
+        Assert.Empty(CreateWrites());
+        Assert.Equal((false, CreateDenied), (Created(page, handler).Success, Created(page, handler).Message));
+        AssertRefusalRow("MigrationCreate authorization denied", WriteRefusal.AuthorizationStep);
+        AssertRendered(page, CreateDenied);
+    }
+
     // Withdrawn between New-MigrationBatch and Start-MigrationBatch: the batch exists, so the create is the partial one it
     // is - named, created, not started, auto-complete not set - recorded and mailed as that, never "Nothing was written".
     [Theory]
