@@ -35,9 +35,15 @@ public class GroupAuthorizationRequirement : IAuthorizationRequirement
 public sealed class AuthorizationStoreUnreadable(IAuthorizationHandler handler, string message)
     : AuthorizationFailureReason(handler, message)
 {
-    /// <summary>Whether <paramref name="result"/> failed, at least in part, because a store could not be read.</summary>
+    /// <summary>
+    /// Whether <paramref name="result"/> failed only because a store or the directory could not be read: every reason it
+    /// gives is this one. A policy of several requirements of which one was definitely refused - its section grants nothing
+    /// to this sign-in - is a refusal, whatever another requirement could not read: asking again cannot change it.
+    /// </summary>
     public static bool IsWhy(AuthorizationResult result) =>
-        result.Failure?.FailureReasons.Any(reason => reason is AuthorizationStoreUnreadable) == true;
+        result.Failure?.FailureReasons is { } reasons
+        && reasons.Any()
+        && reasons.All(reason => reason is AuthorizationStoreUnreadable);
 }
 
 /// <summary>

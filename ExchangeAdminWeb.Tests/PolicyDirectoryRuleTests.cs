@@ -420,6 +420,29 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.Equal(couldNotBeRead, SaysCouldNotBeRead(context));
     }
 
+    // ---- a definite denial is said as a denial ------------------------------------------------------------------------------
+
+    // Trace Search is a granular permission: its policy needs Header Analysis (the main requirement) and Trace Search itself.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AGranularPolicy_WhoseMainLookupFails_IsADenialWhereItsGranularSectionGrantsNothing_AndUnreadableOnlyWhereEveryFailureIs(
+        bool theGranularSectionGrants)
+    {
+        _rig.EnableOnly("MessageTrace");
+        var sections = new Dictionary<string, string[]> { ["MessageTrace"] = [GroupSid] };
+        if (theGranularSectionGrants)
+            sections["MessageTraceSearch"] = [GroupSid];
+        _rig.Allow(sections);
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+
+        var result = await _rig.Authorization.AuthorizeAsync(SignIn(GroupSid), "MessageTraceSearch");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Failure!.FailureReasons, reason => reason is AuthorizationStoreUnreadable);
+        Assert.Equal(theGranularSectionGrants, AuthorizationStoreUnreadable.IsWhy(result));
+    }
+
     // ---- one account per decision -----------------------------------------------------------------------------------------
 
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";
@@ -789,6 +812,11 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60), Enabled: false));
 
         public void Allow(params string[] groupSids) => _sections.SaveAll(new Dictionary<string, string[]> { [Module] = groupSids });
+
+        public void Allow(Dictionary<string, string[]> sections) => _sections.SaveAll(sections);
+
+        public void EnableOnly(params string[] modules) =>
+            _enablement.SaveAll(modules.Append("ExchangeOnline").ToDictionary(module => module, _ => true));
 
         public void Enable(bool module) => _enablement.SaveAll(new Dictionary<string, bool> { ["ExchangeOnline"] = true, [Module] = module });
 
