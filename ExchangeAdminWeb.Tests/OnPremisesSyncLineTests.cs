@@ -3,12 +3,14 @@ using System.Security.Claims;
 using ExchangeAdminWeb.Models;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Progress;
+using ExchangeAdminWeb.Services.SelfServiceGroups;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using GmPage = ExchangeAdminWeb.Components.Pages.GroupManagement;
+using SsgPage = ExchangeAdminWeb.Components.Pages.SelfServiceGroups;
 
 namespace ExchangeAdminWeb.Tests;
 
@@ -168,6 +170,125 @@ public sealed class OnPremisesSyncLineTests : IDisposable
             Task.FromResult(answer);
 
         public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null) =>
+            Task.FromResult(answer);
+    }
+
+    // ---- Self-Service Groups ----------------------------------------------------------------
+
+    private static readonly ManageableGroup Owned = new()
+    {
+        ObjectGuid = "7a6b5c4d-3e2f-1a0b-9c8d-7e6f5a4b3c2d",
+        DistinguishedName = "CN=Finance Team,OU=Groups,DC=contoso,DC=test",
+        Name = "Finance Team",
+        GroupType = "Security",
+        CanManageMembers = true,
+    };
+
+    private static readonly GroupMember OwnedMember = new()
+    {
+        ObjectGuid = "1f2e3d4c-5b6a-7980-a1b2-c3d4e5f60718",
+        DistinguishedName = "CN=Jo Doe,OU=Users,DC=contoso,DC=test",
+        DisplayName = "Jo Doe",
+        Identity = "jdoe",
+        Kind = "User",
+        IsRemovable = true,
+    };
+
+    public static TheoryData<string> SsgWrites() => new() { "ChangeMember", "RemoveListedMember", "RemoveSelectedAsync", "AddResolvedAsync" };
+
+    [Theory]
+    [MemberData(nameof(SsgWrites))]
+    public async Task Ssg_AWriteThatChangedMembership_EndsWithTheSyncLine(string write)
+    {
+        var page = SsgPageFor(new SsgGroups(new MembershipChangeResult(
+            PermissionResult.Ok("The user was added to the group."), "jdoe@contoso.test", "Jo Doe", IsSecurityGroup: false, MembershipChanged: true)));
+
+        await RunSsg(page, write);
+
+        var shown = Field<PermissionResult>(page, "changeResult")!;
+        Assert.True(shown.Success);
+        Assert.EndsWith(" " + GroupLine, shown.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(SsgWrites))]
+    public async Task Ssg_AFailedWrite_DoesNotCarryTheSyncLine(string write)
+    {
+        var page = SsgPageFor(new SsgGroups(MembershipChangeResult.From(
+            PermissionResult.Fail("The change could not be confirmed after writing. Reload your groups to check the current membership."))));
+
+        await RunSsg(page, write);
+
+        var shown = Field<PermissionResult>(page, "changeResult")!;
+        Assert.False(shown.Success);
+        Assert.DoesNotContain("directory sync", shown.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(SsgWrites))]
+    public async Task Ssg_AWriteThatChangedNothing_DoesNotCarryTheSyncLine(string write)
+    {
+        // The service's own shape for "already a member": a success whose PermissionResult says changed, and
+        // MembershipChanged false.
+        var page = SsgPageFor(new SsgGroups(new MembershipChangeResult(
+            PermissionResult.Ok("That user is already a member of the group."), "jdoe@contoso.test", "Jo Doe", IsSecurityGroup: false, MembershipChanged: false)));
+
+        await RunSsg(page, write);
+
+        var shown = Field<PermissionResult>(page, "changeResult")!;
+        Assert.True(shown.Success);
+        Assert.DoesNotContain("directory sync", shown.Message, StringComparison.Ordinal);
+    }
+
+    private static Task RunSsg(SsgPage page, string write)
+    {
+        SetField(page, "selected", Owned);
+        SetField(page, "memberIdentity", "jdoe");
+        SetField(page, "groupMembers", new List<GroupMember> { OwnedMember });
+        Field<HashSet<string>>(page, "selectedGuids")!.Add(OwnedMember.ObjectGuid);
+        SetField(page, "resolution", new List<BulkIdentityList.Resolution>
+        {
+            new(new BulkIdentityList.Line(1, "jdoe"), BulkIdentityList.Status.Resolved,
+                new BulkIdentityList.Candidate(OwnedMember.DistinguishedName, "user", "jdoe", "Jo Doe",
+                    "jdoe@contoso.test", "jdoe", "jdoe@contoso.test", OwnedMember.ObjectGuid),
+                ""),
+        });
+        return write switch
+        {
+            "ChangeMember" => (Task)page.GetType().GetMethod(write, PrivateInstance)!.Invoke(page, [MembershipOperation.Add, null])!,
+            "RemoveListedMember" => Invoke(page, write, OwnedMember),
+            _ => Invoke(page, write),
+        };
+    }
+
+    private SsgPage SsgPageFor(SsgGroups groups)
+    {
+        var page = new SsgPage();
+        SetProperty(page, "GroupService", groups);
+        SetProperty(page, "Audit", _audit);
+        SetProperty(page, "Email", Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance));
+        SetProperty(page, "AuthStateProvider", Authentication());
+        SetProperty(page, "AuthorizationService", Allowing());
+        SetProperty(page, "Logger", NullLogger<SsgPage>.Instance);
+        SetProperty(page, "Progress", _progress);
+        SetField(page, "currentUser", "CONTOSO\\owner");
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "callerSid", "S-1-5-21-1000-2000-3000-1001");
+        return page;
+    }
+
+    private sealed class SsgGroups(MembershipChangeResult answer) : SelfServiceGroupService(null!, null!, null!, NullLogger<SelfServiceGroupService>.Instance)
+    {
+        public override Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(
+            string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid) =>
+            Task.FromResult<IReadOnlyList<GroupMember>>([OwnedMember]);
+
+        public override Task<MembershipChangeResult> ChangeMemberAsync(
+            string callerSid, string groupObjectGuid, string memberIdentity, MembershipOperation operation, ClaimsPrincipal? actingUser) =>
+            Task.FromResult(answer);
+
+        public override Task<MembershipChangeResult> RemoveListedMemberAsync(
+            string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser, string? memberDn = null) =>
             Task.FromResult(answer);
     }
 

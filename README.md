@@ -927,6 +927,10 @@ module previously had no README entry.)
   notification), a per-row outcome table shows Done / Not done with the reason, and each
   batch writes one summary audit event (success only when every row succeeded) and one
   summary admin email
+- An add or remove that changed membership - single, or a batch in which every row succeeded - ends its result with
+  "This change was made in on-premises Active Directory only: if the group is synced to the cloud, the cloud shows
+  it only after the next directory sync." The app does not know whether a group is synced, so the sentence is
+  conditional. A failed, partial, unconfirmed or no-change result does not carry it, and no mail quotes it
 - Section access key: `SelfServiceGroups`
 
 ### M365 Group Management (`/m365-group-management`)
