@@ -200,7 +200,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
         if (handler == "ExecuteBulkBatchAction")
         {
             Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-            Func<string, Task<PermissionResult>> stop = name => service.StopMigrationBatchAsync(name);
+            Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
             await Call(page, handler, (IReadOnlyList<string>)[], (IReadOnlyList<MigrationBatchSkip>)[new(BatchName, "Completed")],
                 stop, "StopMigrationBatch", "Migration_StopSelected", "Queued to stop", "INC0001");
             label = "StopMigrationBatch on 0 batch(es)"; // aud-a68: the run's own name; it was "Removing completed batches" whatever ran
@@ -238,7 +238,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                         _exchange.Failures["Stop-MigrationBatch"] = Refused("the batch is not moving");
                     var service = _exchange.Service();
                     var page = Page(service, email);
-                    Func<Task<PermissionResult>> stop = () => service.StopMigrationBatchAsync(BatchName);
+                    Func<WriteAuthority, Task<PermissionResult>> stop = authority => service.StopMigrationBatchAsync(BatchName, authority);
                     await Call(page, handler, stop, "StopMigrationBatch", BatchName, "INC0001");
                     return ($"StopMigrationBatch on {BatchName}", Shown(page, "batchActionResult"));
                 }
@@ -249,7 +249,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
                     var service = _exchange.Service();
                     var page = Page(service, email);
                     Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
-                    Func<string, Task<PermissionResult>> stop = name => service.StopMigrationBatchAsync(name);
+                    Func<string, WriteAuthority, Task<PermissionResult>> stop = (name, authority) => service.StopMigrationBatchAsync(name, authority);
                     await Call(page, handler, (IReadOnlyList<string>)[BatchName], (IReadOnlyList<MigrationBatchSkip>)[], stop,
                         "StopMigrationBatch", "Migration_StopSelected", "Queued to stop", "INC0001");
                     return ("StopMigrationBatch on 1 batch(es)", Shown(page, "batchActionResult")); // aud-a68: the run's own name

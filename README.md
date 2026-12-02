@@ -56,14 +56,16 @@ Check migration eligibility and create move batches between Exchange Online and 
   completed for anyone while it is set), **several objects** (groups in several domains; the check excludes the members of
   each), or **could not verify**. **Remove now** takes that one comma entry out and keeps the others
 - Checks on-prem mailbox and archive size before cloud migrations. The `CloudQuotaGB` limit applies to the primary mailbox and the archive separately; their combined size is not a criterion
-- **A mailbox action asks your permission again immediately before it is sent.** Complete, Pause, Resume and Clear,
-  for one mailbox or a selection, ask the `MigrationManage` permission when you confirm and again for each mailbox
-  with its Exchange Online connection held, just before the command. Each ask reads the app's own access settings and
+- **A mailbox or batch action asks your permission again immediately before it is sent.** Complete, Pause, Resume
+  and Clear, for one mailbox or a selection, and the batch toolbar's actions on the ticked batches, ask the
+  `MigrationManage` permission when you confirm and again for each mailbox or batch with its Exchange Online connection
+  held, just before the command. Each ask reads the app's own access settings and
   whether the session has been revoked; a removal from a directory group is detected by the next successful session
   re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`;
   one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
-  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve, the creates and
-  the batch actions are not yet asked again at each write
+  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve asks before each of
+  its up to seven writes; one stopped after some of them says "stopped part-way" and names the steps applied and the
+  steps not attempted, recorded and mailed as that. The creates are not yet asked again at each write
 - **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with

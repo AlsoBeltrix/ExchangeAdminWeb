@@ -56,9 +56,7 @@ public sealed class MigrationDenialTests : IDisposable
     {
         var page = Page(deny: "MigrationManage");
         var ran = false;
-        object action = handler == "ExecuteUserAction"
-            ? (Func<WriteAuthority, Task<PermissionResult>>)(_ => { ran = true; return Task.FromResult(PermissionResult.Ok()); })
-            : (Func<Task<PermissionResult>>)(() => { ran = true; return Task.FromResult(PermissionResult.Ok()); });
+        Func<WriteAuthority, Task<PermissionResult>> action = _ => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
 
         await Call(page, handler, action, auditAction, target, Ticket);
 
@@ -103,7 +101,7 @@ public sealed class MigrationDenialTests : IDisposable
     {
         var page = Page(deny: "MigrationManage");
         Set(page, "Audit", null);
-        Func<Task<PermissionResult>> action = () => Task.FromResult(PermissionResult.Ok());
+        Func<WriteAuthority, Task<PermissionResult>> action = _ => Task.FromResult(PermissionResult.Ok());
 
         await Call(page, "ExecuteBatchAction", action, "StopMigrationBatch", Batch, Ticket);
 
@@ -225,7 +223,7 @@ public sealed class MigrationDenialTests : IDisposable
     {
         var page = Page(deny: null);
         var ran = false;
-        Func<string, Task<PermissionResult>> action = _ => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
+        Func<string, WriteAuthority, Task<PermissionResult>> action = (_, _) => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
         Func<string, WriteAuthority, Task<PermissionResult>> each = (_, _) => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
 
         if (handler == "ExecuteBulkBatchAction")
@@ -262,7 +260,7 @@ public sealed class MigrationDenialTests : IDisposable
     {
         var page = Page(deny: "MigrationManage");
         var ran = false;
-        Func<string, Task<PermissionResult>> action = _ => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
+        Func<string, WriteAuthority, Task<PermissionResult>> action = (_, _) => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
         Func<string, WriteAuthority, Task<PermissionResult>> each = (_, _) => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
 
         if (handler == "ExecuteBulkBatchAction")
@@ -298,7 +296,7 @@ public sealed class MigrationDenialTests : IDisposable
     public async Task ADeniedRunOverALargeSelection_RecordsItsCount_AndOnlyTheFirstNames(string handler)
     {
         var page = Page(deny: "MigrationManage");
-        Func<string, Task<PermissionResult>> action = _ => Task.FromResult(PermissionResult.Ok());
+        Func<string, WriteAuthority, Task<PermissionResult>> action = (_, _) => Task.FromResult(PermissionResult.Ok());
         Func<string, WriteAuthority, Task<PermissionResult>> each = (_, _) => Task.FromResult(PermissionResult.Ok());
         var onBatches = handler == "ExecuteBulkBatchAction";
         var names = Enumerable.Range(1, 120).Select(i => onBatches ? $"Wave {i:000}" : $"user{i:000}@contoso.test").ToList();
@@ -350,9 +348,9 @@ public sealed class MigrationDenialTests : IDisposable
     private static async Task<bool> RunHandler(RenderableMigration page, string handler, string ticket)
     {
         var ran = false;
-        Func<Task<PermissionResult>> single = () => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
+        Func<WriteAuthority, Task<PermissionResult>> single = _ => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
         Func<WriteAuthority, Task<PermissionResult>> user = _ => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
-        Func<string, Task<PermissionResult>> each = _ => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
+        Func<string, WriteAuthority, Task<PermissionResult>> each = (_, _) => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
         Func<string, WriteAuthority, Task<PermissionResult>> eachMailbox = (_, _) => { ran = true; return Task.FromResult(PermissionResult.Ok()); };
         switch (handler)
         {

@@ -1010,10 +1010,12 @@ requirement added with `.Also`, the protected group's is the target) and Self-Se
 consults no Protected Group Targets, so a protected member is the write's target) and Licensing Updates (each
 account's write in a run, the run stopped at a refusal of the operator's permission; a protected account is the
 write's target) and Account Lockout Remediation (the one remote logoff command of an execute request; each
-protected user a servicer logs off is a requirement added with `.Also`) and Migration's mailbox actions (Complete,
-Pause, Resume and Clear of one mailbox or of a selection, each mailbox's write asked through `CommandRecheck` and a run
-stopped at a refusal of the operator's permission; and its report export job submission, as Message Analysis's; not
-yet its approval, its creates or its batch actions). Every other
+protected user a servicer logs off is a requirement added with `.Also`) and Migration's mailbox and batch actions
+(Complete, Pause, Resume and Clear of one mailbox or of a selection, and the batch toolbar's Complete, Schedule, Stop,
+Resume, Delete and Remove completed, each write asked through `CommandRecheck` and a run stopped at a refusal of the
+operator's permission; its approval, whose up to seven writes in one pooled run each ask on the issuing thread
+through `RefusalAtTheCommand`; and its report export job submission, as Message Analysis's; not yet its creates).
+Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
