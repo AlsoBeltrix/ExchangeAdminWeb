@@ -1759,7 +1759,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   before it is called missing (`lockdownStampOutcome`: Stamped only when the Notes read back are exactly those read
   before plus this run's line - an identical line an earlier run left the same day is not this run's - Failed when
   they are as they were, NotConfirmed when they are neither, cannot be read, or no controller was located to read
-  them from). An on-premises disable found as it was is FAILED and says what the read
+  them from). Notes that changed between the stamp's preparation and its send - another administrator's edit while
+  the permission was being confirmed - are kept: the stamp is not written and is reported Failed, saying so, and the
+  move stands. An on-premises disable found as it was is FAILED and says what the read
   showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
   once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
   is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,

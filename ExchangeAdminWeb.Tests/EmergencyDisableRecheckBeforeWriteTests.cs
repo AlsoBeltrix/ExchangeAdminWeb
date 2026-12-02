@@ -472,6 +472,31 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.DoesNotMatch(SignOutAgainButton, drawn);
     }
 
+    // Another administrator edits the Notes while the stamp's ask is held: the stamp, built from the Notes read before,
+    // is not written - the edit survives - the move stands, and the stamp and the run's closing say why.
+    [Fact]
+    public async Task NotesEditedWhileTheStampsAskIsHeld_AreKept_TheMoveStands_AndTheStampSaysSo()
+    {
+        ConfigureTheLockdownOu();
+        var issued = 0;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            if (++issued == 4)
+                _directoryCalls.Add(NotesEditedMeanwhile);
+        };
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Contains(NotesEditedMeanwhile, _directoryCalls);
+        Assert.DoesNotContain(StampSent, _directoryCalls);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownMove").Status);
+        Assert.Equal(new DisableStepResult("LockdownStamp", "FAILED", EmergencyDisableService.NotesChangedWhileAsked("OU=Staff,DC=example,DC=test")),
+            Assert.Single(result.Steps, step => step.Step == "LockdownStamp"));
+        Assert.Equal(nameof(LockdownStampOutcome.Failed), Text(ClosingRow(), "lockdownStampOutcome"));
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains("The previous OU was NOT recorded on the account", notice.Details["Lockdown"], StringComparison.Ordinal);
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]

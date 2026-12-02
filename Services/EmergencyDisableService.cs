@@ -3239,8 +3239,17 @@ public class EmergencyDisableService
         BetweenSteps("LockdownStamp");
         var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown stamp", () =>
         {
-            if (ReadAtIssue(session.Reader, target, movedDn, session.Credential, server).Changed is { } why)
+            var now = ReadAtIssue(session.Reader, target, movedDn, session.Credential, server);
+            if (now.Changed is { } why)
                 return ((LockdownStampOutcome?)null, run.Refused("LockdownStamp", ChangedRefusal(why, run, "lockdown stamp")).Detail!);
+
+            // The stamp replaces the Notes with those it was built from and its line: Notes someone changed while the ask
+            // waited are kept, and the breadcrumb is not added.
+            if (!string.Equals(now.Info ?? "", before, StringComparison.Ordinal))
+            {
+                _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = "notesChanged" });
+                return (LockdownStampOutcome.Failed, NotesChangedWhileAsked(previousParentDn));
+            }
 
             run.Went();
             return IssueStamp(session.Shell, target, session.Credential, server, before!, written!, previousParentDn);
@@ -3251,6 +3260,11 @@ public class EmergencyDisableService
 
         return sent.Result;
     }
+
+    /// <summary>What a stamp says when the Notes changed between its preparation and its send: not written, the newer Notes kept.</summary>
+    internal static string NotesChangedWhileAsked(string previousParentDn) =>
+        "Previous OU NOT stamped: the Notes (info) changed while the permission was being confirmed, so the breadcrumb was not added "
+        + $"and the newer Notes were kept. The previous OU ({previousParentDn}) is in the operation snapshot and the audit entry.";
 
     /// <summary>
     /// The stamp's preparation: the Notes re-read by the account's GUID and the write built on the session, not sent.
