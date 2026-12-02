@@ -1,0 +1,234 @@
+using System.Security.Claims;
+using ExchangeAdminWeb.Authorization;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using Microsoft.AspNetCore.Authorization;
+using NSubstitute;
+using static ExchangeAdminWeb.Tests.MigrationStubExchange;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// The Constitution's rule for Migration's writes: the operator's permission is asked again immediately before each write
+/// is sent - with the pooled connection held, by the service - and a refusal there sends nothing and is recorded as the
+/// refusal it is. A run over several mailboxes or batches asks before each write and stops at a refusal: what was written
+/// stands and is reported, the rest are not attempted.
+/// </summary>
+/// <remarks>
+/// The page's own executors over the real service and <see cref="MigrationStubExchange"/>'s stand-in Exchange, an
+/// authorization stand-in that grants a set number of asks, and the audit file read back. No Exchange, no directory.
+/// </remarks>
+public sealed class MigrationRecheckBeforeWriteTests : IDisposable
+{
+    private const string Alice = "alice@contoso.test";
+    private const string Bob = "bob@contoso.test";
+    private const string Carol = "carol@contoso.test";
+    private const string Ticket = "INC0042";
+    private const string Unreadable = "The groups allowed for MigrationManage could not be read.";
+
+    private readonly MigrationStubExchange _exchange = new();
+    private readonly RecordingEmail _email;
+    private readonly CircuitRevocation _revocation = new();
+    private int _asks;
+    private int _granted = int.MaxValue;
+    private bool _unreadable;
+
+    public MigrationRecheckBeforeWriteTests() => _email = _exchange.Email();
+
+    public void Dispose() => _exchange.Dispose();
+
+    // Grants the first _granted asks of the permission; every later one is refused, or cannot be read.
+    private RenderableMigration Page(MigrationService service)
+    {
+        var page = _exchange.Page(service);
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(_ => Task.FromResult(Interlocked.Increment(ref _asks) <= _granted
+                ? AuthorizationResult.Success()
+                : _unreadable
+                    ? AuthorizationResult.Failed(AuthorizationFailure.Failed([new AuthorizationStoreUnreadable(Substitute.For<IAuthorizationHandler>(), Unreadable)]))
+                    : AuthorizationResult.Failed()));
+        Set(page, "AuthorizationService", authorization);
+        Set(page, "Revocation", _revocation);
+        Set(page, "Email", _email);
+        Set(page, "Progress", new RecordingProgress());
+        return page;
+    }
+
+    private static PermissionResult Shown(RenderableMigration page) =>
+        Assert.IsType<PermissionResult>(Field("batchActionResult").GetValue(page));
+
+    // What the administrator sees: the result on the rendered page, its render tree one the renderer accepts.
+    private static void AssertRendered(RenderableMigration page, string expected)
+    {
+        Field("tabIndex").SetValue(page, 2);
+        Assert.Contains(expected, page.RenderText(checkTheTree: true), StringComparison.Ordinal);
+    }
+
+    private string[] Sent(string command) =>
+        _exchange.CallList().Where(call => call.StartsWith(command + " ", StringComparison.Ordinal)).ToArray();
+
+    private static string Error(System.Text.Json.JsonElement row) => row.GetProperty("error").GetString()!;
+
+    private static string Action(System.Text.Json.JsonElement row) => row.GetProperty("action").GetString()!;
+
+    private Task Pause(RenderableMigration page, MigrationService service) =>
+        Call(page, "ExecuteUserAction", (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Alice, authority)),
+            "StopMigrationUser", Alice, Ticket);
+
+    private static string Denied(string described) => $"Not authorized to {described}; nothing was done.";
+
+    // ---- a mailbox's action ------------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxAction_WhosePermissionGoesAfterThePagesAsk_SendsNothing_AndIsRecordedAsTheRefusal(bool unreadable)
+    {
+        _granted = 1; // the page's ask; the service's, with the connection held, is the second
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Pause(page, service);
+
+        Assert.Empty(Sent("Stop-MigrationUser"));
+        Assert.Equal(2, _asks);
+        var expected = unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied($"StopMigrationUser on {Alice}");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("StopMigrationUser_Denied", Action(row));
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : "MigrationManage authorization denied", Error(row));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    // The circuit's revocation mark, set while the principal and the policy still pass: a page wired to another
+    // CircuitRevocation than the one its asks read would send the write.
+    [Fact]
+    public async Task AMailboxAction_WhoseCircuitIsMarkedRevokedWhileItsConnectionIsTaken_SendsNothing()
+    {
+        _exchange.WhileConnecting = () => _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged);
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Pause(page, service);
+
+        Assert.Empty(Sent("Stop-MigrationUser"));
+        var expected = Denied($"StopMigrationUser on {Alice}");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("StopMigrationUser_Denied", Action(row));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task AMailboxAction_WhosePermissionHolds_IsSent_AsBefore()
+    {
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await Pause(page, service);
+
+        Assert.Equal([$"Stop-MigrationUser {Alice}"], Sent("Stop-MigrationUser"));
+        Assert.Equal(2, _asks);
+        Assert.True(Shown(page).Success);
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("StopMigrationUser", Action(row));
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Single(_email.Mails);
+    }
+
+    // ---- a bulk mailbox action ---------------------------------------------------------------------------------------
+
+    private async Task PauseAll(RenderableMigration page, MigrationService service, params string[] mailboxes)
+    {
+        Field("expandedBatch").SetValue(page, "Wave_12");
+        Field("batchUsers").SetValue(page, mailboxes.Select(address => new MigrationUserInfo { EmailAddress = address, Status = "Syncing" }).ToList());
+        await Call(page, "ExecuteBulkMailboxAction", new MigrationUserActionPlan([.. mailboxes], []),
+            (Func<string, WriteAuthority, Task<PermissionResult>>)((email, authority) => service.StopMigrationUserAsync(email, authority)),
+            "StopMigrationUser", "Migration_PauseMailboxes", "Queued pause of", Ticket);
+    }
+
+    private static Dictionary<string, string> Outcomes(RenderableMigration page) =>
+        Assert.IsType<Dictionary<string, string>>(Field("actionOutcomes").GetValue(page));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARun_WhosePermissionGoesBetweenTwoWrites_KeepsTheFirst_SendsNoMore_AndSaysSo(bool unreadable)
+    {
+        _granted = 2; // the run's ask and the first mailbox's
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        Field("currentUser").SetValue(page, "CONTOSO\\opened-the-page");
+
+        await PauseAll(page, service, Alice, Bob, Carol);
+
+        Assert.Equal([$"Stop-MigrationUser {Alice}"], Sent("Stop-MigrationUser"));
+        Assert.Equal(3, _asks);
+        var why = unreadable ? "Authorization could not be re-checked" : "MigrationManage authorization denied";
+        var expected = $"Stopped part-way: your permission to manage migrations could no longer be confirmed ({why}). Queued pause of 1, 2 not attempted of 3 mailboxes.";
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        Assert.Equal("Queued", Outcomes(page)[Alice]);
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationUser on 3 mailbox(es)"), Outcomes(page)[Bob]);
+        Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Carol]);
+
+        var rows = _exchange.AuditEvents();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(("StopMigrationUser", Alice, "Success"), (Action(rows[0]), rows[0].GetProperty("target").GetString(), rows[0].GetProperty("result").GetString()));
+        Assert.Equal(("StopMigrationUser_Denied", Bob), (Action(rows[1]), rows[1].GetProperty("target").GetString()));
+        RecheckBeforeWriteHarness.AssertRefusalRow(rows[1], WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+
+        var mail = Assert.Single(_email.Mails);
+        Assert.False(mail.Success);
+        Assert.Equal(["Succeeded=1 mailbox(es)"], mail.Rows);
+        Assert.StartsWith(expected, mail.Error, StringComparison.Ordinal);
+        // The account the run's ask read, not the name the page read when it opened (the record keeps the account's name).
+        Assert.Equal(["operator", "operator"], rows.Select(row => row.GetProperty("user").GetString()));
+        // Nothing more is read on the authority of an operator whose permission refused: the mailbox list is not reloaded.
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("Get-MigrationUser", StringComparison.Ordinal));
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task ARun_RefusedAtItsFirstWrite_SendsNothing_AndIsTheRefusal()
+    {
+        _granted = 1;
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await PauseAll(page, service, Alice, Bob);
+
+        Assert.Empty(Sent("Stop-MigrationUser"));
+        var expected = Denied("StopMigrationUser on 2 mailbox(es)");
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Bob]);
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(("StopMigrationUser_Denied", Alice), (Action(row), row.GetProperty("target").GetString()));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(_email.Mails);
+        AssertRendered(page, expected);
+    }
+
+    [Fact]
+    public async Task ARun_WhosePermissionHolds_SendsEveryWrite_AsBefore()
+    {
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await PauseAll(page, service, Alice, Bob);
+
+        Assert.Equal([$"Stop-MigrationUser {Alice}", $"Stop-MigrationUser {Bob}"], Sent("Stop-MigrationUser"));
+        Assert.Equal(3, _asks);
+        Assert.Equal((true, "Queued pause of 2 of 2 mailboxes."), (Shown(page).Success, Shown(page).Message));
+        Assert.Equal(2, _exchange.AuditEvents().Count);
+        Assert.True(Assert.Single(_email.Mails).Success);
+        Assert.Contains(_exchange.CallList(), call => call.StartsWith("Get-MigrationUser", StringComparison.Ordinal)); // the pane is refreshed
+    }
+}

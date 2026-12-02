@@ -70,7 +70,7 @@ public sealed class ExchangeServiceBaseRunFailureTests : IDisposable
     {
         _exchange.Failures["Stop-MigrationUser"] = Refused("the migration user cannot be stopped while it is completing");
 
-        var result = await _exchange.Service().StopMigrationUserAsync("alice@contoso.test");
+        var result = await _exchange.Service().StopMigrationUserAsync("alice@contoso.test", MigrationStubExchange.Granted());
 
         Assert.False(result.Success);
         Assert.Equal("the migration user cannot be stopped while it is completing", result.Message);

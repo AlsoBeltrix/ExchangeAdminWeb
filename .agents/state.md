@@ -1872,6 +1872,84 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   C Migration, D Conference Rooms, E Emergency Disable, H the admin pages. OWNER'S DEV CHECKS: a Licensing run
   on a few accounts updates them and says so (the locator is asked once per row - time a larger file);
   `Get-ADDomainController -Discover -Writable` answers from the app's identity.
+  (cd) CODEX REVIEW OF FAMILIES B AND G (0d81722f..5906d1be): no CRITICAL; general 8 HIGH / 10 MEDIUM / 2 LOW,
+  narrow 8 HIGH / 3 MEDIUM / 1 LOW (`.agents/review/recheck-2bg-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). THE COMMON CAUSE of the directory findings: the group modules and Licensing write
+  by objectGUID while the checks around the write still go by distinguished name and every call goes to the
+  domain's name, not one controller - so the code can check one object and change another, or confirm a removal
+  it did not observe. All ADMITTED except G6 (the one-hop gap at the issue, declined as before). REPAIRS, three
+  Opus agents, verified by gates and guard proofs, no further Codex pass: (RA, IN FLIGHT, branch
+  `fix/recheck-2bg-repairs-groups`, worktree `ra`, scratchpad `brief-d2bg-ra.md`) AD Group Management and
+  Self-Service Groups - one located writable controller from one shared place, the member bound by GUID too,
+  the access list and the cycle probe by GUID, a target whose DN changed since its check refused, a one-read
+  read-back, the batch's group bound once, no reload after an operator-level refusal, "Not confirmed" shown and
+  audited as Undetermined, truthful stopped-batch counts; (RB, NOT STARTED, after RA merges) Licensing Updates -
+  a write error is still read back, a run all refused is not a success, the moved-target refusal, the shared
+  locator - and Account Lockout Remediation - the first ask through the shared permission, guard rows kept in a
+  mixed run, the final grants built from the users actually sent, no success row before the send; (RC, NOT
+  STARTED) M365 Group Management, Named Locations, Cloud Password Reset, Message Analysis and
+  `GraphTokenClient` - 202 and a lost reply as "not known", Undetermined in audit and mail, the optional body
+  read given a deadline, the reveal checked against the bound account, the logging and the sign-in sentence,
+  the export job's owner and snapshot. The lessons are item 12 of `brief-d2-common.md` (sent to the Migration
+  and the Permissions agents). FAMILY F (Calendar, Mailbox Permissions, the validator) and FAMILY C (Migration)
+  still in flight.
+  (ce) INTERRUPTION 2026-12-02 ~09:00: a network failure ("connection refused") ended three agents mid-work and
+  the supervising session restarted; the owner said "continue". Master was untouched (b5b9932b, app 2.37.55,
+  12306 xUnit, clean). MIGRATION (`d2c`, at cb392305 "the mailbox actions", with the report export submission
+  uncommitted) and the GROUP REPAIRS (`ra`, no commit yet, item 1 uncommitted) were RESUMED with their context,
+  each told to read its diff first for a guard-proof mutation left in place. FAMILY F's agent could NOT be
+  resumed and handed nothing back; its branch `fix/recheck-before-write-2f` is clean at 394c9321 with four
+  UNVERIFIED commits (bab3e2db the validator's tri-state answer, 5b84ecb2 and 87f7d39b Out of Office off the
+  note parse, a6b5c077 Calendar Permissions 1.5.6). A fresh Opus agent took the branch over (scratchpad
+  `brief-d2f2.md`): gate the tip as found, verify and guard-prove each predecessor commit, rebuild the lost
+  table for both modules, then Mailbox Permissions.
+  (cf) THE SESSION-CHECK-ON-ACTION PLAN IS APPROVED (owner, 2026-12-02, "yes" to the exec summary put to him
+  whole; `.agents/decisions.md`). `docs/SessionCheckOnAction-Plan.md` is on master, Status Approved. Four
+  slices, each a NEW change (an Opus coder, one blind Codex review after its merge). SLICE 1 IN FLIGHT (branch
+  `feat/session-check-on-action-1`, worktree `sca1`, scratchpad `brief-sca1.md`): `OperatorAccessCheck` and its
+  three-way result; page requests use it; the timer and the old revalidator untouched. Slices 2 and 3 follow in
+  order. SLICE 4 (the timer deleted) DOES NOT START before the owner's dev deployment has shown that an
+  untouched tab that is sent nothing starts no check (the plan's section 14, item 1). The plan was written
+  against app 2.37.42: the slice-1 agent lists every difference from the code now, and one that changes the
+  design goes back to the owner.
+  (cg) RE-CHECK BATCH 2: MIGRATION, FIRST TWO GROUPS MERGED d71c4405 (Migration 1.27.20; module code only, app
+  stays 2.37.55). AGENT-GATED at c0a8c122 on the branch merged with master 4980e5f8 (no master code change
+  since): build 19 warnings; 12318 xUnit = 12306 + 12; format; diff-check; ASCII; merged tree identical outside
+  `.agents`. The per-mailbox actions (single and bulk) hand a `CommandRecheck` to the pool as
+  `beforeFirstCommand`, asked on every attempt; a bulk run asks before each mailbox, stops at a refusal of the
+  operator's own permission and does not reload the list; rows and mails name the account the first ask read.
+  The report export submission is queued through `AuthorizationRecheck.SendAsync` with its owner and snapshot
+  from the operator as read at that ask. The harness flagged the agent once ("Security Weaken") during a
+  guard-proof mutation; the supervisor checked before the merge that the committed code sends through the
+  shared re-check and carries no residue. NOT DONE, IN FLIGHT with a fresh Opus agent (branch
+  `fix/recheck-before-write-2c2`, worktree `d2c2`, scratchpad `brief-d2c2.md`): the bulk batch actions; Approve
+  single and bulk (up to seven writes in one pooled run - the ask before each, or stop and hand back); the
+  creates with the `NoteFor` move. The four single batch handlers have no binding in the markup (unreachable
+  from the page) and stay as they are. REVIEW OWED: Migration's ranges, with the next families. OWNER'S DEV
+  CHECKS: a Pause on one mailbox and a bulk Pause still go through; Export reports queues a job that shows the
+  right owner; with `MigrationManage` withdrawn after the page opened, Confirm is refused.
+  (ch) SESSION CHECK ON ACTION, SLICE 1 MERGED 17591c90 (app 2.37.56 at 676988d0; no module version).
+  AGENT-GATED at c3548b5a on the branch merged with master c95379af (no master code change since): build 19
+  warnings; 12341 xUnit = 12318 + 23; format; diff-check; ASCII; merged tree identical outside `.agents`. Built
+  as the plan's section 10 states: `Authorization/OperatorAccessCheck.cs` (a singleton; one recorded answer per
+  account SID under one lock, at most one lookup per account, each on its own 60 s token, an answer stamped
+  with its lookup's start, three outcomes Confirmed / Refused / Unverified); the page-request middleware uses it
+  and only Confirmed renders; the audit writer takes the reason as text; the old revalidator now calls the one
+  copy of the comparison and is otherwise unchanged (timer, fallback, count). All nine of the plan's
+  must-fail mutations were shown failing. PLAN VERSUS CODE: every cited line "moved only"; nothing that changes
+  the design. BEHAVIOUR CHANGE NOW ON MASTER (the plan's, said by the agent): a page request while the directory
+  cannot be read is refused at once as `Unverified`, where before it could render once from the fallback; page
+  requests and tabs keep two sets of answers until slice 4 (at most one extra lookup per account per interval).
+  The harness flagged the agent once ("Security Weaken") during the plan's required mutations; the supervisor
+  checked before the merge: tree clean, no residue, only Confirmed renders, the three files of later slices
+  untouched. REVIEW RUNNING: Codex general pass on c95379af..17591c90 with the fail-open lens. SLICE 2 (every
+  policy decision asks the rule; `GroupAuthorizationHandler`, the second wording in `AuthorizationRecheck`)
+  starts when that review is triaged, the same agent taking the repairs first. Noted for slice 2/3 by the
+  agent: `CheckAsync` hops to the thread pool even when an answer is usable (the admin-policy comparison will
+  pay it); the gate's "fresh" test can use `ReferenceEquals` on `AccessCheckResult.Answer`. OWNER'S DEV CHECKS
+  for slice 1: page loads by one account inside five minutes log one "Directory lookup started ...
+  (PageRequest)" line per interval; a test account removed from its group gets the 403 with the membership
+  words; access given back works at the next reload; the off switch lets pages through with no lookup line.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1938,7 +2016,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.55). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.56). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

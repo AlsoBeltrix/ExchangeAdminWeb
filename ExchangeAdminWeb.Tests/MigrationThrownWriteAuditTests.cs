@@ -44,11 +44,11 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
     {
         "CompleteMigrationBatchAsync" => service.CompleteMigrationBatchAsync(Batch),
         "ScheduleMigrationBatchCompletionAsync" => service.ScheduleMigrationBatchCompletionAsync(Batch, DateTime.UtcNow.AddDays(1)),
-        "CompleteMigrationUserAsync" => service.CompleteMigrationUserAsync(Address),
+        "CompleteMigrationUserAsync" => service.CompleteMigrationUserAsync(Address, Granted()),
         "ApproveMigrationUserAsync" => service.ApproveMigrationUserAsync(Address),
-        "StopMigrationUserAsync" => service.StopMigrationUserAsync(Address),
-        "ResumeMigrationUserAsync" => service.ResumeMigrationUserAsync(Address),
-        "RemoveMigrationUserAsync" => service.RemoveMigrationUserAsync(Address),
+        "StopMigrationUserAsync" => service.StopMigrationUserAsync(Address, Granted()),
+        "ResumeMigrationUserAsync" => service.ResumeMigrationUserAsync(Address, Granted()),
+        "RemoveMigrationUserAsync" => service.RemoveMigrationUserAsync(Address, Granted()),
         "RemoveMigrationBatchAsync" => service.RemoveMigrationBatchAsync(Batch),
         "StopMigrationBatchAsync" => service.StopMigrationBatchAsync(Batch),
         _ => service.StartMigrationBatchAsync(Batch),
@@ -103,7 +103,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
                 await Call(page, handler, (Func<Task<PermissionResult>>)(() => service.StopMigrationBatchAsync(Batch)), "StopMigrationBatch", Batch, Ticket);
                 break;
             case "ExecuteUserAction":
-                await Call(page, handler, (Func<Task<PermissionResult>>)(() => service.StopMigrationUserAsync(Address)), "StopMigrationUser", Address, Ticket);
+                await Call(page, handler, (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Address, authority)), "StopMigrationUser", Address, Ticket);
                 break;
             case "ExecuteBulkBatchAction":
                 Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
@@ -114,7 +114,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
             default:
                 Field("batchUsers").SetValue(page, new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "Syncing" } });
                 await Call(page, handler, new MigrationUserActionPlan([Address], []),
-                    (Func<string, Task<PermissionResult>>)(email => service.StopMigrationUserAsync(email)),
+                    (Func<string, WriteAuthority, Task<PermissionResult>>)((email, authority) => service.StopMigrationUserAsync(email, authority)),
                     "StopMigrationUser", "Migration_PauseMailboxes", "Queued pause of", Ticket);
                 break;
         }
