@@ -791,7 +791,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 var notifyPermType = isSet ? $"Calendar {level}" : "Calendar Access";
                 var changedNothing = result.UnchangedRights is { Count: > 0 };
                 step = PermissionChangeFailure.TellingTheGrantee;
-                var noGrantee = NoGranteeNotified(row.User); // a built-in entry: only the owner is told
+                var noGrantee = NoGranteeNotified(row.User, removal: !isSet); // no person to tell: only the owner is told
                 digest.Record(result.Success && !changedNothing ? [notifyPermType] : [], $"{row.Target} (Calendar)",
                     row.Target, row.User, trusteeNotified: noGrantee is null);
                 step = PermissionChangeFailure.Finishing;
@@ -836,7 +836,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                     followUp: false,
                     (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, $"Bulk{(isSet ? "Set" : "Remove")}Calendar{PermissionChangeFailure.LaterStepRecordSuffix}",
                         row.Target, row.User, null, false, ticketNumber, errorDetail: said, filedAs: filedAs),
-                    _logger, row.Target, grantee: NoGranteeNotified(row.User) is null); // a built-in entry's grantee is owed nothing
+                    _logger, row.Target, grantee: NoGranteeNotified(row.User, removal: !isSet) is null); // no person to tell is owed nothing
                 entries.Add(new BulkOperationEntry
                 {
                     Target = row.Target,
@@ -1082,19 +1082,22 @@ public class CalendarPermissionService : ExchangeServiceBase
         BuiltInEntry(user) is not null || WellKnown(user) is not null || (removal && TypedFolderSid(user) is not null);
 
     /// <summary>
-    /// What the administrators' mail says of a change to a built-in entry, which has no grantee to notify; null for every
-    /// other user, who is notified as ever.
+    /// What the administrators' mail says of a change that has no grantee to notify - a built-in entry, a well-known
+    /// principal, or a removal typed as an entry's SID (<see cref="TypedFolderSid"/>), whose holder cannot be found; null
+    /// for every other user, who is notified as ever.
     /// </summary>
-    internal static string? NoGranteeNotified(string? user) =>
+    internal static string? NoGranteeNotified(string? user, bool removal = false) =>
         BuiltInEntry(user) is { } entry
             ? $"No grantee was notified: '{entry}' is a built-in entry of the calendar, not a person."
             : WellKnown(user) is { } principal
                 ? $"No grantee was notified: '{principal.Name}' is a well-known principal, not a person."
-                : null;
+                : removal && TypedFolderSid(user) is { } orphaned
+                    ? $"No grantee was notified: '{orphaned.Named}' is an entry of the calendar whose account cannot be found, not a person to mail."
+                    : null;
 
-    /// <summary>The permission line of the administrators' mail for a change that succeeded: with <see cref="NoGranteeNotified"/> beside it for a built-in entry.</summary>
-    internal static string AdminMailPermission(string permission, string? user, bool success) =>
-        success && NoGranteeNotified(user) is { } note ? $"{permission} ({note})" : permission;
+    /// <summary>The permission line of the administrators' mail for a change that succeeded: with <see cref="NoGranteeNotified"/> beside it for a change with no grantee to notify.</summary>
+    internal static string AdminMailPermission(string permission, string? user, bool success, bool removal = false) =>
+        success && NoGranteeNotified(user, removal) is { } note ? $"{permission} ({note})" : permission;
 
     internal const string OnPremSetScript = "param($Folder, $User, $AccessRights) Set-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";
     internal const string OnPremAddScript = "param($Folder, $User, $AccessRights) Add-MailboxFolderPermission -Identity $Folder -User $User -AccessRights $AccessRights -ErrorAction Stop";

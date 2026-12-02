@@ -33,7 +33,8 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Single operations and bulk CSV upload support; every CSV row follows the same rules as a single change, on the side
   its mailbox lives on (see "CSV rows for on-premises mailboxes" below)
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
-  removed by its SID (see "The grantee a permission write names" below)
+  removed by its SID, and no grantee is mailed for it - only the owner, the administrators' mail saying why (see "The
+  grantee a permission write names" below)
 - On-premises mailboxes too: the one Calendar Permissions permission covers a mailbox on either side (see below)
 
 ### Exchange Migration (`/migration`)

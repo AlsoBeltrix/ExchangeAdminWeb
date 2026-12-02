@@ -332,6 +332,41 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(_rowUser, onPremRow.GetProperty("affectedUser").GetString());
     }
 
+    // An orphaned entry removed by its SID has no person behind it: no grantee is mailed, the owners are, and the run's
+    // administrators' mail says why no grantee was notified.
+    [Fact]
+    public async Task ACalendarRemovalRowOfAnOrphanedEntry_MailsNoGrantee_TellsTheOwners_AndSaysWhy()
+    {
+        const string sid = "S-1-5-21-1111111111-2222222222-3333333333-4321";
+        _rowUser = "NT User:" + sid;
+        _h.FolderPermissionUsers.Add(_rowUser);
+
+        var bulk = await Run(mailbox: false, grant: false, Held, CloudBox, OnPremBox);
+
+        Assert.Equal(["SUCCESS", "SUCCESS"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries, entry => Assert.Equal(
+            $"No grantee was notified: '{_rowUser}' is an entry of the calendar whose account cannot be found, not a person to mail.", entry.NoGranteeNotified));
+        var mail = bulk.AdminMailDetail()!;
+        Assert.Contains($"NO GRANTEE NOTIFIED - data row 1: {CloudBox} / {_rowUser} (", mail, StringComparison.Ordinal);
+        await _email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
+        await _email.DidNotReceiveWithAnyArgs().SendUserDigestNotificationAsync(default!, default!, default!, default);
+        var told = PeopleTold();
+        Assert.Contains(told, text => text.Contains(CloudBox, StringComparison.Ordinal));
+        Assert.Contains(told, text => text.Contains(OnPremBox, StringComparison.Ordinal));
+    }
+
+    // The page's own decision for a single change: a removal typed as an orphaned entry's SID has no grantee to mail; the
+    // same text as a grant's user, which is bound like any grantee, is not so excused.
+    [Fact]
+    public void ARemovalTypedAsAnOrphanedEntrysSid_HasNoGranteeToNotify_AndTheAdministratorsMailSaysSo()
+    {
+        const string typed = "NT User:S-1-5-21-1111111111-2222222222-3333333333-4321";
+
+        Assert.NotNull(CalendarPermissionService.NoGranteeNotified(typed, removal: true));
+        Assert.Null(CalendarPermissionService.NoGranteeNotified(typed));
+        Assert.Contains("whose account cannot be found", CalendarPermissionService.AdminMailPermission("Remove", typed, success: true, removal: true), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(true, "network", false, false)]
     [InlineData(false, "network", true, false)]

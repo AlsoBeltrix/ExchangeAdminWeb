@@ -512,7 +512,7 @@
                 step = PermissionChangeFailure.TellingTheAdministrators;
                 try { await Email.SendAdminNotificationAsync(
                     currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                    CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success), opResult.Success, ticket,
+                    CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet), opResult.Success, ticket,
                     opResult.Success ? null : opResult.Message);
                 }
                 catch (Exception notifyEx)
@@ -530,7 +530,7 @@
                     step = PermissionChangeFailure.TellingTheGrantee;
                     try
                     {
-                        if (CalendarPermissionService.NoGranteeNotified(user) is null)
+                        if (CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null)
                             await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
                     }
                     catch (Exception notifyEx)
@@ -593,7 +593,7 @@
                         filedAs: filedAs),
                     said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                         laterAction, target, user, isSet ? access.ToString() : "Remove", ticket, said, Logger),
-                    Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user) is null); // a built-in entry's grantee is owed nothing
+                    Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null); // no person to tell is owed nothing
                 result = shown;
                 try
                 {
@@ -838,7 +838,7 @@
             step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
                 currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success), opResult.Success, ticket,
+                CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet), opResult.Success, ticket,
                 opResult.Success ? null : opResult.Message);
             }
             catch (Exception notifyEx)
@@ -853,7 +853,7 @@
                 step = PermissionChangeFailure.TellingTheGrantee;
                 try
                 {
-                    if (CalendarPermissionService.NoGranteeNotified(user) is null) // a built-in entry or a well-known principal is no person to tell
+                    if (CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null) // a built-in entry, a well-known principal or an orphaned entry is no person to tell
                         await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
                 }
                 catch (Exception notifyEx)
@@ -895,7 +895,7 @@
                     target, user, level, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
                 said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
                     action, target, user, level ?? "Remove", ticket, said, Logger),
-                Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user) is null); // as SubmitSingle's
+                Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null); // as SubmitSingle's
         }
         catch (Exception ex)
         {
