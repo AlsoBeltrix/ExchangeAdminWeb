@@ -51,15 +51,26 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
 
         var results = await session.Apply("one", "two");
 
+        // Row one threw before its stand-in wrote: the read-back does not show the value, so it fails with its own error.
+        // Row two reported an error and wrote: the read-back shows the value, so it is updated, its error kept.
         Assert.Collection(results,
             one => AssertRow(one, "one", "Error", "row one failed"),
-            two => AssertRow(two, "two", "Error", "row two failed"));
-        // Each row ran only its own commands: nothing replayed. Each is located, re-read and written on one controller,
-        // by its objectGUID.
+            two =>
+            {
+                Assert.Equal("Success", two.Status);
+                Assert.Contains("row two failed", two.Error, StringComparison.Ordinal);
+                Assert.DoesNotContain("row one", two.Error, StringComparison.Ordinal);
+            });
+        Assert.Equal("E3", session.ValueOf("one"));
+        Assert.Equal(License, session.ValueOf("two"));
+        // Each row ran only its own commands: nothing replayed. Each is located, re-read, written and read back on one
+        // controller, by its objectGUID - the read-back made after a write that ended in an error too.
         Assert.Equal([
             "Import-Module|ActiveDirectory",
             "Get-ADDomainController|example.test", $"Get-ADUser|CN=one,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("one")}|E5|{Controller}",
-            "Get-ADDomainController|example.test", $"Get-ADUser|CN=two,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("two")}|E5|{Controller}"
+            $"Get-ADUser|{GuidOf("one")}|{Controller}",
+            "Get-ADDomainController|example.test", $"Get-ADUser|CN=two,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("two")}|E5|{Controller}",
+            $"Get-ADUser|{GuidOf("two")}|{Controller}"
         ], session.Calls);
         session.AssertClean();
     }
@@ -93,9 +104,11 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
         session.AssertClean();
     }
 
-    // Control: the fix must not drop a row's OWN diagnostics before its consumer reads them.
+    // Control: the fix must not drop a row's OWN diagnostics before its consumer reads them. The stand-in writes the value
+    // after its errors, as a controller that commits the attribute and loses the reply does: the read-back shows the
+    // value, so the row is updated - its first error kept in its detail - and the next row is untouched by it.
     [Fact]
-    public async Task ApplyChanges_ARowsOwnNonTerminatingErrors_AreStillItsReportedError()
+    public async Task ApplyChanges_ARowsOwnNonTerminatingErrors_AreKeptInItsDetail_AndTheReadBackDecides()
     {
         using var session = new Session(setAdUser:
             $"if ($Identity -eq '{GuidOf("one")}') {{ Write-Error 'row one first' -ErrorAction Continue; Write-Error 'row one second' -ErrorAction Continue }}");
@@ -103,8 +116,32 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
         var results = await session.Apply("one", "two");
 
         Assert.Collection(results,
-            one => AssertRow(one, "one", "Error", "row one first"),
+            one =>
+            {
+                Assert.Equal("Success", one.Status);
+                Assert.Equal(License, one.NewValue);
+                Assert.Contains("row one first", one.Error, StringComparison.Ordinal);
+            },
             two => AssertRow(two, "two", "Success", null));
+        Assert.Equal(License, session.ValueOf("one"));
+        session.AssertClean();
+    }
+
+    // A write that ended in an error and an account that cannot be read back after it: the write may have landed, so the
+    // row is not confirmed - never failed, never updated - and the write's error is kept.
+    [Fact]
+    public async Task ApplyChanges_AWriteErrorThenAnUnreadableReadBack_IsNotConfirmed()
+    {
+        using var session = new Session(
+            getAdUser: $"if ($Identity -eq '{GuidOf("one")}') {{ throw 'read-back failed' }}\n" + FoundUser,
+            setAdUser: $"if ($Identity -eq '{GuidOf("one")}') {{ throw 'reply lost' }}");
+
+        var results = await session.Apply("one");
+
+        var row = Assert.Single(results);
+        Assert.Equal(LicensingUpdatesService.NotConfirmedStatus, row.Status);
+        Assert.Contains("reply lost", row.Error, StringComparison.Ordinal);
+        Assert.Contains("could not be read back", row.Error, StringComparison.Ordinal);
         session.AssertClean();
     }
 
@@ -235,6 +272,13 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
 
         public List<LicensePreviewRow> Resolve(params string[] identities) =>
             _service.ResolveUsers(Ps, identities.ToList(), License, Creds);
+
+        // The value the stand-in account holds now: the last one written to it, or its value before the run.
+        public string? ValueOf(string name)
+        {
+            var written = (System.Collections.Hashtable)_runspace.SessionStateProxy.GetVariable("written");
+            return written.ContainsKey(name) ? written[name]?.ToString() : "E3";
+        }
 
         public void AssertClean()
         {

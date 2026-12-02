@@ -230,6 +230,9 @@ public class LicensingUpdatesService
                     ?? (row.Status == NotAttemptedStatus
                         ? new Dictionary<string, object?> { ["mutationAttempted"] = false }
                         : ProtectedPrincipalServicing.Extra(row.ServicedNote));
+                // An updated row whose write reported an error keeps that diagnostic: the error field is not written on success.
+                if (row.Status == "Success" && row.Error is not null)
+                    extra["writeDiagnostic"] = row.Error;
 
                 _audit.LogModuleAction(performedBy, ip, "LicensingUpdates_Update",
                     "LicensingUpdates",
@@ -551,9 +554,10 @@ public class LicensingUpdatesService
 
     /// <summary>
     /// The second half, issued on the pool by the thread that claimed the write: the write built by
-    /// <see cref="PrepareRow"/>, and its read-back by the same objectGUID on the same controller. The write's own error
-    /// fails the row as it always has; a write that returned cleanly counts as updated only when the read-back shows the
-    /// value, and is otherwise not confirmed - a read-back that failed included. Only the write sits inside its try.
+    /// <see cref="PrepareRow"/>, and its read-back by the same objectGUID on the same controller, whether or not the write
+    /// ended in an error. A row counts as updated only when the read-back shows the value (a write error kept in its
+    /// detail); a write error the read-back does not show fails the row; a clean write it does not show, and any read-back
+    /// that failed, is not confirmed. Only the write sits inside its try.
     /// </summary>
     private LicenseApplyRow ConfirmRow(
         PowerShell ps, PSCredential credential, LicensePreviewRow row, PreparedLicenceWrite prepared, string licenseType)
@@ -573,18 +577,24 @@ public class LicensingUpdatesService
             ps.Commands.Clear();
         }
 
+        // A write that ended in an error may still have been applied - a controller can commit the attribute and lose the
+        // reply - so it is read back like any other, its error kept as the row's diagnostic.
+        string? writeDiagnostic = null;
+        var previous = prepared.FreshValue;
         if (writeError is not null)
         {
             AuthorizationRecheck.Report(() => _logger.LogWarning(writeError, "Failed to apply license for {Identity}", row.InputIdentity));
-            return new(row.InputIdentity, principal.UserPrincipalName, "Error", row.CurrentValue, null, writeError.Message);
+            writeDiagnostic = writeError.Message;
+            previous = row.CurrentValue;
         }
-
-        if (ps.HadErrors)
+        else if (ps.HadErrors)
         {
-            var err = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser failed.";
-            ps.Streams.Error.Clear();
-            return new(row.InputIdentity, principal.UserPrincipalName, "Error", prepared.FreshValue, null, err);
+            writeDiagnostic = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Set-ADUser failed.";
         }
+        ps.Streams.Error.Clear();
+        var notReadBack = writeDiagnostic is null
+            ? $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write."
+            : $"Not confirmed: the write reported an error ({writeDiagnostic}) and the account could not be read back by its objectGUID on {prepared.Controller}.";
 
         string? readBack;
         try
@@ -597,26 +607,33 @@ public class LicensingUpdatesService
               .AddParameter("Server", prepared.Controller);
             var after = ps.Invoke();
             if (ps.HadErrors || after.Count != 1)
-            {
-                return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
-                    $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write.");
-            }
+                return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, previous, null, notReadBack);
             readBack = after[0].Properties[TargetAttribute]?.Value?.ToString();
         }
         catch (Exception ex)
         {
             AuthorizationRecheck.Report(() => _logger.LogWarning(ex, "The licence read-back failed for {Identity}", row.InputIdentity));
-            return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
-                $"Not confirmed: the account could not be read back by its objectGUID on {prepared.Controller} after the write.");
+            return new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, previous, null, notReadBack);
         }
         finally
         {
             ps.Commands.Clear();
+            ps.Streams.Error.Clear();
         }
 
-        return string.Equals(readBack, licenseType, StringComparison.OrdinalIgnoreCase)
-            ? new(row.InputIdentity, principal.UserPrincipalName, "Success", prepared.FreshValue, licenseType, null)
-            : new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, prepared.FreshValue, null,
+        if (string.Equals(readBack, licenseType, StringComparison.OrdinalIgnoreCase))
+        {
+            // Updated: the read-back shows the value. A write that reported an error keeps its diagnostic in the detail.
+            return new(row.InputIdentity, principal.UserPrincipalName, "Success", previous, licenseType,
+                writeDiagnostic is null ? null
+                    : $"The write reported an error ({writeDiagnostic}), but the account read back by its objectGUID on {prepared.Controller} shows the value.");
+        }
+
+        // A write that reported an error and does not show is the failure it reported; one that returned cleanly and does
+        // not show is not confirmed.
+        return writeDiagnostic is not null
+            ? new(row.InputIdentity, principal.UserPrincipalName, "Error", previous, null, writeDiagnostic)
+            : new(row.InputIdentity, principal.UserPrincipalName, NotConfirmedStatus, previous, null,
                 $"Not confirmed: the account read back by its objectGUID on {prepared.Controller} shows {readBack ?? "no value"}, not {licenseType}.");
     }
 
