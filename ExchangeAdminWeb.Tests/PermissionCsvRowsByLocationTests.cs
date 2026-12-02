@@ -736,7 +736,9 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
                 _email, Ip, Ticket, actingUser: _h.Operator, permission: permission);
 
         Assert.Equal(["SUCCESS", "FAILED", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
-        Assert.All(bulk.Entries.Skip(1), entry => Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, entry.Message));
+        // The first row's write was issued under the run's permission, so the check that could not be made does not say
+        // nothing was written.
+        Assert.All(bulk.Entries.Skip(1), entry => Assert.Equal(AuthorizationRecheck.UnreadableAfterAWrite, entry.Message));
         Assert.Single(_h.CallsTo(Write(mailbox, grant))); // the first row's write alone
         Assert.Empty(OnPremWrites());
         Assert.Equal(3, asks); // nothing more was asked once the check timed out
@@ -744,7 +746,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(3, refused.Count);
         Assert.All(refused, row =>
         {
-            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, row.GetProperty("error").GetString());
+            Assert.Equal(AuthorizationRecheck.UnreadableAfterAWrite, row.GetProperty("error").GetString());
             Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString());
             Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
         });

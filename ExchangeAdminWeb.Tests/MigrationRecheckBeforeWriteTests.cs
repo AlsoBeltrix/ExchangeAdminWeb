@@ -275,7 +275,7 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(2, rows.Count);
         Assert.Equal(("StopMigrationBatch", Wave12, "Success"), (Action(rows[0]), rows[0].GetProperty("target").GetString(), rows[0].GetProperty("result").GetString()));
         Assert.Equal(("StopMigrationBatch_Denied", Wave13), (Action(rows[1]), rows[1].GetProperty("target").GetString()));
-        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : "MigrationManage authorization denied", Error(rows[1]));
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableAfterAWrite : "MigrationManage authorization denied", Error(rows[1]));
         RecheckBeforeWriteHarness.AssertRefusalRow(rows[1], WriteRefusal.AuthorizationStep, foundAtRecheck: true);
         Assert.Equal(["operator", "operator"], rows.Select(row => row.GetProperty("user").GetString()));
 

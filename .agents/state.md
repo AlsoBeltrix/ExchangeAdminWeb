@@ -2134,6 +2134,51 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   schedules (the test of `Start-MigrationBatch -Identity <BatchGuid>`); M365 and Named Locations writes still
   show done on real 201/204 answers; a Cloud Password Reset reveal still shows the password once to the same
   operator; a Message Analysis export still notifies the prefilled address.
+  (cv) RE-CHECK BATCH 2, FAMILIES D AND E STARTED (two Opus agents): D Conference Rooms (branch
+  `fix/recheck-before-write-2d`, worktree `d2d`, scratchpad `brief-d2d.md` - its protection exemption kept
+  exactly, the page's bool `ReauthorizeAsync` replaced by the shared permission, the ask before each write of
+  a multi-write click, the job submission / cancel / remove in scope, the queued job's own rows out of scope);
+  E Emergency Disable (branch `fix/recheck-before-write-2e`, worktree `d2e`, `brief-d2e.md` - a refusal
+  part-way is a step outcome: later writes are not sent and the run still ends with its closing row, its owed
+  decision and its notice; `NoteFor` moved; stop-and-hand-back if the service needs more than the reference
+  reshaping). Each is a NEW change: one Codex general + narrow pass after its merge. STILL TO START: H the
+  admin pages; session-check slice 3 (after slice 2's review). STILL IN FLIGHT: RB, session-check slice 2.
+  (cw) SESSION CHECK ON ACTION, SLICE 2 MERGED 68fa4902 (app 2.37.62 at 237902a8; no module version).
+  SUPERVISOR-GATED at e2af7e25 (the agent merged master 25f91d00 itself and gated; the supervisor ran its own
+  gate because this slice sits in the one handler every policy decision passes through): build 18 warnings;
+  12645 xUnit = 12626 + 19; format; diff-check; ASCII; no residue; merged tree identical outside `.agents`.
+  Built as the plan's section 10 states. `GroupAuthorizationHandler`: the existing checks keep their order;
+  where they would grant, `GrantIfTheDirectoryAgrees` decides - a module policy on `OperatorAccessCheck.
+  AnswerAsync` (a usable answer is decided within the call: no lookup, no hop), an admin (static) policy on
+  `CheckAsync` (a thread-pool hop and a grant-inventory read on EVERY evaluation - the plan's design; watch it
+  where the admin policy is asked often, e.g. the menu); the directory saying no is an ordinary denial;
+  Unverified, a missing account SID or an exception is `AuthorizationStoreUnreadable`; the rule is not applied
+  with `RevalidationEnabled` off or to a page request's own endpoint evaluation (the middleware's check owns
+  that). `AuthorizationRecheck`: a could-not-be-made refusal once a write of the action was claimed reads
+  "Access could not be verified for the next change. Check the results before retrying." (`UnreadableAfterAWrite`;
+  `CouldNotBeMade` true of both). All five of the plan's must-fail mutations shown failing. PLAN VERSUS CODE:
+  every difference "moved only". Existing assertions changed for the second wording, and only those: two in
+  `MigrationRecheckBeforeWriteTests` (a batch row's audit error), one theory in
+  `PermissionCsvRowsByLocationTests` (the later rows of a CSV run stopped by a time-out). No module sentence
+  embeds the new wording mid-sentence (the agent searched). REVIEW RUNNING: Codex general pass on
+  25f91d00..68fa4902 with the fail-open lens. SLICE 3 (the browser's activity on an open tab is checked;
+  `CircuitRevocationGate`) starts after that review is triaged and any repairs merge. OWNER'S DEV CHECKS for
+  slice 2: "Directory lookup started for <account> (Policy <Section>)" at most once per account per interval;
+  a test account removed from a module's group is refused at its next click that asks the policy; Admin
+  Settings still opens for an admin; with the off switch no lookup lines for policy decisions.
+  (cx) SLICE 2's REVIEW RETURNED AND TRIAGED (no CRITICAL; 7 HIGH, 5 MEDIUM; verbatim
+  `.agents/review/session-check-slice2-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). REPAIRS
+  DISPATCHED, two Opus agents, before slice 3: (A) branch `fix/session-check-slice2-repairs`, worktree `sca2r`,
+  `brief-sca2r.md` - the shared code: an admin policy granted only on a confirmed group of that policy; one
+  account per decision; a waiter given the answer the store holds; settings re-read after a wait; a definite
+  denial said as a denial; inventory preparation bounded; README scoped; AND Module Config's delegated grant
+  decided on the directory's answer (review 5 - moved from the triage's agent B to A, since it needs the
+  handler's rule and A owns those files). (B) branch `fix/session-check-slice2-pages`, worktree `sca2p`,
+  `brief-sca2p.md` - every page swept for a control reachable before the page's own verdict (Migration's status
+  tab, the recipient autocomplete on Calendar and Mailbox Permissions named by the reviewer) and Bulk Jobs'
+  failure branch. NOT repaired: review 8 (the plan states it; slice 3's notice); review 10 routed to Mailbox
+  Permissions as its own small repair (QUEUED); the servicer grant on the directory's answer (QUEUED). No
+  further Codex pass on these repairs (spend rule): they will be recorded UNREVIEWED, not clean.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2200,7 +2245,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.61). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.62). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

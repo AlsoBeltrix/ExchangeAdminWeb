@@ -1886,3 +1886,63 @@ OUTCOME, the Graph modules (RC, families B and G review) and Migration (RD, Migr
 (2026-12-02): every admitted item repaired on each branch, gated together by the supervisor on one trial tree
 (12626 xUnit), MERGED 966a576b and 238edc9d, app 2.37.61. No further Codex pass (spend rule): recorded
 UNREVIEWED, not clean.
+
+## Session check on action, slice 2, merge 68fa4902 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 25f91d00 .. head
+68fa4902; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/session-check-slice2-codex-2026-12-02.md`.
+
+Result: no CRITICAL; 7 HIGH, 5 MEDIUM. Found sound: for a single-identity principal both module grant paths
+reach the directory check; empty group lists and disabled modules refuse early; a missing or malformed account
+SID is unreadable; a disabled account or absent membership is an ordinary denial; failed, cancelled and
+timed-out lookups never fall through to a grant; the off switch is honoured; no current caller passes a page's
+`HttpContext` as its resource to reach the page-request exemption; no `AuthorizeAsync` exception handler grants
+on the exception; the changed Migration and CSV assertions check real command counts.
+Triage by the supervisor (2026-12-02), the quoted lines read:
+
+IN THE SHARED CODE OF THE SLICE (repair agent A):
+- 1 (HIGH, ADMITTED): an admin policy passed on the sign-in by a NAME-form group claim is granted when the
+  directory confirms any OTHER grant the token holds: the confirmed grants are not required to include a SID of
+  the admin list. With SID-form claims the session comparison already refuses a removed admin group; the gap is
+  the name form. Repair: the directory's confirmation must include a group that satisfied this policy.
+- 2 (reviewer HIGH; supervisor MEDIUM, ADMITTED): the name, the primary SID and the group claims are read
+  across all of a principal's identities. The app's principals carry one Windows identity, so this is not
+  reachable today; it is made fail closed (an ambiguous account is unreadable), in the handler and in the
+  shared re-check's account read.
+- 3 (HIGH, ADMITTED): a waiter of a lookup is handed that lookup's own answer even when the store has since
+  recorded a newer one (the account disabled, read by another path meanwhile). Waiters get the winning answer.
+- 4 (HIGH, ADMITTED): module enablement and the section's groups are read before the directory wait and not
+  again after it, so a module disabled or a grant removed during the wait still authorises. Re-read after a
+  wait that really waited.
+- 9 (MEDIUM, ADMITTED): a granular policy whose granular requirement is definitely denied is reported
+  unreadable when the main requirement's lookup failed. A definite denial takes precedence.
+- 11 (MEDIUM, ADMITTED in part): every admin-policy evaluation prepares the whole grant inventory (store
+  reads, synchronous name translation) on a new pool thread; under a stalled name lookup these pile up.
+  Concurrent preparations are shared and bounded. DECLINED: the synchronous ask inside an Exchange command
+  worker (bounded at 30 seconds, immediate on a usable answer; the re-check's design).
+- 12 (MEDIUM, ADMITTED): README says every permission decision needs the directory's answer; a queued job's
+  per-row check and a protected-principal servicer grant are decided on the sign-in's groups. README scoped.
+  QUEUED as its own piece: the servicer grant decided on the directory's answer.
+
+IN PAGES, OPENED BY THE SLICE (repair agent B):
+- 7 (HIGH, ADMITTED): the handler can now make a page's own `OnInitializedAsync` check WAIT; controls rendered
+  before that verdict can be used meanwhile - Migration's status tab issues an Exchange read; the recipient
+  autocomplete on Calendar and Mailbox Permissions issues `Get-Recipient`. Every page is swept for a control
+  reachable before its own verdict, and gated.
+- 6 (HIGH, ADMITTED): Bulk Jobs marks its check complete on failure, which removes its only render guard and
+  exposes a refresh that reads every module's jobs.
+- 5 (HIGH, ADMITTED): Module Config's delegated module-admin branch decides on the sign-in's groups alone, so
+  a save refused by the directory-backed admin check is still allowed through it.
+
+NOT REPAIRED HERE:
+- 8 (MEDIUM, DECLINED AS THE PLAN STATES IT): pages that test only `Succeeded` say "denied" for a check that
+  could not be made. The plan's exec summary, which the owner approved, says exactly this ("Outside those six
+  pages a check that could not be made reads as 'denied'; the notice gives the reason"); the notice is slice 3,
+  and the re-check batch is moving those pages to the shared permission one by one.
+- 10 (MEDIUM, ADMITTED, ROUTED): Mailbox Permissions' Send As alone on a synced on-premises mailbox claims
+  the write before its reads, so the after-a-write wording can appear before any mutation (and a cancel during
+  the second ask is not seen - the permissions repair agent's stated gap). Its own small repair in that module.
+
+Repairs: two Opus agents (`brief-sca2r.md`, `brief-sca2p.md`), before slice 3 starts. Verified by gates and
+guard proofs; no further Codex pass (spend rule). Slice 3 gets its own one review.

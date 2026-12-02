@@ -32,6 +32,12 @@ public static class AuthorizationRecheck
     /// <summary>The refusal a write that had sent nothing gives when the re-check could not be made.</summary>
     public const string UnreadableNothingWritten = Unreadable + " Nothing was written.";
 
+    /// <summary>
+    /// The refusal of a write whose re-check could not be made once a write of the same operation had been issued: what
+    /// was written before it stands, so it never says nothing was.
+    /// </summary>
+    public const string UnreadableAfterAWrite = "Access could not be verified for the next change. Check the results before retrying.";
+
     /// <summary>The refusal of an ask that read a different signed-in account from the one the operation's first ask read.</summary>
     public const string AccountChanged = "The signed-in account changed while this operation was running.";
 
@@ -278,8 +284,12 @@ public sealed record WriteRefusal(string Message, string RefusedAt, string? Audi
     /// <summary>What the row records as its error.</summary>
     public string Recorded => AuditDetail ?? Message;
 
-    /// <summary>The refusal is that the check could not be made, not that something the write needs is not held.</summary>
-    public bool CouldNotBeMade => Message == AuthorizationRecheck.UnreadableNothingWritten;
+    /// <summary>
+    /// The refusal is that the check could not be made, not that something the write needs is not held - before any write
+    /// of the operation was issued, or after one.
+    /// </summary>
+    public bool CouldNotBeMade =>
+        Message is AuthorizationRecheck.UnreadableNothingWritten or AuthorizationRecheck.UnreadableAfterAWrite;
 
     /// <summary>
     /// What refused is the write's target - a protected principal the operator may not service - and not the
@@ -342,12 +352,19 @@ public sealed class WritePermission
 
     // Counted across a permission and everything built from it: the first ask is the write's check, each later one a re-check.
     // Every ask is also held to the signed-in account the first ask read: one operation runs on one account's authority.
+    // And it notes when a write of the operation has been claimed: a check that could not be made after that does not say
+    // nothing was written.
     private sealed class AskCounter
     {
         private int _count;
         private string? _account;
+        private int _writeClaimed;
 
         public bool NextIsARecheck() => Interlocked.Increment(ref _count) > 1;
+
+        public void NoteAWriteClaimed() => Volatile.Write(ref _writeClaimed, 1);
+
+        public bool AWriteWasClaimed => Volatile.Read(ref _writeClaimed) == 1;
 
         // Set once, by the first ask that read an account; true when account is that one.
         public bool IsTheOperationsAccount(string account) =>
@@ -412,10 +429,10 @@ public sealed class WritePermission
         var atRecheck = _asks.NextIsARecheck();
         var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null), _logger, _write, Bound);
         if (!made)
-            return new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck));
+            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)));
 
         return (AccountChangedRefusal(answer.Account) ?? answer.Refusal) is { } refusal
-            ? new OperatorRecheck(null, refusal with { AtRecheck = atRecheck })
+            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck })
             : new OperatorRecheck(answer.Operator, null);
     }
 
@@ -439,7 +456,7 @@ public sealed class WritePermission
         }, _logger, _write, Bound);
 
         if (!made)
-            return (default, WriteRefusal.NotMade(atRecheck: false));
+            return (default, AfterAnyWrite(WriteRefusal.NotMade(atRecheck: false)));
         if (AccountChangedRefusal(answer.Item3) is { } changed)
             return (default, changed);
         return answer.Item1 ? (answer.Item2, null) : (default, PolicyRefusal(_policies[0]));
@@ -546,7 +563,21 @@ public sealed class WritePermission
     /// (<see cref="CircuitRevocation.TryClaimWrite"/>): null when it is made, otherwise the refusal an ask on a revoked
     /// circuit gives.
     /// </summary>
-    internal WriteRefusal? ClaimTheWrite() => _revocation.TryClaimWrite() ? null : PolicyRefusal(_policies[0]);
+    internal WriteRefusal? ClaimTheWrite()
+    {
+        if (!_revocation.TryClaimWrite())
+            return PolicyRefusal(_policies[0]);
+
+        _asks.NoteAWriteClaimed();
+        return null;
+    }
+
+    /// <summary>
+    /// A refusal that says the check could not be made, in the words for once a write of this operation has been claimed
+    /// (<see cref="AuthorizationRecheck.UnreadableAfterAWrite"/>) when one has; any other refusal as it is.
+    /// </summary>
+    internal WriteRefusal AfterAnyWrite(WriteRefusal refusal) =>
+        refusal.CouldNotBeMade && _asks.AWriteWasClaimed ? refusal with { Message = AuthorizationRecheck.UnreadableAfterAWrite } : refusal;
 
     // Whether the operator holds the policy. One that failed because the store deciding it could not be read is not
     // a refusal of the operator - nothing is known of their access - so it throws: the ask is one that could not be
@@ -654,9 +685,9 @@ public sealed class WriteAuthority
     {
         var (made, answer, atRecheck) = await _permission.AskAsync(_target);
         if (!made)
-            return WriteRefusal.NotMade(atRecheck);
+            return _permission.AfterAnyWrite(WriteRefusal.NotMade(atRecheck));
         if (answer.Refusal is { } refusal)
-            return refusal with { AtRecheck = atRecheck };
+            return _permission.AfterAnyWrite(refusal) with { AtRecheck = atRecheck };
 
         // Taken here, by the caller that waited, never by the ask itself: one abandoned at the bound must not set it late.
         ServicedNote = answer.ServicedNote;
