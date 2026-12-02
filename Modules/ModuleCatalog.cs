@@ -500,7 +500,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.2.11",
+            Version = "1.2.12",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",

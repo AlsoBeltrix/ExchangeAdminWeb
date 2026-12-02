@@ -975,7 +975,7 @@ public class CloudPasswordResetService
             // The generator refuses rather than degrading. Nothing about the attempts is logged.
             _logger.LogError(ex, "The password generator refused for target {ObjectId}", objectId);
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GeneratorFailed,
-                "A password meeting the required strength could not be generated. No change was made.");
+                "A password meeting the required strength could not be generated. The password was not changed.");
         }
 
         var body = new
@@ -998,7 +998,7 @@ public class CloudPasswordResetService
         {
             _logger.LogError(ex, "The Graph sign-in for the password write on {ObjectId} failed; nothing was sent", objectId);
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
-                "Graph sign-in failed, so the password change was not sent. No change was made.");
+                "Graph sign-in failed, so the password change was not sent. The password was not changed.");
         }
 
         var request = client.PreparePatch($"/users/{Uri.EscapeDataString(objectId)}", body, token);
@@ -1067,13 +1067,13 @@ public class CloudPasswordResetService
         {
             AuthorizationRecheck.Report(() => _logger.LogError("Entra rejected the generated password for {ObjectId} on policy grounds", objectId));
             return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.PasswordPolicyRejected,
-                "Entra ID rejected the generated password against the tenant's password policy. No change was made.");
+                "Entra ID rejected the generated password against the tenant's password policy. The password was not changed.");
         }
 
         AuthorizationRecheck.Report(() =>
             _logger.LogError("Password reset for {ObjectId} failed with {Status}: {SafeError}", objectId, (int)status, safeError));
         return new CloudPasswordResetOutcome(false, null, CloudPasswordResetRefusal.GraphReadFailed,
-            $"The password change failed ({(int)status}). No change was made.");
+            $"The password change failed ({(int)status}). The password was not changed.");
     }
 
     /// <summary>
