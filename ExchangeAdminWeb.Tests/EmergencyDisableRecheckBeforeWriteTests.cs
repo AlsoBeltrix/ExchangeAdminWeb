@@ -1,0 +1,365 @@
+using System.Security.Claims;
+using System.Text.Json;
+using ExchangeAdminWeb.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+using NSubstitute;
+using static ExchangeAdminWeb.Tests.MigrationStubExchange;
+using static ExchangeAdminWeb.Tests.SubmittedValueHarness;
+using Page = ExchangeAdminWeb.Components.Pages.EmergencyDisable;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Emergency Disable's writes asked for one by one: the operator's permission is asked as the last step before each of
+/// the up to six writes of a disable, and before the revoke of Sign out again. Driven through the page, with the
+/// module's own stand-in directory and Graph, over a circuit the test withdraws the permission from at a chosen moment.
+/// </summary>
+public sealed partial class EmergencyDisableSecondSignOutTests
+{
+    // Where a test withdraws the permission: at a step boundary (with the step about to run), as a directory session is
+    // opened (with whether the run was on record by then), or as the cloud account is read.
+    private Action<string>? _atStep;
+    private Action<bool>? _atDirectorySession;
+    private Action? _atCloudRead;
+
+    // The section-access store the servicer entries are read from: its reads can be made to fail.
+    private AttributeEditorHarness.SwitchableStore? _sectionStore;
+
+    // Once the on-premises disable has been sent, a read of the account answers under this distinguished name.
+    private string? _readAnswersAnotherNameAfterTheDisable;
+
+    private const string NoLongerConfirmed = "Not made - your permission to disable accounts could no longer be confirmed.";
+
+    /// <summary>The ways an operator stops being allowed between two asks.</summary>
+    public enum Withdrawal
+    {
+        Denied,
+        CircuitMarked,
+        StoreUnreadable,
+        AccountChanged,
+    }
+
+    /// <summary>
+    /// The page, wired to a circuit whose operator, permission and revocation mark the test controls. The operator the
+    /// circuit holds is <paramref name="circuit"/>'s, unless a test replaces the account (<see cref="Withdraw"/>).
+    /// </summary>
+    private Page PageOverACircuit(RecheckBeforeWriteHarness circuit)
+    {
+        var page = PageFor();
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_pageOperator ?? circuit.CurrentOperator)));
+        Set(page, "AuthStateProvider", authState);
+        Set(page, "AuthorizationService", circuit.Authorization);
+        Set(page, "Revocation", circuit.Revocation);
+        return page;
+    }
+
+    private void Withdraw(RecheckBeforeWriteHarness circuit, Withdrawal how)
+    {
+        switch (how)
+        {
+            case Withdrawal.Denied:
+                circuit.Permitted = false;
+                break;
+            case Withdrawal.CircuitMarked:
+                circuit.MarkTheCircuitRevoked();
+                break;
+            case Withdrawal.StoreUnreadable:
+                circuit.PermissionStoreUnreadable = true;
+                break;
+            default:
+                _pageOperator = RecheckBeforeWriteHarness.SignedIn(@"EXAMPLE\someone-else", "S-1-5-21-1000-2000-3000-4004");
+                break;
+        }
+    }
+
+    private static string CauseOf(Withdrawal how) => how switch
+    {
+        Withdrawal.StoreUnreadable => "Not made - your permission to disable accounts could not be re-checked.",
+        Withdrawal.AccountChanged => "Not made - the signed-in account changed while this operation was running.",
+        _ => NoLongerConfirmed,
+    };
+
+    private static string RefusedAtOf(Withdrawal how) =>
+        how == Withdrawal.AccountChanged ? WriteRefusal.AccountChangedStep : WriteRefusal.AuthorizationStep;
+
+    /// <summary>A disable of a cloud account the run disables itself, with the lockdown move: every one of its six writes.</summary>
+    private Page SixWriteDisable(RecheckBeforeWriteHarness circuit)
+    {
+        ConfigureTheLockdownOu();
+        _synced = false;
+        var page = PageOverACircuit(circuit);
+        SetField(page, "moveToLockdownOu", true);
+        return page;
+    }
+
+    // The writes of a six-write disable in the order they are sent, each by the step a test withdraws the permission
+    // before, and the directory or Graph call that is its write.
+    public static TheoryData<string> StepsAfterTheFirst() => new()
+    {
+        "ResetPassword", "LockdownMove", "LockdownStamp", "DisableEntra", "RevokeEntraSessions",
+    };
+
+    private static readonly string[] WriteOrder = ["DisableAD", "ResetPassword", "LockdownMove", "LockdownStamp", "DisableEntra", "RevokeEntraSessions"];
+
+    // Withdrawn between two writes: the earlier writes stand and are reported, the later are not sent and are shown not made
+    // with the cause; the run closes with its row, its owed decision and its notice, as every run that wrote closes.
+    [Theory]
+    [MemberData(nameof(StepsAfterTheFirst))]
+    public async Task PermissionWithdrawnBetweenTwoWrites_TheEarlierStand_TheLaterAreNotSent_AndTheRunClosesAsEveryRunDoes(string before)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = SixWriteDisable(circuit);
+        _atStep = next =>
+        {
+            if (next == before)
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        var cut = Array.IndexOf(WriteOrder, before);
+        foreach (var step in WriteOrder[..cut])
+            Assert.Contains(result.Steps, row => row.Step == step && row.Status == "OK");
+        foreach (var step in WriteOrder[cut..])
+            Assert.Contains(result.Steps, row => row.Step == step && row.Status == EmergencyDisableService.NotMadeStatus && row.Detail == NoLongerConfirmed);
+        Assert.False(result.Success);
+
+        // Nothing after the refusal was sent.
+        Assert.Equal(cut > Array.IndexOf(WriteOrder, "DisableEntra"), _graphCalls.Contains("PATCH user"));
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownMove"), _directoryCalls.Any(call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal)));
+        Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownStamp"), _directoryCalls.Any(call => call.StartsWith("Set-ADUser|" + Account.ObjectGuid, StringComparison.Ordinal)));
+
+        // The run's sign-out was not made, so a sign-out is owed now, and said so.
+        Assert.Contains(result.Steps, row => row.Step == "SecondSignOut" && row.Status == "OWED");
+
+        // The closing row: the run's own, with what refused and that it was found at the re-check - and, since writes were
+        // sent, not marked as attempting nothing.
+        var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal("Failed", Text(closing, "result"));
+        Assert.Equal(WriteRefusal.AuthorizationStep, Text(closing, "refusedAt"));
+        Assert.True(closing.GetProperty(WriteRefusal.AtRecheckKey).GetBoolean());
+        Assert.False(closing.TryGetProperty("mutationAttempted", out var attempted) && attempted.ValueKind == JsonValueKind.False);
+
+        // The notice: sent, it names each step not made and why, and what is owed.
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Equal($"{EmergencyDisableService.NotMadeStatus} - {NoLongerConfirmed}", notice.Details[before]);
+        Assert.Contains("stopped among its writes", notice.Error, StringComparison.Ordinal);
+        Assert.True(notice.Details.ContainsKey("What to do"));
+
+        // The page shows it: the result, red, and the step table with the rows not made.
+        var drawn = await Drawn(page);
+        Assert.Contains("stopped among its writes", drawn, StringComparison.Ordinal);
+        Assert.Contains(NoLongerConfirmed, drawn, StringComparison.Ordinal);
+    }
+
+    // Each way the permission goes - denied, the circuit's revocation mark set while the principal still passes, the store
+    // unreadable, the signed-in account replaced - stops the run at the next write, in its own words.
+    [Theory]
+    [InlineData(Withdrawal.Denied)]
+    [InlineData(Withdrawal.CircuitMarked)]
+    [InlineData(Withdrawal.StoreUnreadable)]
+    [InlineData(Withdrawal.AccountChanged)]
+    public void EachWayThePermissionGoes_StopsTheRunAtTheNextWrite_SaidInItsOwnWords(Withdrawal how)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = SixWriteDisable(circuit);
+        _atStep = next =>
+        {
+            if (next == "LockdownMove")
+                Withdraw(circuit, how);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Contains(result.Steps, row => row is { Step: "DisableAD", Status: "OK" });
+        Assert.Contains(result.Steps, row => row is { Step: "ResetPassword", Status: "OK" });
+        Assert.Contains(result.Steps, row => row.Step == "LockdownMove" && row.Status == EmergencyDisableService.NotMadeStatus && row.Detail == CauseOf(how));
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal));
+        Assert.DoesNotContain(_graphCalls, call => call != "GET user");
+
+        var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal(RefusedAtOf(how), Text(closing, "refusedAt"));
+        Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains(CauseOf(how), Field<(bool success, string message)?>(page, "operationResult")!.Value.message
+            .Replace("The run stopped among its writes: ", "Not made - ", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    // Withdrawn before the run goes on record: the ask before the begun row refuses. Nothing is written, no begun row is
+    // left, and it is recorded and said as a disable refused before any write: its refusal row, no notice.
+    [Fact]
+    public async Task PermissionWithdrawnBeforeTheRunIsOnRecord_IsAPlainRefusal_NoBegunRow_NoNotice()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = SixWriteDisable(circuit);
+        _atDirectorySession = begun =>
+        {
+            if (!begun)
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-", StringComparison.Ordinal) || call.StartsWith("Move-", StringComparison.Ordinal));
+        Assert.DoesNotContain("PATCH user", _graphCalls);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.DoesNotContain(SubmittedValueHarness.AuditRows(_h.Root), row => Text(row, "action") == EmergencyDisableService.BegunAction);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(Mails());
+
+        Assert.Equal((false, "Authorization denied."), Field<(bool success, string message)?>(page, "operationResult")!.Value);
+        Assert.Contains("Authorization denied.", await Drawn(page), StringComparison.Ordinal);
+    }
+
+    // Withdrawn after the run is on record and before its first write: the run's own closing row closes its begun row,
+    // with every write not made and nothing attempted; no notice; the page says the account was NOT disabled.
+    [Theory]
+    [InlineData(Withdrawal.Denied)]
+    [InlineData(Withdrawal.StoreUnreadable)]
+    public async Task PermissionWithdrawnAtTheFirstWrite_ClosesTheBegunRunWithNothingAttempted_AndMailsNobody(Withdrawal how)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = SixWriteDisable(circuit);
+        _atDirectorySession = begun =>
+        {
+            if (begun)
+                Withdraw(circuit, how);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-", StringComparison.Ordinal) || call.StartsWith("Move-", StringComparison.Ordinal));
+        Assert.DoesNotContain(_graphCalls, call => call != "GET user");
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        foreach (var step in WriteOrder.Where(step => step != "LockdownStamp"))
+            Assert.Contains(result.Steps, row => row.Step == step && row.Status == EmergencyDisableService.NotMadeStatus && row.Detail == CauseOf(how));
+
+        var begunRow = Assert.Single(SubmittedValueHarness.AuditRows(_h.Root), row => Text(row, "action") == EmergencyDisableService.BegunAction);
+        var closing = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable", Text(closing, "action"));
+        Assert.Equal(begunRow.GetProperty("operationId").GetString(), closing.GetProperty("operationId").GetString());
+        RecheckBeforeWriteHarness.AssertRefusalRow(closing, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(Mails());
+
+        var said = $"{CauseOf(how)} Nothing was written: the account was NOT disabled. It is still enabled on-premises.";
+        var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.False(shown.success);
+        Assert.StartsWith(said, shown.message, StringComparison.Ordinal);
+        Assert.Contains("the account was NOT disabled", await Drawn(page), StringComparison.Ordinal);
+    }
+
+    // The account changed in the directory between its protection check and a write: the write is not sent, and the run
+    // says so, at that write, as every refusal is said.
+    [Fact]
+    public void TheAccountChangedInTheDirectoryBeforeAWrite_IsNotWritten_AndSaidAsThat()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _readAnswersAnotherNameAfterTheDisable = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
+        var page = SixWriteDisable(circuit);
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Contains(result.Steps, row => row is { Step: "DisableAD", Status: "OK" });
+        Assert.Contains(result.Steps, row => row.Step == "ResetPassword" && row.Status == EmergencyDisableService.NotMadeStatus
+            && row.Detail == "Not made - the account changed in the directory since it was checked.");
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-ADAccountPassword|", StringComparison.Ordinal));
+        var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(closing, "refusedAt"));
+    }
+
+    // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
+    // recorded as that - never as the protected account's refusal - and nothing is written.
+    [Fact]
+    public void AServicerEntryThatCannotBeRead_IsACheckNotMade_NeverTheProtectedAccountsRefusal()
+    {
+        _servicerGroup = RecheckBeforeWriteHarness.ServicerGroup;
+        _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = PageOverACircuit(circuit);
+        Service();
+        _sectionStore!.ReadsFail = true;
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-", StringComparison.Ordinal));
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_Refused", Text(row, "action"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        Assert.Equal(WriteRefusal.AuthorizationStep, Text(row, "refusedAt"));
+        Assert.Equal((false, AuthorizationRecheck.UnreadableNothingWritten), Field<(bool success, string message)?>(page, "operationResult")!.Value);
+    }
+
+    // The permission holds: all six writes go, and nothing is said of a refusal.
+    [Fact]
+    public void ThePermissionHolds_AllSixWritesGo()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = SixWriteDisable(circuit);
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        foreach (var step in WriteOrder)
+            Assert.Contains(result.Steps, row => row.Step == step && row.Status == "OK");
+        Assert.DoesNotContain(result.Steps, row => row.Status == EmergencyDisableService.NotMadeStatus);
+        Assert.Contains("PATCH user", _graphCalls);
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+
+        // The page's ask, the protection check's, the one before the run goes on record, and one before each write.
+        Assert.Equal(9, circuit.Asked.Count(asked => asked == "EmergencyDisable"));
+    }
+
+    // Sign out again: the permission withdrawn after the state was read and before the revoke - nothing is sent, the refusal
+    // is recorded as found at the re-check, the sign-out is said to be still owed, and nobody is mailed.
+    [Theory]
+    [InlineData(Withdrawal.Denied)]
+    [InlineData(Withdrawal.CircuitMarked)]
+    [InlineData(Withdrawal.StoreUnreadable)]
+    public async Task SignOutAgain_PermissionWithdrawnBeforeTheRevoke_SendsNothing_AndSaysItIsStillOwed(Withdrawal how)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _cloudEnabled = false;
+        var page = PageOverACircuit(circuit);
+        SetField(page, "signOutPlan", "what confirming will do");
+        SetField(page, "signOutShown", Field<CloudLookup>(page, "cloudShown"));
+
+        // The confirmed run reads the account's state; the permission goes once it has.
+        _atCloudRead = () => Withdraw(circuit, how);
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal("EmergencyDisable_SecondSignOut_Refused", Text(row, "action"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Empty(Mails());
+
+        var said = Field<(bool success, string message)?>(page, "operationResult")!.Value;
+        Assert.False(said.success);
+        Assert.Contains("the sign-out is still owed", said.message, StringComparison.Ordinal);
+        Assert.Contains(how == Withdrawal.StoreUnreadable ? AuthorizationRecheck.Unreadable : "Authorization denied", said.message, StringComparison.Ordinal);
+        Assert.Contains("the sign-out is still owed", await Drawn(page), StringComparison.Ordinal);
+    }
+
+    // And when it holds, the revoke is sent.
+    [Fact]
+    public void SignOutAgain_ThePermissionHolds_TheRevokeIsSent()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _cloudEnabled = false;
+        var page = PageOverACircuit(circuit);
+        SetField(page, "signOutPlan", "what confirming will do");
+        SetField(page, "signOutShown", Field<CloudLookup>(page, "cloudShown"));
+
+        RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
+
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+    }
+}

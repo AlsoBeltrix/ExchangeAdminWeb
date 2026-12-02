@@ -30,7 +30,7 @@ public class EmergencyDisableServiceTests : IDisposable
     {
         var service = CreateService();
 
-        var result = await service.DisableAsync(MakePrincipal(), "  ", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal(), "  ", "DOMAIN\\admin", "10.0.0.1", EmergencyDisablePermission.Granting(), confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -55,7 +55,7 @@ public class EmergencyDisableServiceTests : IDisposable
         });
         var service = CreateService(protectedPrincipalsJson: protectedConfig);
 
-        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", EmergencyDisablePermission.Granting(), confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -82,7 +82,7 @@ public class EmergencyDisableServiceTests : IDisposable
         });
         var service = CreateService(protectedPrincipalsJson: protectedConfig);
 
-        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), TicketPresenceTests.WithZeroWidthSpace("INC001"), "DOMAIN\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal("ceo@contoso.com"), TicketPresenceTests.WithZeroWidthSpace("INC001"), "DOMAIN\admin", "10.0.0.1", EmergencyDisablePermission.Granting(), confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.Contains(result.Steps, s => s.Step == "TicketValidation" && s.Status == "OK");
         Assert.Contains(result.Steps, s => s.Step == "ProtectedPrincipalCheck" && s.Status == "BLOCKED");
@@ -102,7 +102,7 @@ public class EmergencyDisableServiceTests : IDisposable
         File.WriteAllText(Path.Combine(_configDir, "protected-principals.json"), "not valid json {{{");
         var service = CreateService();
 
-        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", EmergencyDisablePermission.Granting(), confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -116,7 +116,7 @@ public class EmergencyDisableServiceTests : IDisposable
     {
         var service = CreateService();
 
-        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser: null, confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
+        var result = await service.DisableAsync(MakePrincipal(), "INC001", "DOMAIN\\admin", "10.0.0.1", EmergencyDisablePermission.Granting(), confirmedCloud: CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         Assert.False(result.Success);
         Assert.Null(result.Snapshot);
@@ -154,7 +154,7 @@ public class EmergencyDisableServiceTests : IDisposable
         // 1.7.2: administrators sent their own copy of the notice (sweep-d item 32).
         // 1.7.3: a ticket carrying an invisible character is said as that, and the button agrees (sweep-e item 40).
         // 1.7.5: the ticket is sanitized, not refused, for an invisible character (decision 2026-11-09).
-        Assert.Equal("1.9.0", module.Version);
+        Assert.Equal("1.9.1", module.Version);
         Assert.Contains(module.ConfigFields, f => f.Key == "DelineaSecretId");
         Assert.Contains(module.ConfigFields, f => f.Key == "GraphDelineaSecretId");
         Assert.Contains(module.ConfigFields, f => f.Key == "NotifySecurityTeam");
@@ -538,7 +538,7 @@ public class EmergencyDisableServiceTests : IDisposable
 
         // kd-72: the choice as confirmed, captured above the handler's yield into moveToLockdown.
         Assert.Contains("var moveToLockdown = moveToLockdownOu;", page, StringComparison.Ordinal);
-        Assert.Contains("authState.User, confirmedCloud, moveToLockdown)", page, StringComparison.Ordinal);
+        Assert.Contains("permission, confirmedCloud, moveToLockdown)", page, StringComparison.Ordinal);
         Assert.DoesNotContain("moveToLockdownOu: false", page, StringComparison.Ordinal);
     }
 
@@ -773,7 +773,7 @@ public class EmergencyDisableServiceTests : IDisposable
                 "TestAuth"));
 
         var result = await service.DisableAsync(
-            MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", actingUser, CloudConfirmation.Nothing, moveToLockdownOu: false);
+            MakePrincipal("ceo@contoso.com"), "INC001", "DOMAIN\\admin", "10.0.0.1", EmergencyDisablePermission.Granting(actingUser), CloudConfirmation.Nothing, moveToLockdownOu: false);
 
         // The gate allowed it: an ordinary operator gets BLOCKED here, this one gets SERVICED.
         Assert.Contains(result.Steps, s => s.Step == "ProtectedPrincipalCheck" && s.Status == "SERVICED");
