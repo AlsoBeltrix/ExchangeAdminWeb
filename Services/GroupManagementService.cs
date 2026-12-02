@@ -831,7 +831,7 @@ public class GroupManagementService
 
         var after = prepared.ReadBack(_logger, "Post-add", member);
         if (after == DirectMembership.Unreadable)
-            return PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note);
+            return NotConfirmed(ChangeNotConfirmed).WithServicedNote(note);
         if (after != DirectMembership.Member)
         {
             // pgwt-7: every post-override failure carries the note - see WithServicedNote.
@@ -845,6 +845,17 @@ public class GroupManagementService
 
     private const string ChangeNotConfirmed =
         "The change could not be confirmed after writing. Reload the member list to check the current membership.";
+
+    /// <summary>What a not-confirmed membership change names as unconfirmed (<see cref="PermissionResult.UnconfirmedRights"/>).</summary>
+    internal const string MembershipChange = "Membership";
+
+    /// <summary>
+    /// A membership write that was sent and whose read-back could not be made: whether it took is not known, so it is
+    /// neither done nor failed (<see cref="PermissionResult.Unconfirmed"/>) - shown "Not confirmed", audited Undetermined,
+    /// mailed as an outcome not known. Both group modules.
+    /// </summary>
+    internal static PermissionResult NotConfirmed(string message) =>
+        new() { Success = false, Message = message, UnconfirmedRights = [MembershipChange] };
 
     internal const string GroupGuidUnread =
         "The group's objectGUID could not be read, so the change cannot be bound to it. Nothing was written.";
@@ -1197,7 +1208,7 @@ public class GroupManagementService
 
         var after = prepared.ReadBack(_logger, "Post-remove", member);
         if (after == DirectMembership.Unreadable)
-            return PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note);
+            return NotConfirmed(ChangeNotConfirmed).WithServicedNote(note);
         if (after != DirectMembership.NotMember)
         {
             // pgwt-7: every post-override failure carries the note - see WithServicedNote.

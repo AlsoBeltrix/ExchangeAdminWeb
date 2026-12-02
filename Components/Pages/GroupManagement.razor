@@ -66,9 +66,9 @@
                 <tbody>
                     @foreach (var o in bulkOutcome)
                     {
-                        <tr class="@(o.Done ? "" : "table-danger")">
+                        <tr class="@(o.Done ? "" : o.Unconfirmed ? "table-warning" : "table-danger")">
                             <td>@o.Label</td>
-                            <td>@(o.Done ? "Done" : "Not done")</td>
+                            <td>@o.OutcomeLabel</td>
                             <td><small>@o.Message</small></td>
                         </tr>
                     }
@@ -704,7 +704,8 @@
             try
             {
                 Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name,
-                    result.Success, ticket, result.Success ? null : result.Message, addExtra);
+                    result.Success, ticket, result.Success ? null : result.Message, addExtra,
+                    filedAs: result.Unconfirmed ? AuditResult.Undetermined : null);
             }
             catch (Exception auditEx)
             {
@@ -716,7 +717,7 @@
                 {
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_AddMember", result.Success,
                         ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member Added"] = memberLabel },
-                        result.Success ? null : result.Message);
+                        result.Success ? null : result.Message, outcomeUnknown: result.Unconfirmed);
                 }
                 catch
                 {
@@ -733,7 +734,7 @@
             if (sendAdminEmail && result.Success && result.Changed)
                 await NotifyGroupManagerAsync(group, "GroupManagement_AddMember", ticket, $"Added: {memberLabel}", true);
 
-            return new BulkRowOutcome(memberLabel, result.Success, result.Message) { Changed = result.Changed };
+            return new BulkRowOutcome(memberLabel, result.Success, result.Message) { Changed = result.Changed, Unconfirmed = result.Unconfirmed };
         }
         catch (Exception ex)
         {
@@ -881,7 +882,8 @@
             try
             {
                 Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name,
-                    result.Success, ticket, result.Success ? null : result.Message, removeExtra);
+                    result.Success, ticket, result.Success ? null : result.Message, removeExtra,
+                    filedAs: result.Unconfirmed ? AuditResult.Undetermined : null);
             }
             catch (Exception auditEx)
             {
@@ -893,7 +895,7 @@
                 {
                     await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "GroupManagement_RemoveMember", result.Success,
                         ticket, new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = member },
-                        result.Success ? null : result.Message);
+                        result.Success ? null : result.Message, outcomeUnknown: result.Unconfirmed);
                 }
                 catch
                 {
@@ -905,7 +907,7 @@
             if (sendAdminEmail && result.Success && result.Changed)
                 await NotifyGroupManagerAsync(group, "GroupManagement_RemoveMember", ticket, $"Removed: {member}", true);
 
-            return new BulkRowOutcome(listed.DisplayName, result.Success, result.Message) { Changed = result.Changed };
+            return new BulkRowOutcome(listed.DisplayName, result.Success, result.Message) { Changed = result.Changed, Unconfirmed = result.Unconfirmed };
         }
         catch (Exception ex)
         {
@@ -1060,7 +1062,7 @@
     }
 
     private void AuditBatch(string action, GroupInfo group, string ticket, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines, string? refusedAt = null,
-        WriteRefusal? refusal = null)
+        WriteRefusal? refusal = null, AuditResult? filedAs = null)
     {
         var extra = new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone, ["members"] = memberLines };
 
@@ -1081,7 +1083,7 @@
 
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "GroupManagement", group.Name, success, ticket, errorDetail, extra);
+            Audit.LogModuleAction(currentUser, clientIpAddress, action, "GroupManagement", group.Name, success, ticket, errorDetail, extra, filedAs);
         }
         catch (Exception auditEx)
         {
@@ -1231,14 +1233,16 @@
             var errorDetail = stoppedBy is null
                 ? summary.ErrorDetail
                 : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "removed", "already absent", outcomes.Count - stoppedAt - 1);
-            AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
+            AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
+                filedAs: summary.OutcomeUnknown ? AuditResult.Undetermined : null);
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, ticket,
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
-                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDoneKnown.ToString(),
+                        ["Not confirmed"] = summary.UnconfirmedCount.ToString(),
                         ["Members"] = string.Join("; ", summary.MemberLines) },
-                    errorDetail);
+                    errorDetail, outcomeUnknown: summary.OutcomeUnknown);
             }
             catch (Exception emailEx)
             {
@@ -1267,7 +1271,7 @@
             // ChangedCount, not Done: a row already absent was not removed, and is said apart.
             opResult = completed = summary.Success
                 ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
-                : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table.");
+                : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : summary.NotDoneNote("removed"));
 
             // One refresh for the whole batch, only if the operator is still looking at this group -
             // checked again after the read (sweep-d item 22), which is when the answer is published - and never after
@@ -1423,14 +1427,16 @@
             var errorDetail = stoppedBy is null
                 ? summary.ErrorDetail
                 : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "added", "already member(s)", outcomes.Count - stoppedAt - 1);
-            AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);
+            AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
+                filedAs: summary.OutcomeUnknown ? AuditResult.Undetermined : null);
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, ticket,
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
-                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDone.ToString(),
+                        ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDoneKnown.ToString(),
+                        ["Not confirmed"] = summary.UnconfirmedCount.ToString(),
                         ["Members"] = string.Join("; ", summary.MemberLines) },
-                    errorDetail);
+                    errorDetail, outcomeUnknown: summary.OutcomeUnknown);
             }
             catch (Exception emailEx)
             {
@@ -1458,7 +1464,7 @@
             // ChangedCount, not Done: a row already a member was not added, and is said apart.
             opResult = completed = summary.Success
                 ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
-                : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table.");
+                : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : summary.NotDoneNote("added"));
             if (summary.Success)
             {
                 pasteText = "";

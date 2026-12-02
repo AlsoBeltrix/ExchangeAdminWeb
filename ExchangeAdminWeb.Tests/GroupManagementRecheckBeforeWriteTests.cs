@@ -401,10 +401,42 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
 
         await Run(page, write);
 
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        // Not known is its own outcome: recorded Undetermined and mailed as not confirmed, never as failed.
+        Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains("NOT CONFIRMED", Assert.Single(_h.AdminMails()).Subject, StringComparison.Ordinal);
         var shown = RenderedText(page);
         Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
         Assert.DoesNotContain(write == "Add" ? "added to" : "removed from", shown, StringComparison.Ordinal);
+    }
+
+    // A batch whose last member's write could not be read back: that member is "Not confirmed" in the outcome table and
+    // its row is Undetermined, and the batch - every other member done - is recorded Undetermined and mailed as not
+    // confirmed, never as failed.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ABatchWhoseLastWriteCannotBeReadBack_IsNotConfirmed_NeverFailed(string write)
+    {
+        var page = BatchPageFor(write);
+        var writes = 0;
+        var vanish = false;
+        _dir.Seen += call =>
+        {
+            if (call == MembershipDirectoryStandIn.WriteCall && ++writes == 3)
+                vanish = true;
+            else if (vanish && call == MembershipDirectoryStandIn.MembershipCall)
+                _dir.SetReadable(GroupGuid, false);
+        };
+
+        await RunBatch(page, write);
+
+        var rows = _h.AuditRows();
+        var members = rows.Where(r => Text(r, "action") == ActionOf(write)).ToList();
+        Assert.Equal(["Success", "Success", "Undetermined"], members.Select(r => Text(r, "result")));
+        Assert.Equal("Undetermined", Text(rows.Single(r => Text(r, "action") == BatchActionOf(write)), "result"));
+        Assert.Contains("NOT CONFIRMED", Assert.Single(_h.AdminMails()).Subject, StringComparison.Ordinal);
+        var shown = RenderedText(page);
+        Assert.Contains("Not confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not done", shown, StringComparison.Ordinal);
     }
 
     // ---- the member bound by its objectGUID --------------------------------------------------------------------------

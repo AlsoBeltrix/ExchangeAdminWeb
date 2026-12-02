@@ -85,7 +85,7 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("const string action = \"GroupManagement_BulkRemoveMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
         // The detail is the summary's, or - for a batch the permission stopped part-way - what was written and what was not.
-        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         // Never a hard-coded success on the batch event.
         Assert.DoesNotContain("AuditBatch(action, group, ticket, true,", bulk, StringComparison.Ordinal);
@@ -194,7 +194,7 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"GroupManagement_BulkAddMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("AuditBatch(action, group, ticket, true,", bulk, StringComparison.Ordinal);
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
@@ -281,7 +281,7 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("const string action = \"SelfServiceGroups_BulkRemoveMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
         // The detail is the summary's, or - for a batch the permission stopped part-way - what was written and what was not.
-        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("AuditBatch(action, group, true,", bulk, StringComparison.Ordinal);
     }
@@ -436,7 +436,7 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"SelfServiceGroups_BulkAddMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("AuditBatch(action, group, true,", bulk, StringComparison.Ordinal);
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);

@@ -732,7 +732,7 @@ public class SelfServiceGroupService
 
         var after = prepared.Write.ReadBack(_logger, "Post-write", member.DisplayName);
         if (after == GroupManagementService.DirectMembership.Unreadable)
-            return MembershipChangeResult.From(PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note));
+            return MembershipChangeResult.From(GroupManagementService.NotConfirmed(ChangeNotConfirmed).WithServicedNote(note));
 
         if (!MembershipChangeReconciler.IsDesiredStateReached(operation, after == GroupManagementService.DirectMembership.Member))
         {
