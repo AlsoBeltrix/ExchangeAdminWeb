@@ -80,6 +80,8 @@ public class PageAuthorizationRecheckTests
         "await authority.AskAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "RiskyUsersService.ApplyActionAsync(")]
     [InlineData("IntuneDevices.razor", "ExecuteActionAsync",
         "await authority.AskAsync()", "ProtectedPrincipalServicing.ForCloudUserAsync(", "PerformActionAsync(action")]
+    [InlineData("OutOfOffice.razor", "SetOof",
+        "await authority.AskAsync()", "Validator.ValidateTargetMailboxAsync(", "OofService.SetOutOfOfficeAsync(")]
     public void WriteHandler_AsksThePermissionAgainAfterTheProtectionCheck_AndAwaitsNothingElseBeforeTheWrite(
         string page, string handler, string recheck, string protectionCheck, string write)
     {
@@ -124,6 +126,9 @@ public class PageAuthorizationRecheckTests
     [InlineData("IntuneDevices.razor", "ExecuteActionAsync", "\"an Intune device action\"", "policy",
         "primaryUser = protection.ForRecheck(Servicers, ServicerModuleId, protectedRefused);",
         "PerformActionAsync(action, deviceId, wipeOptions, entraDeviceId, authority);")]
+    [InlineData("OutOfOffice.razor", "SetOof", "\"an auto-reply write\"", "\"OutOfOffice\"",
+        "var authority = permission.ForTarget(targetProtection);",
+        "OofService.SetOutOfOfficeAsync(request, protectedValidation.Mailbox, location, authority);")]
     public void WriteHandler_StatesWhatItsWriteIsAllowedOnOnce_AsksAllOfIt_AndHandsThatAuthorityToItsService(
         string page, string handler, string write, string policy, string target, string handedOn)
     {

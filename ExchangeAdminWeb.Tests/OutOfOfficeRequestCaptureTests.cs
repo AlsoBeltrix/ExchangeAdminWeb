@@ -126,6 +126,11 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         SetProperty(page, "Validator", Validator(config, env, moduleConfig, trace));
         SetProperty(page, "AuthStateProvider", Authentication(holdFirstCall: holdAt == "auth"));
         SetProperty(page, "AuthorizationService", Authorization(authorized));
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
+        SetProperty(page, "Servicers", new ProtectedPrincipalServicerService(
+            new SectionAccessService(config, Substitute.For<ILogger<SectionAccessService>>(), env, new ModuleCatalog(),
+                new SectionAccessRepository(TestConfigStore.Create(_dir))),
+            Substitute.For<ILogger<ProtectedPrincipalServicerService>>()));
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         // aud-a7e: what the first interactive render does - ask the browser for its zone. The schedule
@@ -605,7 +610,8 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         // The side is given, not read: on-premises without a session, since nothing here may open one.
         public override Task<OutOfOfficeLocation> ReadLocationAsync(string target, ValidatedMailbox? mailbox) => Task.FromResult(location);
 
-        public override Task<OutOfOfficeWrite> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox, OutOfOfficeLocation? location) =>
+        public override Task<OutOfOfficeWrite> SetOutOfOfficeAsync(OutOfOfficeRequest request, ValidatedMailbox? mailbox, OutOfOfficeLocation? location,
+            WriteAuthority? authority) =>
             Task.FromException<OutOfOfficeWrite>(new InvalidOperationException(Thrown));
     }
 

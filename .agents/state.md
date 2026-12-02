@@ -1699,6 +1699,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `PermissionValidator.ValidateTargetMailboxAsync` still reads an unreadable servicer entry through `NoteFor`.
   HYBRID SLICE 8 REPAIRS: IN FLIGHT (Opus agent on `feat/hybrid-8`; the supervisor's gate on the pre-repair
   tip 337f1009 was green, 12037).
+  (br) RE-CHECK BATCH 2: OUT OF OFFICE MERGED ebc5faa0 (Out of Office 1.2.2; no shared code, app stays 2.37.50).
+  AGENT-GATED at 4165b056 on the branch merged with master ed7408e4 (no master change since): build 19 warnings;
+  12040 xUnit = 12023 + 17; format; diff-check; ASCII; merged tree identical outside `.agents`. The one write
+  (`SetOof`) now asks the operator's permission immediately before its command on both sides: the cloud side by
+  a `CommandRecheck` handed to `RunAsync` (asked again on the pool's retry), the on-premises side through
+  `SendOnPoolAsync` after the session is open and the command built. One sentence changed: an ask that could not
+  be made now reads "Authorization could not be re-checked. Nothing was written." WEAK POINT, said by the agent:
+  the page carries a protected mailbox's matched rules to the re-check by PARSING the validator's serviced-note
+  text (fail closed when it does not parse) because `PermissionValidator.ValidateTargetMailboxAsync` exposes only
+  the note - FAMILY F (which reworks that validator's `NoteFor` use) must make the validator return its matched
+  rules and switch Out of Office to them. The lost-answer-then-refused-retry branch has no executed test (the
+  pool does not retry after a lost answer). Seen outside: `ConferenceRooms.razor` still uses a bool
+  `ReauthorizeAsync` (family D). REVIEW RUNNING: Codex general + narrow write pass on 008f7a53..ebc5faa0 (Cloud
+  Password Reset and Out of Office together). FAMILY B IN FLIGHT: M365 Group Management, Comms-10k, Message
+  Trace's job submission (branch `fix/recheck-before-write-2b`, worktree `d2b`, scratchpad `brief-d2b.md`).
+  OWNER'S DEV CHECKS: a cloud and an on-premises auto-reply set and disable still succeed and read back; removing
+  the Out of Office permission while an on-premises write waits for its session refuses with nothing changed; a
+  serviced protected mailbox still writes (the note parse against the real validator).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

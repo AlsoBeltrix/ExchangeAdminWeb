@@ -634,3 +634,5 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-02 re-check batch 2, family A first half (Named Locations, DHCP Authorization): Opus 300K tokens; merged 7741de26, app 2.37.49; agent-gated (11996); Codex general + narrow write pass running on the merge.
 - 2026-12-02 hybrid slice 8, second half (Delegation Report on-premises Send As): Opus 266K tokens; one Codex review of the whole slice, defects; repair round next; not merged.
 - 2026-12-02 re-check batch 2, family A2 (Cloud Password Reset + four review repairs for Named Locations and DHCP): Opus 361K tokens; merged fdcdc18a, app 2.37.50; agent-gated (12023); Cloud Password Reset's review owed, to run with Out of Office.
+- 2026-12-02 re-check batch 2, Out of Office: Opus 332K tokens; merged ebc5faa0, app stays 2.37.50 (module only); agent-gated (12040); Codex general + narrow pass running on Cloud Password Reset and Out of Office together.
+- 2026-12-02 hybrid slice 8 repairs: Opus 374K tokens; on the branch, supervisor's gate on the merge with master running; no further review pass (repair).
