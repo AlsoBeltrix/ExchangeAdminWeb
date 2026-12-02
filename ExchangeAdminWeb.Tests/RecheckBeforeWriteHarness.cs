@@ -186,8 +186,11 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         return new GraphClientFactory(_vault.ModuleConfig, _vault.Delinea, http);
     }
 
-    /// <summary>Sets the services every one of these pages injects, and the operator the page read when it opened.</summary>
-    public void Inject(object page)
+    /// <summary>
+    /// Sets the services every one of these pages injects, and the operator the page read when it opened. A page whose
+    /// write has no principal to check (<paramref name="checksPrincipals"/> false) is handed no protection services.
+    /// </summary>
+    public void Inject(object page, bool checksPrincipals = true)
     {
         SetProperty(page, "Audit", Audit);
         SetProperty(page, "AuthStateProvider", _authState);
@@ -195,8 +198,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
         SetProperty(page, "Revocation", Revocation);
         SetProperty(page, "Email", Email);
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
-        SetProperty(page, "ProtectedPrincipalService", _protection);
-        SetProperty(page, "Servicers", _servicers);
+        if (checksPrincipals)
+        {
+            SetProperty(page, "ProtectedPrincipalService", _protection);
+            SetProperty(page, "Servicers", _servicers);
+        }
+
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Logger", typeof(NullLogger<>).MakeGenericType(page.GetType()).GetField("Instance")!.GetValue(null)!);
         SetField(page, "currentUser", Operator);

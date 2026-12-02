@@ -1638,6 +1638,35 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   both sides. OWNER'S DEV CHECKS: a name shared by several recipients is refused with the new hint; both
   confirmation prompts read right with the mailbox on its own line; a missing Directory Read Credential is
   named. THE EARLIER LIST (`brief-r4.md`) IS NOW CLOSED except B10's two test-suite items.
+  (bn) THE SECOND RE-CHECK BATCH STARTED 2026-12-02 (owner's triage item 1, the D1 mismatch in every module the
+  first batch did not cover; work list `.agents/review/recheck-survey-2026-11-17.md`; common brief in the
+  scratchpad, `brief-d2-common.md`: each write is brought to the shared piece `Services/AuthorizationRecheck.cs`
+  exactly as the six reference modules, the ask before EACH write, fail closed with unreadable told apart,
+  `NoteFor` callers moved to the tri-state answer; queued-job rows, the job runner's check, config-database saves
+  and reads are OUT of scope). FAMILIES, at most two agents at once: A = Named Locations, DHCP Authorization,
+  Cloud Password Reset, Out of Office (IN FLIGHT, branch `fix/recheck-before-write-2a`, worktree `d2a`,
+  `brief-d2a.md`); B = M365 Group Management, Comms-10k, Message Trace's enqueue; C = Migration; D = Conference
+  Rooms; E = Emergency Disable; F = Mailbox and Calendar Permissions (after hybrid slice 8 merges); G = AD Group
+  Management, Self-Service Groups, Licensing Updates, Account Lockout (after hybrid slice 8 merges); H = the
+  admin pages' secret-id and display-name writes and the Verify retries. Each family is a NEW change: blind
+  Codex review plus the narrow write pass, run on contiguous merged ranges of two or three families at a time.
+  (bo) RE-CHECK BATCH 2, FAMILY A FIRST HALF MERGED 7741de26 (app 2.37.49 at 0ac58f88; Named Locations 1.6.8,
+  DHCP Authorization 1.9.10). AGENT-GATED on the branch merged with master 6f56d317 (records only since): build
+  19 warnings; 11996 xUnit = 11971 + 25; format (after one whitespace commit in a test file, 46cc1ece, whose
+  class was re-run 10/10; the full suite ran at 99ca85c9); diff-check; ASCII; merged tree identical outside
+  `.agents`. Each create, update and delete of a named location, and DHCP authorize and deauthorize, now ask the
+  operator's permission as the last step before the send, through `AuthorizationRecheck.SendAsync` /
+  `SendOnPoolAsync`; an early ask is kept only to spare the ServiceNow lookup / the Enterprise Admin credential
+  read. Shared: `GraphTokenClient` gained `PreparePatch`, `PrepareWithBody`, `PreparedWrite.SendForDocumentAsync`.
+  AUDIT ROW CHANGE: the page's early denial row now carries `refusedAt: "Authorization"` and
+  `mutationAttempted: false`, as the reference modules' rows do; its text and action names are unchanged.
+  REVIEW: the blind Codex pass and the narrow write pass are RUNNING on 6f56d317..7741de26 (the first general
+  run died at start - two runs launched together collide on the harness's config file; start them a few seconds
+  apart). NOT DONE by that agent: Cloud Password Reset, Out of Office - IN FLIGHT with a fresh Opus agent
+  (branch `fix/recheck-before-write-2a2`, worktree `d2a2`, scratchpad `brief-d2a2.md`). OWNER'S DEV CHECKS: a
+  named location created, updated and deleted against the real Graph app (the create reads its id through the
+  new send); a DHCP authorize and deauthorize; in each, one refusal by removing the operator's section access
+  mid-flow.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1704,7 +1733,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.48). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.49). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

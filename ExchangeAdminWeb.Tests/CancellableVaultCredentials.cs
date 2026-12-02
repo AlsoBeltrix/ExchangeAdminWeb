@@ -59,17 +59,20 @@ internal sealed class CancellableVaultCredentials : IDisposable
         {
             CredentialWindow = TimeSpan.Zero,
         };
-        var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, new ModuleConfigRepository(store),
+        ModuleConfig = new ModuleConfigService(new ModuleCatalog(), env, new ModuleConfigRepository(store),
             NullLogger<ModuleConfigService>.Instance);
-        moduleConfig.SaveModuleConfig(moduleId, new Dictionary<string, string>
+        ModuleConfig.SaveModuleConfig(moduleId, new Dictionary<string, string>
         {
             ["DelineaSecretId"] = secretId.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
-        Service = new ModuleCredentialService(moduleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
+        Service = new ModuleCredentialService(ModuleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
     }
 
     /// <summary>The credential lookup a service under test is built with.</summary>
     public ModuleCredentialService Service { get; }
+
+    /// <summary>The module configuration holding the module's secret ID, for a service that reads it itself.</summary>
+    public ModuleConfigService ModuleConfig { get; }
 
     /// <summary>Configuration naming the stand-in vault, an on-premises server and the audit folder.</summary>
     public IConfiguration Configuration { get; }

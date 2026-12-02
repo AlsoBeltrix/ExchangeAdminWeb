@@ -7,6 +7,7 @@
 @inject EmailService Email
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ILogger<NamedLocations> Logger
@@ -378,24 +379,35 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "NamedLocations");
-            if (!authCheck.Succeeded)
+            // What the write is allowed on, stated once. Asked here first, so an operator without it is refused before
+            // the ticket is looked up on their behalf, and again by the service as the last thing it awaits before the
+            // request - with its Graph client and token in hand. A refusal at either ask sent nothing and is recorded the
+            // same way; one that could not be made says so.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a named location write")
+                .Requiring("NamedLocations", "Authorization denied.", "Authorization denied");
+
+            void RefuseAs(WriteRefusal refusal)
             {
-                operationResult = new NamedLocationResult { Success = false, Message = "Authorization denied." };
+                operationResult = new NamedLocationResult { Success = false, Message = refusal.Message };
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket,
-                        "Authorization denied");
+                        refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
                 {
                     Logger.LogError(auditEx, "Audit failed for {Action} auth denial", action);
                 }
+            }
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+            {
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
-            // The ticket is checked here, below the authorization re-check and above the write.
+            // The ticket is checked here, below the authorization check and above the write.
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new NamedLocationResult { Success = false, Message = ticketRefusal };
@@ -419,13 +431,20 @@
             // notification await below threw a NullReferenceException into this handler's own
             // catch, which then audited and emailed a Graph write that had SUCCEEDED as a failure
             // and skipped the confirming refresh.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("a named location is not a directory principal"));
             var result = await (existing != null
                 ? (isIp
-                    ? LocationService.UpdateIpLocationAsync(existing.Id, name, values, trusted)
-                    : LocationService.UpdateCountryLocationAsync(existing.Id, name, values, includeUnknown))
+                    ? LocationService.UpdateIpLocationAsync(existing.Id, name, values, trusted, authority)
+                    : LocationService.UpdateCountryLocationAsync(existing.Id, name, values, includeUnknown, authority))
                 : (isIp
-                    ? LocationService.CreateIpLocationAsync(name, values, trusted)
-                    : LocationService.CreateCountryLocationAsync(name, values, includeUnknown)));
+                    ? LocationService.CreateIpLocationAsync(name, values, trusted, authority)
+                    : LocationService.CreateCountryLocationAsync(name, values, includeUnknown, authority)));
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                RefuseAs(refusedByTheService);
+                return;
+            }
+
             operationResult = result;
             completed = result;
 
@@ -493,20 +512,29 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "NamedLocations");
-            if (!authCheck.Succeeded)
+            // As SaveLocation: stated once, asked before the ticket lookup, and again by the service immediately before
+            // the request.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a named location delete")
+                .Requiring("NamedLocations", "Authorization denied.", "Authorization denied");
+
+            void RefuseAs(WriteRefusal refusal)
             {
-                operationResult = new NamedLocationResult { Success = false, Message = "Authorization denied." };
+                operationResult = new NamedLocationResult { Success = false, Message = refusal.Message };
                 try
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
-                        "Authorization denied");
+                        refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
                 {
                     Logger.LogError(auditEx, "Audit failed for NamedLocations_Delete auth denial");
                 }
+            }
+
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
+            {
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -518,7 +546,14 @@
                 return;
             }
 
-            var result = await LocationService.DeleteAsync(loc.Id, loc.DisplayName);
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("a named location is not a directory principal"));
+            var result = await LocationService.DeleteAsync(loc.Id, loc.DisplayName, authority);
+            if (result.RecheckRefusal is { } refusedByTheService)
+            {
+                RefuseAs(refusedByTheService);
+                return;
+            }
+
             operationResult = result;
             completed = result;
 

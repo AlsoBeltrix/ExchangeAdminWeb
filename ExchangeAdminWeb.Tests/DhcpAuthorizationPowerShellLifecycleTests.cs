@@ -30,12 +30,12 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void FailedDiscovery_Fallback_ThenChangeFailure_ReportsOnlyTheChangesErrors(string operation)
+    public async Task FailedDiscovery_Fallback_ThenChangeFailure_ReportsOnlyTheChangesErrors(string operation)
     {
         using var session = new Session(discover: FailsAfterARecord,
             invokeCommand: "Write-Error 'remote change refused' -ErrorAction Continue");
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.False(result.Success);
         Assert.Equal($"Failed to {operation}: remote change refused", result.Message);
@@ -51,11 +51,11 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void FailedDiscovery_Fallback_ThenCleanChange_Succeeds(string operation)
+    public async Task FailedDiscovery_Fallback_ThenCleanChange_Succeeds(string operation)
     {
         using var session = new Session(discover: FailsAfterARecord);
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Successfully {operation}d DHCP server {DnsName} ({Ip}).", result.Message);
@@ -64,11 +64,11 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void DiscoveryThatSucceedsWithARecord_ThenCleanChange_Succeeds(string operation)
+    public async Task DiscoveryThatSucceedsWithARecord_ThenCleanChange_Succeeds(string operation)
     {
         using var session = new Session(discover: "Write-Error 'discover soft' -ErrorAction Continue; " + FoundDc);
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal([
@@ -81,12 +81,12 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void EmptyDiscovery_FallbackThatSucceedsWithARecord_ThenCleanChange_Succeeds(string operation)
+    public async Task EmptyDiscovery_FallbackThatSucceedsWithARecord_ThenCleanChange_Succeeds(string operation)
     {
         using var session = new Session(discover: "",
             filter: "Write-Error 'filter soft' -ErrorAction Continue; " + FoundDc);
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.True(result.Success, result.Message);
     }
@@ -94,11 +94,11 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void ImportNoise_ThenCleanChange_Succeeds(string operation)
+    public async Task ImportNoise_ThenCleanChange_Succeeds(string operation)
     {
         using var session = new Session(importModule: "Write-Error 'import noise' -ErrorAction Continue");
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.True(result.Success, result.Message);
     }
@@ -107,12 +107,12 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void TheChangesOwnRecords_AreAllReported(string operation)
+    public async Task TheChangesOwnRecords_AreAllReported(string operation)
     {
         using var session = new Session(invokeCommand:
             "Write-Error 'first refusal' -ErrorAction Continue; Write-Error 'second refusal' -ErrorAction Continue");
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.False(result.Success);
         Assert.Equal($"Failed to {operation}: first refusal; second refusal", result.Message);
@@ -133,11 +133,11 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void ARemoteImportThatLeavesARecord_DoesNotFailTheChangeAfterIt(string operation)
+    public async Task ARemoteImportThatLeavesARecord_DoesNotFailTheChangeAfterIt(string operation)
     {
         using var session = new RemoteSession(remoteImport: $"Write-Error -Message '{RemoteImportNoise}' -ErrorAction Continue");
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.True(result.Success, result.Message);
         Assert.Equal($"Successfully {operation}d DHCP server {DnsName} ({Ip}).", result.Message);
@@ -150,13 +150,13 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void ARemoteImportThatFails_FailsTheChange_AndTheChangeIsNotMade(string operation)
+    public async Task ARemoteImportThatFails_FailsTheChange_AndTheChangeIsNotMade(string operation)
     {
         // Stop still throws the import's own failure, so the script stops before the change: the redirection drops only a
         // record the import writes and carries on past.
         using var session = new RemoteSession(remoteImport: $"Write-Error -Message '{RemoteImportFailure}'");
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.False(result.Success);
         Assert.StartsWith($"Failed to {operation}: ", result.Message, StringComparison.Ordinal);
@@ -167,12 +167,12 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public void TheRemoteChangesOwnError_StillFailsIt(string operation)
+    public async Task TheRemoteChangesOwnError_StillFailsIt(string operation)
     {
         // Control: the change's own record is not the import's, and still fails the change.
         using var session = new RemoteSession(remoteChange: "Write-Error -Message 'remote change refused' -ErrorAction Continue");
 
-        var result = session.Run(operation);
+        var result = await session.Run(operation);
 
         Assert.False(result.Success);
         Assert.Equal($"Failed to {operation}: remote change refused", result.Message);
@@ -258,9 +258,9 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
             Ps.Runspace = _runspace;
         }
 
-        public DhcpOperationResult Run(string operation) => operation == "authorize"
-            ? _service.AuthorizeServer(Ps, Creds, DnsName, Ip)
-            : _service.DeauthorizeServer(Ps, Creds, DnsName, Ip);
+        public Task<DhcpOperationResult> Run(string operation) => operation == "authorize"
+            ? _service.AuthorizeServer(Ps, Creds, DnsName, Ip, WriteAuthorityStandIn.Allowing())
+            : _service.DeauthorizeServer(Ps, Creds, DnsName, Ip, WriteAuthorityStandIn.Allowing());
 
         public void Dispose()
         {
@@ -316,9 +316,9 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
             Ps.Runspace = _runspace;
         }
 
-        public DhcpOperationResult Run(string operation) => operation == "authorize"
-            ? _service.AuthorizeServer(Ps, Creds, DnsName, Ip)
-            : _service.DeauthorizeServer(Ps, Creds, DnsName, Ip);
+        public Task<DhcpOperationResult> Run(string operation) => operation == "authorize"
+            ? _service.AuthorizeServer(Ps, Creds, DnsName, Ip, WriteAuthorityStandIn.Allowing())
+            : _service.DeauthorizeServer(Ps, Creds, DnsName, Ip, WriteAuthorityStandIn.Allowing());
 
         public void Dispose()
         {

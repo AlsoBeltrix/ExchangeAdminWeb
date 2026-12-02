@@ -69,9 +69,60 @@ public class NamedLocationsService
         return locations.OrderBy(l => l.DisplayName).ToList();
     }
 
-    public async Task<NamedLocationResult> CreateIpLocationAsync(string displayName, List<string> cidrRanges, bool isTrusted)
+    private const string LocationsEndpoint = "/identity/conditionalAccess/namedLocations";
+
+    /// <summary>
+    /// How every write here is sent: the Graph client first, with an access token taken from it, the request built in
+    /// full, then the caller's authorization re-check as the last thing awaited before the request is handed over - with
+    /// that token, so nothing is fetched between the ask and the request - and the circuit's revocation mark read once
+    /// more immediately before it (<see cref="AuthorizationRecheck.SendAsync{T}"/>).
+    /// </summary>
+    /// <param name="authority">
+    /// Everything the write was allowed on, from the page that holds the operator. REQUIRED: none handed over, or one
+    /// that throws or does not answer, refuses. A refusal sends nothing and comes back as
+    /// <see cref="NamedLocationResult.RecheckRefusal"/>.
+    /// </param>
+    private async Task<NamedLocationResult> WriteAsync<T>(
+        WriteAuthority? authority, string write,
+        Func<GraphTokenClient, GraphTokenClient.TokenInHand, GraphTokenClient.PreparedWrite> prepare,
+        Func<GraphTokenClient.PreparedWrite, Task<T>> send,
+        Func<T, NamedLocationResult> read)
     {
         var client = await GetGraphClientAsync();
+        var token = await client.TakeTokenAsync();
+        var request = prepare(client, token);
+
+        var sent = await AuthorizationRecheck.SendAsync(authority, _logger, write, () => send(request));
+        return sent.Refusal is { } refusal
+            ? new NamedLocationResult { Success = false, Message = refusal.Message, RecheckRefusal = refusal }
+            : read(sent.Result!);
+    }
+
+    private Task<NamedLocationResult> CreateAsync(Dictionary<string, object> body, WriteAuthority? authority,
+        Func<string?, NamedLocationResult> created) =>
+        WriteAsync(authority, "a named location create",
+            (client, token) => client.PreparePostNoContent(LocationsEndpoint, body, token),
+            request => request.SendForDocumentAsync(),
+            doc =>
+            {
+                using (doc)
+                {
+                    if (doc == null)
+                        return new NamedLocationResult { Success = false, Message = "Failed to create named location. Check module configuration and Graph app access." };
+
+                    return created(doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetString() : null);
+                }
+            });
+
+    private Task<NamedLocationResult> UpdateAsync(string id, Dictionary<string, object> body, WriteAuthority? authority,
+        Func<NamedLocationResult> updated) =>
+        WriteAsync(authority, "a named location update",
+            (client, token) => client.PreparePatch($"{LocationsEndpoint}/{Uri.EscapeDataString(id)}", body, token),
+            request => request.SendAsync(),
+            answer => answer.Ok ? updated() : new NamedLocationResult { Success = false, Message = "Failed to update named location." });
+
+    public Task<NamedLocationResult> CreateIpLocationAsync(string displayName, List<string> cidrRanges, bool isTrusted, WriteAuthority? authority)
+    {
         var body = new Dictionary<string, object>
         {
             ["@odata.type"] = "#microsoft.graph.ipNamedLocation",
@@ -84,18 +135,15 @@ public class NamedLocationsService
             }).ToList()
         };
 
-        using var doc = await client.PostAsync("/identity/conditionalAccess/namedLocations", body);
-        if (doc == null)
-            return new NamedLocationResult { Success = false, Message = "Failed to create named location. Check module configuration and Graph app access." };
-
-        var id = doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
-        _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, id);
-        return new NamedLocationResult { Success = true, Message = $"Created IP location '{displayName}'." };
+        return CreateAsync(body, authority, id =>
+        {
+            _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, id);
+            return new NamedLocationResult { Success = true, Message = $"Created IP location '{displayName}'." };
+        });
     }
 
-    public async Task<NamedLocationResult> CreateCountryLocationAsync(string displayName, List<string> countryCodes, bool includeUnknown)
+    public Task<NamedLocationResult> CreateCountryLocationAsync(string displayName, List<string> countryCodes, bool includeUnknown, WriteAuthority? authority)
     {
-        var client = await GetGraphClientAsync();
         var body = new Dictionary<string, object>
         {
             ["@odata.type"] = "#microsoft.graph.countryNamedLocation",
@@ -104,17 +152,15 @@ public class NamedLocationsService
             ["includeUnknownCountriesAndRegions"] = includeUnknown
         };
 
-        using var doc = await client.PostAsync("/identity/conditionalAccess/namedLocations", body);
-        if (doc == null)
-            return new NamedLocationResult { Success = false, Message = "Failed to create named location. Check module configuration and Graph app access." };
-
-        _logger.LogInformation("Created country named location '{Name}'", displayName);
-        return new NamedLocationResult { Success = true, Message = $"Created country location '{displayName}'." };
+        return CreateAsync(body, authority, _ =>
+        {
+            _logger.LogInformation("Created country named location '{Name}'", displayName);
+            return new NamedLocationResult { Success = true, Message = $"Created country location '{displayName}'." };
+        });
     }
 
-    public async Task<NamedLocationResult> UpdateIpLocationAsync(string id, string displayName, List<string> cidrRanges, bool isTrusted)
+    public Task<NamedLocationResult> UpdateIpLocationAsync(string id, string displayName, List<string> cidrRanges, bool isTrusted, WriteAuthority? authority)
     {
-        var client = await GetGraphClientAsync();
         var body = new Dictionary<string, object>
         {
             ["@odata.type"] = "#microsoft.graph.ipNamedLocation",
@@ -127,17 +173,15 @@ public class NamedLocationsService
             }).ToList()
         };
 
-        var success = await client.PatchAsync($"/identity/conditionalAccess/namedLocations/{Uri.EscapeDataString(id)}", body);
-        if (!success)
-            return new NamedLocationResult { Success = false, Message = "Failed to update named location." };
-
-        _logger.LogInformation("Updated IP named location '{Name}' (id={Id})", displayName, id);
-        return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
+        return UpdateAsync(id, body, authority, () =>
+        {
+            _logger.LogInformation("Updated IP named location '{Name}' (id={Id})", displayName, id);
+            return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
+        });
     }
 
-    public async Task<NamedLocationResult> UpdateCountryLocationAsync(string id, string displayName, List<string> countryCodes, bool includeUnknown)
+    public Task<NamedLocationResult> UpdateCountryLocationAsync(string id, string displayName, List<string> countryCodes, bool includeUnknown, WriteAuthority? authority)
     {
-        var client = await GetGraphClientAsync();
         var body = new Dictionary<string, object>
         {
             ["@odata.type"] = "#microsoft.graph.countryNamedLocation",
@@ -146,24 +190,25 @@ public class NamedLocationsService
             ["includeUnknownCountriesAndRegions"] = includeUnknown
         };
 
-        var success = await client.PatchAsync($"/identity/conditionalAccess/namedLocations/{Uri.EscapeDataString(id)}", body);
-        if (!success)
-            return new NamedLocationResult { Success = false, Message = "Failed to update named location." };
-
-        _logger.LogInformation("Updated country named location '{Name}' (id={Id})", displayName, id);
-        return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
+        return UpdateAsync(id, body, authority, () =>
+        {
+            _logger.LogInformation("Updated country named location '{Name}' (id={Id})", displayName, id);
+            return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
+        });
     }
 
-    public async Task<NamedLocationResult> DeleteAsync(string id, string displayName)
-    {
-        var client = await GetGraphClientAsync();
-        var success = await client.DeleteAsync($"/identity/conditionalAccess/namedLocations/{Uri.EscapeDataString(id)}");
-        if (!success)
-            return new NamedLocationResult { Success = false, Message = "Failed to delete named location." };
+    public Task<NamedLocationResult> DeleteAsync(string id, string displayName, WriteAuthority? authority) =>
+        WriteAsync(authority, "a named location delete",
+            (client, token) => client.PrepareDelete($"{LocationsEndpoint}/{Uri.EscapeDataString(id)}", token),
+            request => request.SendAsync(),
+            answer =>
+            {
+                if (!answer.Ok)
+                    return new NamedLocationResult { Success = false, Message = "Failed to delete named location." };
 
-        _logger.LogInformation("Deleted named location '{Name}' (id={Id})", displayName, id);
-        return new NamedLocationResult { Success = true, Message = $"Deleted '{displayName}'." };
-    }
+                _logger.LogInformation("Deleted named location '{Name}' (id={Id})", displayName, id);
+                return new NamedLocationResult { Success = true, Message = $"Deleted '{displayName}'." };
+            });
 
     private static NamedLocation ParseNamedLocation(JsonElement item)
     {
@@ -228,4 +273,7 @@ public class NamedLocationResult
 {
     public bool Success { get; set; }
     public string Message { get; set; } = "";
+
+    /// <summary>The authorization re-check made immediately before the write refused it: nothing was sent.</summary>
+    public WriteRefusal? RecheckRefusal { get; init; }
 }
