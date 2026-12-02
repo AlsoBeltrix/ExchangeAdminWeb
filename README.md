@@ -1803,6 +1803,9 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
   and, when the last check found it, `foundAtRecheck: true`
+- The result of a create, edit or delete is shown above the "not configured" notice, so a
+  refusal stays visible; a module configuration that could not be read is told apart from a
+  Secret ID that is not set
 - Full pagination support for large tenants
 - Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`)
 - **Requires:** Graph app registration with `Policy.ReadWrite.ConditionalAccess` permission

@@ -18,6 +18,9 @@ public class NamedLocationsService
 
     public bool IsAvailable => _graphClients.IsConfigured("NamedLocations");
 
+    /// <summary>Whether the module's configuration could be read: false tells an unreadable store from a Secret ID not set.</summary>
+    public bool ConfigurationReadable => _graphClients.ConfigurationReadable("NamedLocations");
+
     /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for the page's "not configured" notice.</summary>
     public string SecretIdFieldLabel => _graphClients?.SecretIdFieldLabel ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
 
