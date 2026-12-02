@@ -1961,6 +1961,13 @@ https://admin.exchange.microsoft.com/#/migration";
         NotSent,
     }
 
+    /// <summary>
+    /// Whether a migration action's write landed or may have: accepted, an approval stopped or failed after some of its
+    /// writes, or not confirmed. What it leaves cached of the batch - its stored reports - is stale.
+    /// </summary>
+    internal static bool MayHaveWritten(PermissionResult result) =>
+        result.Success || result is ApprovalStoppedPartWay || result.Unconfirmed || result.AppliedRights is { Count: > 0 };
+
     /// <summary>What a row's result came to (<see cref="RunRowOutcome"/>).</summary>
     internal static RunRowOutcome OutcomeOfRow(PermissionResult result) =>
         result.Success ? RunRowOutcome.Done
@@ -2630,9 +2637,15 @@ https://admin.exchange.microsoft.com/#/migration";
         }, () => ($"Approved skipped items and initiated completion for {emailAddress}.", batchOutcome)));
 
         // A step whose answer was lost: not confirmed, as a single action's lost answer is (NotConfirmed).
+        // One that failed after some of its writes carries them (AppliedRights): what it wrote stands.
         if (recheck.Refusal is not { } refusal)
-            return sent.AnswerLost is not null && !result.Success
-                ? new PermissionResult { Success = false, Message = result.Message, Detail = result.Detail, UnconfirmedRights = [ActionNotConfirmed] }
+            return !result.Success && (sent.AnswerLost is not null || applied.Count > 0)
+                ? new PermissionResult
+                {
+                    Success = false, Message = result.Message, Detail = result.Detail,
+                    AppliedRights = applied.Count > 0 ? applied.ToList() : null,
+                    UnconfirmedRights = sent.AnswerLost is not null ? [ActionNotConfirmed] : null,
+                }
                 : result;
 
         // Refused before the first write: nothing was sent. After one: what was applied stands, and is said with what was not.

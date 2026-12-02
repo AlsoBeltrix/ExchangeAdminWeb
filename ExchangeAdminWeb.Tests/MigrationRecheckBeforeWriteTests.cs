@@ -373,6 +373,42 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.Equal((false, MigrationService.ScheduleTimeStep), (row.GetProperty("mutationAttempted").GetBoolean(), row.GetProperty("refusedAt").GetString()));
     }
 
+    // A run stopped by a refusal after a write that landed: the batch's stored reports, stale now, are discarded - with no
+    // read made, so nothing is read on the stopped operator's authority.
+    [Fact]
+    public async Task ARun_StoppedAfterAWriteThatLanded_DiscardsTheBatchsStoredReports()
+    {
+        _granted = 2; // the run's ask and Alice's; Bob's is refused
+        var store = new MigrationReportStore(_exchange.Environment);
+        store.Write("Wave_12", Alice, "the report from before the pause", DateTime.UtcNow);
+        var service = _exchange.Service();
+        var page = Page(service);
+
+        await PauseAll(page, service, Alice, Bob);
+
+        Assert.Equal([$"Stop-MigrationUser {Alice}"], Sent("Stop-MigrationUser"));
+        Assert.Null(store.TryRead("Wave_12", Alice, DateTime.UtcNow));
+        Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("Get-MigrationUser", StringComparison.Ordinal));
+    }
+
+    // A single approval stopped part-way: what it wrote stands, so the batch's stored reports go, as for one that succeeded.
+    [Fact]
+    public async Task AnApproval_StoppedPartWay_DiscardsTheBatchsStoredReports()
+    {
+        _exchange.Batches[Alice] = Batch(Alice);
+        _granted = 3; // the page's ask and the first two writes'
+        var store = new MigrationReportStore(_exchange.Environment);
+        store.Write("Wave_12", Alice, "the report from before the approval", DateTime.UtcNow);
+        var service = _exchange.Service();
+        var page = Page(service);
+        Field("expandedBatch").SetValue(page, "Wave_12");
+
+        await Approve(page, service);
+
+        Assert.Equal(ApprovalWrites(Alice).Take(2), Writes());
+        Assert.Null(store.TryRead("Wave_12", Alice, DateTime.UtcNow));
+    }
+
     // A run stopped by a refusal after a write whose answer was lost: that write is "not confirmed" - on its row, in the
     // banner's counts, the activity, the record (Undetermined) and the mail - never counted refused.
     [Fact]

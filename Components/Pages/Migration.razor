@@ -3749,6 +3749,10 @@
                 Logger.LogWarning(ex, "Failed to send admin notification for Migration_{Action} on {Target}", auditAction, target);
             }
 
+            // The batch's stored reports go after any write that landed or may have - an approval stopped part-way, one not
+            // confirmed - with no read; the rows are reloaded only after a write that succeeded.
+            if (actionBatch != null && !result.Success && MigrationService.MayHaveWritten(result))
+                InvalidateStoredReports(actionBatch);
             if (result.Success && actionBatch != null)
             {
                 InvalidateStoredReports(actionBatch);
@@ -3977,6 +3981,7 @@
             var accepted = new List<string>();
             var errors = new List<string>();
             var rowOutcomes = new List<MigrationService.RunRowOutcome>(); // each attempted row's outcome, counted apart in the summary
+            var written = new List<string>(); // the batches a write landed on, or may have
             // Audit-write failures are warnings, never operation failures: an audit
             // failure must not make an already-completed removal look failed.
             var auditWarnings = new List<string>();
@@ -3997,6 +4002,8 @@
                 }
 
                 rowOutcomes.Add(MigrationService.OutcomeOfRow(result));
+                if (MigrationService.MayHaveWritten(result))
+                    written.Add(batchName);
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, batchName,
@@ -4051,7 +4058,8 @@
             // expandedBatch to null and the invalidation swept nothing, leaving another circuit
             // able to reopen the PREVIOUS migration's report. The old blanket DeleteAll happened
             // to cover that case.
-            foreach (var name in accepted)
+            // And a batch whose write may have landed - not confirmed - as well as each accepted one.
+            foreach (var name in written)
                 ReportStore.DeleteForBatch(name);
 
             // ONE GLANCEABLE LINE. Counts only - which batch refused and why is written on
@@ -4183,6 +4191,8 @@
             var errors = new List<string>();
             var rowOutcomes = new List<MigrationService.RunRowOutcome>(); // the same, for the mailbox run
             var auditWarnings = new List<string>();
+            var batchOfRun = expandedBatch; // the batch whose mailboxes the run writes, captured before any write
+            var wroteAny = false;
 
             // Each mailbox's write asks the permission again, immediately before its command. A refusal of it stops the
             // run: the mailbox it refused and every one after it are not attempted, and the ones before stand.
@@ -4201,6 +4211,7 @@
                 }
 
                 rowOutcomes.Add(MigrationService.OutcomeOfRow(result));
+                wroteAny |= MigrationService.MayHaveWritten(result);
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, email,
@@ -4250,6 +4261,11 @@
             // for them, and retrying or picking a different action is the likely next move.
             foreach (var email in accepted)
                 selectedMailboxes.Remove(email);
+
+            // Writes that landed, or may have, leave the batch's stored reports stale: they go, whether or not the run was
+            // stopped - with no read, so nothing is read on the authority of an operator a refusal stopped.
+            if (wroteAny && batchOfRun != null)
+                InvalidateStoredReports(batchOfRun);
 
             // Same as the batch executor: counts in the banner, detail on the rows.
             foreach (var warning in auditWarnings)
