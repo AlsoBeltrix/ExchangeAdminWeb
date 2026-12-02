@@ -245,7 +245,7 @@ public class LicensingUpdatesService
                         : ProtectedPrincipalServicing.Extra(row.ServicedNote));
                 // An updated row whose write reported an error keeps that diagnostic: the error field is not written on success.
                 if (row.Status == "Success" && row.Error is not null)
-                    extra["writeDiagnostic"] = row.Error;
+                    (extra ??= [])["writeDiagnostic"] = row.Error;
 
                 _audit.LogModuleAction(performedBy, ip, "LicensingUpdates_Update",
                     "LicensingUpdates",
