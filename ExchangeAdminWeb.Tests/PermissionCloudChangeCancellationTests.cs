@@ -430,6 +430,25 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         Assert.Empty(_h.Writes);
     }
 
+    // A calendar Set to the level the entry already holds: the banner says no change, the record is marked as changing
+    // nothing, and only the administrators are mailed - neither the grantee nor the owner is told of a change.
+    [Fact]
+    public async Task ACalendarSetToTheLevelTheEntryAlreadyHolds_IsANoChange_InTheBannerTheRecordAndTheNotices()
+    {
+        _h.HoldsACalendarEntry(Other);
+        _h.Warnings["Set-MailboxFolderPermission"] = $"The command completed successfully but no settings of '{TargetMailbox:D}:\\Calendar' have been modified.";
+        var component = SubmitPage(CalendarPage, grant: true, new RecordingProgress(), CloudService(CalendarPage, _h.Pool));
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var shown = Assert.IsType<PermissionResult>(GetField(component, "result"));
+        Assert.True(shown.Success, shown.Message);
+        Assert.StartsWith($"No change: {Other} already had Reviewer on ", shown.Message);
+        var record = Assert.Single(_h.AuditRows());
+        Assert.True(record.GetProperty(MailboxPermissionService.NothingChangedAuditKey).GetBoolean());
+        Assert.Equal([nameof(EmailService.SendAdminNotificationAsync)], Notifications());
+    }
+
     // ---- the page harness --------------------------------------------------------------------------------------------
 
     /// <summary>The row a page files for its single change: Mailbox Permissions' a Full Access change, Calendar's a Reviewer one.</summary>

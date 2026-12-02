@@ -19,7 +19,7 @@
 
 <div class="container-fluid">
     <div class="alert alert-info py-2 mb-3">
-        <small>All permission changes are logged for audit purposes.@if (ConfigBoolean.Read(Config, "Email:NotifyUsersOnPermissionGrant", whenBlank: false, whenNotBoolean: false, Logger)){<text> Affected users will receive email notifications when permissions are granted or removed; a bulk upload sends each person one email for the whole file, and none for a row Exchange reports as no change.</text>}</small>
+        <small>All permission changes are logged for audit purposes.@if (ConfigBoolean.Read(Config, "Email:NotifyUsersOnPermissionGrant", whenBlank: false, whenNotBoolean: false, Logger)){<text> Affected users will receive email notifications when permissions are granted or removed; a bulk upload sends each person one email for the whole file, and none is sent for a change Exchange reports as no change.</text>}</small>
     </div>
     <h1 class="mb-4">Calendar Permissions<ModuleVersion /></h1>
 
@@ -504,8 +504,8 @@
                     currentUser, ipAddress, action, target, user, level,
                     opResult.Success, ticket,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
-                    extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
-                        validation.Mailbox), opResult, onPrem: false), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
+                    extra: CalendarPermissionService.WithNothingChanged(ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
+                        validation.Mailbox), opResult, onPrem: false), opResult), opResult)), Logger, target, SelfGrantRefusalRecord.SingleChangeRecord); // aud-a53: in its own guard, the change's result standing; aud-a70 (1): a row not written is said in the banner; (14): a write whose outcome is unknown files it Undetermined
                 ownRecordWritten = rowWritten;
 
                 // Send admin notification
@@ -520,8 +520,9 @@
                     Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target);
                 }
 
-                // Send notifications to both the user being granted access and the calendar owner
-                if (opResult.Success)
+                // Send notifications to both the user being granted access and the calendar owner - none for a change
+                // Exchange answered as changing nothing
+                if (opResult.Success && !CalendarPermissionService.ChangedNothing(opResult))
                 {
                     var isGrant = isSet;
                     var permType = isGrant ? $"Calendar {level}" : "Calendar Access";
@@ -584,7 +585,7 @@
                 // failed - shown and recorded so, with the step that failed after it and the notices that were not sent.
                 var laterAction = isSet ? "SetCalendar" : "RemoveCalendar";
                 var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
-                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success),
+                    people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success && !CalendarPermissionService.ChangedNothing(written)),
                     followUp: false,
                     (said, filedAs) => Audit.LogCalendarPermission(currentUser, clientIpAddress, laterAction + PermissionChangeFailure.LaterStepRecordSuffix,
                         target, user, isSet ? access.ToString() : null, false, ticket, errorDetail: said,
@@ -831,7 +832,7 @@
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,
-                extra: ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), opResult), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
+                extra: CalendarPermissionService.WithNothingChanged(ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), opResult), opResult), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
             ownRecordWritten = rowWritten;
 
             step = PermissionChangeFailure.TellingTheAdministrators;
@@ -845,7 +846,7 @@
                 Logger.LogWarning(notifyEx, "The administrator notification for {Target} could not be sent; the change stands", target);
             }
 
-            if (opResult.Success)
+            if (opResult.Success && !CalendarPermissionService.ChangedNothing(opResult)) // as the cloud change: none for no change
             {
                 var isGrant = isSet;
                 var permType = isGrant ? $"Calendar {level}" : "Calendar Access";
@@ -888,7 +889,7 @@
             // As SubmitSingle's: the write returned, so the change is what its result says, shown and recorded so, with the
             // step that failed after it and the notices that were not sent.
             result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
-                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success),
+                people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success && !CalendarPermissionService.ChangedNothing(written)),
                 followUp: false,
                 (said, filedAs) => Audit.LogCalendarPermission(currentUser, clientIpAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,
                     target, user, level, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),

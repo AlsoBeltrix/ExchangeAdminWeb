@@ -152,7 +152,7 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(cancel.Token, Assert.Single(seams.ConnectTokens));
-        Assert.Equal(CommandsSent(page), _h.CallsTo("Invoke-Command").Count);
+        Assert.Equal(CommandsSent(page, grant), _h.CallsTo("Invoke-Command").Count);
         Assert.Single(seams.SessionsRemoved);
     }
 
@@ -189,7 +189,7 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
         var result = await Change(page, grant, seams, cancel.Token).WaitAsync(Bound, TestContext.Current.CancellationToken);
 
         Assert.True(cancel.IsCancellationRequested);
-        Assert.Equal(CommandsSent(page), _h.CallsTo("Invoke-Command").Count); // first: a change stopped after its first command fails here
+        Assert.Equal(CommandsSent(page, grant), _h.CallsTo("Invoke-Command").Count); // first: a change stopped after its first command fails here
         Assert.True(result.Success, result.Message);
     }
 
@@ -269,9 +269,10 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
 
     /// <summary>
     /// The commands a change sends through its session: Mailbox Permissions' one per right, Full Access and Send As; Calendar
-    /// Permissions' two, the read of the mailbox's calendar folder and its folder permission (sweep item 23).
+    /// Permissions' two, the read of the mailbox's calendar folder and its folder permission (sweep item 23), and for a
+    /// calendar grant a third, the entry read back.
     /// </summary>
-    private static int CommandsSent(string page) => 2;
+    private static int CommandsSent(string page, bool grant) => page == CalendarPage && grant ? 3 : 2;
 
     /// <summary><paramref name="page"/>'s on-premises change of <see cref="Other"/>'s access to <see cref="Target"/>, under <paramref name="cancellationToken"/>.</summary>
     private Task<PermissionResult> Change(string page, bool grant, Seams seams, CancellationToken cancellationToken)

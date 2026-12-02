@@ -50,6 +50,7 @@ public class CalendarPermissionService : ExchangeServiceBase
         var unanswered = false; // the write command's own failure left its outcome unknown (OutcomeUnknown)
         var cancelledBeforeTheSet = false; // kd-81: the look inside the call saw the operator's cancel
         var setChangedNothing = false; // sweep item 21: Exchange warned the Set changed nothing
+        (string? Rights, string? Unread) shown = default; // the entry as read back once the Set (or its Add) returned
         string? named = null; // who the Set was sent for, once it was sent: the result carries it for the record
         var refusedAtBinding = false; // the mailbox or the grantee could not be bound: nothing was sent
 
@@ -155,6 +156,13 @@ public class CalendarPermissionService : ExchangeServiceBase
                     // taken, and an Add sent there met the pre-flight error, which read as "nothing ran" (kd-43).
                     Carry(set, tracker);
                 }
+
+                // A command that returned is no proof the level is there: the entry is read back on the same folder, for
+                // the same grantee, before the change is called done.
+                shown = ReadBackEntry(ps, () => ps.AddCommand("Get-MailboxFolderPermission")
+                    .AddParameter("Identity", calendarPath)
+                    .AddParameter("User", grantee)
+                    .AddParameter("ErrorAction", "Stop"));
             }, () => ($"{user} granted {accessRight} permission on the calendar of {resolvedMailbox} ({calendarPath})", null),
                 cancellationToken: cancellationToken); // kd-58 A7 (E4): the wait for a connection takes the token, the call does not
 
@@ -164,7 +172,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 throw new OperationCanceledException(cancellationToken);
             if (refusedAtTheCommand is { } refused)
                 return RefusedAt(SelfGrantRefusalRecord.AuthorizationRefusalStep, refused);
-            return setResult.Success && setChangedNothing ? setResult.WithUnchangedRights([CalendarRight]) : setResult;
+            return ReadBackDecides(setResult, shown, accessRight.ToString(), setChangedNothing, user, $"the calendar of {resolvedMailbox} ({calendarPath})");
         });
         return RefusedAtBindingIf(refusedAtBinding, Unanswered(result, submission, unanswered, $"Whether {user} was granted {accessRight} on the calendar of {resolvedMailbox ?? targetMailbox} could not be confirmed"))
             .WithWrittenGrantee(named);
@@ -428,6 +436,69 @@ public class CalendarPermissionService : ExchangeServiceBase
         new() { Success = false, Message = message, Detail = detail, UnconfirmedRights = [CalendarRight] };
 
     /// <summary>
+    /// The entry a calendar Set left, read with the one command <paramref name="addRead"/> puts on <paramref name="ps"/>:
+    /// its access rights as one text, or why there are none to compare - never a throw, since the write is already done.
+    /// ASSUMPTION, unverified: Exchange answers a level set by its name with that name alone in <c>AccessRights</c>.
+    /// </summary>
+    private (string? Rights, string? Unread) ReadBackEntry(PowerShell ps, Action addRead)
+    {
+        try
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            addRead();
+            var entry = Invoke(ps).FirstOrDefault();
+            if (entry is null)
+                return (null, "found no entry for them");
+            var value = entry.Properties["AccessRights"]?.Value;
+            if (value is PSObject wrapped)
+                value = wrapped.BaseObject;
+            var rights = value is System.Collections.IEnumerable many and not string
+                ? string.Join(",", many.Cast<object?>().Select(right => (right is PSObject inner ? inner.BaseObject : right)?.ToString()))
+                : value?.ToString();
+            return string.IsNullOrWhiteSpace(rights) ? (null, "showed no access rights on their entry") : (rights.Trim(), null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The read-back of a calendar permission entry failed");
+            return (null, $"failed: {ResolveFailure(ex).primary.Trim().TrimEnd('.')}");
+        }
+        finally
+        {
+            ps.Commands.Clear();
+        }
+    }
+
+    /// <summary>
+    /// A calendar Set's result once its entry is read back (<see cref="ReadBackEntry"/>). The entry at
+    /// <paramref name="level"/> confirms it - a no change where Exchange answered that nothing changed; anything else, or
+    /// a read that failed, leaves it not confirmed: the command was accepted, and what the read-back showed. Any other
+    /// result stands as it is.
+    /// </summary>
+    internal static PermissionResult ReadBackDecides(PermissionResult accepted, (string? Rights, string? Unread) shown, string level, bool changedNothing,
+        string user, string where)
+    {
+        if (!accepted.Success)
+            return accepted;
+        if (shown.Rights is { } rights && string.Equals(rights, level, StringComparison.OrdinalIgnoreCase))
+            return changedNothing
+                ? accepted.WithMessage($"No change: {user} already had {level} on {where} (Exchange reported nothing to set).").WithUnchangedRights([CalendarRight])
+                : accepted;
+        var read = shown.Rights is { } other ? $"the entry read back holds {other}" : $"the read-back {shown.Unread}";
+        return NotConfirmed($"Exchange accepted the change of {user} to {level} on {where}{(changedNothing ? ", answering that nothing changed" : "")}, " +
+            $"but {read}. The change is not confirmed. Check the permissions before trying again.", accepted.Detail);
+    }
+
+    /// <summary>A calendar change that succeeded and that Exchange answered as changing nothing: no one is told of a change.</summary>
+    internal static bool ChangedNothing(PermissionResult result) => result.Success && result.UnchangedRights is { Count: > 0 };
+
+    /// <summary>A calendar change's record, marked as changing nothing (<see cref="MailboxPermissionService.NothingChangedAuditKey"/>) where it did.</summary>
+    internal static Dictionary<string, object?>? WithNothingChanged(Dictionary<string, object?>? extra, PermissionResult result) =>
+        ChangedNothing(result)
+            ? new Dictionary<string, object?>(extra ?? new Dictionary<string, object?>()) { [MailboxPermissionService.NothingChangedAuditKey] = true }
+            : extra;
+
+    /// <summary>
     /// A cloud write's result as its outcome reads. Once its command was sent (the mark), a failure of that command whose
     /// outcome is unknown (<paramref name="unanswered"/>, from <see cref="ExchangeServiceBase.OutcomeUnknown"/>: no answer
     /// came back, or nothing says Exchange answered - never the pre-flight error that proves nothing ran) leaves the folder
@@ -684,8 +755,8 @@ public class CalendarPermissionService : ExchangeServiceBase
                 recorded = SelfGrantRefusalRecord.Recorded(() => audit.LogCalendarPermission(
                     currentUser, ipAddress, action, row.Target, row.User,
                     isSet ? level : null, result.Success, ticketNumber,
-                    extra: WithRefusal(MailboxPermissionService.WithWrittenGrantee(
-                        ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result, route.OnPrem), result),
+                    extra: WithNothingChanged(WithRefusal(MailboxPermissionService.WithWrittenGrantee(
+                        ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote), targetValidation.Mailbox), result, route.OnPrem), result), result),
                     errorDetail: result.Success ? null : result.Message,
                     filedAs: PermissionChangeFailure.FiledAs(result)), // a write whose outcome is unknown files the row Undetermined
                     _logger, row.Target, MailboxPermissionService.BulkRowRecord);
@@ -897,9 +968,12 @@ public class CalendarPermissionService : ExchangeServiceBase
                 submission.Submitting(); // aud-a76: the Invoke-Command is sent next
                 sent = true;
                 var set = new ConnectionErrorTracker();
+                var changedNothing = false; // on-premises Exchange warned the Set changed nothing, as Exchange Online does
                 try
                 {
+                    ps.Streams.Warning.Clear();
                     Invoke(ps, set);
+                    changedNothing = ExchangeNoChangeWarning.SaysNothingChanged(ps);
                 }
                 catch (Exception setFailure) when (AnsweredNoPermissionEntry(setFailure, set))
                 {
@@ -922,7 +996,12 @@ public class CalendarPermissionService : ExchangeServiceBase
                     return OnPremSetFailed(ex, set, targetMailbox, user, accessRight);
                 }
 
-                return new PermissionResult { Success = true, Message = $"{user} granted {accessRight} on {targetMailbox} calendar (on-premises)." };
+                // As in Exchange Online: the entry is read back on the same folder, for the same grantee, before the change
+                // is called done.
+                var shown = ReadBackEntry(ps, () => AddOnPremRead(ps, session,
+                    "param($Folder, $User) Get-MailboxFolderPermission -Identity $Folder -User $User -ErrorAction Stop", [folder, grantee]));
+                return ReadBackDecides(new PermissionResult { Success = true, Message = $"{user} granted {accessRight} on {targetMailbox} calendar (on-premises)." },
+                    shown, accessRight, changedNothing, user, $"{targetMailbox} calendar (on-premises)");
             }
             finally
             {
