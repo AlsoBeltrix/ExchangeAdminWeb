@@ -1,6 +1,6 @@
 # The session check is made when something needs the answer, not on a five-minute timer
 
-Status: Approved - by the owner 2026-12-02 ("yes" to the exec summary put to him whole, `.agents/decisions.md`); slice 1 merged 17591c90 2026-12-02 (its one review running), not deployed; slices 2 and 3 to follow; slice 4 waits for the dev gate of section 14
+Status: Approved - by the owner 2026-12-02 ("yes" to the exec summary put to him whole, `.agents/decisions.md`); slice 1 merged 17591c90 2026-12-02, reviewed, its repairs merged 22d4b924, not deployed; slice 2 in progress; slice 3 to follow; slice 4 waits for the dev gate of section 14
 Owner: Michael
 Revision: 2 (2026-12-01), rewritten after the plan's one review - Codex, not ready, 1 critical, 8 high, 5 medium
 (`.agents/review/session-check-on-action-plan-codex-2026-12-01.md`). Section 13 answers each finding.
