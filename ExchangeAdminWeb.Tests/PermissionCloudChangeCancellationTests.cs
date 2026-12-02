@@ -607,6 +607,25 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         Assert.Empty(Notifications());
     }
 
+    // The account the change's first ask read names its record and the administrators' mail - not a name the page held
+    // from when it was opened.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task TheRecordAndTheMail_NameTheAccountTheFirstAskRead_NotTheOneThePageWasOpenedWith(string page)
+    {
+        if (page == CalendarPage)
+            _h.HoldsACalendarEntry(Other);
+        var component = SubmitPage(page, grant: true, new RecordingProgress(), CloudService(page, _h.Pool));
+        SetField(component, "currentUser", @"CONTOSO\earlier");
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal("jdoe", Text(record, "user")); // the record keeps the account's name without its domain
+        await _email!.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<string?>());
+    }
+
     /// <summary>Every mail the page asked to send: to the administrators, to the user, to the mailbox owner.</summary>
     private IReadOnlyList<string> Notifications() =>
         _email!.ReceivedCalls().Select(c => c.GetMethodInfo().Name)

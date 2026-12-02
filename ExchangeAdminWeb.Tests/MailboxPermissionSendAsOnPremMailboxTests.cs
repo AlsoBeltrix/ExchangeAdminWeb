@@ -3244,7 +3244,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
         // The module's permission and the protection check are asked before the bindings, where they were.
         var validated = onPrem.IndexOf("await Validator.ValidateTargetMailboxAsync(", StringComparison.Ordinal);
-        var gate = onPrem.IndexOf("if ((await permission.AskOperatorAsync()).Refusal is { } refusal)", StringComparison.Ordinal);
+        var gate = onPrem.IndexOf("if (firstAsk.Refusal is { } refusal)", StringComparison.Ordinal);
         Assert.True(gate > 0 && gate < validated && validated < bind);
 
         // Each side's row is written by the piece a CSV row's are written by, handed the single change's action names.
