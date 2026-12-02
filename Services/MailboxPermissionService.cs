@@ -1556,8 +1556,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// and to nothing typed. A write is sent as the on-premises mailbox writes are, so a session that breaks once it is
     /// sent is read as such; a read stops on a remote failure, as the other on-premises reads do.
     /// </summary>
-    /// <param name="granteeObjectGuid">Null only for the read of every entry on the account, whose script names no trustee.</param>
-    private static void AddOnPremSendAsCommand(PowerShell ps, object? session, string script, string mailboxObjectGuid, string? granteeObjectGuid, bool read)
+    private static void AddOnPremSendAsCommand(PowerShell ps, object? session, string script, string mailboxObjectGuid, string granteeObjectGuid, bool read)
     {
         ps.AddCommand("Invoke-Command")
           .AddParameter("Session", session)
@@ -1576,7 +1575,7 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// </summary>
     internal static IReadOnlyList<OnPremSendAsHolder> ReadOnPremSendAsHolders(PowerShell ps, object? session, string mailboxObjectGuid)
     {
-        AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, mailboxObjectGuid, granteeObjectGuid: null, read: true);
+        AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, mailboxObjectGuid, granteeObjectGuid: "", read: true);
         try
         {
             return OnPremSendAsHolders(Invoke(ps, new ConnectionErrorTracker()));
