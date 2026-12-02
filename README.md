@@ -2635,7 +2635,7 @@ operator's Windows group membership.
 An open tab keeps its Windows sign-in for as long as it stays connected, so the app re-checks
 it against Active Directory: once when the tab connects, then every
 `Authentication:RevalidationInterval` (aud-a29b) - and every page request before the page is
-rendered (aud-a29g), and every permission the app decides.
+rendered (aud-a29g), and every permission policy the app evaluates.
 
 ```json
 "Authentication": {
@@ -2667,16 +2667,23 @@ rendered (aud-a29g), and every permission the app decides.
   (section access, module admins, `Security:AllowedGroups`, `Security:AdminGroups`), compared by
   SID with the account's current group membership (`tokenGroups`), and whether the account is
   enabled. Gaining a group never ends a session.
-- **Every permission decision needs the directory's answer.** Where a module's groups, its being
-  enabled and the access settings allow something, it is allowed only while the account's answer -
-  from a lookup started less than `RevalidationInterval` ago, or a new one - shows the account
-  enabled and in one of that permission's groups; an Admin Settings permission makes the whole
-  check above. The directory saying no is a denial. When it cannot be asked the decision is not
-  verified: a change's own re-check refuses with "Authorization could not be re-checked. Nothing
-  was written." while nothing of that action has been sent, and "Access could not be verified for
-  the next change. Check the results before retrying." once a write of it has; a page that asks
-  for itself shows its ordinary refusal. A page request's own permission is left to the check
-  before a page is shown (below). The off-switch turns this off too.
+- **Which decisions need the directory's answer:** a page request (below), and every evaluation
+  of a module's or Admin Settings' permission - a page's own check, a menu entry, the re-check
+  before a change. Where a module's groups, its being enabled and the access settings allow
+  something, it is allowed only while the account's answer - from a lookup started less than
+  `RevalidationInterval` ago, or a new one - shows the account enabled and in one of that
+  permission's groups; an Admin Settings permission makes the whole check above, and its answer
+  must show one of the admin groups. The directory saying no is a denial. When it cannot be asked
+  the decision is not verified: a change's own re-check refuses with "Authorization could not be
+  re-checked. Nothing was written." while nothing of that action has been sent, and "Access could
+  not be verified for the next change. Check the results before retrying." once a write of it
+  has; a page that asks for itself shows its ordinary refusal. A page request's own permission is
+  left to the check before a page is shown (below). The off-switch turns this off too.
+- **Which are decided on the sign-in's groups as captured, without the directory:** a queued
+  job's check before each row, which uses the groups captured when the job was submitted (the job
+  paragraph above) - so removing the submitter from a group in Active Directory, or disabling the
+  account, does not stop a running job; and a protected-principal servicer grant, read from the
+  sign-in's groups.
 - **The app's own access settings are checked too.** Each open session remembers the grants it
   was confirmed through - a group in a module's section access or module admins, or one of the
   static groups. If an administrator removes one of them, even from one section while the group
