@@ -368,6 +368,35 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
     }
 
+    // An account moved after its protection check - into another container, a protected one among them - is refused when
+    // it is read again by its objectGUID before the write: its earlier clearance is not carried to where it is now. The
+    // refusal says nothing was written, its row records nothing attempted, and the run goes on to the next account.
+    [Fact]
+    public async Task AnAccountMovedSinceItsProtectionCheck_IsRefused_AndTheRunGoesOn()
+    {
+        var page = PageFor(2);
+        var located = 0;
+        _dir.Seen += call =>
+        {
+            if (call == StandInDirectory.LocateCall && ++located == 1)
+                _dir.Accounts[0].Dn = "CN=Alice,OU=Protected,DC=contoso,DC=test";
+        };
+
+        await Call(page, "RunApply");
+
+        Assert.Equal([People[1].Guid.ToString()], _dir.WrittenIdentities);
+        Assert.Equal("E1", _dir.ValueOf(0));
+        Assert.Equal(License, _dir.ValueOf(1));
+        var rows = _h.AuditRows();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("Failed", Text(rows[0], "result"));
+        Assert.Equal(LicensingUpdatesService.ChangedSinceChecked, Text(rows[0], "error"));
+        Assert.Equal(GroupManagementService.ChangedSinceCheckedStep, Text(rows[0], "refusedAt"));
+        Assert.False(rows[0].GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal("Success", Text(rows[1], "result"));
+        Assert.Contains("changed in the directory since it was checked; nothing was written", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // A write that returns cleanly and does not take: the read-back by the objectGUID does not show the value, so the row
     // is not confirmed and the run is no success - no sync sentence.
     [Fact]
@@ -549,28 +578,25 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
             return ControllerLocatable && writable && domain == "contoso.test" ? Controller : null;
         }
 
-        // By objectGUID it is the read-back; by distinguished name, the re-read. Null for no such account.
-        public Hashtable? Read(string identity, string? server)
+        // The re-read asks for the distinguished name; the read-back does not. Both go by objectGUID. Null for no such account.
+        public Hashtable? Read(string identity, string? server, bool reRead)
         {
-            Account? account;
-            if (Guid.TryParse(identity, out var guid))
-            {
-                Record(ReadBackCall);
-                lock (_lock)
-                    ReadBackServers.Add(server);
-                if (ReadBacksFail)
-                    return null;
-                account = Accounts.FirstOrDefault(a => a.Guid == guid);
-            }
-            else
+            Account? account = Guid.TryParse(identity, out var guid)
+                ? Accounts.FirstOrDefault(a => a.Guid == guid)
+                : Accounts.FirstOrDefault(a => string.Equals(a.Dn, identity, StringComparison.OrdinalIgnoreCase));
+            if (reRead)
             {
                 // Announced once it has answered: what a test does at the re-read happens after it, before the ask.
-                account = Accounts.FirstOrDefault(a => string.Equals(a.Dn, identity, StringComparison.OrdinalIgnoreCase));
                 var answered = account is null ? null : Answer(account, server);
                 Record(ReReadCall);
                 return answered;
             }
 
+            Record(ReadBackCall);
+            lock (_lock)
+                ReadBackServers.Add(server);
+            if (ReadBacksFail)
+                return null;
             return account is null ? null : Answer(account, server);
         }
 
@@ -614,7 +640,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
                 """));
             state.Commands.Add(new SessionStateFunctionEntry("Get-ADUser", """
                 [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
-                $found = $global:Dir.Read("$Identity", "$Server")
+                $found = $global:Dir.Read("$Identity", "$Server", [bool]($Properties -contains 'DistinguishedName'))
                 if ($found) { [pscustomobject]$found }
                 else { Write-Error "Cannot find an object with identity: '$Identity' (stand-in)." }
                 """));

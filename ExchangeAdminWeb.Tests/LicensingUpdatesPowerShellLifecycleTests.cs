@@ -67,9 +67,9 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
         // controller, by its objectGUID - the read-back made after a write that ended in an error too.
         Assert.Equal([
             "Import-Module|ActiveDirectory",
-            "Get-ADDomainController|example.test", $"Get-ADUser|CN=one,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("one")}|E5|{Controller}",
+            "Get-ADDomainController|example.test", $"Get-ADUser|{GuidOf("one")}|{Controller}", $"Set-ADUser|{GuidOf("one")}|E5|{Controller}",
             $"Get-ADUser|{GuidOf("one")}|{Controller}",
-            "Get-ADDomainController|example.test", $"Get-ADUser|CN=two,DC=example,DC=test|{Controller}", $"Set-ADUser|{GuidOf("two")}|E5|{Controller}",
+            "Get-ADDomainController|example.test", $"Get-ADUser|{GuidOf("two")}|{Controller}", $"Set-ADUser|{GuidOf("two")}|E5|{Controller}",
             $"Get-ADUser|{GuidOf("two")}|{Controller}"
         ], session.Calls);
         session.AssertClean();
@@ -133,7 +133,7 @@ public sealed class LicensingUpdatesPowerShellLifecycleTests
     public async Task ApplyChanges_AWriteErrorThenAnUnreadableReadBack_IsNotConfirmed()
     {
         using var session = new Session(
-            getAdUser: $"if ($Identity -eq '{GuidOf("one")}') {{ throw 'read-back failed' }}\n" + FoundUser,
+            getAdUser: $"if ($Identity -eq '{GuidOf("one")}' -and $Properties -notcontains 'DistinguishedName') {{ throw 'read-back failed' }}\n" + FoundUser,
             setAdUser: $"if ($Identity -eq '{GuidOf("one")}') {{ throw 'reply lost' }}");
 
         var results = await session.Apply("one");

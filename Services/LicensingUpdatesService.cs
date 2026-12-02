@@ -88,6 +88,9 @@ public class LicensingUpdatesService
 
     internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped at a refusal of your permission.";
 
+    /// <summary>The refusal of an account that, read again by its objectGUID before the write, is not where its protection check was made.</summary>
+    internal static readonly string ChangedSinceChecked = GroupManagementService.ChangedSinceChecked("account", then: null);
+
     internal const string NoObjectGuid =
         "The account's objectGUID was not read, so the account to write cannot be established. Nothing was written.";
 
@@ -529,23 +532,42 @@ public class LicensingUpdatesService
                 $"No writable domain controller of the account's domain could be located ({notLocated}). Nothing was written."), null);
         }
 
-        ps.AddCommand("Get-ADUser")
-          .AddParameter("Identity", principal.DistinguishedName)
-          .AddParameter("Properties", new[] { TargetAttribute, "ObjectGUID" })
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop")
-          .AddParameter("Server", controller);
-        var reRead = ps.Invoke();
-        ps.Commands.Clear();
+        // Re-read by the objectGUID the write goes by, on the controller it goes to, so the check and the write name one
+        // object. An account that cannot be read there, or is not where its protection check was made - moved, into a
+        // protected container among others, or renamed - is refused: that check is not made again, and the write by
+        // objectGUID would reach it on its earlier clearance.
+        PSObject? reRead;
+        try
+        {
+            ps.AddCommand("Get-ADUser")
+              .AddParameter("Identity", objectGuid.ToString())
+              .AddParameter("Properties", new[] { TargetAttribute, "ObjectGUID", "DistinguishedName" })
+              .AddParameter("Credential", credential)
+              .AddParameter("ErrorAction", "Stop")
+              .AddParameter("Server", controller);
+            var found = ps.Invoke();
+            reRead = ps.HadErrors || found.Count != 1 ? null : found[0];
+        }
+        catch (Exception)
+        {
+            reRead = null;
+        }
+        finally
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+        }
 
-        if (reRead.Count == 0)
-            return (Ended("Error", null, null, "Object no longer exists."), null);
+        var freshGuid = reRead?.Properties["ObjectGUID"]?.Value?.ToString();
+        if (reRead is null
+            || !Guid.TryParse(freshGuid, out var readGuid) || readGuid != objectGuid
+            || !GroupManagementService.SameName(reRead.Properties["DistinguishedName"]?.Value?.ToString(), principal.DistinguishedName))
+        {
+            var changed = new WriteRefusal(ChangedSinceChecked, GroupManagementService.ChangedSinceCheckedStep);
+            return (Ended("Error", null, null, ChangedSinceChecked) with { Refusal = changed }, null);
+        }
 
-        var freshGuid = reRead[0].Properties["ObjectGUID"]?.Value?.ToString();
-        if (!string.Equals(freshGuid, principal.ObjectGuid, StringComparison.OrdinalIgnoreCase))
-            return (Ended("Error", null, null, $"Bound-object mismatch: expected {principal.ObjectGuid}, found {freshGuid}."), null);
-
-        var freshValue = reRead[0].Properties[TargetAttribute]?.Value?.ToString();
+        var freshValue = reRead.Properties[TargetAttribute]?.Value?.ToString();
 
         if (string.Equals(freshValue, licenseType, StringComparison.OrdinalIgnoreCase))
             return (Ended("Unchanged", freshValue, licenseType, null), null);
