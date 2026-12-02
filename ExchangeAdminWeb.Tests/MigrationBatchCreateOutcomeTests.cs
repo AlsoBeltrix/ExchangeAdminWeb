@@ -51,7 +51,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
     public void Dispose() => _exchange.Dispose();
 
     private Task<PermissionResult> Create(bool autoStart = true, bool autoComplete = false) =>
-        _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First, Second], BatchName, autoStart, autoComplete, Operator);
+        _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First, Second], BatchName, autoStart, autoComplete, Operator, GrantedCreate());
 
     // The read every create makes first: whether a batch already goes by its name.
     private static readonly string NameCheck = $"Get-MigrationBatch {BatchName}";
@@ -547,7 +547,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
             return Attempt.AddMinutes(10 * readings++);
         };
 
-        var result = await service.CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First, Second], BatchName, autoStart, autoComplete, Operator);
+        var result = await service.CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First, Second], BatchName, autoStart, autoComplete, Operator, GrantedCreate());
 
         Assert.Equal(MigrationService.BatchCreateOutcome.Undetermined, MigrationService.CreateOutcomeOf(result));
         Assert.DoesNotContain("is the batch that was asked for", result.Message, StringComparison.Ordinal);
@@ -1121,7 +1121,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         var service = _exchange.Service(connects: false);
 
         await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() =>
-            service.CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First], BatchName, autoStart: true, autoComplete: false, Operator));
+            service.CreateMigrationBatchAsync(MigrationDirection.ToCloud, [First], BatchName, autoStart: true, autoComplete: false, Operator, GrantedCreate()));
     }
 
     private JsonElement BatchRow() =>

@@ -1014,7 +1014,10 @@ protected user a servicer logs off is a requirement added with `.Also`) and Migr
 (Complete, Pause, Resume and Clear of one mailbox or of a selection, and the batch toolbar's Complete, Schedule, Stop,
 Resume, Delete and Remove completed, each write asked through `CommandRecheck` and a run stopped at a refusal of the
 operator's permission; its approval, whose up to seven writes in one pooled run each ask on the issuing thread
-through `RefusalAtTheCommand`; and its report export job submission, as Message Analysis's; not yet its creates).
+through `RefusalAtTheCommand`; its report export job submission, as Message Analysis's; and its creates, single and
+from a file, whose `New-MigrationBatch`, `Start-MigrationBatch` and auto-complete `Set-MigrationBatch` each ask through
+`RefusalAtTheCommand` after the protection and name checks, a refusal after the batch was made reported as the partial
+create it is, and each serviced protected mailbox's grant a requirement added with `.Also`).
 Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between

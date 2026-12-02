@@ -543,12 +543,38 @@ internal sealed class MigrationStubExchange : IDisposable
     private ProtectedPrincipalService ProtectionStandIn() =>
         new StubProtectedPrincipals(this, Environment, _config, _moduleConfig, TestConfigStore.CreateProtectedPrincipal(_directory));
 
-    // No servicer group is granted, so a protected target is refused. Something is always written, so the access store
-    // counts as configured and no legacy fallback applies (ppsvc-1).
+    private AttributeEditorHarness.SwitchableStore? _sectionStore;
+
+    /// <summary>
+    /// The section-access store the servicer entry is read from; its reads can be made to fail. Until
+    /// <see cref="SetServicers"/> names one, no servicer group is granted, so a protected target is refused. Something is
+    /// always written, so the access store counts as configured and no legacy fallback applies (ppsvc-1).
+    /// </summary>
+    public AttributeEditorHarness.SwitchableStore SectionStore
+    {
+        get
+        {
+            if (_sectionStore is null)
+            {
+                _sectionStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_directory));
+                SetServicers();
+            }
+
+            return _sectionStore;
+        }
+    }
+
+    /// <summary>Migration's servicer entry, as an administrator editing it sets it: the groups that may service a protected mailbox.</summary>
+    public void SetServicers(params string[] groups) =>
+        new SectionAccessRepository(SectionStore).SaveAll(new Dictionary<string, string[]>
+        {
+            ["Migration"] = ["S-1-5-21-1-2-3-500"],
+            [ProtectedPrincipalServicerService.SectionKeyFor("Migration")] = groups,
+        });
+
     private ProtectedPrincipalServicerService Servicers()
     {
-        var access = new SectionAccessRepository(TestConfigStore.Create(_directory));
-        access.SaveAll(new Dictionary<string, string[]> { ["Migration"] = ["S-1-5-21-1-2-3-500"] });
+        var access = new SectionAccessRepository(SectionStore);
         var sectionAccess = new SectionAccessService(_config, NullLogger<SectionAccessService>.Instance, Environment, new ModuleCatalog(), access);
         return new ProtectedPrincipalServicerService(sectionAccess, NullLogger<ProtectedPrincipalServicerService>.Instance);
     }
@@ -832,9 +858,11 @@ internal sealed class MigrationStubExchange : IDisposable
     public RenderableMigration Page(MigrationService service, string? deny = null)
     {
         var page = new RenderableMigration();
-        // Signed in with an account SID, as the Negotiate sign-in carries one: a write's permission is bound to it.
+        // Signed in with an account SID, as the Negotiate sign-in carries one: a write's permission is bound to it. A member
+        // of the harness's servicer group, which grants nothing until a test names it in the servicer entry (SetServicers).
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test"));
+            [new Claim(ClaimTypes.Name, "CONTOSO\\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid),
+                new Claim(ClaimTypes.Role, RecheckBeforeWriteHarness.ServicerGroup)], "test"));
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(principal));
         var authorization = Substitute.For<IAuthorizationService>();
@@ -867,6 +895,21 @@ internal sealed class MigrationStubExchange : IDisposable
             .Returns(AuthorizationResult.Success());
         return MigrationService.ManagePermission(auth, authorization, new ExchangeAdminWeb.Authorization.CircuitRevocation(),
             NullLogger.Instance, "a test action").ForTarget(MigrationService.ActionTarget);
+    }
+
+    /// <summary>
+    /// A create's permission whose every ask grants, as <see cref="Granted"/> is a migration action's. For a test that
+    /// calls the service's create directly.
+    /// </summary>
+    public static WritePermission GrantedCreate()
+    {
+        var principal = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\operator", RecheckBeforeWriteHarness.OperatorSid);
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(principal)));
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(AuthorizationResult.Success());
+        return MigrationService.CreatePermission(auth, authorization, new ExchangeAdminWeb.Authorization.CircuitRevocation(), NullLogger.Instance);
     }
 
     public static void Set(Migration page, string property, object? value) =>

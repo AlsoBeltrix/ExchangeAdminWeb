@@ -2082,15 +2082,23 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationCreate")).Succeeded)
+            // The create's permission, asked here before the mailbox's protection check is made on the operator's behalf, and
+            // again by the service immediately before each of the create's writes.
+            var permission = MigrationService.CreatePermission(AuthStateProvider, AuthorizationService, Revocation, Logger);
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
                 {
-                    singleCreateResult = PermissionResult.Fail(createFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
-                        clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
-                        singleResult?.EmailAddress ?? "(no eligibility check)", ticket, "MigrationCreate"));
+                    var deniedTarget = singleResult?.EmailAddress ?? "(no eligibility check)";
+                    singleCreateResult = PermissionResult.Fail(createFailure = firstAsk.Refusal.CouldNotBeMade
+                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}",
+                            deniedTarget, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                            clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
+                            deniedTarget, ticket, "MigrationCreate"));
                     return;
-                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
 
+            AdoptTheAskedOperator(firstAsk);
             if (MigrationService.RefusesSingleCreate(singleResult, ticket, out var singleRefusal)) // a guard return says why nothing was created
                 { singleCreateResult = PermissionResult.Fail(createFailure = singleRefusal); return; }
 
@@ -2102,8 +2110,18 @@
 
             var checkedAddress = singleResult.EmailAddress;
             singleCreateResult = await CreateRecordedIfItThrows(() => MigrationSvc.CreateMigrationBatchAsync(
-                direction, new List<string> { checkedAddress }, finalBatchName, autoStart, autoComplete, authState.User),
+                direction, new List<string> { checkedAddress }, finalBatchName, autoStart, autoComplete, firstAsk.Operator, permission),
                 direction, finalBatchName, "Mailbox", checkedAddress, 1, autoStart, autoComplete, ticket); // a throw is recorded and mailed too
+
+            // The service's own ask refused, immediately before New-MigrationBatch: nothing was sent. Recorded as the refusal it
+            // is and mailed to no one. One after the batch was made is the partial create it is, recorded below.
+            if (singleCreateResult.RecheckRefusal is { } refusedAtTheWrite)
+            {
+                singleCreateResult = PermissionResult.Fail(createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
+                    clientIpAddress, $"CreateMigrationBatch_{direction}", checkedAddress, ticket, refusedAtTheWrite));
+                return;
+            }
+
             createFailure = singleCreateResult.Success ? null : singleCreateResult.Message; // set where the outcome is known, so no later await can change it
             var ipAddress = clientIpAddress;
             var singleExcluded = singleCreateResult.ExcludedTargets ?? Array.Empty<string>();
@@ -2350,15 +2368,23 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            if (!(await AuthorizationService.AuthorizeAsync(authState.User, "MigrationCreate")).Succeeded)
+            // As in CreateSingleMigrationBatch: asked here before the mailboxes' protection checks, and again by the service
+            // immediately before each of the create's writes. The file's mailboxes go in one New-MigrationBatch.
+            var permission = MigrationService.CreatePermission(AuthStateProvider, AuthorizationService, Revocation, Logger);
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
                 {
-                    createResult = PermissionResult.Fail(createFailure = MigrationService.RecordDenial(Audit, Logger, currentUser,
-                        clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
-                        string.IsNullOrWhiteSpace(batchName) ? "(bulk batch)" : batchName.Trim(), ticket, "MigrationCreate"));
+                    var deniedTarget = string.IsNullOrWhiteSpace(batchName) ? "(bulk batch)" : batchName.Trim();
+                    createResult = PermissionResult.Fail(createFailure = firstAsk.Refusal.CouldNotBeMade
+                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}",
+                            deniedTarget, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                            clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
+                            deniedTarget, ticket, "MigrationCreate"));
                     return;
-                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text
+                } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
 
+            AdoptTheAskedOperator(firstAsk);
             if (MigrationService.RefusesBulkCreate(bulkResult, ticket, out var bulkRefusal)) // a guard return says why nothing was created
                 { createResult = PermissionResult.Fail(createFailure = bulkRefusal); return; }
 
@@ -2374,8 +2400,17 @@
                 : batchName.Trim();
 
             createResult = await CreateRecordedIfItThrows(() => MigrationSvc.CreateMigrationBatchAsync(
-                direction, eligibleEmails, finalBatchName, autoStart, autoComplete, authState.User),
+                direction, eligibleEmails, finalBatchName, autoStart, autoComplete, firstAsk.Operator, permission),
                 direction, finalBatchName, "Mailboxes", $"{eligibleEmails.Count} users", eligibleEmails.Count, autoStart, autoComplete, ticket); // a throw is recorded and mailed too
+
+            // As in CreateSingleMigrationBatch: refused immediately before New-MigrationBatch, nothing was sent.
+            if (createResult.RecheckRefusal is { } refusedAtTheWrite)
+            {
+                createResult = PermissionResult.Fail(createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
+                    clientIpAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails));
+                return;
+            }
+
             createFailure = createResult.Success ? null : createResult.Message; // the same
             var ipAddress = clientIpAddress;
             var bulkExcluded = createResult.ExcludedTargets ?? Array.Empty<string>();

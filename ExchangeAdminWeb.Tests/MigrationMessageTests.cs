@@ -105,7 +105,7 @@ public sealed class MigrationMessageTests : IDisposable
     // ---- part 2: "is a protected principal" only when the check said so ----------------------------
 
     private Task<PermissionResult> Create(params string[] targets) =>
-        _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [.. targets], "b1", false, false, Operator);
+        _exchange.Service().CreateMigrationBatchAsync(MigrationDirection.ToCloud, [.. targets], "b1", false, false, Operator, GrantedCreate());
 
     // The finding. A check that could not answer is not an answer that the target is protected: the target could not be
     // verified as unprotected, and nothing was written.
