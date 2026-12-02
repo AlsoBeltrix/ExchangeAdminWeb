@@ -52,7 +52,7 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("GroupService.RemoveMemberAsync(", Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync("), StringComparison.Ordinal);
 
         Assert.Contains("await RemoveOneAsync(group, listed, ticket, sendAdminEmail: true,", Body(page, "private async Task RemoveMember(GroupMemberInfo listed)"), StringComparison.Ordinal);
-        Assert.Contains("RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public class GroupBulkActionsWiringTests
         var iAuth = one.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var iWrite = one.IndexOf("GroupService.RemoveMemberAsync(", StringComparison.Ordinal);
         Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization check must precede the service write inside RemoveOneAsync.");
-        Assert.Contains("listed.DistinguishedName, permission)", one, StringComparison.Ordinal);
+        Assert.Contains("listed.DistinguishedName, permission, boundGroup)", one, StringComparison.Ordinal);
 
         // The bulk loop itself makes no service write of its own.
         var bulk = Body(page, "private async Task RemoveSelectedAsync()");
@@ -166,7 +166,7 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("await AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true,", Body(page, "private async Task AddMember()"), StringComparison.Ordinal);
         // The batch passes the resolution's DN exactly as the picker passes its held DN (AC8).
-        Assert.Contains("AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -180,7 +180,7 @@ public class GroupBulkActionsWiringTests
         var iAuth = one.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var iWrite = one.IndexOf("GroupService.AddMemberAsync(", StringComparison.Ordinal);
         Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization check must precede the service write inside AddOneAsync.");
-        Assert.Contains("memberDn, permission)", one, StringComparison.Ordinal);
+        Assert.Contains("memberDn, permission, boundGroup)", one, StringComparison.Ordinal);
 
         var bulk = Body(page, "private async Task AddResolvedAsync()");
         Assert.DoesNotContain("GroupService.AddMemberAsync(", bulk, StringComparison.Ordinal);

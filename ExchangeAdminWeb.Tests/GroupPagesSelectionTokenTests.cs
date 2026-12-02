@@ -406,20 +406,23 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
             return Task.FromResult(new TargetProtectionCheck(false, null, null));
         }
 
-        public override async Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null)
+        public override Task<(Guid? Guid, string? Error)> BindGroupAsync(GroupInfo group) =>
+            Task.FromResult<(Guid?, string?)>((Guid.Parse("6c1f3e2a-4b5d-4e6f-8a9b-0c1d2e3f4a5b"), null));
+
+        public override async Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null)
         {
             Record("members:" + groupIdentity);
             if (MembersGate is { } gate) await gate.PassAsync(groupIdentity);
             return new GroupMemberList { GroupName = "refreshed", Members = [Jo] };
         }
 
-        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null)
+        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
         {
             Record("add:" + groupIdentity);
             return Task.FromResult(PermissionResult.NoChange("Already a member."));
         }
 
-        public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null)
+        public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
         {
             Record("remove:" + groupIdentity);
             return Task.FromResult(PermissionResult.NoChange("Not a member."));

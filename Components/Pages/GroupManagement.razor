@@ -667,7 +667,7 @@
     /// instead, plan D1). Never throws: an exception is a Not done row, audited.
     /// </summary>
     private async Task<BulkRowOutcome> AddOneAsync(GroupInfo group, string memberLabel, string? memberDn, string ticket, bool sendAdminEmail,
-        WritePermission permission)
+        WritePermission permission, Guid? boundGroup = null)
     {
         try
         {
@@ -689,7 +689,7 @@
             // the old page gate missed. The page no longer pre-checks - that duplicated gate
             // produced unaudited failed mutation attempts (2026-06-17 review). The single
             // audited path below records every denial.
-            var result = await GroupService.AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission);
+            var result = await GroupService.AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission, boundGroup);
             if (result.RecheckRefusal is { } refusal)
                 return await RefusedRowAsync("GroupManagement_AddMember", group, memberLabel, ticket, addExtra, refusal, sendAdminEmail, "Member Added", memberLabel);
             // A serviced override succeeded, so it cannot ride errorDetail - that field is
@@ -851,7 +851,7 @@
     /// Not done row, audited.
     /// </summary>
     private async Task<BulkRowOutcome> RemoveOneAsync(GroupInfo group, GroupMemberInfo listed, string ticket, bool sendAdminEmail,
-        WritePermission permission)
+        WritePermission permission, Guid? boundGroup = null)
     {
         var member = string.IsNullOrWhiteSpace(listed.Email) ? listed.DisplayName : listed.Email;
         try
@@ -867,7 +867,7 @@
             // Protected-principal enforcement lives in GroupManagementService.RemoveMemberAsync
             // (CheckProtectedAsync plus the unconditional resolved-principal gate, gmn-6); see
             // AddMember. The single audited path below records every denial.
-            var result = await GroupService.RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission);
+            var result = await GroupService.RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission, boundGroup);
             if (result.RecheckRefusal is { } refusal)
                 return await RefusedRowAsync("GroupManagement_RemoveMember", group, listed.DisplayName, ticket, removeExtra, refusal, sendAdminEmail, "Member Removed", member);
             // See AddMember: a serviced override succeeds, so the note must travel in extra.
@@ -1092,6 +1092,12 @@
     /// <summary>The step a ticket refusal's audit row records as <c>refusedAt</c>.</summary>
     private const string TicketRefusalStep = "TicketValidation";
 
+    // The step a batch stops at when its group could not be bound by objectGUID before the first member: nothing sent.
+    private const string BatchBindingStep = "BatchGroupBinding";
+
+    private static string BatchNotBound(string? reason) =>
+        $"The group could not be bound for the batch ({reason}): no member was attempted and nothing was written.";
+
     /// <summary>
     /// What a membership write needs of its operator, stated once per click: the module's permission and the permission
     /// that writes to the directory. Every ask of it reads the operator, the module's enablement and its groups afresh,
@@ -1194,8 +1200,16 @@
             }
 
             using var directoryRead = DirectoryReadOperation.Begin(); // kd-88: one directory-read credential fetch for the batch's checks
+            // The group is bound once, by its objectGUID, before the first member: every row and the list read after go by it.
+            var bound = await GroupService.BindGroupAsync(group);
+            if (bound.Guid is not { } boundGroup)
+            {
+                opResult = completed = PermissionResult.Fail(BatchNotBound(bound.Error));
+                AuditBatch(action, group, ticket, false, BatchNotBound(bound.Error), rows.Count, 0, 0, notAttempted, refusedAt: BatchBindingStep);
+                return;
+            }
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.DisplayName,
-                row => RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission));
+                row => RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup));
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
@@ -1257,7 +1271,7 @@
             if (IsCurrentSelection(group, current))
             {
                 GroupMemberList refreshed;
-                try { refreshed = await GroupService.GetMembersAsync(group.Identity, firstAsk.Operator, group.SamAccountName); }
+                try { refreshed = await GroupService.GetMembersAsync(group.Identity, firstAsk.Operator, group.SamAccountName, boundGroup); }
                 catch (Exception ex) { refreshed = new GroupMemberList { GroupName = group.Name, Error = ex.Message }; }
                 if (IsCurrentSelection(group, current))
                     memberList = refreshed;
@@ -1377,8 +1391,16 @@
             }
 
             using var directoryRead = DirectoryReadOperation.Begin(); // kd-88: one directory-read credential fetch for the batch's checks
+            // The group is bound once, by its objectGUID, before the first member: every row and the list read after go by it.
+            var bound = await GroupService.BindGroupAsync(group);
+            if (bound.Guid is not { } boundGroup)
+            {
+                opResult = completed = PermissionResult.Fail(BatchNotBound(bound.Error));
+                AuditBatch(action, group, ticket, false, BatchNotBound(bound.Error), rows.Count, 0, 0, notAttempted, refusedAt: BatchBindingStep);
+                return;
+            }
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.Line.Text,
-                row => AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission));
+                row => AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup));
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
@@ -1444,7 +1466,7 @@
             if (IsCurrentSelection(group, current))
             {
                 GroupMemberList refreshed;
-                try { refreshed = await GroupService.GetMembersAsync(group.Identity, firstAsk.Operator, group.SamAccountName); }
+                try { refreshed = await GroupService.GetMembersAsync(group.Identity, firstAsk.Operator, group.SamAccountName, boundGroup); }
                 catch (Exception ex) { refreshed = new GroupMemberList { GroupName = group.Name, Error = ex.Message }; }
                 if (IsCurrentSelection(group, current))
                     memberList = refreshed;

@@ -722,7 +722,7 @@ public class GroupMemberNestingProtectionTests
 
         // The Remove button used to pass member.Email - the empty string for every group
         // (S5a's mislabelled listing) and a driftable identity for users.
-        Assert.Contains("RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission)", text, StringComparison.Ordinal);
+        Assert.Contains("RemoveMemberAsync(group.Identity, member, firstAsk.Operator, group.SamAccountName, listed.ObjectGuid, listed.DistinguishedName, permission, boundGroup)", text, StringComparison.Ordinal);
         Assert.DoesNotContain("RemoveMember(member.Email)", text, StringComparison.Ordinal);
     }
 
@@ -743,7 +743,7 @@ public class GroupMemberNestingProtectionTests
         // GroupBulkActions S3 the single Add hands its held DN to AddOneAsync as memberDn, and
         // AddOneAsync is the one place the service add is called with it.
         Assert.Contains("AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true,", text, StringComparison.Ordinal);
-        Assert.Contains("AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission)", text, StringComparison.Ordinal);
+        Assert.Contains("AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission, boundGroup)", text, StringComparison.Ordinal);
 
         // Typed input has no DN: the ValueChanged handler must clear the held selection so a
         // stale DN from a previous pick cannot survive a retype.

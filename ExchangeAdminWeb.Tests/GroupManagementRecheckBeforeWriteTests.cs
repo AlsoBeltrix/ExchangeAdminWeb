@@ -288,6 +288,37 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The group is moved once the batch's first member is written, and another group takes its name: the batch bound
+    // its group by objectGUID before the first member, so every later member is written to that group, and the one that
+    // took its name is not touched.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ABatchsGroupMovedWithItsNameTakenAfterTheFirstMember_EveryMemberIsWrittenToTheGroupBound(string write)
+    {
+        var replacement = Guid.Parse("6c1f3e2a-4b5d-4e6f-8a9b-00000000beef");
+        var page = BatchPageFor(write);
+        var moved = false;
+        _dir.Seen += call =>
+        {
+            if (call != MembershipDirectoryStandIn.WriteCall || moved)
+                return;
+            moved = true;
+            _dir.Move(GroupGuid, RenamedGroupDn);
+            _dir.Add(replacement, GroupDn, isGroup: true);
+        };
+
+        await RunBatch(page, write);
+
+        Assert.True(moved);
+        Assert.Equal(3, _dir.WrittenIdentities.Count);
+        Assert.All(_dir.WrittenIdentities, identity => Assert.Equal(GroupGuid.ToString(), identity));
+        foreach (var person in People)
+        {
+            Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Guid.Parse(person.Guid)));
+            Assert.False(_dir.HasMember(replacement, Guid.Parse(person.Guid)));
+        }
+    }
+
     // ---- bound to the group's objectGUID ---------------------------------------------------------------------------
 
     // The group is renamed between the membership read and the write: the write by its objectGUID still reaches it, and
@@ -680,12 +711,20 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
                 IsGroup: person.Mail.Length == 0, Error: null);
         }
 
-        // The group as resolved before the write: by the name it has then.
+        // The group as resolved before the write: whichever object holds the name it is resolved by then.
         internal override ResolvedMember ResolveGroupForWrite((string username, string password, string domain) creds, string? samAccountName, string groupIdentity) =>
-            new(new ResolvedDirectoryPrincipal("Test-AD", Finance.Name, string.Empty, Finance.SamAccountName, Finance.Email, dir.DnOf(GroupGuid), GroupGuid.ToString(), null),
-                IsGroup: true, Error: null);
+            GroupAsRead(dir.Read(groupIdentity));
 
-        public override Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null) =>
+        // A batch's group, bound once: the object with that objectGUID, wherever it is then.
+        internal override ResolvedMember ResolveBoundGroupForWrite((string username, string password, string domain) creds, Guid groupObjectGuid, string groupIdentity) =>
+            GroupAsRead(dir.Read(groupObjectGuid.ToString()));
+
+        private static ResolvedMember GroupAsRead(System.Collections.Hashtable? read) => read is null
+            ? ResolvedMember.Failed("AD group not found (stand-in).")
+            : new(new ResolvedDirectoryPrincipal("Test-AD", Finance.Name, string.Empty, Finance.SamAccountName, Finance.Email,
+                (string)read["DistinguishedName"]!, (string)read["ObjectGUID"]!, null), IsGroup: true, Error: null);
+
+        public override Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null) =>
             Task.FromResult(new GroupMemberList
             {
                 GroupName = Finance.Name,

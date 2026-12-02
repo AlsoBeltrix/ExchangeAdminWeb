@@ -401,7 +401,10 @@ public class GroupManagementService
         return new(gate.ServicedNote is not null, null, gate.ServicedNote);
     }
 
-    public virtual async Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null)
+    /// <param name="groupObjectGuid">A batch's group, bound once (<see cref="BindGroupAsync"/>): the list read after the
+    /// batch is that group's, read by its objectGUID in the domain <paramref name="groupIdentity"/> names. Null reads by
+    /// <paramref name="groupIdentity"/> as before.</param>
+    public virtual async Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null)
     {
         var creds = await GetCredentialsAsync("on-prem AD group membership lookup");
         if (creds is null)
@@ -434,7 +437,7 @@ public class GroupManagementService
             // shared error stream, so HadErrors below reports THIS read only.
             ps.Streams.Error.Clear();
             ps.AddCommand("Get-ADGroup")
-              .AddParameter("Identity", resolvedDn)
+              .AddParameter("Identity", groupObjectGuid is { } bound ? bound.ToString() : resolvedDn)
               .AddParameter("Properties", new[] { "member", "mail", "objectSid" })
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
@@ -453,6 +456,10 @@ public class GroupManagementService
                 result.Error = "The group's membership could not be read.";
                 return result;
             }
+            // A bound group is wherever it is now: everything below goes by the name it was read with.
+            if (groupObjectGuid is not null
+                && groupWithMembers.Properties["DistinguishedName"]?.Value?.ToString() is { Length: > 0 } boundDn)
+                resolvedDn = boundDn;
 
             // Query-time protection (owner ruling 2026-08-31): a protected target group reveals
             // its members only to an authorised servicer for this module - the operator learns
@@ -620,7 +627,10 @@ public class GroupManagementService
     /// What the write needs of its operator, from the page that holds the operator: asked again, with the member's and
     /// the group's servicer grants, as the last thing awaited before the write. None refuses.
     /// </param>
-    public virtual async Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null)
+    /// <param name="groupObjectGuid">The group's objectGUID a batch bound once, before its first row
+    /// (<see cref="BindGroupAsync"/>): the group is resolved by it, never again by its name, so every row writes the same
+    /// group. Null for a single change, which resolves the group as it always has.</param>
+    public virtual async Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
     {
         // kd-88: the add's two protection gates - the typed identity's below, the resolved principal's after it - are one
         // protected-principal check: one directory-read credential fetch, one timing line.
@@ -678,7 +688,9 @@ public class GroupManagementService
         try
         {
             resolvedGroup = await ThrottledAdAsync(async () => await Task.Run(
-                () => ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
+                () => groupObjectGuid is { } bound
+                    ? ResolveBoundGroupForWrite(creds.Value, bound, groupIdentity)
+                    : ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
         }
         catch (Exception ex)
         {
@@ -1020,7 +1032,8 @@ public class GroupManagementService
     /// the identity key, the DN only routes the lookup to the owning domain's server - a
     /// foreign-domain member's partition does not exist on the local domain's DCs.</param>
     /// <param name="permission">See <see cref="AddMemberAsync"/>: asked again as the last thing awaited before the write; none refuses.</param>
-    public virtual async Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null)
+    /// <param name="groupObjectGuid">See <see cref="AddMemberAsync"/>: a batch's group, bound once.</param>
+    public virtual async Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
     {
         // lst-1: a listed row whose immutable identity could not be resolved is INERT. The page
         // sends the row's ObjectGuid verbatim, so a blank (non-null) GUID means exactly that
@@ -1075,7 +1088,9 @@ public class GroupManagementService
         try
         {
             resolvedGroup = await ThrottledAdAsync(async () => await Task.Run(
-                () => ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
+                () => groupObjectGuid is { } bound
+                    ? ResolveBoundGroupForWrite(creds.Value, bound, groupIdentity)
+                    : ResolveGroupForWrite(creds.Value, samAccountName, groupIdentity)));
         }
         catch (Exception ex)
         {
@@ -1887,6 +1902,85 @@ public class GroupManagementService
         }
 
         return ResolvedMember.Failed($"AD group not found. Tried: {string.Join(", ", candidates)}");
+    }
+
+    /// <summary>
+    /// The group a batch bound before its first row, resolved again for one row's write by that objectGUID - never by
+    /// its name, which another group can have taken since - into the same full snapshot <see cref="ResolveGroupForWrite"/>
+    /// builds, read in the domain the selection's distinguished name (<paramref name="groupIdentity"/>) names. A group
+    /// that cannot be read by it is refused. Internal virtual as a TEST SEAM, like ResolveGroupForWrite.
+    /// </summary>
+    internal virtual ResolvedMember ResolveBoundGroupForWrite(
+        (string username, string password, string domain) creds, Guid groupObjectGuid, string groupIdentity)
+    {
+        using var runspace = CreateDirectoryRunspace();
+        runspace.Open();
+        using var ps = PowerShell.Create();
+        ps.Runspace = runspace;
+        ActiveDirectoryModuleImport.Import(ps);
+
+        var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
+        ps.Streams.Error.Clear();
+        ps.AddCommand("Get-ADGroup")
+          .AddParameter("Identity", groupObjectGuid.ToString())
+          .AddParameter("Properties", new[] { "mail", "objectSid" })
+          .AddParameter("Credential", credential)
+          .AddParameter("ErrorAction", "Stop");
+        var server = ServerFromDn(groupIdentity);
+        if (server is not null)
+            ps.AddParameter("Server", server);
+        PSObject? g;
+        try { g = ps.Invoke().FirstOrDefault(o => o is not null); }
+        catch (Exception) { g = null; }
+        finally { ps.Commands.Clear(); }
+        var dn = g?.Properties["DistinguishedName"]?.Value?.ToString();
+        if (g is null || ps.HadErrors || string.IsNullOrWhiteSpace(dn)
+            || !Guid.TryParse(g.Properties["ObjectGUID"]?.Value?.ToString(), out var read) || read != groupObjectGuid)
+        {
+            ps.Streams.Error.Clear();
+            return ResolvedMember.Failed(BoundGroupUnread);
+        }
+
+        return new ResolvedMember(new ResolvedDirectoryPrincipal(
+            Source: "GroupManagementService-AD",
+            DisplayName: g.Properties["Name"]?.Value?.ToString() ?? dn,
+            UserPrincipalName: string.Empty,
+            SamAccountName: g.Properties["SamAccountName"]?.Value?.ToString(),
+            PrimarySmtpAddress: g.Properties["mail"]?.Value?.ToString(),
+            DistinguishedName: dn,
+            ObjectGuid: groupObjectGuid.ToString(),
+            EntraObjectId: null,
+            ObjectSid: ProtectedPrincipalService.ObjectSidOf(g)), IsGroup: true, Error: null);
+    }
+
+    internal const string BoundGroupUnread =
+        "The group this batch began on could not be read by its objectGUID, so nothing was written for this member. Load the group again.";
+
+    /// <summary>
+    /// The objectGUID of the group a batch is about to change, resolved once - before its first row - exactly as a
+    /// single change resolves it; every row and the member list read after the batch then go by it
+    /// (<see cref="AddMemberAsync"/>'s groupObjectGuid). Null with the reason when it cannot be resolved.
+    /// </summary>
+    public virtual async Task<(Guid? Guid, string? Error)> BindGroupAsync(GroupInfo group)
+    {
+        var creds = await GetCredentialsAsync("on-prem AD group binding for a batch");
+        if (creds is null)
+            return (null, "AD credentials unavailable.");
+        try
+        {
+            var resolved = await ThrottledAdAsync(async () => await Task.Run(
+                () => ResolveGroupForWrite(creds.Value, group.SamAccountName, group.Identity)));
+            if (resolved.Error is not null)
+                return (null, resolved.Error);
+            return Guid.TryParse(resolved.Principal?.ObjectGuid, out var id)
+                ? (id, null)
+                : (null, GroupGuidUnread);
+        }
+        catch (Exception ex)
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(ex, "Could not bind group {Group} for a batch", group.Identity));
+            return (null, "The group could not be resolved right now. Please try again shortly.");
+        }
     }
 
     /// <summary>
