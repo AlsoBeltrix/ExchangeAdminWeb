@@ -187,7 +187,7 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
 
         var mail = Assert.Single(_email.Mails);
         Assert.False(mail.Success);
-        Assert.Equal(["Succeeded=1 mailbox(es)"], mail.Rows);
+        Assert.Equal(["Succeeded=1 mailbox(es)", "Not attempted=2 mailbox(es)"], mail.Rows);
         Assert.StartsWith(expected, mail.Error, StringComparison.Ordinal);
         // The account the run's ask read, not the name the page read when it opened (the record keeps the account's name).
         Assert.Equal(["operator", "operator"], rows.Select(row => row.GetProperty("user").GetString()));
@@ -278,7 +278,7 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
 
         var mail = Assert.Single(_email.Mails);
         Assert.False(mail.Success);
-        Assert.Equal(["Succeeded=1 batch(es)"], mail.Rows);
+        Assert.Equal(["Succeeded=1 batch(es)", "Not attempted=2 batch(es)"], mail.Rows);
         Assert.StartsWith(expected, mail.Error, StringComparison.Ordinal);
         // Nothing more is read on the authority of an operator whose permission refused: the batch list is not reloaded.
         Assert.DoesNotContain(_exchange.CallList(), call => call.StartsWith("Get-MigrationBatch", StringComparison.Ordinal));
@@ -365,6 +365,36 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.Null(((System.Management.Automation.PSObject)_exchange.Batches[Wave12]!).Properties["CompleteAfter"].Value);
         Assert.Equal(MigrationService.ScheduleTimePassedBeforeSent, Outcomes(page)[Wave12]);
         AssertRendered(page, MigrationService.ScheduleTimePassedBeforeSent);
+        Assert.Equal((false, "Scheduled completion for 0, 1 not attempted of 1 batches."), (Shown(page).Success, Shown(page).Message));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal((false, MigrationService.ScheduleTimeStep), (row.GetProperty("mutationAttempted").GetBoolean(), row.GetProperty("refusedAt").GetString()));
+    }
+
+    // A run stopped by a refusal after a write whose answer was lost: that write is "not confirmed" - on its row, in the
+    // banner's counts, the activity, the record (Undetermined) and the mail - never counted refused.
+    [Fact]
+    public async Task ARun_StoppedAfterAWriteWhoseAnswerWasLost_CountsItNotConfirmed()
+    {
+        _granted = 2; // the run's ask and Alice's; Bob's is refused
+        _exchange.Failures[$"Stop-MigrationUser {Alice}"] = new TimeoutException("The operation has timed out.");
+        var service = _exchange.Service();
+        var page = Page(service);
+        var progress = new RecordingProgress();
+        Set(page, "Progress", progress);
+
+        await PauseAll(page, service, Alice, Bob, Carol);
+
+        Assert.Equal([$"Stop-MigrationUser {Alice}"], Sent("Stop-MigrationUser"));
+        var expected = "Stopped part-way: your permission to manage migrations could no longer be confirmed (MigrationManage authorization denied). "
+            + "Queued pause of 0, 1 not confirmed, 2 not attempted of 3 mailboxes.";
+        Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
+        Assert.StartsWith("Not confirmed: " + ExchangeServiceBase.AnswerNotReceived, Outcomes(page)[Alice], StringComparison.Ordinal);
+        Assert.Equal((false, expected), Assert.Single(progress.Handles).Outcome);
+        var rows = _exchange.AuditEvents();
+        Assert.Equal(("StopMigrationUser", Alice, "Undetermined"), (Action(rows[0]), rows[0].GetProperty("target").GetString(), rows[0].GetProperty("result").GetString()));
+        var mail = Assert.Single(_email.Mails);
+        Assert.Equal(["Succeeded=0 mailbox(es)", "Not confirmed=1 mailbox(es)", "Not attempted=2 mailbox(es)"], mail.Rows);
+        AssertRendered(page, expected);
     }
 
     // ---- an approval: up to seven writes in one pooled run, each asked ------------------------------------------------
@@ -508,7 +538,7 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(partWay, Outcomes(page)[Alice]);
         Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Bob]);
         var expected = "Stopped part-way: your permission to manage migrations could no longer be confirmed (MigrationManage authorization denied). "
-            + "Queued approval of 0, 1 refused, 1 not attempted of 2 mailboxes.";
+            + "Queued approval of 0, 1 stopped part-way, 1 not attempted of 2 mailboxes.";
         Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
         var row = Assert.Single(_exchange.AuditEvents());
         Assert.Equal(("ApproveMigrationUser", Alice, partWay), (Action(row), row.GetProperty("target").GetString(), Error(row)));

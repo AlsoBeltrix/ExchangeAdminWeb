@@ -1942,6 +1942,76 @@ https://admin.exchange.microsoft.com/#/migration";
         $"your permission to create migration batches could no longer be confirmed "
         + $"({(refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable.TrimEnd('.') : refusal.Recorded.TrimEnd('.'))}), so it was not sent";
 
+    /// <summary>What one row of a bulk batch or mailbox run came to, each counted apart in its summary.</summary>
+    internal enum RunRowOutcome
+    {
+        /// <summary>Exchange accepted the write.</summary>
+        Done,
+
+        /// <summary>An approval the operator's permission stopped after some of its writes (<see cref="ApprovalStoppedPartWay"/>).</summary>
+        PartWay,
+
+        /// <summary>A write whose answer was lost: whether it took effect is not known.</summary>
+        NotConfirmed,
+
+        /// <summary>The write failed: Exchange refused it, or a check before it did.</summary>
+        Refused,
+
+        /// <summary>The app withheld the write and nothing was sent (<see cref="PermissionResult.RefusedBeforeWrite"/>).</summary>
+        NotSent,
+    }
+
+    /// <summary>What a row's result came to (<see cref="RunRowOutcome"/>).</summary>
+    internal static RunRowOutcome OutcomeOfRow(PermissionResult result) =>
+        result.Success ? RunRowOutcome.Done
+        : result is ApprovalStoppedPartWay ? RunRowOutcome.PartWay
+        : result.Unconfirmed ? RunRowOutcome.NotConfirmed
+        : result.RefusedBeforeWrite is not null ? RunRowOutcome.NotSent
+        : RunRowOutcome.Refused;
+
+    /// <summary>
+    /// The counts of a bulk run's summary, each outcome apart: "<paramref name="verb"/> N", then those stopped part-way,
+    /// not confirmed, refused and not attempted, each only when there are any.
+    /// </summary>
+    internal static List<string> RunCounts(string verb, IReadOnlyCollection<RunRowOutcome> rows, int notAttempted)
+    {
+        int Count(RunRowOutcome kind) => rows.Count(row => row == kind);
+        var parts = new List<string> { $"{verb} {Count(RunRowOutcome.Done)}" };
+        if (Count(RunRowOutcome.PartWay) is > 0 and var partWay) parts.Add($"{partWay} stopped part-way");
+        if (Count(RunRowOutcome.NotConfirmed) is > 0 and var unknown) parts.Add($"{unknown} not confirmed");
+        if (Count(RunRowOutcome.Refused) is > 0 and var refused) parts.Add($"{refused} refused");
+        if (notAttempted + Count(RunRowOutcome.NotSent) is > 0 and var unsent) parts.Add($"{unsent} not attempted");
+        return parts;
+    }
+
+    /// <summary>
+    /// The rows of a bulk run's administrators' mail: what succeeded, and each other outcome counted apart, as the
+    /// summary counts them (<see cref="RunCounts"/>).
+    /// </summary>
+    internal static Dictionary<string, string> RunMailRows(string unit, IReadOnlyCollection<RunRowOutcome> rows, int notAttempted)
+    {
+        int Count(RunRowOutcome kind) => rows.Count(row => row == kind);
+        var mail = new Dictionary<string, string> { ["Succeeded"] = $"{Count(RunRowOutcome.Done)} {unit}" };
+        if (Count(RunRowOutcome.PartWay) is > 0 and var partWay) mail["Stopped part-way"] = $"{partWay} {unit}";
+        if (Count(RunRowOutcome.NotConfirmed) is > 0 and var unknown) mail["Not confirmed"] = $"{unknown} {unit}";
+        if (Count(RunRowOutcome.Refused) is > 0 and var refused) mail["Refused"] = $"{refused} {unit}";
+        if (notAttempted + Count(RunRowOutcome.NotSent) is > 0 and var unsent) mail["Not attempted"] = $"{unsent} {unit}";
+        return mail;
+    }
+
+    /// <summary>
+    /// The audit fields of a run's row that was not a plain outcome: a write withheld is recorded as not attempted, where it
+    /// was withheld; a write not confirmed is filed Undetermined (<see cref="RunRowFiledAs"/>). Null for every other row.
+    /// </summary>
+    internal static Dictionary<string, object?>? RunRowExtra(PermissionResult result) =>
+        OutcomeOfRow(result) == RunRowOutcome.NotSent
+            ? new Dictionary<string, object?> { ["mutationAttempted"] = false, ["refusedAt"] = result.RefusedBeforeWrite }
+            : null;
+
+    /// <summary>What a run's row is filed under: Undetermined for a write not confirmed; otherwise by its success.</summary>
+    internal static AuditResult? RunRowFiledAs(PermissionResult result) =>
+        OutcomeOfRow(result) == RunRowOutcome.NotConfirmed ? AuditResult.Undetermined : null;
+
     /// <summary>The row of a batch or mailbox a run did not attempt, once the operator's permission refused at an earlier one.</summary>
     internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped when your permission could no longer be confirmed.";
 
@@ -2240,15 +2310,15 @@ https://admin.exchange.microsoft.com/#/migration";
     public Task<PermissionResult> CompleteMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Complete-MigrationBatch")
               .AddParameter("Identity", batchName)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration batch '{batchName}' completion initiated.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <summary>
@@ -2301,7 +2371,7 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         var passed = false;
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        var result = await RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        var result = await RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             var command = ps.AddCommand("Set-MigrationBatch")
                             .AddParameter("Identity", batchName)
@@ -2329,8 +2399,8 @@ https://admin.exchange.microsoft.com/#/migration";
 
             passed = false;
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => completeAfterUtc is { } at
+            SendAction(ps, tracker, sent);
+        },() => completeAfterUtc is { } at
             ? ($"Migration batch '{batchName}' will complete after {at.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.", (string?)null)
             : ($"Scheduled completion cleared for migration batch '{batchName}'.", (string?)null),
         allowRetry: true, beforeFirstCommand: recheck)));
@@ -2351,18 +2421,69 @@ https://admin.exchange.microsoft.com/#/migration";
     /// Every other outcome is the write's own, as it was.
     /// </summary>
     /// <param name="authority">Everything the write was allowed on, from the page. REQUIRED: none handed over refuses.</param>
-    private async Task<PermissionResult> RunRecheckedAsync(WriteAuthority? authority, Func<CommandRecheck, Task<PermissionResult>> run)
+    /// <remarks>
+    /// A command whose answer was lost (<see cref="SendAction"/>) is "not confirmed", never a failure: it may have taken
+    /// effect (<see cref="NotConfirmed"/>).
+    /// </remarks>
+    private async Task<PermissionResult> RunRecheckedAsync(WriteAuthority? authority, Func<CommandRecheck, ActionSend, Task<PermissionResult>> run)
     {
         var recheck = new CommandRecheck(authority, _logger, MigrationActionWrite);
-        var result = await run(recheck);
-        return recheck.Refusal is { } refusal ? PermissionResult.Refused(refusal) : result;
+        var sent = new ActionSend();
+        var result = await run(recheck, sent);
+        return recheck.Refusal is { } refusal ? PermissionResult.Refused(refusal)
+            : sent.AnswerLost is { } lost && !result.Success ? NotConfirmed(result, lost)
+            : result;
     }
+
+    /// <summary>What became of a migration action's command when it failed: why its answer was lost, or null when it was not.</summary>
+    internal sealed class ActionSend
+    {
+        private string? _answerLost;
+
+        public string? AnswerLost
+        {
+            get => Volatile.Read(ref _answerLost);
+            set => Volatile.Write(ref _answerLost, value);
+        }
+    }
+
+    // One migration action's command: Invoke, as before, noting on sent when its failure shows its answer never came back
+    // (FailureReading.AnswerLost) - a command that may have taken effect. Every other failure is the command's failure.
+    private static void SendAction(PowerShell ps, ConnectionErrorTracker tracker, ActionSend sent)
+    {
+        sent.AnswerLost = null;
+        try
+        {
+            Invoke(ps, tracker);
+        }
+        catch (Exception ex)
+        {
+            if (ReadFailure(ex, tracker) == FailureReading.AnswerLost)
+                sent.AnswerLost = ResolveFailure(ex).primary.Trim().TrimEnd('.');
+            throw;
+        }
+    }
+
+    /// <summary>What a not-confirmed action carries as its unconfirmed right: its command.</summary>
+    internal const string ActionNotConfirmed = "the command";
+
+    /// <summary>
+    /// A migration action whose command's answer was lost: not confirmed - whether it took effect is not known - with that
+    /// said, and carried as unconfirmed so it is counted, recorded and mailed as that, never as refused.
+    /// </summary>
+    internal static PermissionResult NotConfirmed(PermissionResult failed, string why) => new()
+    {
+        Success = false,
+        Message = $"Not confirmed: {AnswerNotReceived} ({why}), so whether it took effect is not known. Check it in Migration Status before trying again.",
+        Detail = failed.Detail,
+        UnconfirmedRights = [ActionNotConfirmed],
+    };
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> CompleteMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Set-MigrationUser")
               .AddParameter("Identity", emailAddress)
@@ -2371,8 +2492,8 @@ https://admin.exchange.microsoft.com/#/migration";
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration completion initiated for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration completion initiated for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">
@@ -2389,6 +2510,7 @@ https://admin.exchange.microsoft.com/#/migration";
         var recheck = new CommandRecheck(authority, _logger, MigrationActionWrite);
         var applied = new List<string>();
         var notAttempted = new List<string>();
+        var sent = new ActionSend();
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
         var result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
@@ -2487,7 +2609,7 @@ https://admin.exchange.microsoft.com/#/migration";
                 add();
                 if (applied.Count == 0)
                     submission.Submitting(); // kd-33: the first write command is invoked next, after the reads
-                ApproveStep(ps, tracker, step, emailAddress, applied);
+                ApproveStep(ps, tracker, step, emailAddress, applied, sent);
             }
 
             // aud-a23h. Which of the two happened is the Detail: completing a batch and completing only this mailbox are
@@ -2497,8 +2619,11 @@ https://admin.exchange.microsoft.com/#/migration";
                 : $"{emailAddress} is not in a migration batch of its own, so no batch was completed; only this mailbox was told to complete.";
         }, () => ($"Approved skipped items and initiated completion for {emailAddress}.", batchOutcome)));
 
+        // A step whose answer was lost: not confirmed, as a single action's lost answer is (NotConfirmed).
         if (recheck.Refusal is not { } refusal)
-            return result;
+            return sent.AnswerLost is not null && !result.Success
+                ? new PermissionResult { Success = false, Message = result.Message, Detail = result.Detail, UnconfirmedRights = [ActionNotConfirmed] }
+                : result;
 
         // Refused before the first write: nothing was sent. After one: what was applied stands, and is said with what was not.
         return applied.Count == 0
@@ -2530,18 +2655,21 @@ https://admin.exchange.microsoft.com/#/migration";
     // aud-a23h. One write of the approval. Invoke, as every other Migration write: it fails on HadErrors too, and a write
     // PowerShell flagged is not one to report as done. The failure names the step, in the cmdlet's own words, and what
     // the steps before it had already applied, so the operator knows the state the row was left in.
-    private static void ApproveStep(PowerShell ps, ConnectionErrorTracker tracker, string step, string emailAddress, List<string> applied)
+    // A step whose answer was lost is said as not confirmed, and noted on sent (SendAction).
+    private static void ApproveStep(PowerShell ps, ConnectionErrorTracker tracker, string step, string emailAddress, List<string> applied, ActionSend sent)
     {
         try
         {
-            Invoke(ps, tracker);
+            SendAction(ps, tracker, sent);
         }
         catch (Exception ex)
         {
             var before = applied.Count == 0
                 ? "Nothing was changed before it."
                 : $"Already applied: {string.Join(", ", applied)}.";
-            throw new InvalidOperationException($"{step} failed for {emailAddress}: {ResolveFailure(ex).primary.TrimEnd('.')}. {before}", ex);
+            throw new InvalidOperationException(sent.AnswerLost is { } lost
+                ? $"{step} for {emailAddress} is not confirmed: {AnswerNotReceived} ({lost}), so whether it took effect is not known. {before}"
+                : $"{step} failed for {emailAddress}: {ResolveFailure(ex).primary.TrimEnd('.')}. {before}", ex);
         }
 
         applied.Add(step);
@@ -2687,45 +2815,45 @@ https://admin.exchange.microsoft.com/#/migration";
     public Task<PermissionResult> StopMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Stop-MigrationUser")
               .AddParameter("Identity", emailAddress)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration stopped for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration stopped for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> ResumeMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Start-MigrationUser")
               .AddParameter("Identity", emailAddress)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration resumed for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration resumed for {emailAddress}.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> RemoveMigrationUserAsync(string emailAddress, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Remove-MigrationUser")
               .AddParameter("Identity", emailAddress)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration user {emailAddress} removed.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration user {emailAddress} removed.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // These three cmdlets return when Exchange ACCEPTS the request, not when the work is done: the
@@ -2736,45 +2864,45 @@ https://admin.exchange.microsoft.com/#/migration";
     public Task<PermissionResult> RemoveMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Remove-MigrationBatch")
               .AddParameter("Identity", batchName)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration batch '{batchName}' queued for removal.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> StopMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Stop-MigrationBatch")
               .AddParameter("Identity", batchName)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration batch '{batchName}' queued to stop.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     /// <param name="authority">Everything the write was allowed on, asked again before the command is sent (<see cref="RunRecheckedAsync"/>).</param>
     public Task<PermissionResult> StartMigrationBatchAsync(string batchName, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission(); // kd-33: a throw before the write command is sent says so (aud-a76)
-        return RunRecheckedAsync(authority, recheck => submission.TrackAsync(() => RunAsync((ps, tracker) =>
+        return RunRecheckedAsync(authority, (recheck, sent) => submission.TrackAsync(() => RunAsync((ps, tracker) =>
         {
             ps.AddCommand("Start-MigrationBatch")
               .AddParameter("Identity", batchName)
               .AddParameter("Confirm", false)
               .AddParameter("ErrorAction", "Stop");
             submission.Submitting(); // kd-33: the write command is invoked next
-            Invoke(ps, tracker);
-        }, () => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
+            SendAction(ps, tracker, sent);
+        },() => ($"Migration batch '{batchName}' queued to start.", (string?)null), allowRetry: true, beforeFirstCommand: recheck)));
     }
 
     // aud-a23k. A size that could not be read used to be 0 - the read failing, no row, a size that did not parse, and any

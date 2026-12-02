@@ -3976,6 +3976,7 @@
             // Names Exchange accepted the request for, so they can be deselected after the run.
             var accepted = new List<string>();
             var errors = new List<string>();
+            var rowOutcomes = new List<MigrationService.RunRowOutcome>(); // each attempted row's outcome, counted apart in the summary
             // Audit-write failures are warnings, never operation failures: an audit
             // failure must not make an already-completed removal look failed.
             var auditWarnings = new List<string>();
@@ -3994,10 +3995,12 @@
                     return new BulkRowOutcome(batchName, false, refused.Message) { Refusal = refused };
                 }
 
+                rowOutcomes.Add(MigrationService.OutcomeOfRow(result));
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, batchName,
-                        result.Success, ticket, errorDetail: result.Success ? null : result.Message);
+                        result.Success, ticket, errorDetail: result.Success ? null : result.Message,
+                        extra: MigrationService.RunRowExtra(result), filedAs: MigrationService.RunRowFiledAs(result));
                 }
                 catch (Exception ex)
                 {
@@ -4057,9 +4060,7 @@
             foreach (var warning in auditWarnings)
                 Logger.LogWarning("Audit warning during {Action}: {Detail}", auditAction, warning);
 
-            var parts = new List<string> { $"{verb} {succeeded}" };
-            if (errors.Count > 0) parts.Add($"{errors.Count} refused");
-            if (notAttempted > 0) parts.Add($"{notAttempted} not attempted");
+            var parts = MigrationService.RunCounts(verb, rowOutcomes, notAttempted); // each outcome counted apart: done, not confirmed, refused, not attempted
             if (skipped.Count > 0) parts.Add($"{skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
@@ -4078,8 +4079,9 @@
                 {
                     await Email.SendAdminNotificationAsync(
                         currentUser, clientIpAddress, notificationAction, allDone, ticket,
-                        new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} batch(es)" },
-                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)));
+                        MigrationService.RunMailRows("batch(es)", rowOutcomes, notAttempted),
+                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)),
+                        outcomeUnknown: rowOutcomes.Contains(MigrationService.RunRowOutcome.NotConfirmed));
                 }
                 catch (Exception ex)
                 {
@@ -4178,6 +4180,7 @@
             var succeeded = 0;
             var accepted = new List<string>();
             var errors = new List<string>();
+            var rowOutcomes = new List<MigrationService.RunRowOutcome>(); // the same, for the mailbox run
             var auditWarnings = new List<string>();
 
             // Each mailbox's write asks the permission again, immediately before its command. A refusal of it stops the
@@ -4195,10 +4198,12 @@
                     return new BulkRowOutcome(email, false, refused.Message) { Refusal = refused };
                 }
 
+                rowOutcomes.Add(MigrationService.OutcomeOfRow(result));
                 try
                 {
                     Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, email,
-                        result.Success, ticket, errorDetail: result.Success ? null : result.Message);
+                        result.Success, ticket, errorDetail: result.Success ? null : result.Message,
+                        extra: MigrationService.RunRowExtra(result), filedAs: MigrationService.RunRowFiledAs(result));
                 }
                 catch (Exception ex)
                 {
@@ -4248,9 +4253,7 @@
             foreach (var warning in auditWarnings)
                 Logger.LogWarning("Audit warning during {Action}: {Detail}", auditAction, warning);
 
-            var parts = new List<string> { $"{verb} {succeeded}" };
-            if (errors.Count > 0) parts.Add($"{errors.Count} refused");
-            if (notAttempted > 0) parts.Add($"{notAttempted} not attempted");
+            var parts = MigrationService.RunCounts(verb, rowOutcomes, notAttempted); // done, stopped part-way, not confirmed, refused, not attempted - each apart
             if (plan.Skipped.Count > 0) parts.Add($"{plan.Skipped.Count} skipped");
             if (auditWarnings.Count > 0) parts.Add($"{auditWarnings.Count} audit warning(s)");
 
@@ -4270,8 +4273,9 @@
                 {
                     await Email.SendAdminNotificationAsync(
                         currentUser, clientIpAddress, notificationAction, allDone, ticket,
-                        new Dictionary<string, string> { ["Succeeded"] = $"{succeeded} mailbox(es)" },
-                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)));
+                        MigrationService.RunMailRows("mailbox(es)", rowOutcomes, notAttempted),
+                        stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)),
+                        outcomeUnknown: rowOutcomes.Contains(MigrationService.RunRowOutcome.NotConfirmed));
                 }
                 catch (Exception ex)
                 {
