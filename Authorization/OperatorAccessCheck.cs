@@ -168,6 +168,14 @@ public sealed class OperatorAccessCheck
     private readonly object _sync = new();
     private readonly Dictionary<string, AccountState> _accounts = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>How many session comparisons may prepare (read the grant inventory, translate names) at once.</summary>
+    internal const int PreparationSlots = 2;
+
+    private readonly SemaphoreSlim _preparations = new(PreparationSlots, PreparationSlots);
+
+    /// <summary>The preparations holding a slot right now, for a test.</summary>
+    internal int PreparationsUnderWay => PreparationSlots - _preparations.CurrentCount;
+
     public OperatorAccessCheck(
         IOperatorMembershipDirectory directory,
         AuthorizationGroupInventory inventory,
@@ -315,6 +323,23 @@ public sealed class OperatorAccessCheck
     {
         SessionToCompare session;
         PolicyGroups? policy = null;
+
+        // At most PreparationSlots preparations at a time: each reads the stores and may translate names synchronously,
+        // which a stalled name lookup holds. A check that gets no slot before its own bound is Unverified at it, and is
+        // never prepared afterwards; nothing waits on a thread for a slot.
+        try
+        {
+            await _preparations.WaitAsync(wait).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return AccessCheckResult.Unverified(PreparationTimedOut());
+        }
+
         try
         {
             var prepared = Prepare(user, captured, _inventory);
@@ -338,6 +363,10 @@ public sealed class OperatorAccessCheck
         {
             // An unreadable store or a name that cannot be translated is never "nothing granted".
             return AccessCheckResult.Unverified($"The access check could not be completed: {ex.Message}");
+        }
+        finally
+        {
+            _preparations.Release();
         }
 
         try

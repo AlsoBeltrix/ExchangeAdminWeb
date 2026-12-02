@@ -443,6 +443,69 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.Equal(theGranularSectionGrants, AuthorizationStoreUnreadable.IsWhy(result));
     }
 
+    // ---- the preparation of an admin policy's comparison is bounded --------------------------------------------------------
+
+    [Fact]
+    public async Task UnderAStalledNameLookup_AtMostTheBoundPrepareAtOnce_TheRestAreUnverifiedAtTheirDeadline_AndALaterOneIsAnswered()
+    {
+        var deadline = TimeSpan.FromMilliseconds(500);
+        using var rig = new Rig(adminGroups: [AdminGroupName], lookupTimeout: deadline);
+        using var stalled = new ManualResetEventSlim(false);
+        var inside = 0;
+        var mostAtOnce = 0;
+        rig.Directory.Translate = name =>
+        {
+            var now = Interlocked.Increment(ref inside);
+            InterlockedMax(ref mostAtOnce, now);
+            try
+            {
+                stalled.Wait(TimeSpan.FromSeconds(30));
+            }
+            finally
+            {
+                Interlocked.Decrement(ref inside);
+            }
+
+            return name == AdminGroupName ? AdminGroupSid : null;
+        };
+        rig.Directory.Answer = Member(GroupSid, AdminGroupSid);
+
+        var started = DateTime.UtcNow;
+        var evaluations = Enumerable.Range(0, 6).Select(async _ =>
+        {
+            var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+            await rig.Handler.HandleAsync(context);
+            return context;
+        }).ToList();
+        var decided = await Task.WhenAll(evaluations);
+        var took = DateTime.UtcNow - started;
+
+        Assert.All(decided, context =>
+        {
+            Assert.False(context.HasSucceeded);
+            Assert.True(SaysCouldNotBeRead(context));
+        });
+        Assert.Equal(OperatorAccessCheck.PreparationSlots, Volatile.Read(ref mostAtOnce));
+        Assert.True(took < TimeSpan.FromSeconds(10), $"the callers were answered after {took}, not at their deadline");
+        Assert.Equal(0, rig.Directory.Lookups);
+
+        // Released: the stalled preparations give their slots back, and the next evaluation is answered.
+        stalled.Set();
+        await Until(() => rig.Check.PreparationsUnderWay == 0);
+        var later = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(later);
+
+        Assert.True(later.HasSucceeded);
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen;
+        while ((seen = Volatile.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, seen) != seen)
+        {
+        }
+    }
+
     // ---- one account per decision -----------------------------------------------------------------------------------------
 
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";
@@ -753,7 +816,7 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         private readonly ModuleCatalog _catalog = new();
         private readonly ServiceProvider _provider;
 
-        public Rig(string[]? adminGroups = null)
+        public Rig(string[]? adminGroups = null, TimeSpan? lookupTimeout = null)
         {
             adminGroups ??= [AdminGroupSid];
             var settings = new Dictionary<string, string?>();
@@ -775,13 +838,12 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             Allow(GroupSid);
             Enable(true);
 
+            var options = new CircuitRevalidationOptions(Interval, lookupTimeout ?? TimeSpan.FromSeconds(60));
             Check = new OperatorAccessCheck(
-                Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory),
-                new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60)))
+                Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory), options)
             { Clock = Clock };
             Handler = new GroupAuthorizationHandler(
-                NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check,
-                new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60)));
+                NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check, options);
             HandlerWithoutTheRule = new GroupAuthorizationHandler(
                 NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService);
 
