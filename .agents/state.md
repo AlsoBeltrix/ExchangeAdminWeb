@@ -1638,6 +1638,18 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   both sides. OWNER'S DEV CHECKS: a name shared by several recipients is refused with the new hint; both
   confirmation prompts read right with the mailbox on its own line; a missing Directory Read Credential is
   named. THE EARLIER LIST (`brief-r4.md`) IS NOW CLOSED except B10's two test-suite items.
+  (bn) THE SECOND RE-CHECK BATCH STARTED 2026-12-02 (owner's triage item 1, the D1 mismatch in every module the
+  first batch did not cover; work list `.agents/review/recheck-survey-2026-11-17.md`; common brief in the
+  scratchpad, `brief-d2-common.md`: each write is brought to the shared piece `Services/AuthorizationRecheck.cs`
+  exactly as the six reference modules, the ask before EACH write, fail closed with unreadable told apart,
+  `NoteFor` callers moved to the tri-state answer; queued-job rows, the job runner's check, config-database saves
+  and reads are OUT of scope). FAMILIES, at most two agents at once: A = Named Locations, DHCP Authorization,
+  Cloud Password Reset, Out of Office (IN FLIGHT, branch `fix/recheck-before-write-2a`, worktree `d2a`,
+  `brief-d2a.md`); B = M365 Group Management, Comms-10k, Message Trace's enqueue; C = Migration; D = Conference
+  Rooms; E = Emergency Disable; F = Mailbox and Calendar Permissions (after hybrid slice 8 merges); G = AD Group
+  Management, Self-Service Groups, Licensing Updates, Account Lockout (after hybrid slice 8 merges); H = the
+  admin pages' secret-id and display-name writes and the Verify retries. Each family is a NEW change: blind
+  Codex review plus the narrow write pass, run on contiguous merged ranges of two or three families at a time.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
