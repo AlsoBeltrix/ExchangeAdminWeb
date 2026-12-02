@@ -388,6 +388,28 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains(write == "Add" ? "added to" : "removed from", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // ---- the nesting cycle, asked of the group written ----------------------------------------------------------------
+
+    // The group being edited already sits inside the group being added, and is renamed before the cycle probe: the probe
+    // asks about the group by its objectGUID - the identity the write goes by - and the add is refused as a cycle.
+    [Fact]
+    public async Task ATargetRenamedBeforeTheCycleProbe_IsStillFoundInsideTheCandidate_AndTheAddIsRefused()
+    {
+        _dir.Contains(Guid.Parse(Nested.Guid), GroupGuid);
+        var page = NewPage([]);
+        AtTheMembershipRead(1, () => _dir.Move(GroupGuid, RenamedGroupDn));
+        SetField(page, "newMember", Nested.Name);
+        SetField(page, "newMemberSelection", new ADSearchResult(Nested.Name, Nested.Dn, null, null, null, "group", ObjectGuid: Nested.Guid));
+
+        await Call(page, "AddMember");
+
+        Assert.Contains(MembershipDirectoryStandIn.CycleCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.False(_dir.HasMember(GroupGuid, Guid.Parse(Nested.Guid)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains("would create a membership cycle", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // ---- one located controller -----------------------------------------------------------------------------------
 
     // One writable controller of the group's domain is located, and every call after it - the membership read, the

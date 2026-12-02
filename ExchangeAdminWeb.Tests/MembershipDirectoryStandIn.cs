@@ -217,7 +217,8 @@ public sealed class MembershipDirectoryStandIn
         {
             return _contains.Any(pair =>
                 _objects[pair.Target].Readable
-                && filter == GroupManagementService.BuildCycleProbeFilter(_objects[pair.Target].Dn, _objects[pair.Candidate].Dn));
+                && (filter == GroupManagementService.BuildCycleProbeFilter(pair.Target, pair.Candidate)
+                    || filter == GroupManagementService.BuildCycleProbeFilter(_objects[pair.Target].Dn, _objects[pair.Candidate].Dn)));
         }
     }
 

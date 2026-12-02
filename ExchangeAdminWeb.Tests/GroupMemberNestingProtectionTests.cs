@@ -646,7 +646,7 @@ public class GroupMemberNestingProtectionTests
         Assert.True(iResolve >= 0 && iDenial > iResolve, "Gate region not found - tripwire is stale.");
         Assert.DoesNotContain("if (resolvedMember.IsGroup)", body[iResolve..iDenial], StringComparison.Ordinal);
         var iSelf = body.IndexOf("IsSelfNest(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
-        var iCycle = body.IndexOf("BuildCycleProbeFilter(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
+        var iCycle = body.IndexOf("BuildCycleProbeFilter(groupGuid, candidateGuid)", StringComparison.Ordinal);
         var iFailClosed = body.IndexOf("The nesting check could not be completed.", StringComparison.Ordinal);
         var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateGuid))", StringComparison.Ordinal);
         // The read-back is the issued write's own (ConfirmAdd), by the group's objectGUID.

@@ -765,7 +765,7 @@ public class GroupManagementService
                 // mirror question ("is CANDIDATE inside TARGET?") is the benign
                 // already-a-member case handled above, never a cycle (gmn-2).
                 ps.AddCommand("Get-ADGroup")
-                  .AddParameter("LDAPFilter", BuildCycleProbeFilter(resolvedGroupDn, candidateDn))
+                  .AddParameter("LDAPFilter", BuildCycleProbeFilter(groupGuid, candidateGuid))
                   .AddParameter("Credential", credential)
                   .AddParameter("ErrorAction", "Stop")
                   .AddParameter("Server", controller);
@@ -1236,6 +1236,15 @@ public class GroupManagementService
         var candidateEsc = ProtectedPrincipalService.EscapeLdapFilter(candidateDn);
         return $"(&(distinguishedName={targetEsc})(memberOf:1.2.840.113556.1.4.1941:={candidateEsc}))";
     }
+
+    /// <summary>
+    /// The cycle probe of the write path: <see cref="BuildCycleProbeFilter(string, string)"/> with TARGET named by its
+    /// objectGUID - the identity the write goes by - and CANDIDATE by its objectGUID in the extended form
+    /// (<see cref="MemberBinding"/>), so a target or a candidate renamed since it was checked is still the one asked
+    /// about. Pure.
+    /// </summary>
+    internal static string BuildCycleProbeFilter(Guid targetGroupGuid, Guid candidateGuid) =>
+        $"(&{VerifyFilters.AnyGuid([targetGroupGuid.ToString()])}(memberOf:1.2.840.113556.1.4.1941:={MemberBinding(candidateGuid)}))";
 
     /// <summary>
     /// DIRECT-membership probe for the idempotency pre-checks and post-write read-backs, shared by
