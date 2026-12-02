@@ -176,7 +176,8 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         var expected = $"Stopped part-way: your permission to manage migrations could no longer be confirmed ({why}). Queued pause of 1, 2 not attempted of 3 mailboxes.";
         Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
         Assert.Equal("Queued", Outcomes(page)[Alice]);
-        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationUser on 3 mailbox(es)"), Outcomes(page)[Bob]);
+        // A write of the run was issued before it, so a check that could not be made does not say nothing was written.
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableAfterAWrite : Denied("StopMigrationUser on 3 mailbox(es)"), Outcomes(page)[Bob]);
         Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Carol]);
 
         var rows = _exchange.AuditEvents();
@@ -265,14 +266,15 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         var expected = $"Stopped part-way: your permission to manage migrations could no longer be confirmed ({why}). Queued stop of 1, 2 not attempted of 3 batches.";
         Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
         Assert.Equal("Queued", Outcomes(page)[Wave12]);
-        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationBatch on 3 batch(es)"), Outcomes(page)[Wave13]);
+        // A write of the run was issued before it, so a check that could not be made does not say nothing was written.
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableAfterAWrite : Denied("StopMigrationBatch on 3 batch(es)"), Outcomes(page)[Wave13]);
         Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Wave14]);
 
         var rows = _exchange.AuditEvents();
         Assert.Equal(2, rows.Count);
         Assert.Equal(("StopMigrationBatch", Wave12, "Success"), (Action(rows[0]), rows[0].GetProperty("target").GetString(), rows[0].GetProperty("result").GetString()));
         Assert.Equal(("StopMigrationBatch_Denied", Wave13), (Action(rows[1]), rows[1].GetProperty("target").GetString()));
-        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : "MigrationManage authorization denied", Error(rows[1]));
+        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableAfterAWrite : "MigrationManage authorization denied", Error(rows[1]));
         RecheckBeforeWriteHarness.AssertRefusalRow(rows[1], WriteRefusal.AuthorizationStep, foundAtRecheck: true);
         Assert.Equal(["operator", "operator"], rows.Select(row => row.GetProperty("user").GetString()));
 
