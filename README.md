@@ -1732,8 +1732,10 @@ Authorize or deauthorize DHCP servers in Active Directory.
 - Confirmation dialog (high-privilege operation)
 - The permission is checked after the ticket, before the Enterprise Admin credential is read,
   and a last time once the session is open and a domain controller has been found, as the
-  final step before the change is sent; an operator who lost it meanwhile is refused, nothing
-  is sent and the refusal is recorded. A check that could not be made - the access settings
+  final step before the change is sent. Each check reads the app's own access settings afresh
+  (the module enabled, its section access and groups) and whether the session has been revoked;
+  a removal from a directory group is seen at the next session re-check (Session Revalidation).
+  A check that refuses sends nothing and the refusal is recorded. A check that could not be made - the access settings
   could not be read, or it did not answer in time - refuses the same way and is told and
   recorded as "Authorization could not be re-checked", never as a denial. The audit record of
   a refusal says what refused (`refusedAt`), that nothing was attempted
@@ -1797,8 +1799,10 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   nothing is sent to Graph
 - The permission is checked when a create, edit or delete starts, before the ticket is looked
   up, and a last time once the app holds its Graph sign-in, as the final step before the
-  request is sent; an operator who lost it meanwhile is refused, nothing is sent and the
-  refusal is recorded. A check that could not be made - the access settings could not be
+  request is sent. Each check reads the app's own access settings afresh (the module enabled,
+  its section access and groups) and whether the session has been revoked; a removal from a
+  directory group is seen at the next session re-check (Session Revalidation). A check that
+  refuses sends nothing and the refusal is recorded. A check that could not be made - the access settings could not be
   read, or it did not answer in time - refuses the same way and is told and recorded as
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
