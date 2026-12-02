@@ -863,6 +863,16 @@ tactical account; resetting a Global Administrator is the module's normal operat
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
   and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+- **Permission**: the reset permission is checked when the reset starts, before the ticket is
+  looked up, and again - with the reveal permission as well when the password is to be shown on
+  screen - as the last step before each write is sent to Entra: the employee-ID save and the
+  password write. Each check reads the app's own access settings afresh (the module enabled, its
+  section access and groups) and whether the session has been revoked; a removal from a directory
+  group is seen at the next session re-check (Session Revalidation). A check that refuses sends
+  nothing more. Refused after the save, the reset says it stopped part-way, that the password was
+  not reset, and what became of the number. A check that could not be made is told and recorded as "Authorization
+  could not be re-checked", never as a denial; the record of a refusal at a write carries
+  `refusedAt`, `mutationAttempted: false` and `foundAtRecheck: true`.
 - A saved employee ID is audited as `CloudPasswordReset_EmployeeIdSet` with its own administrator
   alert, sent once the password write that follows the save has completed (after the reset's own
   alert), and every event of the module carries `employeeIdFill`, `employeeIdFillValue` and
@@ -1790,8 +1800,10 @@ Authorize or deauthorize DHCP servers in Active Directory.
 - Confirmation dialog (high-privilege operation)
 - The permission is checked after the ticket, before the Enterprise Admin credential is read,
   and a last time once the session is open and a domain controller has been found, as the
-  final step before the change is sent; an operator who lost it meanwhile is refused, nothing
-  is sent and the refusal is recorded. A check that could not be made - the access settings
+  final step before the change is sent. Each check reads the app's own access settings afresh
+  (the module enabled, its section access and groups) and whether the session has been revoked;
+  a removal from a directory group is seen at the next session re-check (Session Revalidation).
+  A check that refuses sends nothing and the refusal is recorded. A check that could not be made - the access settings
   could not be read, or it did not answer in time - refuses the same way and is told and
   recorded as "Authorization could not be re-checked", never as a denial. The audit record of
   a refusal says what refused (`refusedAt`), that nothing was attempted
@@ -1855,12 +1867,17 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   nothing is sent to Graph
 - The permission is checked when a create, edit or delete starts, before the ticket is looked
   up, and a last time once the app holds its Graph sign-in, as the final step before the
-  request is sent; an operator who lost it meanwhile is refused, nothing is sent and the
-  refusal is recorded. A check that could not be made - the access settings could not be
+  request is sent. Each check reads the app's own access settings afresh (the module enabled,
+  its section access and groups) and whether the session has been revoked; a removal from a
+  directory group is seen at the next session re-check (Session Revalidation). A check that
+  refuses sends nothing and the refusal is recorded. A check that could not be made - the access settings could not be
   read, or it did not answer in time - refuses the same way and is told and recorded as
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
   and, when the last check found it, `foundAtRecheck: true`
+- The result of a create, edit or delete is shown above the "not configured" notice, so a
+  refusal stays visible; a module configuration that could not be read is told apart from a
+  Secret ID that is not set
 - Full pagination support for large tenants
 - Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`)
 - **Requires:** Graph app registration with `Policy.ReadWrite.ConditionalAccess` permission

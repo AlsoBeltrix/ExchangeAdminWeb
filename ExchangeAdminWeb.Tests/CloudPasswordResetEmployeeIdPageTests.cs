@@ -509,11 +509,11 @@ public class CloudPasswordResetFillPageSourceTests
 
         foreach (var gate in new[]
                  {
-                     "AuthorizeAsync(authState.User, \"CloudPasswordReset\")",
+                     "permission.AskOperatorAsync()",
                      "ValidateTicketAsync(ticket)",
                      "CheckProtectionAsync(",
                      "DeriveDestination(fresh)",
-                     "AuthorizeAsync(authState.User, \"CloudPasswordResetReveal\")",
+                     "if (revealing && await authority.AskAsync() is { } revealRefused)",
                      "Email.UserNotificationsEnabled",
                  })
         {
@@ -524,19 +524,42 @@ public class CloudPasswordResetFillPageSourceTests
     [Fact]
     public void T14_authorization_is_rechecked_between_the_last_gate_and_the_save()
     {
+        // The re-check is the service's last step before it sends the save (CloudPasswordResetWritePathTests pins the
+        // service's order); the page hands it the authority, and a refusal it returns stops the reset with nothing sent.
         var body = Handler();
-        var between = body[IndexOf(body, "Email.UserNotificationsEnabled")..IndexOf(body, Save)];
+        Assert.Contains("ResetService.SetEmployeeIdAsync(fresh.ObjectId, plannedFill.EmployeeId!, authority)", body, StringComparison.Ordinal);
 
-        Assert.Contains("AuthorizeAsync(authState.User, \"CloudPasswordReset\")", between, StringComparison.Ordinal);
-        Assert.Contains("CloudPasswordResetRefusal.PermissionDenied", between, StringComparison.Ordinal);
+        var after = body[IndexOf(body, Save)..];
+        Assert.StartsWith(SaveRefused, after[(after.IndexOf(';') + 1)..].TrimStart(), StringComparison.Ordinal);
+        Assert.Contains("await RefuseWriteAsync(upn, ticket, saveRefused, atTheWrite: true);", SaveRefusedBlock(after), StringComparison.Ordinal);
+    }
+
+    private const string SaveRefused = "if (save.RecheckRefusal is { } saveRefused)";
+
+    /// <summary>The save's re-check refusal, from its condition to the end of its block.</summary>
+    private static string SaveRefusedBlock(string text)
+    {
+        var at = IndexOf(text, SaveRefused);
+        var depth = 0;
+        for (var i = text.IndexOf('{', at + SaveRefused.Length); i >= 0 && i < text.Length; i++)
+        {
+            if (text[i] == '{')
+                depth++;
+            else if (text[i] == '}' && --depth == 0)
+                return text[at..(i + 1)];
+        }
+
+        throw new InvalidOperationException("The save's re-check refusal has no block.");
     }
 
     [Fact]
     public void T15_nothing_between_the_save_and_the_password_write_refuses_returns_or_throws()
     {
-        // J2: the reset goes on whatever the save returned.
+        // J2: the reset goes on whatever the save returned. The one exception is a save the re-check refused, which sent
+        // nothing: that is the reset's refusal.
         var body = Handler();
         var between = body[IndexOf(body, Save)..IndexOf(body, PasswordWrite)];
+        between = between.Replace(SaveRefusedBlock(between), "", StringComparison.Ordinal);
 
         Assert.DoesNotContain("RefuseAsync(", between, StringComparison.Ordinal);
         Assert.DoesNotMatch(new Regex(@"\breturn\b"), between);
@@ -550,7 +573,7 @@ public class CloudPasswordResetFillPageSourceTests
         var body = Handler();
 
         Assert.Single(Regex.Matches(page, Regex.Escape(Save)));
-        Assert.Contains("ResetService.SetEmployeeIdAsync(fresh.ObjectId, plannedFill.EmployeeId!)", body, StringComparison.Ordinal);
+        Assert.Contains("ResetService.SetEmployeeIdAsync(fresh.ObjectId, plannedFill.EmployeeId!, authority)", body, StringComparison.Ordinal);
 
         var branch = AuditCategoryFilingTests.MethodBody(body, "if (plannedFill is not null)");
         Assert.Contains(Save, branch, StringComparison.Ordinal);
@@ -565,10 +588,14 @@ public class CloudPasswordResetFillPageSourceTests
     {
         var page = Page();
 
+        // The reveal refusal's words are the reveal permission's denial, refused with the destination's own reason.
         Assert.Contains(
-            "await RefuseAsync(upn, ticket, destination.Refusal,\n"
-            + "                    \"The password could not be delivered to an owner, and you do not hold the permission to see it on screen.\");",
-            page, StringComparison.Ordinal);
+            "private const string RevealDenied =\n"
+            + "        \"The password could not be delivered to an owner, and you do not hold the permission to see it on screen.\";",
+            page.Replace("\r\n", "\n"), StringComparison.Ordinal);
+        Assert.Contains("permission.Requiring(\"CloudPasswordResetReveal\", RevealDenied)", page, StringComparison.Ordinal);
+        Assert.Contains("refusal.Message == RevealDenied && destination is not null\n                ? destination.Refusal",
+            page.Replace("\r\n", "\n"), StringComparison.Ordinal);
         Assert.Contains("? \"No owner mailbox could be determined.\"", page, StringComparison.Ordinal);
         Assert.Contains(": \"The password cannot be delivered, and you do not hold the permission to see it on screen.\";", page, StringComparison.Ordinal);
         Assert.Contains(
@@ -601,7 +628,9 @@ public class CloudPasswordResetFillPageSourceTests
         var branch = AuditCategoryFilingTests.MethodBody(body, "if (plannedFill is not null)");
         var afterSave = branch[IndexOf(branch, Save)..];
 
-        // Unconditionally, on whatever the save returned.
+        // Unconditionally, on whatever the save returned - once it was sent: a save the re-check refused sent nothing
+        // and is the reset's refusal.
+        afterSave = afterSave.Replace(SaveRefusedBlock(afterSave), "", StringComparison.Ordinal);
         Assert.Contains("AuditReset(upn, ticket, \"CloudPasswordReset_EmployeeIdSet\",", afterSave, StringComparison.Ordinal);
         Assert.Contains("saveToAlert = save;", afterSave, StringComparison.Ordinal);
         Assert.DoesNotMatch(new Regex(@"\bif\s*\("), afterSave[..IndexOf(afterSave, "saveToAlert = save;")]);
@@ -657,7 +686,7 @@ public class CloudPasswordResetFillCatalogTests
     [Fact]
     public void The_module_is_at_1_2_0()
     {
-        Assert.Equal("1.2.9", Module.Version);
+        Assert.Equal("1.2.10", Module.Version);
     }
 
     [Fact]

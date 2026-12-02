@@ -48,6 +48,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
 
     private readonly TempDir _logs = new();
     private int _resetChecks;
+    private int _revealChecks;
 
     /// <param name="throughVault">
     /// sweep-d item 29: reach Graph through the service's own kept client, built from a counted Secret Server read,
@@ -73,10 +74,23 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
             .Returns(Task.FromResult(true));
 
         Authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), "CloudPasswordReset")
-            .Returns(_ => Task.FromResult(
-                Interlocked.Increment(ref _resetChecks) <= ResetChecksAllowed ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+            .Returns(_ =>
+            {
+                var check = Interlocked.Increment(ref _resetChecks);
+                if (check > ResetChecksReadable)
+                {
+                    return Task.FromResult(AuthorizationResult.Failed(AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<IAuthorizationHandler>(), "The groups allowed for CloudPasswordReset could not be read.")])));
+                }
+
+                return Task.FromResult(check <= ResetChecksAllowed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+            });
         Authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), "CloudPasswordResetReveal")
-            .Returns(_ => Task.FromResult(CanSeePasswords ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+            .Returns(_ => Task.FromResult(
+                CanSeePasswords && Interlocked.Increment(ref _revealChecks) <= RevealChecksAllowed
+                    ? AuthorizationResult.Success()
+                    : AuthorizationResult.Failed()));
 
         var authState = Substitute.For<AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
@@ -95,6 +109,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
         Set(Page, "AuthorizationService", Authorization);
         Set(Page, "Logger", NullLogger<Page>.Instance);
         Set(Page, "ProtectedPrincipalService", Protection);
+        Set(Page, "Revocation", Revocation);
         SetField(Page, "currentUser", @"CONTOSO\operator");
         SetField(Page, "clientIpAddress", "10.0.0.5");
         SetField(Page, "authChecked", true);
@@ -125,6 +140,21 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
 
     /// <summary>How many of the reset permission's checks succeed before it is lost; unlimited by default.</summary>
     public int ResetChecksAllowed { get; set; } = int.MaxValue;
+
+    /// <summary>
+    /// How many of the reset permission's checks can be read before the store deciding it cannot be; unlimited by
+    /// default. A check past it fails because the store could not be read.
+    /// </summary>
+    public int ResetChecksReadable { get; set; } = int.MaxValue;
+
+    /// <summary>How many of the reveal permission's checks succeed, while it is held, before it is lost; unlimited by default.</summary>
+    public int RevealChecksAllowed { get; set; } = int.MaxValue;
+
+    /// <summary>How many times the reset permission was asked.</summary>
+    public int ResetChecks => Volatile.Read(ref _resetChecks);
+
+    /// <summary>The circuit's revocation the page's asks read.</summary>
+    public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
 
     /// <summary>The preflight: the operator types the account and checks it.</summary>
     public void Preflight(string upn = AccountUpn)

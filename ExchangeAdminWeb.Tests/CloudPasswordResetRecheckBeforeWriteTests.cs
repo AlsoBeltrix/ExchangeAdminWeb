@@ -1,0 +1,311 @@
+using System.Text.Json;
+using ExchangeAdminWeb.Services;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Each Cloud Password Reset write - the employee-ID save and the password write - asks the operator's permission again
+/// as the last thing the service awaits before the request, with its Graph client and token in hand. An operator whose
+/// permission goes after the page's own ask and the protection check sends nothing more to Entra; one whose permission
+/// cannot be read at that moment is refused in the shared piece's words; and a refusal after the save is a reset stopped
+/// part-way, which says the number was saved and the password was not reset.
+/// </summary>
+/// <remarks>
+/// Driven through the compiled page's handlers over <see cref="CloudPasswordResetPageRun"/>: the real service, a stand-in
+/// forest, a stand-in Graph, the real audit writer and a recording mail service. Nothing here reaches a directory, Graph,
+/// Secret Server or a mail server.
+/// </remarks>
+public class CloudPasswordResetRecheckBeforeWriteTests
+{
+    private const string DomainA = "one.example.test";
+    private const string DomainB = "two.example.test";
+    private const string Number = "0001234";
+    private const string ResetDenied = "You are not authorized to reset cloud passwords.";
+    private const string RevealDenied =
+        "The password could not be delivered to an owner, and you do not hold the permission to see it on screen.";
+    private const string SaveAlert = "Cloud password reset: employee ID";
+    private const string ResetAlert = "Cloud password reset";
+
+    /// <summary>Two domains; the owner the account's name points to, and its number, in the second.</summary>
+    private static StandInForest Forest()
+    {
+        var forest = new StandInForest(DomainA, DomainB);
+        forest.Add(DomainB, "jdoe", Number, "Jo.Doe@Example.Test", "Jo Doe");
+        return forest;
+    }
+
+    /// <summary>A run whose account carries its number already, so the password write is the only write.</summary>
+    private static CloudPasswordResetPageRun PasswordOnly() => new(Forest()) { AccountEmployeeId = Number };
+
+    private static string? Text(JsonElement row, string property) =>
+        row.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static void AssertRefusedAtTheRecheck(JsonElement row)
+    {
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        Assert.True(row.GetProperty(WriteRefusal.AtRecheckKey).GetBoolean());
+    }
+
+    // ----- the password write, the only write of the click -----
+
+    [Fact]
+    public void Permission_withdrawn_after_the_protection_check_sends_no_password_and_records_the_refusal()
+    {
+        using var run = PasswordOnly();
+        run.ResetChecksAllowed = 1;
+
+        run.Preflight();
+        run.Confirm();
+
+        // The page's own ask passed, the account was checked, and the service's ask before the write refused.
+        Assert.NotEmpty(run.Protection.Asked);
+        Assert.Equal(2, run.ResetChecks);
+        Assert.Empty(run.Writes);
+        Assert.Null(run.RevealedPassword);
+        Assert.Empty(run.OwnerMails);
+
+        Assert.False(run.ResultSuccess);
+        Assert.Equal(ResetDenied, run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("PermissionDenied", Text(row, "refusalReason"));
+        Assert.Equal("NotAttempted", Text(row, "passwordDelivery"));
+        Assert.Equal(ResetDenied, Text(row, "error"));
+        AssertRefusedAtTheRecheck(row);
+
+        var alert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.False(alert.Success);
+        Assert.Equal("PermissionDenied", alert.Details["Refused because"]);
+    }
+
+    [Fact]
+    public void A_permission_that_cannot_be_read_before_the_password_write_is_refused_as_unreadable_and_sends_nothing()
+    {
+        using var run = PasswordOnly();
+        run.ResetChecksReadable = 1;
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Equal(2, run.ResetChecks);
+        Assert.Empty(run.Writes);
+        Assert.Empty(run.OwnerMails);
+        Assert.False(run.ResultSuccess);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    [Fact]
+    public void The_circuit_marked_revoked_after_the_protection_check_sends_no_password_while_the_operator_still_holds_the_permission()
+    {
+        // The operator and the policy still pass; only the circuit's own revocation mark is set, once the confirm has
+        // re-read the account - after the page's ask and the protection check. A page or service reading another
+        // CircuitRevocation than the circuit's would send the write.
+        using var run = PasswordOnly();
+        run.Preflight();
+
+        var answer = run.Backend.Graph.Respond;
+        run.Backend.Graph.Respond = request =>
+        {
+            if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath.StartsWith("/v1.0/users/", StringComparison.Ordinal))
+                run.Revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+            return answer!(request);
+        };
+
+        run.Confirm();
+
+        Assert.NotEmpty(run.Protection.Asked);
+        Assert.Empty(run.Writes);
+        Assert.Empty(run.OwnerMails);
+        Assert.False(run.ResultSuccess);
+        Assert.Equal(ResetDenied, run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("PermissionDenied", Text(row, "refusalReason"));
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    [Fact]
+    public void A_refusal_is_shown_on_the_rendered_page_even_where_the_module_configuration_cannot_be_read()
+    {
+        // The run's module configuration names no Graph secret, so the page renders its not-configured notice - as it
+        // would where the configuration could not be read at the render after a refusal for an unreadable store.
+        using var run = PasswordOnly();
+        run.ResetChecksReadable = 1;
+        run.Preflight();
+        run.Confirm();
+
+        Assert.False(run.Backend.Service.IsAvailable);
+        var shown = RenderedText(run.Page);
+        Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
+        Assert.Contains("Microsoft Graph is not configured for this module.", shown, StringComparison.Ordinal);
+    }
+
+#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
+    private static string RenderedText(ExchangeAdminWeb.Components.Pages.CloudPasswordReset page)
+    {
+        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+        typeof(ExchangeAdminWeb.Components.Pages.CloudPasswordReset)
+            .GetMethod("BuildRenderTree", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(page, [builder]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+
+    [Fact]
+    public void Permission_held_throughout_the_password_write_is_asked_again_and_sent()
+    {
+        using var run = PasswordOnly();
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.Equal(2, run.ResetChecks);
+        var write = Assert.Single(run.Writes);
+        Assert.Contains("\"passwordProfile\"", write.Body, StringComparison.Ordinal);
+        Assert.Single(run.OwnerMails);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+    }
+
+    [Fact]
+    public void The_reveal_permission_withdrawn_before_the_password_write_shows_and_writes_nothing()
+    {
+        // Nobody answers to the account's name, so the password would be shown on screen: the reveal permission is
+        // required of the write as well, and asked again immediately before it.
+        using var run = new CloudPasswordResetPageRun(new StandInForest(DomainA, DomainB))
+        {
+            CanSeePasswords = true,
+            RevealChecksAllowed = 1,
+        };
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        Assert.Null(run.RevealedPassword);
+        Assert.False(run.ResultSuccess);
+        Assert.Equal(RevealDenied, run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("DestinationNoEmployeeId", Text(row, "refusalReason"));
+        Assert.Equal("NotAttempted", Text(row, "passwordDelivery"));
+        Assert.False(row.GetProperty("revealUsed").GetBoolean());
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    // ----- the employee-ID save, then the password write: two writes in one click -----
+
+    [Fact]
+    public void A_permission_that_cannot_be_read_before_the_save_is_refused_as_unreadable_and_sends_nothing()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest()) { ResetChecksReadable = 1 };
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Equal(2, run.ResetChecks);
+        Assert.Empty(run.Writes);
+        Assert.Empty(run.AdminAlerts(SaveAlert));
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("Planned", Text(row, "employeeIdFill"));
+        AssertRefusedAtTheRecheck(row);
+    }
+
+    [Fact]
+    public void Permission_withdrawn_between_the_save_and_the_password_write_keeps_the_save_and_says_the_password_was_not_reset()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest()) { ResetChecksAllowed = 2 };
+
+        run.Preflight();
+        run.Confirm();
+
+        // The save went; the password write did not.
+        Assert.Equal(3, run.ResetChecks);
+        var save = Assert.Single(run.Writes);
+        Assert.Equal("""{"employeeId":"0001234"}""", save.Body);
+        Assert.Null(run.WrittenPassword);
+        Assert.Empty(run.OwnerMails);
+
+        Assert.False(run.ResultSuccess);
+        Assert.Equal(
+            "The reset stopped part-way: the permission to reset could no longer be confirmed (You are not authorized to reset cloud passwords). "
+            + $"The password was not reset. The employee ID {Number} was saved on the account.",
+            run.ResultMessage);
+
+        Assert.Collection(run.AuditRows(),
+            saved =>
+            {
+                Assert.Equal("CloudPasswordReset_EmployeeIdSet", Text(saved, "action"));
+                Assert.Equal("Success", Text(saved, "result"));
+                Assert.Equal("Written", Text(saved, "employeeIdFill"));
+            },
+            refused =>
+            {
+                Assert.Equal("CloudPasswordReset_Execute", Text(refused, "action"));
+                Assert.Equal("Failed", Text(refused, "result"));
+                Assert.Equal("PermissionDenied", Text(refused, "refusalReason"));
+                Assert.Equal("NotAttempted", Text(refused, "passwordDelivery"));
+                Assert.Equal("Written", Text(refused, "employeeIdFill"));
+                AssertRefusedAtTheRecheck(refused);
+            });
+
+        var saveAlert = Assert.Single(run.AdminAlerts(SaveAlert));
+        Assert.True(saveAlert.Success);
+        var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.False(resetAlert.Success);
+        Assert.Equal("Written", resetAlert.Details["Employee ID filled in"]);
+    }
+
+    [Fact]
+    public void A_permission_that_cannot_be_read_between_the_two_writes_says_so_and_never_that_nothing_was_written()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest()) { ResetChecksReadable = 2 };
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Single(run.Writes);
+        Assert.Null(run.WrittenPassword);
+        Assert.Equal(
+            "The reset stopped part-way: the permission to reset could no longer be confirmed (Authorization could not be re-checked). "
+            + $"The password was not reset. The employee ID {Number} was saved on the account.",
+            run.ResultMessage);
+        Assert.DoesNotContain("Nothing was written", run.ResultMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Permission_held_throughout_both_writes_is_asked_before_each()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest());
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.Equal(3, run.ResetChecks);
+        Assert.Equal(2, run.Writes.Count);
+        Assert.NotNull(run.WrittenPassword);
+    }
+}
