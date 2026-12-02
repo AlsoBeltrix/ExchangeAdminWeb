@@ -366,8 +366,10 @@
             // of the mailbox, by the service immediately before each command it sends.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a calendar permission write")
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
-            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (firstAsk.Refusal is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -495,7 +497,7 @@
                 var ipAddress = clientIpAddress;
 
                 // The note of the grant that held at the last ask that let the write go; none for a write its re-check refused.
-                servicedNote = opResult.RecheckRefusal is null ? authority.ServicedNote : null;
+                servicedNote = CalendarPermissionService.NoteOfTheWritten(opResult, authority);
 
                 // Serviced note in `extra`, not errorDetail: this is the SUCCESS path and the error
                 // field is dropped on success. The identity written rides beside it (aud-a2d).
@@ -680,8 +682,10 @@
             // of the mailbox, by the service immediately before each command it sends.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a calendar permission write")
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
-            if ((await permission.AskOperatorAsync()).Refusal is { } denied)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (firstAsk.Refusal is { } denied)
             { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -789,7 +793,8 @@
             // immediately before each command it sends.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an on-premises calendar permission write")
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
-            if ((await permission.AskOperatorAsync()).Refusal is { } refusal)
+            var firstAsk = await permission.AskOperatorAsync();
+            if (firstAsk.Refusal is { } refusal)
             {
                 var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
@@ -798,6 +803,7 @@
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // as SubmitSingle's: the account this ask read
 
             // Re-validate IMMEDIATELY BEFORE the write, not once before the confirmation prompt.
             // This handler re-enters after the operator confirms a dialog, which is an unbounded
@@ -841,7 +847,7 @@
             written = opResult;
             // The note of the grant that held at the last ask that let the write go; none for a write its re-check refused.
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(
-                ProtectedPrincipalServicing.Extra(opResult.RecheckRefusal is null ? authority.ServicedNote : null), onPremValidation.Mailbox);
+                ProtectedPrincipalServicing.Extra(CalendarPermissionService.NoteOfTheWritten(opResult, authority)), onPremValidation.Mailbox);
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
                 currentUser, clientIpAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,

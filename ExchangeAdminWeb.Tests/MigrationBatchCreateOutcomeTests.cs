@@ -97,7 +97,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Contains($"Batch Name: {BatchName}", result.Detail, StringComparison.Ordinal);
         Assert.Contains($"Users: {First}, {Second}", result.Detail, StringComparison.Ordinal);
         // The write after the one that failed is not sent.
-        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(BatchName)}"], _exchange.CallList());
     }
 
     [Fact]
@@ -334,7 +334,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
             case "accepted":
                 Assert.True(result.Success, result.Message);
                 Assert.Equal($"Migration batch '{BatchName}' with 2 user(s) is in progress. Please monitor it in the portal.{notChecked}", result.Message);
-                Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+                Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(BatchName)}"], _exchange.CallList());
                 break;
             case "refused":
                 Assert.Equal(MigrationService.BatchCreateOutcome.Failed, MigrationService.CreateOutcomeOf(result));
@@ -627,7 +627,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(["Created"], result.AppliedRights);
         Assert.Equal(["Started"], result.UnconfirmedRights);
         // Neither sent again nor followed by the next write.
-        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(BatchName)}"], _exchange.CallList());
     }
 
     // Exchange's refusal of a request it processed, in words a dead session is read by: still a refusal.
@@ -683,7 +683,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         Assert.Equal(MigrationService.BatchCreateOutcome.Created, MigrationService.CreateOutcomeOf(result));
         Assert.Equal($"Migration batch '{BatchName}' with 2 user(s) is in progress. Please monitor it in the portal.", result.Message);
         Assert.Null(result.AppliedRights);
-        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}", $"Set-MigrationBatch -CompleteAfter {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(BatchName)}", $"Set-MigrationBatch -CompleteAfter {_exchange.BatchGuidOf(BatchName)}"], _exchange.CallList());
     }
 
     // Per mailbox: the one the protection check excluded is named as excluded, the one in the batch as in the batch that
@@ -993,7 +993,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
 
         await Call(page, handler);
 
-        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {BatchName}"], _exchange.CallList());
+        Assert.Equal([NameCheck, "New-MigrationBatch", $"Start-MigrationBatch {_exchange.BatchGuidOf(BatchName)}"], _exchange.CallList());
         var result = Result(page, handler);
         const string message = $"Migration batch '{BatchName}' was created with 1 mailbox(es), but how far the create got after that could not be confirmed: {FailingLog.Failure}. "
             + "The batch exists. Check it in Migration Status against what was asked for - started, and set to complete by itself - and put right what is missing. Do not create it again.";

@@ -24,8 +24,10 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   detected by the next successful session re-check (see Session Revalidation). A refusal before the first command
   writes nothing; one before a later command leaves what was already written standing and says what was not sent. A
   check that could not be made - a servicer entry that cannot be read included - is told and recorded as
-  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator stops the rest of that
-  row and every later row; a protected mailbox the operator may no longer service refuses its own row
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
+  answer in time included - stops the rest of that row and every later row; a protected mailbox the operator may no
+  longer service refuses its own row. The records, the mails and a run's digest name the account the first check
+  read, not the one the page was opened with
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -52,8 +54,11 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
   detected by the next successful session re-check (see Session Revalidation). A denial refuses with nothing written;
   a check that could not be made - a servicer entry that cannot be read included - is told and recorded as
-  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator refuses every later
-  row; a protected mailbox the operator may no longer service refuses its own row
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
+  answer in time included - refuses every later row; a protected mailbox the operator may no longer service refuses
+  its own row. A Set sent and answered "no entry" whose Add is then refused is recorded as attempted, saying the Add
+  was not sent. The records, the mails and a run's digest name the account the first check read, not the one the
+  page was opened with
 
 ### Exchange Migration (`/migration`)
 
@@ -78,24 +83,45 @@ Check migration eligibility and create move batches between Exchange Online and 
   `MigrationManage` permission when you confirm and again for each mailbox or batch with its Exchange Online connection
   held, just before the command. Each ask reads the app's own access settings and
   whether the session has been revoked; a removal from a directory group is detected by the next successful session
-  re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`;
-  one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
-  refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve asks before each of
-  its up to seven writes; one stopped after some of them says "stopped part-way" and names the steps applied and the
-  steps not attempted, recorded and mailed as that
+  re-check (see Session Revalidation). A refusal sends nothing and is recorded as a `_Denied` row with `refusedAt`
+  (`Authorization` for a policy denial, at the first ask or at the command); one that could not be made says
+  "Authorization could not be re-checked", never a denial. A selection stopped by a refusal says "Stopped part-way",
+  keeps what was queued and marks the rest not attempted; the row refused at its own command names its own mailbox or
+  batch ("Not authorized to StopMigrationUser on bob@...; it was not sent."), and the selection-wide "nothing was done"
+  is only the banner of a refusal before the first write. Approve asks before each of its up to seven writes; one
+  stopped after some of them says "stopped part-way" and names the steps applied and the steps not attempted, recorded
+  and mailed as that
+- **A selection's summary counts each outcome apart** - queued, stopped part-way, not confirmed, refused, not attempted
+  - in the banner, the activity and the administrators' mail (a row per count beside `Succeeded`). A command whose
+  answer never came back is "Not confirmed: Exchange's answer to the command was not received (...)", filed
+  `Undetermined`, never counted refused. A schedule whose time has passed by the moment its command would be sent -
+  after the ask, the connection wait or a retry - is not sent ("That time passed before the schedule could be sent,
+  so nothing was sent."), counted not attempted and recorded with `mutationAttempted` false and `refusedAt`
+  `ScheduleTime`: Exchange takes a past `CompleteAfter` as "complete now". A batch's stored reports are discarded
+  after any write that landed or may have, stopped run or not, with nothing read
 - **A create asks your permission again immediately before each of its writes.** The `MigrationCreate` permission is
   asked when you click Create, before the mailboxes' protection checks, and again - with the connection held, after
   those checks and the batch-name check - before `New-MigrationBatch`, `Start-MigrationBatch` and the auto-complete
-  `Set-MigrationBatch`, each read the same way as above (group removal: see Session Revalidation). A bulk file's
-  mailboxes go in one `New-MigrationBatch`. A refusal before it sends nothing and is the `_Denied` row; one after it
-  leaves the batch made, and the create is **Partial** (below), naming what was not sent. A protected mailbox you
-  service has its servicer grant read again at each ask; one no longer granted refuses the create, and a servicer entry
-  that cannot be read excludes that mailbox, or refuses the create at the send, as "Authorization could not be
-  re-checked", never as a protected principal
+  `Set-MigrationBatch`, each read the same way as above (group removal: see Session Revalidation). Each command is
+  built in full before its ask, so the ask is the last step before the send. A bulk file's mailboxes go in one
+  `New-MigrationBatch`. A refusal before it sends nothing and is the `_Denied` row, with a `_ProtectedExclusion` row
+  for each mailbox the protection check had already excluded; one after it leaves the batch made, and the create is
+  **Partial** (below), naming what was not sent. A protected mailbox you service has its servicer grant read again at
+  each ask; one no longer granted refuses the create. A servicer entry that cannot be read refuses the create at the
+  send as "Authorization could not be re-checked"; at the first check it excludes that mailbox as its own kind - a
+  protected principal whose servicer entry could not be read, counted apart, to be checked again once the entry can be
+  read - never as one that "could not be verified as unprotected"
+- **A create's start and auto-complete go to the batch the create made.** `Start-MigrationBatch` and
+  `Set-MigrationBatch -CompleteAfter` are sent by the `BatchGuid` that `New-MigrationBatch` answered, never by the typed
+  name, which another batch can take while the create waits for its next ask. Microsoft documents the GUID among the
+  values `Set-MigrationBatch -Identity` takes; that `Start-MigrationBatch -Identity` (the same parameter type) takes it
+  too is an assumption to check on dev. An answer that gives no GUID leaves the options unsent: the create is
+  **Partial**, the batch made and its options not applied
 - **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with
-  `refusedAt`; a store that cannot be read says "Authorization could not be re-checked" and queues nothing
+  `refusedAt`; a store that cannot be read - at the policy check or at the snapshot's own read - and an account that
+  gives no usable name say "Authorization could not be re-checked" and queue nothing
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
@@ -205,7 +231,7 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
   Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10
 - Subject and Message ID filters work on every range, including a 90-day one
 - Per-message delivery-detail exports above the live threshold run as background jobs. The notification email carries a link to the Downloadable Reports page (`/message-analysis/reports`), never the export itself, so the data stays behind the login gate
-- Submitting a detail export asks the module's permission and Trace Search afresh as the last step before the job is queued, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made says "Authorization could not be re-checked", never a denial
+- Submitting a detail export asks the module's permission and Trace Search as it starts and afresh as the last step before the job is queued, both held to one signed-in account, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. That account owns the job, is the audit record's operator and - when the notify box was left as the page filled it - is the one notified; an address the operator typed is kept as typed. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made - the section access the job's record is taken from included - says "Authorization could not be re-checked", never a denial
 - A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation), against Trace Search as well as the module's own permission: it runs only while a group that gave its operator Trace Search when it was queued is still allowed for Trace Search. If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Denied, which is never downloadable. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before. A detail export queued before Trace Search was enforced carries no record of it and is refused the same way
 - The notification recipient box is pre-filled with the operator's own address and is freely editable: any address may be added, and clearing it entirely is valid and means no email is sent. The export is still produced and still listed on the Downloadable Reports page. Administrators are never added to the recipient set
 - Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit
@@ -386,7 +412,8 @@ lives first, and reads or writes on that side.
   access and groups, and for a protected mailbox the servicer entry) and whether the session has been revoked; a
   removal from a directory group is detected by the next successful session re-check (see Session Revalidation). A denial refuses with
   nothing written; a check that could not be made is told and recorded as "Authorization could not be re-checked",
-  never as a denial.
+  never as a denial. The change's records and mails name the account the first of these checks read, not the one
+  the page was opened with.
 - **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
   `OnPrem_OutOfOffice_Disable` (a cloud one as `OutOfOffice_Set` or `OutOfOffice_Disable`), with `previousState`,
   `newState` and `writtenIdentity`, the GUID written. An unknown outcome is filed `Undetermined`. A change that was
@@ -911,6 +938,16 @@ tactical account; resetting a Global Administrator is the module's normal operat
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
   and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+- A password to be shown on screen is shown only to the account that asked for it: once Entra has
+  accepted the write, the reset and reveal permissions are asked once more, held to the account of
+  the reset's first ask. A changed account, a revoked session or a withdrawn reveal permission
+  discards the password unshown; the result says the password was changed and could not be shown,
+  and to run the reset again, audited `CloudPasswordReset_DeliveryFailed` with `passwordDelivery:
+  RevealRefused`.
+- A password write or employee-ID save that Entra may have applied without saying so (no answer
+  came back, or an answer such as a gateway time-out) is said as not known, never as "no change
+  was made"; the password is discarded, the audit record is filed Undetermined and the alert is
+  sent NOT CONFIRMED.
 - **Permission**: the reset permission is checked when the reset starts, before the ticket is
   looked up, and again - with the reveal permission as well when the password is to be shown on
   screen - as the last step before each write is sent to Entra: the employee-ID save and the
@@ -1127,9 +1164,17 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
   revoked; a removal from a directory group is detected by the next successful session re-check (Session
   Revalidation). A check that refuses sends nothing; one that could not be made is told and recorded as "Authorization
   could not be re-checked", never as a denial. The record of a refusal carries `refusedAt` and `mutationAttempted:
-  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph answer that does not show whether a
-  write was applied (a gateway time-out, say) is reported as that, never as not done; a group create counts as done
-  only on Graph's 201 Created; a Graph sign-in that fails is said as "Graph sign-in failed; nothing was sent."
+  false`, and `foundAtRecheck: true` when it was found at the last check. A Graph sign-in that fails is said as
+  "Graph sign-in failed; nothing was sent."
+- **Outcome of a write:** a write counts as done only on Graph's completion status - 201 Created for a group create,
+  204 No Content (or 200 OK) for an update, a delete or a member or owner change. A write whose outcome Graph's answer
+  does not show is reported as not known, with "Check the group before trying again", never as done or as not done:
+  an answer that leaves it unknown (a gateway time-out, say), a success that only accepts the request (202 Accepted),
+  or an answer that was lost after the request was sent (a time-out, a dropped connection). Its audit record is filed
+  Undetermined and the administrators' mail is sent NOT CONFIRMED. A request that provably
+  never left (the connection to Graph was never made) is a failure: "Graph could not be reached; nothing was sent."
+- The result of a write is shown above the "not configured" notice; a module configuration that could not be read is
+  told apart from a Secret ID that is not set, from one read of the configuration
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`
@@ -2010,8 +2055,12 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   "Authorization could not be re-checked", never as a denial. The audit record of a refusal
   says what refused (`refusedAt`), that nothing was attempted (`mutationAttempted: false`)
   and, when the last check found it, `foundAtRecheck: true`
-- A create is reported as created only when Graph answers `201 Created`. Any other success is
-  reported, audited and mailed as accepted but not confirmed, with a prompt to refresh the list
+- A create is reported as created only when Graph answers `201 Created`, an edit or a delete only on
+  `204 No Content` (or `200 OK`). Any other success (`202 Accepted`), an answer that leaves the outcome
+  unknown (a gateway time-out, say) and an answer lost after the request was sent are reported as not
+  known, with a prompt to refresh the list before trying again - never as done or as failed: the audit
+  record is filed Undetermined and the administrators' mail is sent NOT CONFIRMED. A request
+  that provably never left is a failure: "Graph could not be reached; nothing was sent."
 - The result of a create, edit or delete is shown above the "not configured" notice, so a
   refusal stays visible; a module configuration that could not be read is told apart from a
   Secret ID that is not set, from one read of the configuration

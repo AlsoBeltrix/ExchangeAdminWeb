@@ -1868,3 +1868,21 @@ proofs; no further Codex pass (spend rule). New lessons added to `brief-d2-commo
 OUTCOME, session check slice 1 review (2026-12-02): the seven admitted items repaired by one Opus agent,
 supervisor-gated at f3c100f6 (12445 xUnit), MERGED 22d4b924, app 2.37.58. No further Codex pass (spend rule):
 the repair range is recorded UNREVIEWED, not clean. Slice 2 is built on it and gets its own one review.
+
+OUTCOME, families B and G review, the group modules (RA) (2026-12-02): the ten admitted items repaired, then
+corrected by the supervisor's order after reading [MS-ADTS] 3.1.1.3.1.2.4 (the alternative DN form `<GUID=...>`
+kept only as the member value of the write; every filter and search base by the object's current name read by
+objectGUID, re-read once after the search). Supervisor-gated at fa0b6735 (12544 xUnit), MERGED 5dbc7727, app
+2.37.59. No further Codex pass (spend rule): recorded UNREVIEWED, not clean. RB (Licensing, Account Lockout)
+and RC (the Graph modules, Cloud Password Reset, Message Analysis) are still in flight.
+
+OUTCOME, Migration and family F review, the permissions modules (RE) (2026-12-02): six of the seven items
+repaired (the servicer note per right is queued LOW: it needs a field on the shared `PermissionResult`),
+supervisor-gated at a524c429 (12564 xUnit), MERGED 5bb1d5b5, app 2.37.60. No further Codex pass (spend rule):
+recorded UNREVIEWED, not clean. The Migration half (RD) and the Graph modules' half of the families B and G
+review (RC) are complete on their branches and in the supervisor's combined trial gate.
+
+OUTCOME, the Graph modules (RC, families B and G review) and Migration (RD, Migration and family F review)
+(2026-12-02): every admitted item repaired on each branch, gated together by the supervisor on one trial tree
+(12626 xUnit), MERGED 966a576b and 238edc9d, app 2.37.61. No further Codex pass (spend rule): recorded
+UNREVIEWED, not clean.

@@ -60,6 +60,8 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         Set(page, "Progress", new ActivityProgressService());
         SetField(page, "operatorPrincipal", principal);
         SetField(page, "currentUser", "EXAMPLE\\jdoe");
+        // The account the page was opened with, whose address the notify box holds.
+        SetField(page, "operatorSid", RecheckBeforeWriteHarness.OperatorSid);
         SetField(page, "ticketNumber", "INC1");
         SetField(page, "recipientInput", "jdoe@contoso.test");
         SetField(page, "recipientTouched", true);

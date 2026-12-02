@@ -544,6 +544,8 @@
                 return;
             }
 
+            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows and the mails name the account this ask read
+
             // What the protected-principal check found of the mailbox joins what the write is allowed on: a protected
             // mailbox is written only while the operator may service it, decided again at every later ask from the
             // servicer entry as it stands then.

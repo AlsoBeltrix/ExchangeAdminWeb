@@ -36,7 +36,7 @@
        included - is shown whatever the availability check below finds at this render. *@
     @if (operationResult != null)
     {
-        <div class="alert @(operationResult.Success ? "alert-success" : "alert-danger") alert-dismissible">
+        <div class="alert @(operationResult.Success ? "alert-success" : operationResult.OutcomeUnknown ? "alert-warning" : "alert-danger") alert-dismissible">
             @operationResult.Message
             <button type="button" class="btn-close" @onclick="() => operationResult = null" disabled="@isOperating"></button>
         </div>
@@ -458,13 +458,19 @@
             operationResult = result;
             completed = result;
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, result.Success, ticket, result.Success ? null : result.Message); }
+            // A write whose outcome is not known is filed and mailed as that - Undetermined, NOT CONFIRMED - never as failed.
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, result.Success, ticket,
+                    result.Success ? null : result.Message, filedAs: FiledAs(result));
+            }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
-                    new Dictionary<string, string> { ["Location"] = auditTarget }, result.Success ? null : result.Message);
+                    new Dictionary<string, string> { ["Location"] = auditTarget }, result.Success ? null : result.Message,
+                    outcomeUnknown: result.OutcomeUnknown);
             }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
 
@@ -567,13 +573,18 @@
             operationResult = result;
             completed = result;
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, result.Success, ticket, result.Success ? null : result.Message); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, result.Success, ticket,
+                    result.Success ? null : result.Message, filedAs: FiledAs(result));
+            }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for NamedLocations delete"); }
 
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", result.Success, ticket,
-                    new Dictionary<string, string> { ["Location"] = target }, result.Success ? null : result.Message);
+                    new Dictionary<string, string> { ["Location"] = target }, result.Success ? null : result.Message,
+                    outcomeUnknown: result.OutcomeUnknown);
             }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for NamedLocations delete"); }
 
@@ -706,6 +717,9 @@
         }
     }
 
+
+    /// <summary>The result a write's row is filed under: Undetermined for one whose outcome is not known, otherwise from its success.</summary>
+    private static AuditResult? FiledAs(NamedLocationResult result) => result.OutcomeUnknown ? AuditResult.Undetermined : null;
 
     /// <summary>
     /// kd-7. A ticket refusal's audit row, in the aud-a28 refusal convention: Failed, the reason the

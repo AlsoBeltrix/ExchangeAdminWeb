@@ -1051,6 +1051,8 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
     [InlineData(false, "during the reads")]
     [InlineData(true, "before the connection")]
     [InlineData(false, "before the connection")]
+    [InlineData(true, "during the last ask")]
+    [InlineData(false, "during the last ask")]
     public async Task ACancelBeforeTheExchangeOnlineWrite_OfAGranteeWithNoOnPremisesAccount_LeavesAsAWriteNeverSent(bool grant, string when)
     {
         if (!grant)
@@ -1067,6 +1069,17 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
                 if (command == "Get-Recipient" && ++reads == 3)
                     cancel.Cancel();
             };
+        }
+        else if (when == "during the last ask")
+        {
+            // The first ask is made before the connection is borrowed; the second, the connection held and the reads
+            // done, immediately before the write: the cancel is made while that one is answered, and it allows.
+            authority = Asking(n =>
+            {
+                if (n == 2)
+                    cancel.Cancel();
+                return true;
+            });
         }
         else
         {
@@ -3231,7 +3244,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
 
         // The module's permission and the protection check are asked before the bindings, where they were.
         var validated = onPrem.IndexOf("await Validator.ValidateTargetMailboxAsync(", StringComparison.Ordinal);
-        var gate = onPrem.IndexOf("if ((await permission.AskOperatorAsync()).Refusal is { } refusal)", StringComparison.Ordinal);
+        var gate = onPrem.IndexOf("if (firstAsk.Refusal is { } refusal)", StringComparison.Ordinal);
         Assert.True(gate > 0 && gate < validated && validated < bind);
 
         // Each side's row is written by the piece a CSV row's are written by, handed the single change's action names.

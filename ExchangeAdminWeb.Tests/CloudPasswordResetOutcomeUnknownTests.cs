@@ -52,7 +52,7 @@ public class CloudPasswordResetOutcomeUnknownTests
             save =>
             {
                 Assert.Equal("CloudPasswordReset_EmployeeIdSet", Text(save, "action"));
-                Assert.Equal("Failed", Text(save, "result"));
+                Assert.Equal("Undetermined", Text(save, "result"));
                 Assert.Equal("WriteIndeterminate", Text(save, "employeeIdFill"));
                 Assert.Equal(SaveNotKnown, Text(save, "error"));
             },
@@ -67,6 +67,15 @@ public class CloudPasswordResetOutcomeUnknownTests
         Assert.False(saveAlert.Success);
         Assert.Equal("WriteIndeterminate", saveAlert.Details["Outcome"]);
         Assert.Equal(SaveNotKnown, saveAlert.Details["Result"]);
+        AssertMailedAsNotConfirmed(run, "Cloud password reset: employee ID");
+    }
+
+    // The mail of a write whose outcome is not known says NOT CONFIRMED, never FAILED.
+    private static void AssertMailedAsNotConfirmed(CloudPasswordResetPageRun run, string action)
+    {
+        var mail = Assert.Single(run.AdminMails(action));
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -92,5 +101,7 @@ public class CloudPasswordResetOutcomeUnknownTests
         var row = Assert.Single(run.AuditRows());
         Assert.Equal("Indeterminate", Text(row, "passwordDelivery"));
         Assert.Equal("WriteIndeterminate", Text(row, "refusalReason"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        AssertMailedAsNotConfirmed(run, "Cloud password reset");
     }
 }

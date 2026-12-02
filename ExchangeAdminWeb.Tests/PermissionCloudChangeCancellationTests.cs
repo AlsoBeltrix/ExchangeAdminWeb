@@ -101,20 +101,21 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
     /// <paramref name="page"/>'s single change of <see cref="Other"/>'s access to <see cref="Target"/> - Full Access and Send
     /// As, or Reviewer - over <paramref name="pool"/>, under <paramref name="cancellationToken"/>.
     /// </summary>
-    private Task<PermissionResult> Change(string page, bool grant, ExoConnectionPool pool, CancellationToken cancellationToken)
+    private Task<PermissionResult> Change(string page, bool grant, ExoConnectionPool pool, CancellationToken cancellationToken, WriteAuthority? authority = null)
     {
         var validated = ExchangeWriteHarness.Validated(TargetMailbox);
         var service = CloudService(page, pool);
+        authority ??= WriteAuthorityStandIn.Allowing();
         return (page, grant) switch
         {
             (MailboxPage, true) => ((MailboxPermissionService)service).AddMailboxPermissionsAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, autoMapping: false, cancellationToken, authority: WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, fullAccess: true, sendAs: true, autoMapping: false, cancellationToken, authority: authority),
             (MailboxPage, false) => ((MailboxPermissionService)service).RemoveMailboxPermissionsAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, authority: WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, authority: authority),
             (CalendarPage, true) => ((CalendarPermissionService)service).SetCalendarPermissionAsync(
-                Target, validated, Other, CalendarAccessRight.Reviewer, cancellationToken, WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, CalendarAccessRight.Reviewer, cancellationToken, authority),
             (CalendarPage, false) => ((CalendarPermissionService)service).RemoveCalendarPermissionAsync(
-                Target, validated, Other, cancellationToken, WriteAuthorityStandIn.Allowing()),
+                Target, validated, Other, cancellationToken, authority),
             _ => throw new ArgumentOutOfRangeException(nameof(page), page, "not a page these tests drive"),
         };
     }
@@ -186,6 +187,30 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
 
         Assert.Empty(_h.Writes); // first: a change sent after the cancel fails here, naming what it sent
         Assert.NotEmpty(_h.CallsTo("Get-Recipient")); // its reads ran: the look before the first write ended it
+        var notSent = Assert.IsType<PermissionWriteNotSubmittedException>(outcome);
+        Assert.IsAssignableFrom<OperationCanceledException>(notSent.InnerException);
+        Assert.True(PermissionChangeFailure.CancelledBeforeItWasSent(notSent, cancel.Token));
+    }
+
+    // The ask immediately before the first write command can wait up to its bound: a cancel made while it is answered - here
+    // as the ask is answered, allowing - is seen after it, before the command. Nothing is written, and the change leaves as
+    // a cancellation never sent.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task ACancelWhileTheAskBeforeTheFirstWriteIsAnswered_SendsNothing_AndLeavesAsACancelNeverSent(string page, bool grant)
+    {
+        if (!grant)
+            _h.HoldsACalendarEntry(Other);
+        using var cancel = new CancellationTokenSource();
+        var authority = WriteAuthorityStandIn.Permission(_ =>
+        {
+            cancel.Cancel();
+            return true;
+        }).ForTarget(TargetProtection.NotProtected);
+
+        var outcome = await Record.ExceptionAsync(() => Change(page, grant, _h.Pool, cancel.Token, authority).WaitAsync(Bound, TestContext.Current.CancellationToken));
+
+        Assert.Empty(_h.Writes); // first: a change sent after the cancel fails here, naming what it sent
         var notSent = Assert.IsType<PermissionWriteNotSubmittedException>(outcome);
         Assert.IsAssignableFrom<OperationCanceledException>(notSent.InnerException);
         Assert.True(PermissionChangeFailure.CancelledBeforeItWasSent(notSent, cancel.Token));
@@ -580,6 +605,25 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         Assert.Equal(Cancelled, Text(record, "error"));
         Assert.Equal(TargetMailbox.ToString("D"), Text(record, ValidatedMailbox.AuditKey));
         Assert.Empty(Notifications());
+    }
+
+    // The account the change's first ask read names its record and the administrators' mail - not a name the page held
+    // from when it was opened.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task TheRecordAndTheMail_NameTheAccountTheFirstAskRead_NotTheOneThePageWasOpenedWith(string page)
+    {
+        if (page == CalendarPage)
+            _h.HoldsACalendarEntry(Other);
+        var component = SubmitPage(page, grant: true, new RecordingProgress(), CloudService(page, _h.Pool));
+        SetField(component, "currentUser", @"CONTOSO\earlier");
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var record = Assert.Single(_h.AuditRows());
+        Assert.Equal("jdoe", Text(record, "user")); // the record keeps the account's name without its domain
+        await _email!.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<string?>());
     }
 
     /// <summary>Every mail the page asked to send: to the administrators, to the user, to the mailbox owner.</summary>
