@@ -616,7 +616,11 @@ public class SelfServiceGroupService
 
             // The member, read again by objectGUID, must still be where its protection check was made; the group's own
             // checks below are all made here, on this read (self-service consults no Protected Group Targets).
-            if (GroupManagementService.ChangedSinceItsChecks(ps, credential, controller, null, groupDn, memberGuid, member.DistinguishedName!) is { } changed)
+            // The member is read on a writable controller of its own domain: this one, or one located the same way.
+            var (memberController, memberNotLocated) = GroupManagementService.MemberControllerOf(ps, controller, groupDn, member.DistinguishedName!);
+            if (memberController is null)
+                return (MembershipChangeResult.From(memberNotLocated!), null);
+            if (GroupManagementService.ChangedSinceItsChecks(ps, credential, controller, null, groupDn, memberGuid, member.DistinguishedName!, memberController) is { } changed)
                 return (MembershipChangeResult.From(changed), null);
 
             // Whether the target is a SECURITY group decides if the affected user is notified (AC10,
@@ -641,10 +645,12 @@ public class SelfServiceGroupService
             // target gate - that path acts with the app's privileged credential.
 
             // Idempotent desired-state (slice 5a): only write if the current membership requires it.
-            // Uses the member DN resolved once above - no second resolution. A membership that cannot
-            // be read throws, as before.
-            var present = GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberGuid, controller);
-            var plan = MembershipChangeReconciler.PlanWrite(operation, present);
+            // Uses the member bound once above - no second resolution. A membership that cannot be read
+            // is refused with nothing written.
+            var membership = GroupManagementService.ReadDirectMembership(ps, credential, groupGuid, memberGuid, controller, memberController);
+            if (membership == GroupManagementService.DirectMembership.Unreadable)
+                return (MembershipChangeResult.From(GroupManagementService.MembershipUnreadRefusal()), null);
+            var plan = MembershipChangeReconciler.PlanWrite(operation, membership == GroupManagementService.DirectMembership.Member);
             if (plan == MembershipWriteAction.AlreadySatisfied)
             {
                 // No write happened, so no affected-user notification (MembershipChanged stays false).
@@ -686,7 +692,7 @@ public class SelfServiceGroupService
             // that is the group's stored link, not this cmdlet's binding.
             ps.AddParameter("Server", controller);
 
-            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller);
+            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller, memberController);
             runspace = null;
             ps = null;
             return (null, new PreparedMembershipChange(prepared, isSecurityGroup));

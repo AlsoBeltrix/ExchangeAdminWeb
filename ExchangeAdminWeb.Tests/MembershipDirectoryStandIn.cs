@@ -11,9 +11,11 @@ namespace ExchangeAdminWeb.Tests;
 /// controller located for the domain. Every call is announced as it is taken, with the server it named.
 /// </summary>
 /// <remarks>
-/// It answers every form a write or a read can take - an object named by its objectGUID or by its distinguished name,
-/// a member value or a filter naming the member either way - as the directory would, so a test tells the forms apart
-/// only by what the directory holds when the call is made.
+/// An object is read by its objectGUID or by its distinguished name, and a write's member value names it either way,
+/// <c>&lt;GUID=...&gt;</c> included - the one use of that alternative form Microsoft's specification states. A filter or a
+/// search base that carries an alternative form is REFUSED, as a directory error: whether a controller resolves it there
+/// is not established, and a filter it did not resolve would match nothing rather than fail. A search base is a
+/// distinguished name, never a bare GUID.
 /// </remarks>
 public sealed class MembershipDirectoryStandIn
 {
@@ -61,6 +63,12 @@ public sealed class MembershipDirectoryStandIn
 
     public bool WritesFail { get; set; }
 
+    /// <summary>
+    /// A controller that does not honour a member value in the alternative form: null, the default, honours it; true
+    /// refuses the write with an error; false takes the write and changes nothing.
+    /// </summary>
+    public bool? AlternativeMemberValueRefused { get; set; }
+
     public List<string> Calls { get; } = [];
 
     /// <summary>Each call, with the server it named (the domain asked for, for the locator); null where it named none.</summary>
@@ -71,7 +79,14 @@ public sealed class MembershipDirectoryStandIn
     /// <summary>Each member value a write carried, as it carried it.</summary>
     public List<string?> WrittenMembers { get; } = [];
 
+    /// <summary>Raised as each call is taken, before the directory answers it.</summary>
     public event Action<string>? Seen;
+
+    /// <summary>Raised once a membership search, or a read of an object by its identity, has been answered.</summary>
+    public event Action<string>? Answered;
+
+    /// <summary>Announces that a call has been answered.</summary>
+    public void Answer(string call) => Answered?.Invoke(call);
 
     public void Add(Guid id, string dn, bool isGroup = false, bool grantsCaller = true)
     {
@@ -178,17 +193,26 @@ public sealed class MembershipDirectoryStandIn
     }
 
     /// <summary>
-    /// A membership search: based at one group (by its objectGUID or its name, base scope) or across the directory, with
-    /// a filter naming the group and the member. The answer: <c>Error</c> for a base that is not there, otherwise
-    /// <c>Row</c> when the group holds the member.
+    /// A membership search: based at one group (by the name it has now, base scope) or across the directory, with a
+    /// filter naming the group and the member. The answer: <c>Error</c> for a base that is not there or an alternative
+    /// form in the base or the filter, otherwise <c>Row</c> when the group holds the member.
     /// </summary>
     public Hashtable Membership(string searchBase, string filter)
     {
+        var answer = MembershipAnswer(searchBase, filter);
+        Answer(MembershipCall);
+        return answer;
+    }
+
+    private Hashtable MembershipAnswer(string searchBase, string filter)
+    {
         lock (_lock)
         {
+            if (AlternativeFormRefusal(searchBase, filter) is { } refused)
+                return new Hashtable { ["Error"] = refused };
             if (!string.IsNullOrEmpty(searchBase))
             {
-                if (Find(BaseIdentity(searchBase)) is not { } based || !based.Entry.Readable)
+                if (Find(searchBase) is not { } based || !based.Entry.Readable || Guid.TryParse(searchBase, out _))
                     return new Hashtable { ["Error"] = $"Directory object not found: '{searchBase}' (stand-in)." };
                 return based.Entry.Members.Any(member => MemberFilterNames(filter, member))
                     ? new Hashtable { ["Row"] = Row(based) }
@@ -209,16 +233,37 @@ public sealed class MembershipDirectoryStandIn
         }
     }
 
-    /// <summary>Whether a cycle probe's filter finds its target inside its candidate.</summary>
-    public bool Cycle(string filter)
+    /// <summary>
+    /// A cycle probe: <c>Error</c> for a filter the directory refuses, otherwise <c>Row</c> when its filter finds its
+    /// target inside its candidate.
+    /// </summary>
+    public Hashtable Cycle(string filter)
     {
         lock (_lock)
         {
+            if (AlternativeFormRefusal(null, filter) is { } refused)
+                return new Hashtable { ["Error"] = refused };
             return _contains.Any(pair =>
                 _objects[pair.Target].Readable
-                && (filter == GroupManagementService.BuildCycleProbeFilter(pair.Target, pair.Candidate)
-                    || filter == GroupManagementService.BuildCycleProbeFilter(_objects[pair.Target].Dn, _objects[pair.Candidate].Dn)));
+                && (filter == GroupManagementService.BuildCycleProbeFilter(pair.Target, _objects[pair.Candidate].Dn)
+                    || filter == GroupManagementService.BuildCycleProbeFilter(_objects[pair.Target].Dn, _objects[pair.Candidate].Dn)))
+                ? new Hashtable { ["Row"] = "the candidate" }
+                : [];
         }
+    }
+
+    /// <summary>
+    /// The directory's error for an alternative form of a distinguished name (<c>&lt;GUID=...&gt;</c> and the like) in a
+    /// filter or as a search base; null for none. The form is accepted only as a member value in a write, the one use
+    /// Microsoft's specification states, so a call that relies on it anywhere else fails here rather than being answered.
+    /// </summary>
+    private static string? AlternativeFormRefusal(string? searchBase, string? filter)
+    {
+        if (!string.IsNullOrEmpty(searchBase) && searchBase.TrimStart().StartsWith('<'))
+            return $"An alternative form of a distinguished name is not accepted as a search base: '{searchBase}' (stand-in).";
+        if (!string.IsNullOrEmpty(filter) && filter.Contains("=<", StringComparison.Ordinal))
+            return $"An alternative form of a distinguished name is not accepted in a filter: '{filter}' (stand-in).";
+        return null;
     }
 
     /// <summary>A membership write to the group an identity names now: null when it took, otherwise the directory's error.</summary>
@@ -233,6 +278,8 @@ public sealed class MembershipDirectoryStandIn
                 return "The server is unwilling to process the request (stand-in).";
             if (Find(identity) is not { } group || !group.Entry.Readable)
                 return $"Directory object not found: '{identity}' (stand-in).";
+            if (AlternativeMemberValueRefused is { } refused && value is not null && value.StartsWith('<'))
+                return refused ? $"The name reference is invalid: '{value}' (stand-in)." : null;
             if (value is null || MemberValueNames(value) is not { } member)
                 return $"The name reference is invalid: '{value}' (stand-in).";
             if (add is not null)
@@ -267,6 +314,7 @@ public sealed class MembershipDirectoryStandIn
             if ($PSBoundParameters.ContainsKey('Identity')) {
                 $global:Dir.Record('{{ObjectReadCall}}', $Server)
                 $found = $global:Dir.Read("$Identity")
+                $global:Dir.Answer('{{ObjectReadCall}}')
                 if ($null -ne $found) { [pscustomobject]$found } else { Write-Error "Cannot find an object with identity: '$Identity' (stand-in)." }
                 return
             }
@@ -279,7 +327,9 @@ public sealed class MembershipDirectoryStandIn
             [CmdletBinding()] param($Identity, $LDAPFilter, $Properties, $Credential, $Server)
             if ($PSBoundParameters.ContainsKey('LDAPFilter')) {
                 $global:Dir.Record('{{CycleCall}}', $Server)
-                if ($global:Dir.Cycle("$LDAPFilter")) { [pscustomobject]@{ DistinguishedName = 'the candidate' } }
+                $answer = $global:Dir.Cycle("$LDAPFilter")
+                if ($answer.Error) { Write-Error $answer.Error; return }
+                if ($answer.Row) { [pscustomobject]@{ DistinguishedName = $answer.Row } }
                 return
             }
             if ($Properties -contains 'nTSecurityDescriptor') {
@@ -324,12 +374,7 @@ public sealed class MembershipDirectoryStandIn
         return null;
     }
 
-    private static string BaseIdentity(string searchBase) =>
-        searchBase.StartsWith("<GUID=", StringComparison.OrdinalIgnoreCase) && searchBase.EndsWith('>')
-            ? searchBase[6..^1]
-            : searchBase;
-
-    // A member value names an object by its objectGUID (<GUID=...>) or by the name it has now.
+    // A member value in a write names an object by its objectGUID (<GUID=...>) or by the name it has now.
     private Guid? MemberValueNames(string value)
     {
         if (value.StartsWith("<GUID=", StringComparison.OrdinalIgnoreCase) && value.EndsWith('>'))
@@ -338,8 +383,7 @@ public sealed class MembershipDirectoryStandIn
     }
 
     private bool MemberFilterNames(string filter, Guid member) =>
-        filter == $"(member=<GUID={member}>)"
-        || filter == $"(member={ProtectedPrincipalService.EscapeLdapFilter(_objects[member].Dn)})";
+        filter == $"(member={ProtectedPrincipalService.EscapeLdapFilter(_objects[member].Dn)})";
 
     private static Hashtable Row((Guid Id, Entry Entry) hit) => new()
     {

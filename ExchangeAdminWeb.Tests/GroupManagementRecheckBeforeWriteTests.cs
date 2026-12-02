@@ -549,6 +549,143 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains("would create a membership cycle", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // ---- a change inside a read: after its names were read, before it answered ---------------------------------------
+
+    public static TheoryData<string, string> WritesAndChanges()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var write in new[] { "Add", "Remove" })
+            foreach (var change in new[] { "member renamed", "member's name taken", "group renamed" })
+                data.Add(write, change);
+        return data;
+    }
+
+    private void Change(string change)
+    {
+        if (change == "group renamed")
+        {
+            _dir.Move(GroupGuid, RenamedGroupDn);
+            return;
+        }
+        _dir.Move(Id(0), RenamedMemberDn);
+        if (change == "member's name taken")
+            _dir.Add(NameTaker, People[0].Dn);
+    }
+
+    // The member or the group changes inside the membership read before the write - after the read named them by the
+    // names they had, before it answered: the answer says nothing of them, so nothing is written and the refusal says so,
+    // recorded as nothing attempted - never "already a member" or "not a member".
+    [Theory]
+    [MemberData(nameof(WritesAndChanges))]
+    public async Task AChangeInsideTheMembershipReadBeforeTheWrite_IsRefused_AndNothingIsWritten(string write, string change)
+    {
+        var page = PageFor(write);
+        InsideTheMembershipRead(1, () => Change(change));
+
+        await Run(page, write);
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write == "Remove", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.MembershipUnreadStep, foundAtRecheck: false);
+        var shown = RenderedText(page);
+        Assert.Contains("The group's membership could not be read, so nothing was written; load the group again.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("already a member", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("not a member", shown, StringComparison.Ordinal);
+    }
+
+    // The member or the group changes inside the read-back: the change is "could not be confirmed", never done.
+    [Theory]
+    [MemberData(nameof(WritesAndChanges))]
+    public async Task AChangeInsideTheReadBack_LeavesTheChangeNotConfirmed(string write, string change)
+    {
+        var page = PageFor(write);
+        InsideTheMembershipRead(2, () => Change(change));
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to" : "removed from", shown, StringComparison.Ordinal);
+    }
+
+    // The group being added is renamed while the cycle probe is asked, after the probe named it: the probe's answer says
+    // nothing of it, so the add - which would close a cycle - is refused as a nesting check that could not be made.
+    [Fact]
+    public async Task ACandidateRenamedInsideTheCycleProbe_IsRefused_AndNothingIsWritten()
+    {
+        _dir.Contains(Guid.Parse(Nested.Guid), GroupGuid);
+        var page = NewPage([]);
+        _dir.Seen += call =>
+        {
+            if (call == MembershipDirectoryStandIn.CycleCall)
+                _dir.Move(Guid.Parse(Nested.Guid), "CN=Ops Team Renamed,OU=Groups,DC=contoso,DC=test");
+        };
+        SetField(page, "newMember", Nested.Name);
+        SetField(page, "newMemberSelection", new ADSearchResult(Nested.Name, Nested.Dn, null, null, null, "group", ObjectGuid: Nested.Guid));
+
+        await Call(page, "AddMember");
+
+        Assert.Contains(MembershipDirectoryStandIn.CycleCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.False(_dir.HasMember(GroupGuid, Guid.Parse(Nested.Guid)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains(GroupManagementService.CandidateUnreadForCycle, RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // The group being added cannot be read when the cycle probe is to be asked: the probe cannot name it, so the add is
+    // refused, said plainly, and nothing is written.
+    [Fact]
+    public async Task ACandidateUnreadableAtTheCycleProbe_IsRefused_AndNothingIsWritten()
+    {
+        var page = NewPage([]);
+        // After the membership read has answered, the next object read is that read's own re-read of the candidate; the
+        // one after it is the read that names the candidate for the probe.
+        var answered = false;
+        var readsAfter = 0;
+        _dir.Answered += call => answered |= call == MembershipDirectoryStandIn.MembershipCall;
+        _dir.Seen += call =>
+        {
+            if (answered && call == MembershipDirectoryStandIn.ObjectReadCall && ++readsAfter == 2)
+                _dir.SetReadable(Guid.Parse(Nested.Guid), false);
+        };
+        SetField(page, "newMember", Nested.Name);
+        SetField(page, "newMemberSelection", new ADSearchResult(Nested.Name, Nested.Dn, null, null, null, "group", ObjectGuid: Nested.Guid));
+
+        await Call(page, "AddMember");
+
+        Assert.Equal(2, readsAfter);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.CycleCall, _dir.Calls);
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.Contains(GroupManagementService.CandidateUnreadForCycle, RenderedText(page), StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string, bool> WritesAndRefusals() => new()
+    {
+        { "Add", true }, { "Add", false }, { "Remove", true }, { "Remove", false },
+    };
+
+    // A controller that does not honour the member named by its objectGUID in the write - it refuses the value, or takes
+    // the write and changes nothing: the read-back finds the membership as it was, so the change is failed, never done.
+    [Theory]
+    [MemberData(nameof(WritesAndRefusals))]
+    public async Task AWriteWhoseMemberValueIsNotHonoured_IsNeverDone(string write, bool refused)
+    {
+        var page = PageFor(write);
+        _dir.AlternativeMemberValueRefused = refused;
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write == "Remove", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.DoesNotContain(write == "Add" ? "added to" : "removed from", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // The group is gone by the time it is read back - a removal that did not take, or an add: the read-back is one
     // observation of the group itself, so a group that is not there is "could not be confirmed", never "removed" or
     // "already absent".
@@ -641,8 +778,26 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         DistinguishedName = person.Dn,
     };
 
-    // Runs once, at the n-th read of the membership.
+    // Runs once, as soon as the n-th read of the membership has been answered - its search, and the read of the member
+    // again that ends it.
     private void AtTheMembershipRead(int n, Action action)
+    {
+        var reads = 0;
+        var searched = false;
+        _dir.Answered += call =>
+        {
+            if (searched && call == MembershipDirectoryStandIn.ObjectReadCall)
+            {
+                searched = false;
+                action();
+            }
+            else if (call == MembershipDirectoryStandIn.MembershipCall && ++reads == n)
+                searched = true;
+        };
+    }
+
+    // Runs once, inside the n-th read of the membership: after the names it uses were read, before it is answered.
+    private void InsideTheMembershipRead(int n, Action action)
     {
         var reads = 0;
         _dir.Seen += call =>

@@ -110,7 +110,7 @@ public class GroupMemberNestingProtectionTests
         // no membership read of its own.
         var selfService = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
-        Assert.Contains("GroupManagementService.IsDirectMemberOf(", selfService, StringComparison.Ordinal);
+        Assert.Contains("GroupManagementService.ReadDirectMembership(", selfService, StringComparison.Ordinal);
         Assert.DoesNotContain("IsMemberOfGroup(", selfService, StringComparison.Ordinal);
 
         var text = AdminServiceText();
@@ -577,13 +577,17 @@ public class GroupMemberNestingProtectionTests
             Assert.True(end > start, $"{label}: could not bound the membership probe - update the tripwire.");
             var body = text[start..end];
 
-            // One observation, based at the group itself by its objectGUID: a missing group is an error, not "not a member".
-            Assert.Contains("AddParameter(\"SearchBase\", MemberBinding(groupGuid))", body, StringComparison.Ordinal);
+            // One observation, based at the group itself by the name it has now, read by its objectGUID: a missing group is
+            // an error, not "not a member". The alternative form of a name is never put in a search base or a filter.
+            Assert.Contains("ReadDnByGuid(ps, credential, memberGuid, memberServer)", body, StringComparison.Ordinal);
+            Assert.Contains("ReadDnByGuid(ps, credential, groupGuid, server)", body, StringComparison.Ordinal);
+            Assert.Contains("AddParameter(\"SearchBase\", groupDn)", body, StringComparison.Ordinal);
             Assert.Contains("AddParameter(\"SearchScope\", \"Base\")", body, StringComparison.Ordinal);
-            Assert.Contains("BuildMemberLinkFilter(memberGuid)", body, StringComparison.Ordinal);
+            Assert.Contains("BuildMemberLinkFilter(memberDn)", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("MemberBinding(", body, StringComparison.Ordinal);
             Assert.Single(Regex.Matches(body, Regex.Escape("AddCommand(\"Get-ADObject\")")));
             // The probe asks the operation's one located controller of the group's domain, which its caller names.
-            Assert.Contains(", string server)", body, StringComparison.Ordinal);
+            Assert.Contains("string server, string memberServer)", body, StringComparison.Ordinal);
             Assert.Contains("AddParameter(\"Server\", server)", body, StringComparison.Ordinal);
             Assert.DoesNotContain("ServerFromDn(", body, StringComparison.Ordinal);
             // The back-link shape reported a real cross-domain membership as absent, which turned
@@ -618,8 +622,8 @@ public class GroupMemberNestingProtectionTests
         // The write, the pre-check and the read-back must speak about the SAME group - by its objectGUID - and the same
         // member - by its objectGUID too - or a successful remove cannot be confirmed (Known Failure Class #2).
         Assert.Equal(2, Regex.Matches(body, Regex.Escape("AddParameter(\"Identity\", groupGuid.ToString())")).Count);
-        Assert.Contains("GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, memberGuid, controller)", body, StringComparison.Ordinal);
-        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller)", body, StringComparison.Ordinal);
+        Assert.Contains("GroupManagementService.ReadDirectMembership(ps, credential, groupGuid, memberGuid, controller, memberController)", body, StringComparison.Ordinal);
+        Assert.Contains("new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, memberGuid, controller, memberController)", body, StringComparison.Ordinal);
         Assert.Contains("prepared.Write.ReadBack(", body, StringComparison.Ordinal);
         // The write acts on the GROUP object, so it goes to the controller located for the GROUP's domain before any
         // other read - the member may well live elsewhere. Same rule as the admin module's writes.
@@ -649,7 +653,7 @@ public class GroupMemberNestingProtectionTests
         Assert.True(iResolve >= 0 && iDenial > iResolve, "Gate region not found - tripwire is stale.");
         Assert.DoesNotContain("if (resolvedMember.IsGroup)", body[iResolve..iDenial], StringComparison.Ordinal);
         var iSelf = body.IndexOf("IsSelfNest(resolvedGroupDn, candidateDn)", StringComparison.Ordinal);
-        var iCycle = body.IndexOf("BuildCycleProbeFilter(groupGuid, candidateGuid)", StringComparison.Ordinal);
+        var iCycle = body.IndexOf("BuildCycleProbeFilter(groupGuid, candidateNow)", StringComparison.Ordinal);
         var iFailClosed = body.IndexOf("The nesting check could not be completed.", StringComparison.Ordinal);
         var iWrite = body.IndexOf("AddParameter(\"Add\", BuildMemberAttributeWrite(candidateGuid))", StringComparison.Ordinal);
         // The read-back is the issued write's own (ConfirmAdd), by the group's objectGUID.

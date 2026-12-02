@@ -533,6 +533,95 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
             RenderedText(page), StringComparison.Ordinal);
     }
 
+    // ---- a change inside a read: after its names were read, before it answered ---------------------------------------
+
+    public static TheoryData<string, string> WritesAndChanges()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var write in new[] { "Add", "Remove", "Listed" })
+            foreach (var change in new[] { "member renamed", "member's name taken", "group renamed" })
+                data.Add(write, change);
+        return data;
+    }
+
+    private void Change(string change)
+    {
+        if (change == "group renamed")
+        {
+            _dir.Move(GroupGuid, RenamedGroupDn);
+            return;
+        }
+        _dir.Move(Id(0), RenamedMemberDn);
+        if (change == "member's name taken")
+            _dir.Add(NameTaker, People[0].Dn);
+    }
+
+    // The member or the group changes inside the membership read before the write - after the read named them by the
+    // names they had, before it answered: the answer says nothing of them, so nothing is written and the refusal says so,
+    // recorded as nothing attempted - never "already a member" or "not a member".
+    [Theory]
+    [MemberData(nameof(WritesAndChanges))]
+    public async Task AChangeInsideTheMembershipReadBeforeTheWrite_IsRefused_AndNothingIsWritten(string write, string change)
+    {
+        var page = PageFor(write);
+        InsideTheMembershipRead(1, () => Change(change));
+
+        await Run(page, write);
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.MembershipUnreadStep, foundAtRecheck: false);
+        var shown = RenderedText(page);
+        Assert.Contains("The group's membership could not be read, so nothing was written; load the group again.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("already a member", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("not a member", shown, StringComparison.Ordinal);
+    }
+
+    // The member or the group changes inside the read-back: the change is "could not be confirmed", never done.
+    [Theory]
+    [MemberData(nameof(WritesAndChanges))]
+    public async Task AChangeInsideTheReadBack_LeavesTheChangeNotConfirmed(string write, string change)
+    {
+        var page = PageFor(write);
+        InsideTheMembershipRead(2, () => Change(change));
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.Contains("could not be confirmed", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", shown, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string, bool> WritesAndRefusals()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var write in new[] { "Add", "Remove", "Listed" })
+            foreach (var refused in new[] { true, false })
+                data.Add(write, refused);
+        return data;
+    }
+
+    // A controller that does not honour the member named by its objectGUID in the write - it refuses the value, or takes
+    // the write and changes nothing: the read-back finds the membership as it was, so the change is failed, never done.
+    [Theory]
+    [MemberData(nameof(WritesAndRefusals))]
+    public async Task AWriteWhoseMemberValueIsNotHonoured_IsNeverDone(string write, bool refused)
+    {
+        var page = PageFor(write);
+        _dir.AlternativeMemberValueRefused = refused;
+
+        await Run(page, write);
+
+        Assert.Contains(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.DoesNotContain(write == "Add" ? "added to the group" : "removed from the group", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // ---- one located controller -----------------------------------------------------------------------------------
 
     // One writable controller of the group's domain is located from the group's first read, and every call after it -
@@ -633,8 +722,26 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         IsRemovable = true,
     };
 
-    // Runs once, at the n-th read of the membership.
+    // Runs once, as soon as the n-th read of the membership has been answered - its search, and the read of the member
+    // again that ends it.
     private void AtTheMembershipRead(int n, Action action)
+    {
+        var reads = 0;
+        var searched = false;
+        _dir.Answered += call =>
+        {
+            if (searched && call == MembershipDirectoryStandIn.ObjectReadCall)
+            {
+                searched = false;
+                action();
+            }
+            else if (call == MembershipDirectoryStandIn.MembershipCall && ++reads == n)
+                searched = true;
+        };
+    }
+
+    // Runs once, inside the n-th read of the membership: after the names it uses were read, before it is answered.
+    private void InsideTheMembershipRead(int n, Action action)
     {
         var reads = 0;
         _dir.Seen += call =>
