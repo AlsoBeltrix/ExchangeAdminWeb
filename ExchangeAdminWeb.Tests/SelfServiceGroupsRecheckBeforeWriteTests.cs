@@ -291,6 +291,35 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         Assert.StartsWith("Stopped part-way", mail.Error, StringComparison.Ordinal);
     }
 
+    // After the operator's own permission stops a batch, nothing more is read or shown on that operator's authority: the
+    // member list is not read again, and the result says so.
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task ABatchStoppedByThePermission_DoesNotReadTheMemberListAgain(string write)
+    {
+        var page = BatchPageFor(write);
+        AtTheMembershipRead(3, () => _h.Permitted = false);
+
+        await RunBatch(page, write);
+
+        Assert.Equal(1, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(0, _service.MemberListReads);
+        Assert.Contains("The member list was not refreshed.", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // A batch that ran to its end reads the member list once, as before.
+    [Theory]
+    [MemberData(nameof(Batches))]
+    public async Task ABatchThatRanToItsEnd_ReadsTheMemberListOnce(string write)
+    {
+        var page = BatchPageFor(write);
+
+        await RunBatch(page, write);
+
+        Assert.Equal(3, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(1, _service.MemberListReads);
+    }
+
     // Refused at the first member's write: nothing was attempted, and the batch is recorded as the refusal it is.
     [Theory]
     [MemberData(nameof(Batches))]
@@ -687,9 +716,16 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
             (string username, string password, string domain) creds, string memberObjectGuid, string? memberDn) =>
             Principal(People.Single(p => p.Guid == memberObjectGuid));
 
+        private int _memberListReads;
+
+        public int MemberListReads => _memberListReads;
+
         public override Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(
-            string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid) =>
-            Task.FromResult<IReadOnlyList<GroupMember>>(People.Where(p => dir.HasMember(GroupGuid, Guid.Parse(p.Guid))).Select(Listed).ToList());
+            string callerSid, IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids, string groupObjectGuid)
+        {
+            Interlocked.Increment(ref _memberListReads);
+            return Task.FromResult<IReadOnlyList<GroupMember>>(People.Where(p => dir.HasMember(GroupGuid, Guid.Parse(p.Guid))).Select(Listed).ToList());
+        }
 
         private ResolvedDirectoryPrincipal Principal((string Upn, string Name, string Dn, string Guid) person)
         {

@@ -270,6 +270,35 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.StartsWith("Stopped part-way", mail.Error, StringComparison.Ordinal);
     }
 
+    // After the operator's own permission stops a batch - withdrawn, or the signed-in account changed - nothing more is
+    // read or shown on that operator's authority: the member list is not read again, and the result says so.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ABatchStoppedByThePermission_DoesNotReadTheMemberListAgain(string write)
+    {
+        var page = BatchPageFor(write);
+        AtTheMembershipRead(3, () => _h.Permitted = false);
+
+        await RunBatch(page, write);
+
+        Assert.Equal(1, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(0, _service.MemberListReads);
+        Assert.Contains("The member list was not refreshed.", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // A batch that ran to its end reads the member list once, as before.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ABatchThatRanToItsEnd_ReadsTheMemberListOnce(string write)
+    {
+        var page = BatchPageFor(write);
+
+        await RunBatch(page, write);
+
+        Assert.Equal(3, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(1, _service.MemberListReads);
+    }
+
     // Refused at the first member's write: nothing was attempted, and the batch is recorded as the refusal it is.
     [Theory]
     [MemberData(nameof(Writes))]
@@ -724,11 +753,18 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
             : new(new ResolvedDirectoryPrincipal("Test-AD", Finance.Name, string.Empty, Finance.SamAccountName, Finance.Email,
                 (string)read["DistinguishedName"]!, (string)read["ObjectGUID"]!, null), IsGroup: true, Error: null);
 
-        public override Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null) =>
-            Task.FromResult(new GroupMemberList
+        private int _memberListReads;
+
+        public int MemberListReads => _memberListReads;
+
+        public override Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null)
+        {
+            Interlocked.Increment(ref _memberListReads);
+            return Task.FromResult(new GroupMemberList
             {
                 GroupName = Finance.Name,
                 Members = People.Where(p => dir.HasMember(GroupGuid, Guid.Parse(p.Guid))).Select(Listed).ToList(),
             });
+        }
     }
 }

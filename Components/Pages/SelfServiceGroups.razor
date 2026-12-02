@@ -973,6 +973,8 @@
         await Task.Yield();
 
         PermissionResult? completed = null;
+        // Set when the operator's own permission stopped the batch part-way: the list is then not read again for them.
+        var stoppedByThePermission = false;
         using var activity = Progress.Begin(
             "Self-Service Groups", $"Removing {rows.Count} member(s) from {group.Name}", ActivitySize.Items(rows.Count));
 
@@ -1000,6 +1002,7 @@
 
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.DisplayName,
                 row => RemoveOneAsync(group, row, sendAdminEmail: false, permission));
+            stoppedByThePermission = stoppedBy is not null;
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
@@ -1031,7 +1034,7 @@
             completed = ShowFor(group,
                 summary.Success
                     ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
-                    : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
+                    : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
                 outcomes, $"Remove selected: {summary.ChangedCount} of {summary.Requested} removed{summary.AlreadyNote("already absent")}");
         }
         finally
@@ -1042,8 +1045,9 @@
         }
 
         // One reload for the whole batch, only if the operator is still looking at this group
-        // (LoadMembers keeps the outcome table).
-        if (ReferenceEquals(selected, group))
+        // (LoadMembers keeps the outcome table), and never after the operator's own permission refused:
+        // nothing more is read or shown on that operator's authority.
+        if (!stoppedByThePermission && ReferenceEquals(selected, group))
             await LoadMembers();
     }
 
@@ -1198,6 +1202,9 @@
         }
     }
 
+    // What a batch stopped by a refusal of the operator's own permission adds: the list is not read again for them.
+    private const string ListNotRefreshed = "The member list was not refreshed.";
+
     // ----- Bulk add via paste list (docs/GroupBulkActions-Plan.md S5) -----
 
     private int ResolvedCount => resolution?.Count(r => r.Status == BulkIdentityList.Status.Resolved && r.Match != null) ?? 0;
@@ -1287,6 +1294,8 @@
         await Task.Yield();
 
         PermissionResult? completed = null;
+        // Set when the operator's own permission stopped the batch part-way: the list is then not read again for them.
+        var stoppedByThePermission = false;
         using var activity = Progress.Begin(
             "Self-Service Groups", $"Adding {rows.Count} member(s) to {group.Name}", ActivitySize.Items(rows.Count));
 
@@ -1314,6 +1323,7 @@
 
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.Line.Text,
                 row => ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission));
+            stoppedByThePermission = stoppedBy is not null;
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
@@ -1344,7 +1354,7 @@
             completed = ShowFor(group,
                 summary.Success
                     ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
-                    : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
+                    : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
                 outcomes, $"Add resolved: {summary.ChangedCount} of {summary.Requested} added{summary.AlreadyNote("already member(s)")}");
             if (summary.Success)
             {
@@ -1360,8 +1370,9 @@
         }
 
         // One reload for the whole batch, only if the operator is still looking at this group
-        // (LoadMembers keeps the outcome table).
-        if (ReferenceEquals(selected, group))
+        // (LoadMembers keeps the outcome table), and never after the operator's own permission refused:
+        // nothing more is read or shown on that operator's authority.
+        if (!stoppedByThePermission && ReferenceEquals(selected, group))
             await LoadMembers();
     }
 

@@ -1092,6 +1092,9 @@
     /// <summary>The step a ticket refusal's audit row records as <c>refusedAt</c>.</summary>
     private const string TicketRefusalStep = "TicketValidation";
 
+    // What a batch stopped by a refusal of the operator's own permission adds: the list is not read again for them.
+    private const string ListNotRefreshed = "The member list was not refreshed.";
+
     // The step a batch stops at when its group could not be bound by objectGUID before the first member: nothing sent.
     private const string BatchBindingStep = "BatchGroupBinding";
 
@@ -1264,11 +1267,12 @@
             // ChangedCount, not Done: a row already absent was not removed, and is said apart.
             opResult = completed = summary.Success
                 ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) removed from {group.Name}{summary.AlreadyNote("already absent")}.", summary.ChangedCount > 0))
-                : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table.");
+                : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : $"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table.");
 
             // One refresh for the whole batch, only if the operator is still looking at this group -
-            // checked again after the read (sweep-d item 22), which is when the answer is published.
-            if (IsCurrentSelection(group, current))
+            // checked again after the read (sweep-d item 22), which is when the answer is published - and never after
+            // the operator's own permission refused: nothing more is read or shown on that operator's authority.
+            if (stoppedBy is null && IsCurrentSelection(group, current))
             {
                 GroupMemberList refreshed;
                 try { refreshed = await GroupService.GetMembersAsync(group.Identity, firstAsk.Operator, group.SamAccountName, boundGroup); }
@@ -1454,7 +1458,7 @@
             // ChangedCount, not Done: a row already a member was not added, and is said apart.
             opResult = completed = summary.Success
                 ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.ChangedCount} member(s) added to {group.Name}{summary.AlreadyNote("already member(s)")}.", summary.ChangedCount > 0))
-                : PermissionResult.Fail(stoppedBy is not null ? errorDetail! : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table.");
+                : PermissionResult.Fail(stoppedBy is not null ? $"{errorDetail} {ListNotRefreshed}" : $"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table.");
             if (summary.Success)
             {
                 pasteText = "";
@@ -1462,8 +1466,9 @@
             }
 
             // One refresh for the whole batch, only if the operator is still looking at this group -
-            // checked again after the read (sweep-d item 22), which is when the answer is published.
-            if (IsCurrentSelection(group, current))
+            // checked again after the read (sweep-d item 22), which is when the answer is published - and never after
+            // the operator's own permission refused: nothing more is read or shown on that operator's authority.
+            if (stoppedBy is null && IsCurrentSelection(group, current))
             {
                 GroupMemberList refreshed;
                 try { refreshed = await GroupService.GetMembersAsync(group.Identity, firstAsk.Operator, group.SamAccountName, boundGroup); }
