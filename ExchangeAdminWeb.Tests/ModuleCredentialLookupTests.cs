@@ -122,9 +122,9 @@ public sealed class ModuleCredentialLookupTests : IDisposable
         var unreadable = during == "the read that says the configuration is unreadable";
         using var cancel = new CancellationTokenSource();
         var store = TestConfigStore.Create(_dir);
-        var cancelling = new CancellingStore(store, cancel, cancelAtRead: unreadable ? 1 : 2, thenUnreadable: unreadable);
-        // Saved so the module exists with no DelineaSecretId: the second read is the one that answers that, and the
-        // cancel lands inside it.
+        var cancelling = new CancellingStore(store, cancel, cancelAtRead: 1, thenUnreadable: unreadable);
+        // Saved so the module exists with no DelineaSecretId: the lookup's one read of the configuration is the one that
+        // answers that, and the cancel lands inside it.
         new ModuleConfigRepository(store).UpdateModule(Module, new Dictionary<string, string>());
         var moduleConfig = new ModuleConfigService(new ModuleCatalog(), Environment(_dir), new ModuleConfigRepository(cancelling),
             NullLogger<ModuleConfigService>.Instance);
@@ -134,9 +134,35 @@ public sealed class ModuleCredentialLookupTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => offline.Service.LookupCredentialsAsync(Module, Purpose, cancel.Token));
 
         Assert.True(cancel.IsCancellationRequested); // the store cancelled from inside the read, where the operator's cancel lands
-        Assert.True(cancelling.Reads >= (unreadable ? 1 : 2));
+        Assert.True(cancelling.Reads >= 1);
         Assert.Empty(logger.Entries); // the refusal it found is never reported: the lookup ended as a cancel
         Assert.Equal(0, offline.RequestsSent);
+    }
+
+    // A store that answers one read and fails the next could make a configured module look unset, when the lookup read
+    // whether the configuration could be read and its secret ID apart: the second read's failure answered as no ID. The
+    // lookup and ReadSecretId each read it once, so what that read found is what they answer.
+    [Fact]
+    public async Task TheLookup_ReadsTheConfigurationOnce_SoAStoreFailingAfterOneReadCannotMakeAConfiguredModuleLookUnset()
+    {
+        var store = TestConfigStore.Create(_dir);
+        new ModuleConfigRepository(store).UpdateModule(Module, new Dictionary<string, string> { ["DelineaSecretId"] = "4242" });
+        var answersOnce = new AnswersOnlySoManyReadsStore(store);
+        var moduleConfig = new ModuleConfigService(new ModuleCatalog(), Environment(_dir), new ModuleConfigRepository(answersOnce),
+            NullLogger<ModuleConfigService>.Instance);
+        using var offline = new OfflineCredentials(_dir, Config(_dir), moduleConfig);
+
+        answersOnce.AnswerOnly(1);
+        var lookup = await offline.Service.LookupCredentialsAsync(Module, Purpose, TestContext.Current.CancellationToken);
+        answersOnce.AnswerOnly(1);
+        var read = offline.Service.ReadSecretId(Module);
+        answersOnce.AnswerOnly(0);
+        var unreadable = offline.Service.ReadSecretId(Module);
+
+        // Configured: the vault is asked for the ID (and, offline, returns nothing) - never "no secret ID".
+        Assert.Equal(ModuleCredentialFailure.NotReturned, lookup.Failure);
+        Assert.Equal((ModuleCredentialFailure.None, (int?)4242), read);
+        Assert.Equal((ModuleCredentialFailure.ConfigUnreadable, (int?)null), unreadable);
     }
 
     internal static IConfiguration Config(string dir) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -196,6 +222,25 @@ internal sealed class CancellingStore(IConfigStore inner, CancellationTokenSourc
 
         return inner.Read(read);
     }
+
+    public T Write<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction, T> write) => inner.Write(write);
+
+    public void Write(Action<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction> write) => inner.Write(write);
+}
+
+/// <summary>A config store that answers every read until told to answer only so many more, then fails each one after; writes pass.</summary>
+internal sealed class AnswersOnlySoManyReadsStore(IConfigStore inner) : IConfigStore
+{
+    private int _left = int.MaxValue;
+
+    public void AnswerOnly(int reads) => Volatile.Write(ref _left, reads);
+
+    public long GetChangeToken() => inner.GetChangeToken();
+
+    public T Read<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, T> read) =>
+        Volatile.Read(ref _left) != int.MaxValue && Interlocked.Decrement(ref _left) < 0
+            ? throw new InvalidOperationException("the store could not be read")
+            : inner.Read(read);
 
     public T Write<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction, T> write) => inner.Write(write);
 

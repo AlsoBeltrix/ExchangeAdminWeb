@@ -84,9 +84,9 @@ public class GroupMemberListingTests
     {
         var text = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
-        var start = text.IndexOf("public async Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(", StringComparison.Ordinal);
+        var start = text.IndexOf("public virtual async Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(", StringComparison.Ordinal);
         Assert.True(start >= 0, "GetGroupMembersAsync signature not found - tripwire is stale.");
-        var end = text.IndexOf("public async Task<MembershipChangeResult> ChangeMemberAsync(", start, StringComparison.Ordinal);
+        var end = text.IndexOf("public virtual async Task<MembershipChangeResult> ChangeMemberAsync(", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound GetGroupMembersAsync - update the tripwire.");
         var body = text[start..end];
 
@@ -202,8 +202,8 @@ public class GroupMemberListingTests
 
         var ss = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Services", "SelfServiceGroups", "SelfServiceGroupService.cs"));
-        var sStart = ss.IndexOf("public async Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(", StringComparison.Ordinal);
-        var sEnd = ss.IndexOf("public async Task<MembershipChangeResult> ChangeMemberAsync(", sStart, StringComparison.Ordinal);
+        var sStart = ss.IndexOf("public virtual async Task<IReadOnlyList<GroupMember>> GetGroupMembersAsync(", StringComparison.Ordinal);
+        var sEnd = ss.IndexOf("public virtual async Task<MembershipChangeResult> ChangeMemberAsync(", sStart, StringComparison.Ordinal);
         Assert.True(sStart >= 0 && sEnd > sStart, "Could not bound GetGroupMembersAsync - update the tripwire.");
         var sBody = ss[sStart..sEnd];
         Assert.Contains("(primaryGroupID={rid})", sBody, StringComparison.Ordinal);

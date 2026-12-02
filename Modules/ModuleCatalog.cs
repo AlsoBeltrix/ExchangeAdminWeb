@@ -282,12 +282,15 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.1.2",
+            Version = "1.1.4",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
                 "DelegationReport",
-                "Open the module and read who holds Full Access, Send As and calendar rights on any mailbox; read-only, nothing is changed.")
+                "Open the module and read who holds Full Access, Send As and calendar rights on any mailbox; read-only, nothing is changed."),
+            ConfigFields = [
+                new("DelineaSecretId", "On-Prem Exchange Delinea Secret ID", "Secret Server ID of the on-prem Exchange credential, used to read the on-premises Send As entries of a mailbox that has an on-premises account", Required: false)
+            ]
         },
         new()
         {
@@ -392,7 +395,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.16.12",
+            Version = "2.16.14",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
@@ -457,7 +460,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.14.8",
+            Version = "1.14.10",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
@@ -873,7 +876,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.1.17",
+            Version = "1.1.19",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
@@ -895,7 +898,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.23",
+            Version = "1.7.25",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",

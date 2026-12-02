@@ -1352,6 +1352,16 @@ public class MailboxPermissionService : ExchangeServiceBase
     internal const string OnPremSendAsReadScript =
         "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -User $Trustee -ErrorAction Stop";
 
+    // The same read with no trustee named: every entry on the account, for a caller that asks who holds Send As on it.
+    // $Trustee is sent empty and not used.
+    internal const string OnPremSendAsHoldersReadScript =
+        "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop | Get-ADPermission -ErrorAction Stop";
+
+    // The account that read pipes in, read alone, so the caller can count it: a Get-User that answers with nothing and no
+    // error pipes nothing on, and its empty answer is not an account read with no entries. $Trustee is sent empty and not used.
+    internal const string OnPremSendAsAccountReadScript =
+        "param($Identity, $Trustee) Get-User -Identity $Identity -ErrorAction Stop";
+
     // The same removal and read on a mailbox that lives on-premises, bound by its mailbox GUID through Get-Mailbox, as every
     // on-premises mailbox write here is.
     internal const string OnPremMailboxSendAsRevokeScript =
@@ -1560,6 +1570,54 @@ public class MailboxPermissionService : ExchangeServiceBase
         if (read)
             ps.AddParameter("ErrorAction", "Stop");
     }
+
+    /// <summary>
+    /// Every entry on a mailbox's on-premises account that carries Send As by name, allow or Deny, for a report of who
+    /// holds it: the account bound by its objectGUID and nothing typed, read as the change's own read is and its rows
+    /// judged by the same test (<see cref="OnPremRoute"/>), so an entry that applies only to the objects below the
+    /// account is not one. The account's own SELF entry is left out, as the Exchange Online report leaves it out. A read
+    /// that fails throws: the caller says it could not be read, never that there is no entry. So does a read in which
+    /// on-premises Exchange does not answer with exactly one account for the objectGUID: the entries are believed only of
+    /// an account that was found.
+    /// </summary>
+    internal static IReadOnlyList<OnPremSendAsHolder> ReadOnPremSendAsHolders(PowerShell ps, object? session, string mailboxObjectGuid)
+    {
+        try
+        {
+            AddOnPremSendAsCommand(ps, session, OnPremSendAsAccountReadScript, mailboxObjectGuid, granteeObjectGuid: "", read: true);
+            var accounts = Invoke(ps, new ConnectionErrorTracker()).Count;
+            if (accounts != 1)
+            {
+                throw new InvalidOperationException(accounts == 0
+                    ? "on-premises Exchange answered with no account for the mailbox's objectGUID"
+                    : $"on-premises Exchange answered with {accounts} accounts for the mailbox's objectGUID");
+            }
+
+            AddOnPremSendAsCommand(ps, session, OnPremSendAsHoldersReadScript, mailboxObjectGuid, granteeObjectGuid: "", read: true);
+            return OnPremSendAsHolders(Invoke(ps, new ConnectionErrorTracker()));
+        }
+        catch
+        {
+            ps.Commands.Clear();
+            ps.Streams.Error.Clear();
+            throw;
+        }
+    }
+
+    /// <summary>The entries of <see cref="ReadOnPremSendAsHolders"/>, from the rows of the account's <c>Get-ADPermission</c>.</summary>
+    internal static IReadOnlyList<OnPremSendAsHolder> OnPremSendAsHolders(IEnumerable<PSObject> rows) =>
+        rows.Where(row => OnPremRoute(row) == SendAsRoute.ByName)
+            .Select(row => new OnPremSendAsHolder(Text(row.Properties["User"]?.Value) is { Length: > 0 } user ? user : HolderNotNamed,
+                OnPremDenies(row), InheritanceOf(row)))
+            .Where(holder => !holder.User.Equals("NT AUTHORITY\\SELF", StringComparison.OrdinalIgnoreCase))
+            .Distinct()
+            .ToList();
+
+    /// <summary>One entry <see cref="ReadOnPremSendAsHolders"/> found: who it names, whether it is a Deny, and whether it is inherited (null: not reported).</summary>
+    internal readonly record struct OnPremSendAsHolder(string User, bool Deny, bool? Inherited);
+
+    /// <summary>What an entry whose row names no trustee is listed as: shown, never dropped.</summary>
+    internal const string HolderNotNamed = "(no name reported)";
 
     /// <summary>
     /// What the on-premises account's entries for the grantee show of Send As: one read, its rows judged here because the
