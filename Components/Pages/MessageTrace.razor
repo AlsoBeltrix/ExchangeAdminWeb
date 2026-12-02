@@ -1499,9 +1499,15 @@
             var authority = permission
                 .Also(ask =>
                 {
+                    // A section that cannot be read here, after the policies passed, is a check that could not be made: it
+                    // throws, so the ask refuses as one, and nothing is queued with a snapshot that grants nothing.
+                    if (!SectionAccess.TryGetGroupsForSection("MessageTrace", out var moduleGroups)
+                        || !SectionAccess.TryGetGroupsForSection("MessageTraceSearch", out var searchGroups))
+                        throw new InvalidOperationException("The section access the export job's snapshot is taken from could not be read.");
+
                     job = JobWith(ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                            ask.Operator, "MessageTrace", SectionAccess.GetGroupsForSection("MessageTrace"))
-                        .WithGranular(ask.Operator, "MessageTraceSearch", SectionAccess.GetGroupsForSection("MessageTraceSearch")).ToJson());
+                            ask.Operator, "MessageTrace", moduleGroups)
+                        .WithGranular(ask.Operator, "MessageTraceSearch", searchGroups).ToJson());
                     return Task.FromResult<WriteRefusal?>(null);
                 })
                 .ForTarget(TargetProtection.NotAPrincipal("a detail export job reads messages and writes no principal"));

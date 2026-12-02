@@ -179,6 +179,25 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         Assert.Equal(["jdoe@contoso.test"], payload.Recipients);
     }
 
+    // The policies pass, and the section access the job's snapshot is taken from cannot be read at that moment: nothing is
+    // queued with a snapshot that grants nothing, and the submission is refused as a check that could not be made.
+    [Fact]
+    public async Task ASnapshotThatCannotBeRead_QueuesNothing_AndSaysTheCheckCouldNotBeMade()
+    {
+        var page = OpenedPage();
+        using var broken = new TempDir();
+        var unreadable = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(broken.Path)) { ReadsFail = true };
+        var env = Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+        env.ContentRootPath.Returns(broken.Path);
+        Set(page, "SectionAccess", new SectionAccessService(new ConfigurationBuilder().Build(), NullLogger<SectionAccessService>.Instance,
+            env, new ExchangeAdminWeb.Modules.ModuleCatalog(), new SectionAccessRepository(unreadable)));
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1999";
 
     private void AssertRefused(TracePage page, string shown, string recorded)
