@@ -22,7 +22,7 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
 - Remove calendar permissions
 - Automatic calendar folder detection (supports international/localized folder names)
-- A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add that Exchange refuses is reported as the Add's
+- A grant sets the user's existing entry, and adds one only when Exchange answers that the user holds none (read from the error's type, identifier or wording, not one sentence). Any other refusal is reported as the Set's, in Exchange's words, with nothing added; an Add answered that the user holds an entry after all is read back - at the level asked a no change, at any other not confirmed; an Add that Exchange otherwise refuses is reported as the Add's
 - A grant is read back on the side it was written (`Get-MailboxFolderPermission` for that grantee on that folder) and
   is done only when the entry holds the level asked; otherwise it is "not confirmed" (filed `Undetermined`), saying that
   Exchange accepted the command and what the read-back showed. A grant of the level the entry already holds, which
@@ -399,15 +399,17 @@ What a run does, row by row:
   change is being written - sent, and not yet answered - is not a plain failure: its outcome is unknown, so its
   entry says "Whether the change was made could not be confirmed ...", its record (`Bulk..._Error`) is filed
   Undetermined, and the administrator email marks it UNCONFIRMED. Once the write has answered, the row keeps that
-  answer whatever fails after it: a row that was written stays a success ("The change was written, but <the step>
-  failed: ..."), a row that was refused or failed stays that in its own words, with "A later step also failed,
+  answer whatever fails after it: a row that was written stays a success in its own words, a warning it carries
+  included, followed by "The change was written, but <the step> failed: ..." (a single change's banner the same),
+  a row that was refused or failed stays that in its own words, with "A later step also failed,
   <the step>: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
   left it so. The entry names the step and, when the failure left any out, ends "Not sent: ..." with them - the
   row's place in the run's mails to the grantee and to the mailbox owner, the follow-up for a Send As written on one
   side only. The run's administrator email counts the rows that were written and whose later step failed, and names
   each in its own words. The later step has its own record, the row's own action with `_Error`
   (`BulkAdd_FullAccess_Error`, `BulkSetCalendar_OnPrem_Error`), filed Failed, or Undetermined when the write left
-  the outcome unknown. Two records can be missing, and each is named: "The audit row could not be written." is the
+  the outcome unknown; a Calendar Permissions row's carries `failedAfterTheWrite: true`, since a cloud row's
+  (`BulkSetCalendar_Error`) has the name of the record of a row that threw before its write. Two records can be missing, and each is named: "The audit row could not be written." is the
   row's own record, "The record of the step that failed could not be written." the later step's.
 - **A single change is shown and recorded the same way** when a step after its write fails: the banner is the
   write's own result - a success for a change that was written - in the same words, and "Not sent: ..." can also
@@ -530,8 +532,12 @@ is refused with nothing written.
   `Add-MailboxPermission` / `Remove-MailboxPermission`, `Add-ADPermission` / `Remove-ADPermission` and the
   `MailboxFolderPermission` commands; that Exchange Online takes a recipient's GUID as `-User` on its mailbox and
   folder permission commands and as `-Trustee` on `Add-RecipientPermission` / `Remove-RecipientPermission`; and that
-  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form). What
-  Exchange refuses is reported as failed in Exchange's words; nothing is written under another name.
+  either side takes a SID for the entry to remove (a calendar folder may show such an entry in another form), and
+  that Exchange Online lists such an entry with its SID as its `Trustee` - a Send As removal typed as a SID is read
+  back by listing the mailbox's Send As entries and looking for the SID, not by `-Trustee <SID>`. A
+  refusal that names what the command sent, or names nothing, is reported as failed in Exchange's words; one that
+  names another object, or an error that names no refusal, is reported as could not be confirmed. Nothing is
+  written under another name.
 
 ### Send As on a synced mailbox
 
@@ -1945,8 +1951,10 @@ sign-in logs, and the answer says how far it can be trusted.
     protected-principal check reads with. While the check is on (Prevent Self-Grant, the default), every grant needs
     it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever
     directory holds the grantee - and nothing is written. A removal is not checked, so the check never needs it for
-    one; a removal whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As
-    on a synced one - needs it for that binding (see "The grantee a permission write names"). With it
+    one; a change whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As
+    on a synced one, but not one for a well-known principal, a calendar's Default or Anonymous entry, or a removal
+    typed as a SID - needs it for that binding, and without it is refused naming the setting (see "The grantee a
+    permission write names"). With it
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
     Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app

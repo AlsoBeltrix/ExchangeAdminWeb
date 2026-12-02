@@ -830,9 +830,10 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // been dealt with by then, so none is named as unsent.
         var banner = $"The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.";
         Assert.True(result.Success);
-        Assert.Equal(banner, result.Message);
+        Assert.StartsWith(WrittenOwnWords(page), result.Message, StringComparison.Ordinal); // the write's own words first
+        Assert.EndsWith(". " + banner, result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("raw-text-a53", result.Message, StringComparison.Ordinal);
-        activity.Received(1).Complete(true, banner);
+        activity.Received(1).Complete(true, result.Message);
         Assert.Equal(2, warnings.Count); // the step that failed, and the completion the catch tries again
         Assert.All(warnings, warning => Assert.Same(failure, warning.Exception));
         Assert.NotEmpty(_h.Writes);
@@ -844,8 +845,12 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var written = Assert.Single(rows, row => Text(row, "result") == "Success");
         var later = Assert.Single(rows, row => Text(row, "result") == "Failed");
         Assert.Equal(Text(written, "action") + PermissionChangeFailure.LaterStepRecordSuffix, Text(later, "action"));
-        Assert.Equal(banner, Text(later, "error"));
+        Assert.Equal(result.Message, Text(later, "error"));
     }
+
+    /// <summary>What a written single change's banner starts with on <paramref name="page"/>: its write's own words.</summary>
+    private static string WrittenOwnWords(string page) =>
+        page == MailboxPage ? $"{Other} has been granted FullAccess rights to " : $"{Other} granted Reviewer permission on the calendar of ";
 
     [Theory]
     [MemberData(nameof(Pages))]
@@ -877,8 +882,9 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         var result = Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result"));
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"The change was written, but {PermissionChangeFailure.TellingTheAdministrators} failed: the log sink is gone. "
-            + $"Not sent: {PermissionChangeFailure.TellingTheAdministrators}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message);
+        Assert.StartsWith(WrittenOwnWords(page), result.Message, StringComparison.Ordinal); // the write's own words first
+        Assert.EndsWith($". The change was written, but {PermissionChangeFailure.TellingTheAdministrators} failed: the log sink is gone. "
+            + $"Not sent: {PermissionChangeFailure.TellingTheAdministrators}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message, StringComparison.Ordinal);
         Assert.False(GetField<bool>(component, "isLoading"));
         await email.DidNotReceive().SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
         await email.DidNotReceive().SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
@@ -971,7 +977,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         // A throw once the result is in hand goes to a catch of its own, ahead of the one for a write that returned
         // nothing, and that catch is handed the result and whether the change's own record was written.
         Assert.Equal(2, Count(source, "catch (Exception ex) when (written is not null)"));
-        Assert.Equal(2, Count(source, "PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,"));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source, // the result as it came back, or in the words its banner says it with
+            @"PermissionChangeFailure\.LaterStepFailedAsync\(step, ex, (written|PermissionChangeFailure\.InItsOwnWords\(written, [\s\S]+?\)), ownRecordWritten,").Count);
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(source,
             @"catch \(Exception ex\) when \(written is not null\)[\s\S]+?catch \(Exception ex\)\s+\{\s+step = PermissionChangeFailure\.StageOf\(step, ex\);").Count);
         Assert.Equal(2, Count(source, "PermissionChangeFailure.Banner(step, ex)"));
@@ -1800,7 +1807,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var (result, warnings) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, progress: progress);
 
         Assert.True(result.Success); // the change was made, and is shown so
-        Assert.Equal($"The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.", result.Message);
+        Assert.StartsWith(WrittenOwnWords(page), result.Message, StringComparison.Ordinal); // the write's own words first
+        Assert.EndsWith($". The change was written, but {PermissionChangeFailure.Finishing} failed: the progress panel is gone.", result.Message, StringComparison.Ordinal);
         activity.Received(2).Complete(Arg.Any<bool>(), Arg.Any<string?>());
         Assert.Equal(2, warnings.Count);
         Assert.All(warnings, warning => Assert.Same(failure, warning.Exception));
@@ -1846,8 +1854,9 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Equal(written, result.Success);
         if (written)
         {
-            Assert.Equal($"The change was written, but {admins} failed: the log sink is gone. "
-                + $"Not sent: {admins}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message);
+            Assert.StartsWith(page == MailboxPage ? $"{Other} has been granted FullAccess " : $"{Other} granted Reviewer on ", result.Message, StringComparison.Ordinal); // the write's own words first
+            Assert.EndsWith($". The change was written, but {admins} failed: the log sink is gone. "
+                + $"Not sent: {admins}; {PermissionChangeFailure.TellingTheGrantee}; {PermissionChangeFailure.TellingTheOwner}.", result.Message, StringComparison.Ordinal);
         }
         else
         {
@@ -2462,7 +2471,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         Assert.False(byName.Success);
         Assert.Equal($"Refused: '{Target}' lives on-premises, where {(page == MailboxPage ? "Full Access" : "a calendar permission")} can be written only for a grantee's on-premises account, and "
-            + $"the on-premises account of '{Other}' could not be read. Nothing was written. {ExchangeServiceBase.RemovalBySidHint}", byName.Message);
+            + $"the on-premises account of '{Other}' could not be read{(shape == "absent" ? $": {PermissionValidator.DirectoryReadCredentialNotConfigured}" : "")}. " // a credential not configured is named, and where it is set
+            + $"Nothing was written. {ExchangeServiceBase.RemovalBySidHint}", byName.Message);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Empty(_h.Writes);
         var refused = Assert.Single(_h.AuditRows());

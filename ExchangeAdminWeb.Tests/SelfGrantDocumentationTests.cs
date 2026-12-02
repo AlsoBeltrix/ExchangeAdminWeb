@@ -42,7 +42,8 @@ public class SelfGrantDocumentationTests
 
         Assert.Contains("**Needs the Directory Read Credential** (Admin Settings, Protected principals)", section, StringComparison.Ordinal);
         Assert.Contains("While the check is on (Prevent Self-Grant, the default), every grant needs it: without it, every grant is refused as incomplete, naming the setting - to a person or to a group, whichever directory holds the grantee - and nothing is written.", section, StringComparison.Ordinal);
-        Assert.Contains("A removal is not checked, so the check never needs it for one; a removal whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As on a synced one - needs it for that binding", section, StringComparison.Ordinal);
+        Assert.Contains("A removal is not checked, so the check never needs it for one; a change whose grantee is bound in the on-premises directory - any on an on-premises mailbox, and Send As on a synced one, "
+            + "but not one for a well-known principal, a calendar's Default or Anonymous entry, or a removal typed as a SID - needs it for that binding, and without it is refused naming the setting", section, StringComparison.Ordinal);
         Assert.DoesNotContain("does not need it.", section, StringComparison.Ordinal);
         Assert.Contains("With it configured, each check fetches it once", section, StringComparison.Ordinal);
         Assert.DoesNotContain("still goes ahead", section, StringComparison.Ordinal);
@@ -57,7 +58,8 @@ public class SelfGrantDocumentationTests
 
         Assert.Contains("placeholder=\"Required for group and OU rules, and for every permission grant\"", page, StringComparison.Ordinal);
         // An on-premises write is bound to the grantee's on-premises account with the same credential, a removal too.
-        Assert.Contains("without it Mailbox Permissions and Calendar Permissions refuse every grant while Prevent Self-Grant is on, and every grant or removal on an on-premises mailbox.", page, StringComparison.Ordinal);
+        Assert.Contains("without it Mailbox Permissions and Calendar Permissions refuse every grant while Prevent Self-Grant is on, and every on-premises change for an account or group "
+            + "(not one for a well-known principal, a calendar's Default or Anonymous entry, or a removal by SID).", page, StringComparison.Ordinal);
         Assert.DoesNotContain("(a removal is not)", page, StringComparison.Ordinal);
         Assert.DoesNotContain("Required when groups or OUs are configured", page, StringComparison.Ordinal);
         Assert.DoesNotContain("also need it to grant to a group", page, StringComparison.Ordinal);

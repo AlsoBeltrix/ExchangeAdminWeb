@@ -460,8 +460,26 @@ public class PermissionValidator
         {
             ProtectedPrincipalService.ResolutionStatus.NotFound => $"no account or group of this forest is named '{grantee}'",
             ProtectedPrincipalService.ResolutionStatus.Ambiguous => $"'{grantee}' names more than one object in the on-premises directory",
-            _ => $"the on-premises account of '{grantee}' could not be read",
+            _ => $"the on-premises account of '{grantee}' could not be read{(DirectoryReadCredentialMissing() is { } missing ? $": {missing}" : "")}",
         });
+    }
+
+    /// <summary>
+    /// Why a forest lookup could not be made, when it is the directory-read credential's setting - unreadable, or no Secret
+    /// ID configured - so the refusal says where to set it; null otherwise, and when the setting cannot be asked. Never throws.
+    /// </summary>
+    private string? DirectoryReadCredentialMissing()
+    {
+        try
+        {
+            return !_protectedPrincipalService.TryGetDirectoryReadSecret(out _) ? DirectoryReadCredentialUnreadable
+                : _protectedPrincipalService.GetDirectoryReadSecretId() is null ? DirectoryReadCredentialNotConfigured
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>
