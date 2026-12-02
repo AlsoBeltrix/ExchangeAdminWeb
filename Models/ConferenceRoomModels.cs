@@ -389,7 +389,10 @@ public enum RoomTypeOnPremState
     /// <summary>The write was sent and its effect could not be read back.</summary>
     Unknown,
 
-    /// <summary>Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed.</summary>
+    /// <summary>
+    /// Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed; or the operator's
+    /// permission, asked again before it, refused it or an earlier write.
+    /// </summary>
     NotAttempted,
 
     /// <summary>

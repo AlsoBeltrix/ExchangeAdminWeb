@@ -1526,7 +1526,9 @@
             // with the dismiss control queued ahead of our continuation - is the exact live-read
             // trap the local exists to avoid. The activity ends as a non-success with no message;
             // the banner carries the reason.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal)) is null) return;
+            // The service asks the same permission again immediately before each write it sends.
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal)) is not { } permission) return;
+            var authority = RoomAuthority(permission);
 
             if (!RoomTypeNames.TryParse(typeName, ignoreCase: false, out var roomType))
             {
@@ -1551,8 +1553,16 @@
                     var r = await RoomService.SetRoomTypeAsync(email, room, roomType, tz,
                         typeName == "Restricted" ? site : "none",
                         string.IsNullOrWhiteSpace(arbiter) ? null : arbiter,
-                        removePerms);
+                        removePerms, authority);
                     op.Complete(r.Success, r.Message);
+
+                    // The operator's permission refused the first write at its ask: nothing was sent, and the row is the
+                    // refusal it is, mailed to no one. One refused after a write is the partial the rows record below.
+                    if (r.RecheckRefusal is { } refusedFirst && !r.Partial)
+                    {
+                        AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusedFirst);
+                        return r;
+                    }
 
                     var newValues = new Dictionary<string, object?>
                     {
