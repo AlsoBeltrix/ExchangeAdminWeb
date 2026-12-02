@@ -844,7 +844,8 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
     [Fact]
     public async Task AFinderRowStoppedAtTheTimeZone_SaysTheRoomListWasNotAttempted()
     {
-        _h.Failures["Set-MailboxRegionalConfiguration"] = "The time zone could not be set.";
+        // Refused: a bare string is an outcome not known (not confirmed), not a failed step.
+        _h.Failures["Set-MailboxRegionalConfiguration"] = ExchangeWriteHarness.Refused("The time zone could not be set.");
 
         var result = await Finder(new Service(_h), Room(), city: "Dublin");
 

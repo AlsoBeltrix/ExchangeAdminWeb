@@ -1321,6 +1321,20 @@ Room mailbox metadata configuration and booking policy management.
   - **Exception** — Restricted to an exception group, 1080-day window
   - **CEO** — CEO-group only; always clears existing calendar permissions, 1080-day window
   - **Executive** — Exec VP/admin groups, 1080-day window
+- **Permission, asked again before each write.** Every click asks the module's permission first, before the room is
+  read; a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
+  on the room's AD account, the time zone, the working hours, and the room list's create and add (in Exchange Online, or
+  on-premises for a synced list); a single-room Room Type apply asks it again immediately
+  before each write it sends - each removal of an existing calendar permission, the booking policy, the tag and mail tip
+  (or their clearing), each calendar permission, the time zone, the working hours and, for a synced room, the mail tip
+  on-premises and the tag on the room's AD account. A CSV apply asks it again as the last step before its job is queued;
+  the job's owner and the authorization snapshot the job runner re-checks are those of the account that ask read, and a
+  snapshot that cannot be read queues nothing. Each ask reads the app's own permission stores (module
+  enabled, section access) and whether the session has been revoked; a removal from a directory group is detected by the
+  next successful session re-check (see Session Revalidation). A refusal before the first write sends nothing and is
+  recorded as a refusal (`refusedAt`, `foundAtRecheck`), mailed to no one; one after a write is the partial it is, naming
+  what was written and what was not attempted. An ask that could not be made says "Authorization could not be
+  re-checked", never a denial. No protected-principal check applies to Conference Rooms.
 - **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
   Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
   from what Exchange reported when the room was bound:
@@ -1369,9 +1383,19 @@ Room mailbox metadata configuration and booking policy management.
     the outcome is reported as not known - the domain's name is never asked in its place. Room Finder's
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
-    UNKNOWN. A Room Finder row that stops at City/State/Country, or at the time zone, names what it did not go on to:
-    "Not attempted after it: the time zone and working hours, adding the room to room list '<list>'." The tag shows in
-    Exchange Online after the next directory sync.
+    UNKNOWN. A Room Finder row that stops at a step names what it did not go on to: "Not attempted after it: the time
+    zone and working hours, adding the room to room list '<list>'." The tag shows in Exchange Online after the next
+    directory sync.
+  - *A Room Finder step in Exchange Online whose reply is lost* - Set-Place, the time zone, the working hours, the room
+    list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
+    confirmed: ..." in the step list (marked `?`), never failed: the row stops there, says "whether <it> was set is not
+    known", is filed `Undetermined`, mailed NOT CONFIRMED, and ends "Check the room in Exchange Online before
+    re-running." Set-Place and the time zone are read back once on the same connection (Get-Place,
+    Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done; the room's add
+    reads the list again, as it does after any failed add, and a list that holds the room is "Already in '<list>'". A
+    lost create is not read back - a list is never found by its name - so the add is not attempted. Exchange Online's own
+    "already a member" names the room and the list otherwise than the add (which sends their GUIDs), so on a list that
+    read again does not hold the room it is "Not confirmed" too; a refusal the rule recognises stays failed.
   - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
     synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
@@ -2939,7 +2963,7 @@ Null fields are omitted. `error` appears on every result but `Success`.
 |---|---|
 | `Success` | The operation succeeded. |
 | `Failed` | The operation failed or was refused. A refusal is a `Failed` row too; see the conventions below to tell one from a write that failed. |
-| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type apply); or a read-back could not be made or did not show the change (Send As, a calendar permission grant, an on-premises Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
+| `Undetermined` | Whether the change was made could not be confirmed. The command was sent and either no answer to it came back or the error that came back does not show a refusal (Mailbox and Calendar Permissions, an Out of Office change, a Migration batch create, a Conference Rooms Room Type or Room Finder apply); or a read-back could not be made or did not show the change (Send As, a calendar permission grant, an on-premises Out of Office change, a Conference Rooms on-premises room type); or a Blocked Senders unblock stalled; or a Migration eligibility check could not decide. The change may have landed. See "What makes a result `Undetermined`" below. |
 | `Cancelled` | The operator cancelled - a change stopped before its write was sent (nothing written; a Conference Rooms bulk job's row stopped by the job's cancel included), or a read cancelled (Message Analysis, Recipient Lookup). |
 | `Ineligible` | Migration eligibility checks only (`CheckMigrationEligibility`): the check found the mailbox not eligible. |
 
@@ -2947,7 +2971,7 @@ A search for `result="Failed"` therefore misses changes filed `Undetermined` tha
 `result!="Success"` for everything that did not plainly succeed. `error` carries the reason on every value but `Success`.
 
 **What makes a result `Undetermined`.** Mailbox Permissions, Calendar Permissions, an Out of Office change,
-a Migration batch create and the Exchange Online steps of a Conference Rooms Room Type apply tell a write whose outcome
+a Migration batch create and the Exchange Online steps of a Conference Rooms Room Type or Room Finder apply tell a write whose outcome
 is unknown from one that failed. A write command that fails once it was sent is read by what the failure is - the
 types of its exceptions, and the id, category and reason of its error records - and not by what its sentence says of
 a connection, a session or a timeout. Its words are read in three places only, each named below: the pre-flight
@@ -3018,8 +3042,8 @@ whether this change made it so. If it does not show, a refusal is `Failed` and a
 `Undetermined`; a read-back that cannot be made is `Undetermined`. A lost answer is `Undetermined` without a read.
 
 The other Exchange Online writes do not make this distinction: a Blocked Senders unblock that fails inside its time
-bound, Migration's user actions and its batch actions other than the create, and a Conference Rooms Room Finder
-step in Exchange Online report a command that failed as failed, whatever became of it.
+bound, and Migration's user actions and its batch actions other than the create, report a command that failed as
+failed, whatever became of it.
 
 **How a refusal is recorded - the current conventions.** A refusal (the operation was stopped before its write) is
 filed `Failed`, but its shape differs by page. The shapes in use today:

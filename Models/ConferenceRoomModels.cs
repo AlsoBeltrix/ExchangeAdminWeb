@@ -294,6 +294,12 @@ public class RoomOperationResult
     // rather than a plain failure. Re-running the row is safe (every step is idempotent).
     public bool Partial { get; set; }
     public string Message { get; set; } = "";
+
+    // The operator's permission, asked again immediately before a write, refused it: that write and every one after it
+    // in the operation were not sent. Null when no ask refused. With nothing written before it (Partial false), the
+    // operation is the refusal it is: recorded as one, and mailed to no one.
+    public ExchangeAdminWeb.Services.WriteRefusal? RecheckRefusal { get; set; }
+
     public List<RoomOperationStep> Steps { get; set; } = [];
     public bool AdAttributeFixRequired { get; set; }
     public string? AdAttributeDetail { get; set; }
@@ -383,7 +389,10 @@ public enum RoomTypeOnPremState
     /// <summary>The write was sent and its effect could not be read back.</summary>
     Unknown,
 
-    /// <summary>Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed.</summary>
+    /// <summary>
+    /// Never started: the Exchange Online side did not complete, or - for the tag - a step of it failed; or the operator's
+    /// permission, asked again before it, refused it or an earlier write.
+    /// </summary>
     NotAttempted,
 
     /// <summary>
@@ -420,5 +429,8 @@ public class RoomOperationStep
 {
     public string Stage { get; set; } = "";
     public bool Success { get; set; }
+
+    // The step was sent and its outcome is not known: neither done nor failed. Success is false beside it.
+    public bool NotConfirmed { get; set; }
     public string? Error { get; set; }
 }

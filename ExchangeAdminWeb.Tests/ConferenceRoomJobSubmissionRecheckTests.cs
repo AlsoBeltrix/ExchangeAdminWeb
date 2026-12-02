@@ -1,0 +1,211 @@
+using System.Reflection;
+using System.Security.Claims;
+using ExchangeAdminWeb.Authorization;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Jobs;
+using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Page = ExchangeAdminWeb.Components.Pages.ConferenceRooms;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// The Conference Rooms CSV applies' job submission: the module's permission is asked afresh as the last step before the
+/// job is queued, after the page's first ask, fail closed, with the circuit's revocation mark read once more; the job's
+/// owner and its authorization snapshot are of the operator as read at that ask, never of the name the page was opened
+/// with; and a snapshot that cannot be read queues nothing.
+/// </summary>
+/// <remarks>
+/// The compiled page's handlers over the application's own policies on real section-access and enablement stores
+/// (<see cref="JobAuthorizationStores.Policies"/>), a real job store with no runner, and the audit file read back. Nothing
+/// here reaches Exchange, a directory, a vault or the network.
+/// </remarks>
+public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
+{
+    private const string Room = "room1@contoso.test";
+    private const string Name = @"CONTOSO\operator";
+
+    private readonly TempDir _temp = new();
+    private readonly JobAuthorizationStores _stores = new("ConferenceRooms", "ConferenceRooms");
+    private readonly RecheckBeforeWriteHarness _r = new();
+    private readonly BulkJobRepository _repository;
+    private readonly BulkJobService _queue;
+    private readonly CircuitRevocation _revocation = new();
+    private Page? _page;
+
+    public ConferenceRoomJobSubmissionRecheckTests()
+    {
+        var factory = new SqliteConnectionFactory(Path.Combine(_temp.Path, "exchangeadmin-jobs.db"));
+        new JobStoreMigrator(factory).Migrate();
+        _repository = new BulkJobRepository(factory);
+        _queue = new BulkJobService(null!, _repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(), new ConfigurationBuilder().Build(),
+            NullLogger<BulkJobService>.Instance);
+        // The job is only queued: no runner starts it.
+        typeof(BulkJobService).GetField("_pumpRunning", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_queue, true);
+    }
+
+    public void Dispose()
+    {
+        _r.Dispose();
+        _stores.Dispose();
+        _temp.Dispose();
+    }
+
+    public static TheoryData<string> Applies() => new() { "ApplyFinderCsv", "ApplyTypeCsv" };
+
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task ThePermissionWithdrawnAfterTheFirstAsk_QueuesNothing_AndRecordsTheRefusal(string apply)
+    {
+        await Submit(apply, afterTheFirstAsk: _stores.RemoveAccess);
+
+        AssertRefused(apply, "Authorization denied.");
+    }
+
+    // The mark set while the operator the circuit holds still passes every policy: only an ask that reads it refuses.
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task TheCircuitMarkedRevokedAfterTheFirstAsk_QueuesNothing(string apply)
+    {
+        await Submit(apply, afterTheFirstAsk: () => _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged));
+
+        AssertRefused(apply, "Authorization denied.");
+    }
+
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task AStoreThatCannotBeReadAtTheSubmission_QueuesNothing_AndSaysSo(string apply)
+    {
+        await Submit(apply, afterTheFirstAsk: () => _stores.BreakStore(enablement: false));
+
+        AssertRefused(apply, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // The policies pass and the snapshot's own read of the section store fails: refused as a check that could not be
+    // made, never a job queued with no grants.
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task ASnapshotReadThatFails_QueuesNothing_AndSaysSo(string apply)
+    {
+        var failing = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_temp.Path)) { ReadsFail = true };
+        var env = Substitute.For<IWebHostEnvironment>();
+        env.ContentRootPath.Returns(_temp.Path);
+
+        await Submit(apply, sections: new SectionAccessService(new ConfigurationBuilder().Build(),
+            NullLogger<SectionAccessService>.Instance, env, new ExchangeAdminWeb.Modules.ModuleCatalog(), new SectionAccessRepository(failing)));
+
+        AssertRefused(apply, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // The page was opened under another name; the job is of the operator the submission's ask read, with that ask's
+    // snapshot, which the runner accepts.
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task TheJob_IsOfTheOperatorAsReadAtTheSubmission(string apply)
+    {
+        await Submit(apply, pageLoadName: "stale-name");
+
+        var job = Assert.Single(_repository.GetActive());
+        Assert.Equal(Name, job.SubmittedBy);
+        Assert.Equal(ConferenceRoomBulkProcessor.ModuleName, job.ModuleId);
+        var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
+        Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
+        Assert.Null(_stores.Authorization.Check(job));
+        Assert.True(Banner().Success, Banner().Message);
+        Assert.Empty(_r.AuditRows());
+    }
+
+    // ---- the harness ----
+
+    private void AssertRefused(string apply, string said)
+    {
+        Assert.Empty(_repository.GetActive());
+        Assert.False(Banner().Success);
+        Assert.Equal(said, Banner().Message);
+        Assert.Contains(said, RenderedText());
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal(apply == "ApplyFinderCsv" ? "ConferenceRooms_SetMetadata" : "ConferenceRooms_SetType", RecheckBeforeWriteHarness.Text(row, "action"));
+        Assert.Equal("(bulk)", RecheckBeforeWriteHarness.Text(row, "target"));
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(row, "error"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+    }
+
+    private async Task Submit(string apply, Action? afterTheFirstAsk = null, SectionAccessService? sections = null, string pageLoadName = Name)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, Name), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(principal)));
+
+        _page = new Page();
+        _r.Inject(_page, checksPrincipals: false);
+        RecheckBeforeWriteHarness.SetProperty(_page, "AuthStateProvider", authState);
+        RecheckBeforeWriteHarness.SetProperty(_page, "AuthorizationService", new AfterTheFirstAsk(_stores.Policies(), afterTheFirstAsk ?? (() => { })));
+        RecheckBeforeWriteHarness.SetProperty(_page, "Revocation", _revocation);
+        RecheckBeforeWriteHarness.SetProperty(_page, "BulkJobs", _queue);
+        RecheckBeforeWriteHarness.SetProperty(_page, "SectionAccess", sections ?? _stores.Sections);
+        RecheckBeforeWriteHarness.SetField(_page, "currentUser", pageLoadName);
+        RecheckBeforeWriteHarness.SetField(_page, "authChecked", true);
+        if (apply == "ApplyFinderCsv")
+        {
+            RecheckBeforeWriteHarness.SetField(_page, "csvFinderTicket", RecheckBeforeWriteHarness.Ticket);
+            RecheckBeforeWriteHarness.SetField(_page, "finderCsvData", new List<FinderCsvRow> { new() { Email = Room, Building = "Building 1", Capacity = 8 } });
+            RecheckBeforeWriteHarness.SetField(_page, "finderPreview", new List<RoomFinderPreviewRow> { new() { RowIndex = 0, Email = Room, RoomResolved = true } });
+        }
+        else
+        {
+            RecheckBeforeWriteHarness.SetField(_page, "csvTypeTicket", RecheckBeforeWriteHarness.Ticket);
+            RecheckBeforeWriteHarness.SetField(_page, "typeCsvData", new List<TypeCsvRow> { new() { Email = Room, Type = "Standard" } });
+            RecheckBeforeWriteHarness.SetField(_page, "typePreview", new List<RoomTypePreviewRow> { new() { RowIndex = 0, Email = Room, RoomResolved = true } });
+        }
+
+        await RecheckBeforeWriteHarness.Call(_page, apply).WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    private RoomOperationResult Banner() =>
+        Assert.IsType<RoomOperationResult>(typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_page));
+
+#pragma warning disable BL0006 // the render tree is read as the renderer reads it
+    private string RenderedText()
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_page, [builder]);
+        (typeof(RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [_page]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+
+    /// <summary>
+    /// The application's policies, with something done once the page's first ask has wholly answered: as the next policy
+    /// ask - the submission's - begins.
+    /// </summary>
+    private sealed class AfterTheFirstAsk(IAuthorizationService inner, Action then) : IAuthorizationService
+    {
+        private int _asks;
+
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements) =>
+            inner.AuthorizeAsync(user, resource, requirements);
+
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
+        {
+            if (Interlocked.Increment(ref _asks) == 2)
+                then();
+            return inner.AuthorizeAsync(user, resource, policyName);
+        }
+    }
+}

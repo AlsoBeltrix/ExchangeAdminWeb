@@ -602,6 +602,13 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public IList ListMembers { get; } = ArrayList.Synchronized(new ArrayList());
 
     /// <summary>
+    /// What the stand-in <c>Get-Place</c> and <c>Get-MailboxRegionalConfiguration</c> answer for a mailbox they find, keyed
+    /// by the command: a hashtable of properties laid over the read's empty answer. Empty - the default - answers it empty,
+    /// as before. A test sets one from <see cref="AtCall"/> to stand for a write that landed.
+    /// </summary>
+    public Hashtable ReadAnswers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Exchange Online's default page for <c>Get-DistributionGroupMember</c>: the most members a read
     /// without <c>-ResultSize</c> returns. A test list one longer has a member only the whole list shows.
     /// </summary>
@@ -1489,6 +1496,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         rs.SessionStateProxy.SetVariable("OnPremTransportFailures", OnPremTransportFailures);
         rs.SessionStateProxy.SetVariable("FailuresAfterSetPlace", FailuresAfterSetPlace);
         rs.SessionStateProxy.SetVariable("ListMembers", ListMembers);
+        rs.SessionStateProxy.SetVariable("ReadAnswers", ReadAnswers);
         rs.SessionStateProxy.SetVariable("ListSyncState", ListSyncState);
         rs.SessionStateProxy.SetVariable("DefaultListAddress", DefaultListAddress);
         rs.SessionStateProxy.SetVariable("ListAddresses", ListAddresses);
@@ -1837,7 +1845,10 @@ internal sealed class ExchangeWriteHarness : IDisposable
             [CmdletBinding()] param($Identity)
             Write-StandInCall 'Get-Place' $PSBoundParameters
             if ($null -ne (Find-StandInMailbox $Identity)) {
-                [pscustomobject]@{ City = ''; Building = ''; Capacity = 0; Floor = ''; FloorLabel = ''; DisplayDeviceName = ''; VideoDeviceName = ''; CountryOrRegion = ''; State = '' }
+                $place = @{ City = ''; Building = ''; Capacity = 0; Floor = ''; FloorLabel = ''; DisplayDeviceName = ''; VideoDeviceName = ''; CountryOrRegion = ''; State = '' }
+                $answer = $global:ReadAnswers['Get-Place']
+                if ($answer) { foreach ($key in $answer.Keys) { $place[$key] = $answer[$key] } }
+                [pscustomobject]$place
             }
         }
         function global:Set-Place {
@@ -1847,7 +1858,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
         function global:Get-MailboxRegionalConfiguration {
             [CmdletBinding()] param($Identity)
             Write-StandInCall 'Get-MailboxRegionalConfiguration' $PSBoundParameters
-            if ($null -ne (Find-StandInMailbox $Identity)) { [pscustomobject]@{ TimeZone = '' } }
+            if ($null -ne (Find-StandInMailbox $Identity)) {
+                $regional = @{ TimeZone = '' }
+                $answer = $global:ReadAnswers['Get-MailboxRegionalConfiguration']
+                if ($answer) { foreach ($key in $answer.Keys) { $regional[$key] = $answer[$key] } }
+                [pscustomobject]$regional
+            }
         }
         function global:Set-MailboxRegionalConfiguration {
             [CmdletBinding()] param($Identity, $TimeZone)
