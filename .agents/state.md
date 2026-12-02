@@ -1872,6 +1872,46 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   C Migration, D Conference Rooms, E Emergency Disable, H the admin pages. OWNER'S DEV CHECKS: a Licensing run
   on a few accounts updates them and says so (the locator is asked once per row - time a larger file);
   `Get-ADDomainController -Discover -Writable` answers from the app's identity.
+  (cd) CODEX REVIEW OF FAMILIES B AND G (0d81722f..5906d1be): no CRITICAL; general 8 HIGH / 10 MEDIUM / 2 LOW,
+  narrow 8 HIGH / 3 MEDIUM / 1 LOW (`.agents/review/recheck-2bg-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). THE COMMON CAUSE of the directory findings: the group modules and Licensing write
+  by objectGUID while the checks around the write still go by distinguished name and every call goes to the
+  domain's name, not one controller - so the code can check one object and change another, or confirm a removal
+  it did not observe. All ADMITTED except G6 (the one-hop gap at the issue, declined as before). REPAIRS, three
+  Opus agents, verified by gates and guard proofs, no further Codex pass: (RA, IN FLIGHT, branch
+  `fix/recheck-2bg-repairs-groups`, worktree `ra`, scratchpad `brief-d2bg-ra.md`) AD Group Management and
+  Self-Service Groups - one located writable controller from one shared place, the member bound by GUID too,
+  the access list and the cycle probe by GUID, a target whose DN changed since its check refused, a one-read
+  read-back, the batch's group bound once, no reload after an operator-level refusal, "Not confirmed" shown and
+  audited as Undetermined, truthful stopped-batch counts; (RB, NOT STARTED, after RA merges) Licensing Updates -
+  a write error is still read back, a run all refused is not a success, the moved-target refusal, the shared
+  locator - and Account Lockout Remediation - the first ask through the shared permission, guard rows kept in a
+  mixed run, the final grants built from the users actually sent, no success row before the send; (RC, NOT
+  STARTED) M365 Group Management, Named Locations, Cloud Password Reset, Message Analysis and
+  `GraphTokenClient` - 202 and a lost reply as "not known", Undetermined in audit and mail, the optional body
+  read given a deadline, the reveal checked against the bound account, the logging and the sign-in sentence,
+  the export job's owner and snapshot. The lessons are item 12 of `brief-d2-common.md` (sent to the Migration
+  and the Permissions agents). FAMILY F (Calendar, Mailbox Permissions, the validator) and FAMILY C (Migration)
+  still in flight.
+  (ce) INTERRUPTION 2026-12-02 ~09:00: a network failure ("connection refused") ended three agents mid-work and
+  the supervising session restarted; the owner said "continue". Master was untouched (b5b9932b, app 2.37.55,
+  12306 xUnit, clean). MIGRATION (`d2c`, at cb392305 "the mailbox actions", with the report export submission
+  uncommitted) and the GROUP REPAIRS (`ra`, no commit yet, item 1 uncommitted) were RESUMED with their context,
+  each told to read its diff first for a guard-proof mutation left in place. FAMILY F's agent could NOT be
+  resumed and handed nothing back; its branch `fix/recheck-before-write-2f` is clean at 394c9321 with four
+  UNVERIFIED commits (bab3e2db the validator's tri-state answer, 5b84ecb2 and 87f7d39b Out of Office off the
+  note parse, a6b5c077 Calendar Permissions 1.5.6). A fresh Opus agent took the branch over (scratchpad
+  `brief-d2f2.md`): gate the tip as found, verify and guard-prove each predecessor commit, rebuild the lost
+  table for both modules, then Mailbox Permissions.
+  (cf) THE SESSION-CHECK-ON-ACTION PLAN IS APPROVED (owner, 2026-12-02, "yes" to the exec summary put to him
+  whole; `.agents/decisions.md`). `docs/SessionCheckOnAction-Plan.md` is on master, Status Approved. Four
+  slices, each a NEW change (an Opus coder, one blind Codex review after its merge). SLICE 1 IN FLIGHT (branch
+  `feat/session-check-on-action-1`, worktree `sca1`, scratchpad `brief-sca1.md`): `OperatorAccessCheck` and its
+  three-way result; page requests use it; the timer and the old revalidator untouched. Slices 2 and 3 follow in
+  order. SLICE 4 (the timer deleted) DOES NOT START before the owner's dev deployment has shown that an
+  untouched tab that is sent nothing starts no check (the plan's section 14, item 1). The plan was written
+  against app 2.37.42: the slice-1 agent lists every difference from the code now, and one that changes the
+  design goes back to the owner.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
