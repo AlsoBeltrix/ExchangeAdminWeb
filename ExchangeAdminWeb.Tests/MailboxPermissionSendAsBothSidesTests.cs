@@ -2307,7 +2307,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var unbound = ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true);
 
         var result = await Change(new Service(_h), grant: true, unbound,
-            new SendAsOnPrem(BoundGrantee,OnPremGrantee.Bound(MailboxAccount)));
+            new SendAsOnPrem(BoundGrantee, OnPremGrantee.Bound(MailboxAccount)));
 
         Assert.True(result.Success, result.Message);
         Assert.All(_h.CallsTo("Invoke-Command"), call => Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0)));
@@ -2325,7 +2325,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         const string problem = "the on-premises account of 'shared' could not be identified: no on-premises object holds the SID Microsoft Graph reports for it";
 
         var result = await Change(service, grant, ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true),
-            new SendAsOnPrem(BoundGrantee,OnPremGrantee.Unbound(problem)));
+            new SendAsOnPrem(BoundGrantee, OnPremGrantee.Unbound(problem)));
 
         Assert.False(result.Success);
         Assert.Equal(MailboxPermissionService.SendAsNoDirectoryObject(Typed, problem), result.Message);
