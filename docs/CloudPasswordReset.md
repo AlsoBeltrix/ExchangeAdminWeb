@@ -125,6 +125,7 @@ rather than what the module did.
 | `NotificationsDisabled` | The deployment-wide user-notification switch is off. | Nothing can be delivered; turn it on or use the reveal path. |
 | `TicketInvalid` / `TicketValidatorUnavailable` | The ticket gate refused. | |
 | `ProtectedPrincipal` / `ProtectionCheckFailed` | Protected target, or the check could not run. | An authorised servicer may proceed. |
+| `PermissionDenied` / `PermissionUnreadable` | The operator does not hold the reset permission, or it could not be read when asked - at the start or immediately before a write. | Check the operator's access; an unreadable permission is not a denial, so retry once it can be read. |
 | `PasswordPolicyRejected` | Entra rejected the generated password against tenant policy. | Report it - the generator is meant to satisfy the policy by construction. |
 | `GeneratorFailed` | 100 attempts failed to reach the strength floor. | Report it. The generator refuses rather than issuing something weaker. |
 

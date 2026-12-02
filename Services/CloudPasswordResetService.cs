@@ -25,6 +25,9 @@ public enum CloudPasswordResetRefusal
     ProtectedPrincipal,
     ProtectionCheckFailed,
     PermissionDenied,
+
+    /// <summary>The operator's permission could not be read when it was asked: not a denial, and nothing was sent at that ask.</summary>
+    PermissionUnreadable,
     GraphReadFailed,
     PasswordPolicyRejected,
     GeneratorFailed,

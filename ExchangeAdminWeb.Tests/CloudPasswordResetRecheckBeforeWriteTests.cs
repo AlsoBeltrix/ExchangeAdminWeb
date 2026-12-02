@@ -99,7 +99,11 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         var row = Assert.Single(run.AuditRows());
         Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
         Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, Text(row, "error"));
+        Assert.Equal("PermissionUnreadable", Text(row, "refusalReason"));
         AssertRefusedAtTheRecheck(row);
+
+        var alert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal("PermissionUnreadable", alert.Details["Refused because"]);
     }
 
     [Fact]
@@ -252,6 +256,7 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         var row = Assert.Single(run.AuditRows());
         Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
         Assert.Equal("Planned", Text(row, "employeeIdFill"));
+        Assert.Equal("PermissionUnreadable", Text(row, "refusalReason"));
         AssertRefusedAtTheRecheck(row);
     }
 
@@ -290,6 +295,9 @@ public class CloudPasswordResetRecheckBeforeWriteTests
                 Assert.Equal("PermissionDenied", Text(refused, "refusalReason"));
                 Assert.Equal("NotAttempted", Text(refused, "passwordDelivery"));
                 Assert.Equal("Written", Text(refused, "employeeIdFill"));
+                Assert.Equal(
+                    $"The password write was not attempted: {ResetDenied.TrimEnd('.')}. The employee ID {Number} was saved on the account.",
+                    Text(refused, "error"));
                 AssertRefusedAtTheRecheck(refused);
             });
 
@@ -298,6 +306,10 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
         Assert.False(resetAlert.Success);
         Assert.Equal("Written", resetAlert.Details["Employee ID filled in"]);
+        Assert.Equal("PermissionDenied", resetAlert.Details["Refused because"]);
+        Assert.Equal(
+            $"The password write was not attempted: {ResetDenied.TrimEnd('.')}. The employee ID {Number} was saved on the account.",
+            resetAlert.Details["Result"]);
     }
 
     [Fact]
@@ -315,6 +327,45 @@ public class CloudPasswordResetRecheckBeforeWriteTests
             + $"The password was not reset. The employee ID {Number} was saved on the account.",
             run.ResultMessage);
         Assert.DoesNotContain("Nothing was written", run.ResultMessage, StringComparison.Ordinal);
+
+        const string Recorded = $"The password write was not attempted: Authorization could not be re-checked. The employee ID {Number} was saved on the account.";
+        var refused = run.AuditRows().Single(row => Text(row, "action") == "CloudPasswordReset_Execute");
+        Assert.Equal(Recorded, Text(refused, "error"));
+        Assert.Equal("PermissionUnreadable", Text(refused, "refusalReason"));
+        Assert.Equal("Written", Text(refused, "employeeIdFill"));
+        AssertRefusedAtTheRecheck(refused);
+
+        var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal("PermissionUnreadable", resetAlert.Details["Refused because"]);
+        Assert.Equal(Recorded, resetAlert.Details["Result"]);
+    }
+
+    [Fact]
+    public void Permission_withdrawn_after_a_save_whose_answer_was_lost_records_that_the_password_write_was_not_attempted()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest())
+        {
+            ResetChecksAllowed = 2,
+            SaveAnswer = () => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."),
+        };
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.Single(run.Writes);
+        Assert.Null(run.WrittenPassword);
+
+        const string Recorded = $"The password write was not attempted: {ResetDenied}"
+            + " The employee ID was sent to Entra ID but no answer came back, so it is not known whether it was saved.";
+        var refused = run.AuditRows().Single(row => Text(row, "action") == "CloudPasswordReset_Execute");
+        Assert.Equal(Recorded, Text(refused, "error"));
+        Assert.Equal("PermissionDenied", Text(refused, "refusalReason"));
+        Assert.Equal("WriteIndeterminate", Text(refused, "employeeIdFill"));
+        AssertRefusedAtTheRecheck(refused);
+
+        var resetAlert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal(Recorded, resetAlert.Details["Result"]);
+        Assert.Equal("WriteIndeterminate", resetAlert.Details["Employee ID filled in"]);
     }
 
     [Fact]
