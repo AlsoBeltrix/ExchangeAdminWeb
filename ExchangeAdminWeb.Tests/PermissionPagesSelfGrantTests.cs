@@ -96,8 +96,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         Set(page, "AuthStateProvider", auth);
         Set(page, "AuthorizationService", authorization);
-        if (page is CalendarPermissions)
-            Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, http)));
         Set(page, "Validator", validator ?? _h.NothingProtectedValidator(resolver));
         Set(page, "Audit", audit);
@@ -1082,19 +1081,15 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var (result, warnings) = await ConfirmOnPrem(page, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit,
             onPremAuthorization: failure);
 
-        // Calendar Permissions asks through the shared re-check, which takes an ask that throws for one that could not be
-        // made: refused in those words, never as a failed step.
-        var banner = page == MailboxPage
-            ? "The change was not made: a step before the write failed: the policy store cannot be read. Nothing was written."
-            : AuthorizationRecheck.UnreadableNothingWritten;
+        // Both pages ask through the shared re-check, which takes an ask that throws for one that could not be made:
+        // refused in those words, never as a failed step.
+        var banner = AuthorizationRecheck.UnreadableNothingWritten;
         Assert.False(result.Success);
         Assert.Equal(banner, result.Message);
         var record = Assert.Single(_h.AuditRows());
         Assert.Equal(page == MailboxPage ? "OnPrem_AddFullAccess" : "OnPrem_SetCalendar", Text(record, "action"));
         Assert.Equal("Failed", Text(record, "result"));
         Assert.Equal(banner, Text(record, "error"));
-        if (page == MailboxPage)
-            Assert.Same(failure, Assert.Single(warnings).Exception);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
     }
 

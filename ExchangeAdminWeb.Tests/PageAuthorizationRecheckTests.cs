@@ -15,8 +15,9 @@ namespace ExchangeAdminWeb.Tests;
 public class PageAuthorizationRecheckTests
 {
     [Theory]
-    [InlineData("MailboxPermissions.razor", "SubmitSingle", "await ReauthorizeAsync()")]
-    [InlineData("MailboxPermissions.razor", "ProcessBulk", "await ReauthorizeAsync()")]
+    [InlineData("MailboxPermissions.razor", "SubmitSingle", "await permission.AskOperatorAsync()")]
+    [InlineData("MailboxPermissions.razor", "ProcessBulk", "await permission.AskOperatorAsync()")]
+    [InlineData("MailboxPermissions.razor", "ExecuteOnPrem", "await permission.AskOperatorAsync()")]
     [InlineData("CalendarPermissions.razor", "SubmitSingle", "await permission.AskOperatorAsync()")]
     [InlineData("CalendarPermissions.razor", "ProcessBulk", "await permission.AskOperatorAsync()")]
     [InlineData("CalendarPermissions.razor", "ExecuteOnPrem", "await permission.AskOperatorAsync()")]

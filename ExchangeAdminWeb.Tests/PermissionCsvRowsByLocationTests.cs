@@ -146,7 +146,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     private static Task<string?> NotHeld() => Task.FromResult<string?>(SelfGrantRefusalRecord.ReauthorizationDenied);
 
     /// <summary>
-    /// Calendar Permissions' run takes the module's permission as the shared re-check's: one whose every ask asks
+    /// Each permission page's run takes the module's permission as the shared re-check's: one whose every ask asks
     /// <paramref name="permission"/> - held, refused in the page's words, or not readable when it throws. None for none.
     /// </summary>
     private static WritePermission? CalendarPermission(Func<Task<string?>>? permission) =>
@@ -170,7 +170,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         return mailbox
             ? new MailboxService(_h, _rig).ProcessMailboxPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
-                _email, Ip, Ticket, actingUser: _h.Operator, reauthorize: permission)
+                _email, Ip, Ticket, actingUser: _h.Operator, permission: CalendarPermission(permission))
             : new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
                 _email, Ip, Ticket, actingUser: _h.Operator, permission: CalendarPermission(permission));
     }
@@ -1292,7 +1292,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
         bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
-        Assert.Contains(file == "CalendarPermissions.razor" ? ", bulkAuthState.User, permission);" : ", bulkAuthState.User, ReauthorizeAsync);",
+        Assert.Contains(", bulkAuthState.User, permission);",
             bulk, StringComparison.Ordinal);
 
         // One permission covers a mailbox on either side: no policy of its own is asked for an on-premises one.

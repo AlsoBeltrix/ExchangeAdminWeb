@@ -1325,10 +1325,6 @@ public abstract class ExchangeServiceBase
     protected static string? RefusalAtTheCommand(CommandRecheck? recheck) =>
         recheck is null ? null : recheck.AskAsync().GetAwaiter().GetResult() ?? recheck.AtTheCommand();
 
-    /// <summary>The last check of a write for <paramref name="reauthorize"/>, or none when the caller handed none.</summary>
-    protected CommandRecheck? RecheckAtTheCommand(Func<Task<string?>>? reauthorize, string write) =>
-        reauthorize is null ? null : new CommandRecheck(reauthorize, _logger, write);
-
     /// <summary>
     /// Routes one CSV row as a single change is routed: the module's permission is asked through
     /// <paramref name="permission"/>, whichever side the mailbox lives on, and the validated mailbox's location is read

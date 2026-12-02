@@ -1012,7 +1012,10 @@ account's write in a run, the run stopped at a refusal of the operator's permiss
 write's target) and Account Lockout Remediation (the one remote logoff command of an execute request; each
 protected user a servicer logs off is a requirement added with `.Also`) and Calendar Permissions (each cloud and
 on-premises Set, Add and removal, single change and CSV row, asked at the command through `CommandRecheck`; its
-target from `PermissionValidator.ProtectionForRecheck`). Every other
+target from `PermissionValidator.ProtectionForRecheck`) and Mailbox Permissions (Full Access, Send As and each side of
+a Send As on a synced mailbox, cloud and on-premises, single change and CSV row, each asked at its own command through
+`CommandRecheck`; a refusal after a write of the same change leaves that write standing and said, never "nothing was
+written"; its target as Calendar Permissions'). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

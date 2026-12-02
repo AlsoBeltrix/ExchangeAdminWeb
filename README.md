@@ -17,6 +17,15 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
 - Every write names a grantee bound before it, never the name as typed; an entry whose holder cannot be found is
   removed by its SID (see "The grantee a permission write names" below)
 - On-premises mailboxes too: the one Mailbox Permissions permission covers a mailbox on either side (see below)
+- **Permission:** checked before the ticket and the mailbox are looked up, and again by the write itself immediately
+  before each command it sends - Full Access, Send As, each side of a Send As on a synced mailbox, and every CSV row.
+  Each check reads the app's own access settings afresh (the module enabled, its section access and groups, and for a
+  protected mailbox the servicer entry) and whether the session has been revoked; a removal from a directory group is
+  detected by the next successful session re-check (see Session Revalidation). A refusal before the first command
+  writes nothing; one before a later command leaves what was already written standing and says what was not sent. A
+  check that could not be made - a servicer entry that cannot be read included - is told and recorded as
+  "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator stops the rest of that
+  row and every later row; a protected mailbox the operator may no longer service refuses its own row
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)

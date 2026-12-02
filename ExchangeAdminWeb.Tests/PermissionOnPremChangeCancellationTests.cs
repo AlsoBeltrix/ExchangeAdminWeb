@@ -283,9 +283,9 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
         return (page, grant) switch
         {
             (MailboxPage, true) => ((MailboxPermissionService)service).AddMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound, authority: WriteAuthorityStandIn.Allowing()),
             (MailboxPage, false) => ((MailboxPermissionService)service).RemoveMailboxPermissionsOnPremAsync(
-                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound),
+                Target, validated, Other, fullAccess: true, sendAs: true, cancellationToken, onPremGrantee: bound, authority: WriteAuthorityStandIn.Allowing()),
             (CalendarPage, true) => ((CalendarPermissionService)service).SetCalendarPermissionOnPremAsync(
                 Target, validated, Other, "Reviewer", cancellationToken, bound, WriteAuthorityStandIn.Allowing()),
             (CalendarPage, false) => ((CalendarPermissionService)service).RemoveCalendarPermissionOnPremAsync(
@@ -464,8 +464,7 @@ public sealed class PermissionOnPremChangeCancellationTests : IDisposable
 
         Set(component, "AuthStateProvider", auth);
         Set(component, "AuthorizationService", authorization);
-        if (component is CalendarPermissions)
-            Set(component, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
+        Set(component, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(component, "Validator", _h.NothingProtectedValidator(ExchangeKnowsTheTargetAndTheOperator()));
         Set(component, "Audit", _h.Audit);
         Set(component, "Email", _email);
