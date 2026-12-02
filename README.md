@@ -82,7 +82,16 @@ Check migration eligibility and create move batches between Exchange Online and 
   one that could not be made says "Authorization could not be re-checked", never a denial. A selection stopped by a
   refusal says "Stopped part-way", keeps what was queued and marks the rest not attempted. Approve asks before each of
   its up to seven writes; one stopped after some of them says "stopped part-way" and names the steps applied and the
-  steps not attempted, recorded and mailed as that. The creates are not yet asked again at each write
+  steps not attempted, recorded and mailed as that
+- **A create asks your permission again immediately before each of its writes.** The `MigrationCreate` permission is
+  asked when you click Create, before the mailboxes' protection checks, and again - with the connection held, after
+  those checks and the batch-name check - before `New-MigrationBatch`, `Start-MigrationBatch` and the auto-complete
+  `Set-MigrationBatch`, each read the same way as above (group removal: see Session Revalidation). A bulk file's
+  mailboxes go in one `New-MigrationBatch`. A refusal before it sends nothing and is the `_Denied` row; one after it
+  leaves the batch made, and the create is **Partial** (below), naming what was not sent. A protected mailbox you
+  service has its servicer grant read again at each ask; one no longer granted refuses the create, and a servicer entry
+  that cannot be read excludes that mailbox, or refuses the create at the send, as "Authorization could not be
+  re-checked", never as a protected principal
 - **Export reports asks your permission as the last step before its job is queued.** The `MigrationCheck` permission
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with

@@ -687,8 +687,11 @@ public class MigrationService : ExchangeServiceBase
     /// that the target is protected. A check that could not answer - unavailable, ambiguous, failed,
     /// thrown - says nothing either way, so its denial leaves it false; and false is the default, so
     /// a denial added later that forgets it reads "could not be verified", never a claim of protection.
+    /// <paramref name="ServicedRules"/> are the rules a serviced target matched, set beside <paramref name="ServicedNote"/>:
+    /// its servicer grant is decided again from them at each ask before the batch's writes.
     /// </summary>
-    internal readonly record struct ProtectionGate(PermissionResult? Denial, string? ServicedNote, bool IsProtected = false);
+    internal readonly record struct ProtectionGate(PermissionResult? Denial, string? ServicedNote, bool IsProtected = false,
+        IReadOnlyList<string>? ServicedRules = null);
 
     private async Task<ProtectionGate> CheckProtectedAsync(string identity, ClaimsPrincipal? actingUser)
     {
@@ -725,15 +728,20 @@ public class MigrationService : ExchangeServiceBase
                 // Unavailable, Ambiguous or failed check above already returned, because a check
                 // that could not complete does not know whether the target is protected, so there
                 // is no refusal for a servicer to override.
+                // A servicer entry that could not be read says nothing of the operator's grant: the mailbox is excluded
+                // as a check that could not be made, never as a protected principal the operator may not service.
                 if (check.IsProtected)
                 {
-                    var servicedNote = ProtectedPrincipalServicing.NoteFor(
+                    var (servicedNote, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                         _servicers, actingUser, ServicerModuleId, check.MatchedRules, qualifier: identity);
 
-                    if (servicedNote is null)
-                        return new(PermissionResult.Fail("This mailbox is a protected principal. Operation not permitted."), null, IsProtected: true);
+                    if (servicerUnreadable)
+                        return new(PermissionResult.Fail(ServicerEntryUnreadable), null);
 
-                    return new(null, servicedNote);
+                    if (servicedNote is null)
+                        return new(PermissionResult.Fail(ProtectedMailboxRefusal), null, IsProtected: true);
+
+                    return new(null, servicedNote, ServicedRules: check.MatchedRules.ToArray());
                 }
             }
 
@@ -745,6 +753,13 @@ public class MigrationService : ExchangeServiceBase
             return new(PermissionResult.Fail($"Protection check error: {ex.Message}"), null);
         }
     }
+
+    /// <summary>The exclusion of a protected mailbox the operator may not service, at the check and at the ask before a write.</summary>
+    internal const string ProtectedMailboxRefusal = "This mailbox is a protected principal. Operation not permitted.";
+
+    /// <summary>The exclusion of a protected mailbox whose servicer entry could not be read: a check that could not be made.</summary>
+    internal const string ServicerEntryUnreadable =
+        AuthorizationRecheck.Unreadable + " The protected-principal servicer entry could not be read, so whether you may migrate this protected mailbox is not known.";
 
     /// <summary>
     /// Splits migration targets into those clear to migrate and those excluded by the
@@ -759,7 +774,12 @@ public class MigrationService : ExchangeServiceBase
     /// list so the caller can audit each override individually - a batch-level "some target was
     /// serviced" would not say which, which is the fact an audit exists to answer.
     /// </remarks>
-    internal async Task<(List<string> allowed, List<string> excluded, List<string> servicedNotes, List<string> unverified)> PartitionByProtectionAsync(
+    /// <returns>
+    /// Beside the lists above, <c>serviced</c>: each protected target an authorised servicer may migrate, with the rules
+    /// it matched, so that its grant is decided again at each ask before the batch's writes.
+    /// </returns>
+    internal async Task<(List<string> allowed, List<string> excluded, List<string> servicedNotes, List<string> unverified,
+        List<(string Target, IReadOnlyList<string> Rules)> serviced)> PartitionByProtectionAsync(
         IEnumerable<string> targets,
         ClaimsPrincipal? actingUser = null,
         Func<string, Task<ProtectionGate>>? checker = null)
@@ -770,6 +790,7 @@ public class MigrationService : ExchangeServiceBase
         var excluded = new List<string>();
         var servicedNotes = new List<string>();
         var unverified = new List<string>();
+        var serviced = new List<(string Target, IReadOnlyList<string> Rules)>();
 
         // kd-88: one operation for the batch - every target's check shares one directory-read credential fetch.
         using var directoryRead = DirectoryReadOperation.Begin();
@@ -781,7 +802,10 @@ public class MigrationService : ExchangeServiceBase
             {
                 allowed.Add(target);
                 if (!string.IsNullOrWhiteSpace(gate.ServicedNote))
+                {
                     servicedNotes.Add(gate.ServicedNote!);
+                    serviced.Add((target, gate.ServicedRules ?? []));
+                }
             }
             else
             {
@@ -794,7 +818,7 @@ public class MigrationService : ExchangeServiceBase
             }
         }
 
-        return (allowed, excluded, servicedNotes, unverified);
+        return (allowed, excluded, servicedNotes, unverified, serviced);
     }
 
     /// <summary>
@@ -831,17 +855,25 @@ public class MigrationService : ExchangeServiceBase
     /// would silently make every caller that forgot it unable to service - or invite an ambient
     /// lookup, which attributes a bypass to whoever is on the thread. Null refuses.
     /// </param>
-    public Task<PermissionResult> CreateMigrationBatchAsync(MigrationDirection direction, List<string> eligibleEmails, string batchName, bool autoStart, bool autoComplete, ClaimsPrincipal? actingUser)
+    /// <param name="permission">
+    /// What the create needs of its operator (<see cref="CreatePermission"/>), with each serviced protected mailbox's
+    /// grant added to it here: asked again immediately before EACH of the create's writes, on the thread that issues it
+    /// (<see cref="ExchangeServiceBase.RefusalAtTheCommand"/>), after the protection checks and the name check. A
+    /// refusal before <c>New-MigrationBatch</c> sends nothing and is <see cref="PermissionResult.Refused"/>; one after it
+    /// leaves the batch made, and the result is the partial create it is (<see cref="CreateShortfall"/>). Null refuses.
+    /// </param>
+    public Task<PermissionResult> CreateMigrationBatchAsync(MigrationDirection direction, List<string> eligibleEmails, string batchName, bool autoStart, bool autoComplete,
+        ClaimsPrincipal? actingUser, WritePermission? permission)
     {
         // A throw before New-MigrationBatch is sent - the target databases, the protection check, a connection the pool
         // could not hand out - leaves as a PermissionWriteNotSubmittedException, as every other Migration write's does:
         // nothing was written, and the page records it as that (CreateNeverSentRecord).
         var submission = new PermissionWriteSubmission();
-        return submission.TrackAsync(() => CreateMigrationBatchAsync(direction, eligibleEmails, batchName, autoStart, autoComplete, actingUser, submission));
+        return submission.TrackAsync(() => CreateMigrationBatchAsync(direction, eligibleEmails, batchName, autoStart, autoComplete, actingUser, permission, submission));
     }
 
     private async Task<PermissionResult> CreateMigrationBatchAsync(MigrationDirection direction, List<string> eligibleEmails, string batchName, bool autoStart, bool autoComplete,
-        ClaimsPrincipal? actingUser, PermissionWriteSubmission submission)
+        ClaimsPrincipal? actingUser, WritePermission? permission, PermissionWriteSubmission submission)
     {
         string[]? targetDatabases = null;
         if (direction == MigrationDirection.ToOnPrem)
@@ -857,7 +889,7 @@ public class MigrationService : ExchangeServiceBase
         // decision (2026-06-30): one protected target must not block the whole batch and the
         // exclusion must never be silent - filter the protected targets out, migrate the rest,
         // and report the exclusions back clearly.
-        var (allowedEmails, excludedTargets, servicedNotes, unverifiedTargets) = await PartitionByProtectionAsync(eligibleEmails, actingUser);
+        var (allowedEmails, excludedTargets, servicedNotes, unverifiedTargets, serviced) = await PartitionByProtectionAsync(eligibleEmails, actingUser);
 
         if (allowedEmails.Count == 0)
         {
@@ -880,6 +912,16 @@ public class MigrationService : ExchangeServiceBase
         var progress = new BatchCreateProgress();
         var nameCheck = default(BatchNameCheck);
         var threwOnceSent = false;
+
+        // Everything the writes are allowed on: the operator's permission, and each serviced protected mailbox's grant,
+        // decided again of the operator as read at each ask from the servicer entry as it stands then - one command
+        // covers every mailbox, so a grant that no longer holds refuses the write. The notes of the grants that held at
+        // the ask before New-MigrationBatch are the ones its record carries.
+        var notesNow = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var needed = permission;
+        foreach (var (target, rules) in serviced)
+            needed = needed?.Also(ask => Task.FromResult(ServicedMailboxRecheck(ask.Operator, target, rules, notesNow)));
+        var recheck = new CommandRecheck(needed?.ForTarget(CreateTarget), _logger, MigrationCreateWrite);
 
         // A throw out of the run once a write may have been sent comes from outside the writes - each of those is
         // settled where it is made (CreateStep). It is made a result here, where what the create recorded of its
@@ -907,6 +949,18 @@ public class MigrationService : ExchangeServiceBase
             }
         }
 
+        // The ask before an option's write, once the batch was made: a refusal leaves that write and every one after it
+        // unsent, recorded as the step the create stopped at, with why.
+        bool StoppedBefore(BatchCreateStep step)
+        {
+            if (RefusalAtTheCommand(recheck) is null)
+                return false;
+
+            progress.FailedAt = step;
+            progress.Reason = CreateStoppedBy(recheck.Refusal!);
+            return true;
+        }
+
         var result = await KnownIfItThrows(() => RunAsync((ps, tracker) =>
         {
             // The name first, on this connection, before anything is sent. A batch that already goes by it is somebody
@@ -916,6 +970,14 @@ public class MigrationService : ExchangeServiceBase
             nameCheck = CheckBatchName(ps, tracker, batchName);
             if (nameCheck.Stopped(batchName) is { } stopped)
                 throw new InvalidOperationException(stopped);
+
+            // The operator's permission asked again immediately before each write, on this thread, after the protection
+            // checks and the name check: a refusal sends that write and none after it. Only the command is built between
+            // this ask and the create.
+            if (RefusalAtTheCommand(recheck) is not null)
+                return;
+            servicedNotes.Clear();
+            servicedNotes.AddRange(serviced.Select(mailbox => notesNow[mailbox.Target]));
 
             // Create CSV content in memory
             var csvContent = "EmailAddress\r\n" + string.Join("\r\n", allowedEmails);
@@ -950,6 +1012,9 @@ public class MigrationService : ExchangeServiceBase
             // Auto-start if requested
             if (autoStart)
             {
+                if (StoppedBefore(BatchCreateStep.Started))
+                    return;
+
                 ps.AddCommand("Start-MigrationBatch")
                   .AddParameter("Identity", batchName)
                   .AddParameter("ErrorAction", "Stop");
@@ -959,6 +1024,9 @@ public class MigrationService : ExchangeServiceBase
             // Auto-complete if requested
             if (autoComplete)
             {
+                if (StoppedBefore(BatchCreateStep.AutoCompleteSet))
+                    return;
+
                 ps.AddCommand("Set-MigrationBatch")
                   .AddParameter("Identity", batchName)
                   // A PAST time is the Exchange idiom for "finalise at the first opportunity".
@@ -1028,7 +1096,16 @@ https://admin.exchange.microsoft.com/#/migration";
         // A write that failed after the batch was created, or one whose answer never came back, is not the plain failure
         // RunAsync made of its error: the batch exists, or may, and the result says so and names it.
         // A create that threw once sent is already what it recorded of its steps (CreateThrewOnceSent).
-        if (!threwOnceSent && !result.Success && nameCheck.Stopped(batchName) is { } notSent)
+        // The operator's permission refused at one of the create's writes: before New-MigrationBatch nothing was sent, and
+        // the refusal is the result; after it the batch exists, and the create is the partial one it is - what was made,
+        // and the option the refusal left unsent (StoppedBefore) - never "nothing was written".
+        if (!threwOnceSent && recheck.Refusal is { } refused)
+        {
+            if (!progress.Done.Contains(BatchCreateStep.Created))
+                return PermissionResult.Refused(refused);
+            result = CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, nameWasFree: nameCheck.Free)!;
+        }
+        else if (!threwOnceSent && !result.Success && nameCheck.Stopped(batchName) is { } notSent)
             result = CreateNotSent(notSent); // the name check stopped it: nothing was sent, and the result says so
         else if (!threwOnceSent && !result.Success
             && CreateShortfall(batchName, allowedEmails.Count, autoStart, autoComplete, progress, Details, result.Detail, nameCheck.Free) is { } shortfall)
@@ -1759,6 +1836,52 @@ https://admin.exchange.microsoft.com/#/migration";
         ExchangeAdminWeb.Authorization.CircuitRevocation revocation, ILogger logger, string description) =>
         new WritePermission(authState, authorization, revocation, logger, MigrationActionWrite)
             .Requiring("MigrationManage", $"Not authorized to {description}; nothing was done.", "MigrationManage authorization denied");
+
+    /// <summary>
+    /// What a create needs of its operator: the MigrationCreate permission, refused in the words and with the row a denial
+    /// has (<see cref="RecordDenial"/>), asked afresh at every ask. A new one for every click.
+    /// </summary>
+    internal static WritePermission CreatePermission(Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider authState,
+        Microsoft.AspNetCore.Authorization.IAuthorizationService authorization,
+        ExchangeAdminWeb.Authorization.CircuitRevocation revocation, ILogger logger) =>
+        new WritePermission(authState, authorization, revocation, logger, MigrationCreateWrite)
+            .Requiring("MigrationCreate", "Not authorized to create a migration batch; nothing was done.", "MigrationCreate authorization denied");
+
+    private const string MigrationCreateWrite = "a migration batch create";
+
+    /// <summary>
+    /// A create names a batch, not a principal: each mailbox in it is checked by the protected-principal partition, and a
+    /// serviced one's grant is a requirement of the create's permission.
+    /// </summary>
+    internal static readonly TargetProtection CreateTarget = TargetProtection.NotAPrincipal(
+        "a migration batch; each mailbox in it is checked before the create, and a serviced one's grant is asked again with the permission");
+
+    // A serviced protected mailbox's grant, decided again of the operator as read at this ask, from the servicer entry as it
+    // stands now. The note of the grant that holds is kept for the record; one that no longer holds refuses the create's
+    // write, and an entry that cannot be read is a check that could not be made.
+    private WriteRefusal? ServicedMailboxRecheck(ClaimsPrincipal operatorNow, string mailbox, IReadOnlyList<string> rules,
+        System.Collections.Concurrent.ConcurrentDictionary<string, string> notesNow)
+    {
+        var (note, couldNotBeRead) = ProtectedPrincipalServicing.Servicing(_servicers, operatorNow, ServicerModuleId, rules, qualifier: mailbox);
+        if (note is not null)
+        {
+            notesNow[mailbox] = note;
+            return null;
+        }
+
+        return couldNotBeRead
+            ? ProtectedPrincipalServicing.ServicerUnreadableRefusal
+            : new WriteRefusal($"{mailbox}: {ProtectedMailboxRefusal} Nothing was written.", WriteRefusal.ProtectedPrincipalStep,
+                $"Protected principal ({mailbox}) - the servicer grant no longer holds");
+    }
+
+    /// <summary>
+    /// Why a create stopped after its batch was made, as the partial create's reason (<see cref="CreateShortfall"/>):
+    /// the refusal of the operator's permission at the next write, in the words a run stopped part-way gives.
+    /// </summary>
+    internal static string CreateStoppedBy(WriteRefusal refusal) =>
+        $"your permission to create migration batches could no longer be confirmed "
+        + $"({(refusal.CouldNotBeMade ? AuthorizationRecheck.Unreadable.TrimEnd('.') : refusal.Recorded.TrimEnd('.'))}), so it was not sent";
 
     /// <summary>The row of a batch or mailbox a run did not attempt, once the operator's permission refused at an earlier one.</summary>
     internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped when your permission could no longer be confirmed.";
