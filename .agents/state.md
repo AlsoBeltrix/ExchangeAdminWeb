@@ -1872,6 +1872,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   C Migration, D Conference Rooms, E Emergency Disable, H the admin pages. OWNER'S DEV CHECKS: a Licensing run
   on a few accounts updates them and says so (the locator is asked once per row - time a larger file);
   `Get-ADDomainController -Discover -Writable` answers from the app's identity.
+  (cd) CODEX REVIEW OF FAMILIES B AND G (0d81722f..5906d1be): no CRITICAL; general 8 HIGH / 10 MEDIUM / 2 LOW,
+  narrow 8 HIGH / 3 MEDIUM / 1 LOW (`.agents/review/recheck-2bg-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). THE COMMON CAUSE of the directory findings: the group modules and Licensing write
+  by objectGUID while the checks around the write still go by distinguished name and every call goes to the
+  domain's name, not one controller - so the code can check one object and change another, or confirm a removal
+  it did not observe. All ADMITTED except G6 (the one-hop gap at the issue, declined as before). REPAIRS, three
+  Opus agents, verified by gates and guard proofs, no further Codex pass: (RA, IN FLIGHT, branch
+  `fix/recheck-2bg-repairs-groups`, worktree `ra`, scratchpad `brief-d2bg-ra.md`) AD Group Management and
+  Self-Service Groups - one located writable controller from one shared place, the member bound by GUID too,
+  the access list and the cycle probe by GUID, a target whose DN changed since its check refused, a one-read
+  read-back, the batch's group bound once, no reload after an operator-level refusal, "Not confirmed" shown and
+  audited as Undetermined, truthful stopped-batch counts; (RB, NOT STARTED, after RA merges) Licensing Updates -
+  a write error is still read back, a run all refused is not a success, the moved-target refusal, the shared
+  locator - and Account Lockout Remediation - the first ask through the shared permission, guard rows kept in a
+  mixed run, the final grants built from the users actually sent, no success row before the send; (RC, NOT
+  STARTED) M365 Group Management, Named Locations, Cloud Password Reset, Message Analysis and
+  `GraphTokenClient` - 202 and a lost reply as "not known", Undetermined in audit and mail, the optional body
+  read given a deadline, the reveal checked against the bound account, the logging and the sign-in sentence,
+  the export job's owner and snapshot. The lessons are item 12 of `brief-d2-common.md` (sent to the Migration
+  and the Permissions agents). FAMILY F (Calendar, Mailbox Permissions, the validator) and FAMILY C (Migration)
+  still in flight.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
