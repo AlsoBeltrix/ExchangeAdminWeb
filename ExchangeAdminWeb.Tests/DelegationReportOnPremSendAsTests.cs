@@ -47,6 +47,9 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     /// <summary>The mailbox's on-premises account in the stand-in forest, which the binder binds by the SID Graph reports.</summary>
     private readonly SelfGrantDirectoryStandIn.Entry _account;
 
+    /// <summary>The module configuration the last <see cref="Build"/> saved this module's settings in.</summary>
+    private ModuleConfigService? _moduleConfig;
+
     /// <summary>The account's objectGUID, as the read is bound to it.</summary>
     private string AccountGuid => _account.Guid.ToString("D");
 
@@ -152,6 +155,21 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Equal(0, service.SessionsOpened);
         Assert.Empty(_vault.SecretsRequested);
         AssertNothingOnPremisesWasContacted();
+    }
+
+    [Fact]
+    public async Task ASecretIdChangedWhileTheReportWaitsForItsSlot_IsTheOneTheSessionOpensUnder()
+    {
+        const int Replacement = 43;
+        var service = Build(cloudTrustees: []);
+        service.WhileWaitingForTheSlot = () => _moduleConfig!.SaveModuleConfig(DelegationReportService.ModuleId,
+            new Dictionary<string, string> { ["DelineaSecretId"] = Replacement.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+
+        var result = await service.GetMailboxDelegationAsync(Mailbox);
+
+        Assert.Equal(OnPremSendAsState.Read, result.OnPremSendAs);
+        Assert.Equal([Replacement], _vault.SecretsRequested.ToArray());
+        Assert.Equal(1, service.SessionsOpened);
     }
 
     [Fact]
@@ -384,6 +402,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         {
             ["DelineaSecretId"] = MailboxPermissionsSecret.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
+        _moduleConfig = moduleConfig;
         moduleConfig.SaveModuleConfig(DelegationReportService.ModuleId, ownSecret is { } id
             ? new Dictionary<string, string> { ["DelineaSecretId"] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) }
             : []);
@@ -481,6 +500,15 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         public ConcurrentQueue<string> AccountsRead { get; } = new();
 
         public int SessionsOpened => Volatile.Read(ref _sessionsOpened);
+
+        /// <summary>When set, runs while the report waits for its on-premises slot - before the slot is held.</summary>
+        public Action? WhileWaitingForTheSlot { get; set; }
+
+        internal override Task<T> OnPremThrottledAsync<T>(Func<Task<T>> operation)
+        {
+            WhileWaitingForTheSlot?.Invoke();
+            return base.OnPremThrottledAsync(operation);
+        }
 
         internal override Runspace CreateOnPremRunspace()
         {

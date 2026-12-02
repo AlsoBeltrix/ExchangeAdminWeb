@@ -147,38 +147,78 @@ public class DelegationReportService : ExchangeServiceBase
             return;
         }
 
-        ModuleCredentialLookup lookup;
-        try
-        {
-            lookup = _moduleCredentials is null
-                ? new ModuleCredentialLookup(null, ModuleCredentialFailure.ConfigUnreadable)
-                : await _moduleCredentials.LookupCredentialsAsync(_moduleId, "Delegation Report on-premises Send As read");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "The on-premises credential of {Module} could not be retrieved", _moduleId);
-            Unreadable(OnPremCredentialsUnavailable);
-            return;
-        }
-
-        if (lookup.Failure == ModuleCredentialFailure.SecretIdNotSet)
-        {
-            NotConfigured();
-            return;
-        }
-
-        if (lookup.Credentials is not { } creds)
-        {
-            Unreadable(lookup.Failure == ModuleCredentialFailure.ConfigUnreadable
-                ? "the module's configuration could not be read"
-                : OnPremCredentialsUnavailable);
-            return;
-        }
-
         var mailboxAccount = account.DirectoryObjectGuid;
         try
         {
-            var holders = await ThrottledAsync(() => Task.Run(() =>
+            var read = await OnPremThrottledAsync(async () =>
+            {
+                // Fetched once the slot is held, not before a wait that can last minutes: the credential Module Config
+                // names now is the one the session opens under.
+                ModuleCredentialLookup lookup;
+                try
+                {
+                    lookup = _moduleCredentials is null
+                        ? new ModuleCredentialLookup(null, ModuleCredentialFailure.ConfigUnreadable)
+                        : await _moduleCredentials.LookupCredentialsAsync(_moduleId, "Delegation Report on-premises Send As read");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "The on-premises credential of {Module} could not be retrieved", _moduleId);
+                    return OnPremRead.CouldNotBeRead(OnPremCredentialsUnavailable);
+                }
+
+                if (lookup.Failure == ModuleCredentialFailure.SecretIdNotSet)
+                    return OnPremRead.NotConfigured;
+                if (lookup.Credentials is not { } creds)
+                {
+                    return OnPremRead.CouldNotBeRead(lookup.Failure == ModuleCredentialFailure.ConfigUnreadable
+                        ? "the module's configuration could not be read"
+                        : OnPremCredentialsUnavailable);
+                }
+
+                return OnPremRead.Entries(await ReadOnPremHoldersAsync(creds, mailboxAccount));
+            });
+
+            if (read.Why is { } why)
+            {
+                Unreadable(why);
+                return;
+            }
+            if (read.Holders is not { } holders)
+            {
+                NotConfigured();
+                return;
+            }
+
+            result.OnPremSendAsEntries = holders
+                .Select(holder => new OnPremSendAsEntry { User = holder.User, Deny = holder.Deny, Inherited = holder.Inherited })
+                .ToList();
+            result.OnPremSendAs = OnPremSendAsState.Read;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The on-premises Send As read of {Email} failed", emailAddress);
+            Unreadable(ResolveFailure(ex).primary.Split(Environment.NewLine)[0]);
+        }
+    }
+
+    /// <summary>What the on-premises read came to once its slot was held: the entries, not configured, or why it could not be read.</summary>
+    private readonly record struct OnPremRead(IReadOnlyList<MailboxPermissionService.OnPremSendAsHolder>? Holders, string? Why)
+    {
+        public static OnPremRead NotConfigured => new(null, null);
+
+        public static OnPremRead CouldNotBeRead(string why) => new(null, why);
+
+        public static OnPremRead Entries(IReadOnlyList<MailboxPermissionService.OnPremSendAsHolder> holders) => new(holders, null);
+    }
+
+    /// <summary>The on-premises throttle's slot, held for <paramref name="operation"/>. A test seam: a test stands in for the wait.</summary>
+    internal virtual Task<T> OnPremThrottledAsync<T>(Func<Task<T>> operation) => ThrottledAsync(operation, _onPremThrottle);
+
+    // The mailbox account's Send As entries, in a session opened under the credential given and closed after.
+    private Task<IReadOnlyList<MailboxPermissionService.OnPremSendAsHolder>> ReadOnPremHoldersAsync(
+        (string username, string password, string domain) creds, string mailboxAccount) =>
+        Task.Run(() =>
             {
                 using var runspace = OpenOnPremRunspace(CancellationToken.None);
                 using var ps = PowerShell.Create();
@@ -194,19 +234,7 @@ public class DelegationReportService : ExchangeServiceBase
                 {
                     RemoveOnPremSession(ps);
                 }
-            }), _onPremThrottle);
-
-            result.OnPremSendAsEntries = holders
-                .Select(holder => new OnPremSendAsEntry { User = holder.User, Deny = holder.Deny, Inherited = holder.Inherited })
-                .ToList();
-            result.OnPremSendAs = OnPremSendAsState.Read;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "The on-premises Send As read of {Email} failed", emailAddress);
-            Unreadable(ResolveFailure(ex).primary.Split(Environment.NewLine)[0]);
-        }
-    }
+            });
 
     private async Task<DelegationReportResult> ReadExchangeOnlineAsync(string emailAddress)
     {
