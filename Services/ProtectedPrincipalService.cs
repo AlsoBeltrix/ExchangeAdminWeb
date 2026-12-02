@@ -1556,7 +1556,8 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
             ObjectGuid: only.ObjectGuid,
             EntraObjectId: null,
             ObjectSid: ProtectedPrincipalIdEntry.CanonicalSid(only.ObjectSid),
-            ObjectClass: only.ObjectClass) { UserPrincipalNameFromDirectory = !string.IsNullOrWhiteSpace(only.UserPrincipalName) },
+            ObjectClass: only.ObjectClass)
+        { UserPrincipalNameFromDirectory = !string.IsNullOrWhiteSpace(only.UserPrincipalName) },
             ResolutionStatus.Resolved);
     }
 
