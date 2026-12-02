@@ -587,9 +587,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     public async Task<RoomOperationResult> SetRoomMetadataAndListAsync(
         string roomEmail, ValidatedMailbox? room, string city, string building, int capacity,
         string floor, string floorLabel, string displayDevice, string videoDevice,
-        string countryOrRegion, string state, string timezone, CancellationToken cancellationToken = default)
+        string countryOrRegion, string state, string timezone, CancellationToken cancellationToken = default,
+        WriteAuthority? authority = null)
     {
         var result = new RoomOperationResult { Email = roomEmail };
+
+        // The operator's permission, asked again immediately before each write the row sends - after the room's read, the
+        // preflights and every wait for a connection or the directory: a refusal sends that write and none after it. None
+        // for a queued job's row, which the job runner authorises.
+        var recheck = RecheckOf(authority);
 
         // Sweep item 28. The row's Active Directory work - its four AD paths - shares one credential lookup and one directory
         // runspace, disposed when the row ends, where each path used to look the credential up and open, import and prepare a
@@ -744,12 +750,21 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 placeCmd.AddParameter("VideoDeviceName", videoDevice);
             Invoke(ps, tracker);
             result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true });
-        }, allowRetry: true, cancellationToken: cancellationToken); // kd-58 A8 (E4): the wait for a connection takes the token, the call does not
+        }, allowRetry: true, cancellationToken: cancellationToken, beforeFirstCommand: recheck); // kd-58 A8 (E4): the wait for a connection takes the token, the call does not
 
         // kd-75. Thrown here, once the pool has the connection back, as the check before RunAsync throws: the page files it
         // Cancelled (kd-57), not as a Set-Place that failed.
         if (cancelledBeforeSetPlace)
             throw new OperationCanceledException(cancellationToken);
+
+        // The operator's permission refused Set-Place at its ask: nothing was sent, and the row is the refusal it is.
+        if (!placeResult.Success && recheck?.Refusal is { } refusedFirst)
+        {
+            result.Success = false;
+            result.RecheckRefusal = refusedFirst;
+            result.Message = refusedFirst.Message;
+            return result;
+        }
 
         if (!placeResult.Success)
         {
@@ -762,7 +777,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Step 2: Set-ADUser (on-prem AD) - City/State/Country are dir-synced AD attributes
         // that EXO Set-User rejects. Written on the on-prem object instead (the bug fix).
         _operationTrace?.Step("SetADUser", backend: "AD", command: "Set-ADUser", target: room.DirectoryObjectGuid ?? roomEmail);
-        var (adError, adWritten, adConfirmed, adUnknown) = await SetSyncedAttributesViaAdAsync(room, roomEmail, city, state, countryOrRegion, adServer, directory);
+        var (adError, adWritten, adConfirmed, adUnknown, adWithheld) = await SetSyncedAttributesViaAdAsync(room, roomEmail, city, state, countryOrRegion, adServer, directory, recheck);
+        if (adWithheld is not null)
+        {
+            // Set-Place is written; the operator's permission refused City/State/Country at its ask, so neither they nor
+            // anything after them was sent.
+            result.Success = false;
+            result.Partial = true;
+            result.RecheckRefusal = adWithheld;
+            result.Message = $"Partial: Building/Capacity/Floor were set in Exchange Online. City/State/Country were not written: {adError}{NotAttemptedAfter(timeZoneAndHours: !string.IsNullOrWhiteSpace(timezone), roomList)}";
+            result.Steps.Add(new RoomOperationStep { Stage = "Set-ADUser (City/State/Country)", Success = false, Error = adError });
+            return result;
+        }
         // aud-a2g. The object Set-ADUser wrote, if it wrote one - recorded now, so a later step
         // failing cannot hide it, and only from the write itself, so a row that wrote nothing in
         // Active Directory cannot claim it did.
@@ -791,6 +817,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Step 3: Timezone + WorkDays (EXO) - mailbox regional config is not synced.
         if (!string.IsNullOrWhiteSpace(timezone))
         {
+            // Whether the operator's permission refused the working hours at their ask, once the time zone was written.
+            var hoursWithheld = false;
             var tzResult = await RunAsync((ps, tracker) =>
             {
                 _operationTrace?.Step("SetTimezone", backend: "EXO", command: "Set-MailboxRegionalConfiguration", target: room.Identity);
@@ -805,9 +833,30 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("WorkingHoursTimeZone", timezone)
                   .AddParameter("WorkDays", "None")
                   .AddParameter("ErrorAction", "Stop");
+                if (RefusalAtTheCommand(recheck) is not null)
+                {
+                    ps.Commands.Clear();
+                    hoursWithheld = true;
+                    return;
+                }
                 Invoke(ps, tracker);
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = true });
-            });
+            }, beforeFirstCommand: recheck);
+
+            // The operator's permission refused the time zone, or the working hours after it, at its ask: what was
+            // written stands and is said, and nothing after the refusal was sent.
+            if (recheck?.Refusal is { } refusedAtTheZone && (hoursWithheld || !tzResult.Success))
+            {
+                var notSent = WithheldBecause(refusedAtTheZone);
+                result.Success = false;
+                result.Partial = true;
+                result.RecheckRefusal = refusedAtTheZone;
+                result.Message = hoursWithheld
+                    ? $"Partial: metadata, City/State/Country and the time zone were set, but the working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}"
+                    : $"Partial: metadata and City/State/Country were set, but the time zone and working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}";
+                result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = false, Error = notSent });
+                return result;
+            }
 
             if (!tzResult.Success)
             {
@@ -3375,7 +3424,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     // Also returns whether the write was sent and its effect could not be read back: the outcome is then not known,
     // and the caller tells and files it so.
-    private async Task<(string? error, string? written, string? confirmed, bool unknown)> SetSyncedAttributesViaAdAsync(ValidatedMailbox room, string roomEmail, string city, string state, string countryOrRegion, string? server, ConferenceRoomDirectorySession directory)
+    private async Task<(string? error, string? written, string? confirmed, bool unknown, WriteRefusal? withheld)> SetSyncedAttributesViaAdAsync(ValidatedMailbox room, string roomEmail, string city, string state, string countryOrRegion, string? server, ConferenceRoomDirectorySession directory,
+        CommandRecheck? recheck)
     {
         // aud-a2u. The two refusals below, unlike the preflight's, are not logged: nothing reaches them. The row runs this
         // only after the preflight passed on the same room and the same fields, and BuildSyncedUserAttributes is pure, so
@@ -3388,15 +3438,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
         catch (ArgumentException ex)
         {
-            return (ex.Message, null, null, false); // unmappable country - fail the row closed
+            return (ex.Message, null, null, false, null); // unmappable country - fail the row closed
         }
 
         if (attrs.Count == 0)
-            return (null, null, null, false); // nothing synced to write for this row - and nothing written
+            return (null, null, null, false, null); // nothing synced to write for this row - and nothing written
 
         var write = await WriteDirectoryAttributesAsync(room, roomEmail, attrs, SyncedAttributesReadBack, LocationWords,
-            $"Set-ADUser synced attributes for {roomEmail}", NoDirectoryObject(roomEmail, "City/State/Country could not be written"), server, directory);
-        return (write.Error, write.Written, write.Confirmed, write.Unknown);
+            $"Set-ADUser synced attributes for {roomEmail}", NoDirectoryObject(roomEmail, "City/State/Country could not be written"), server, directory, recheck);
+        return (write.Error, write.Written, write.Confirmed, write.Unknown, write.Withheld);
     }
 
     /// <summary>
@@ -3408,12 +3458,37 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private sealed record DirectoryWriteResult(string? Error, string? Written, string? Confirmed, bool Sent, bool Unknown)
     {
         public static DirectoryWriteResult NotSent(string error) => new(error, null, null, Sent: false, Unknown: false);
+
+        /// <summary>The operator's permission, asked immediately before the write, refused it: nothing was sent.</summary>
+        public WriteRefusal? Withheld { get; init; }
+
+        public static DirectoryWriteResult WithheldBy(WriteRefusal refusal) => NotSent(WithheldBecause(refusal)) with { Withheld = refusal };
     }
+
+    /// <summary>What a conference room write is called where its permission is asked and logged.</summary>
+    internal const string RoomWrite = "a conference room write";
+
+    /// <summary>
+    /// The re-check of the operator's permission for a write of an operation that may already have written: null when the
+    /// page handed none over (the queued job, whose rows are authorised by the job runner), otherwise asked on the thread
+    /// that issues each write, immediately before it (<see cref="ExchangeServiceBase.RefusalAtTheCommand"/>).
+    /// </summary>
+    private CommandRecheck? RecheckOf(WriteAuthority? authority) =>
+        authority is null ? null : new CommandRecheck(authority, _logger, RoomWrite);
+
+    /// <summary>
+    /// Why a write the operator's permission refused at its ask was not attempted, as a sentence an operation that may
+    /// already have written says it: never "Nothing was written", which is the refusal's alone.
+    /// </summary>
+    internal static string WithheldBecause(WriteRefusal refusal) => refusal.CouldNotBeMade
+        ? $"Not attempted: {AuthorizationRecheck.Unreadable}"
+        : $"Not attempted: the re-check of your permission refused it ({refusal.Message.TrimEnd('.')}).";
 
     // The attribute write on the room's AD account, for both writes this module makes there: City/State/Country (Room
     // Finder) and the room type tag (Room Type). By the validated objectGUID, through the server its preflight proved,
     // and decided by reading readBack back from that server - never by what Set-ADUser reported.
-    private async Task<DirectoryWriteResult> WriteDirectoryAttributesAsync(ValidatedMailbox room, string roomEmail, Dictionary<string, object> attrs, IReadOnlyList<string> readBackNames, DirectoryWriteWords words, string purpose, string noDirectoryObject, string? server, ConferenceRoomDirectorySession directory)
+    private async Task<DirectoryWriteResult> WriteDirectoryAttributesAsync(ValidatedMailbox room, string roomEmail, Dictionary<string, object> attrs, IReadOnlyList<string> readBackNames, DirectoryWriteWords words, string purpose, string noDirectoryObject, string? server, ConferenceRoomDirectorySession directory,
+        CommandRecheck? recheck = null)
     {
         if (room.DirectoryObjectGuid is not { } objectGuid)
             return DirectoryWriteResult.NotSent(noDirectoryObject);
@@ -3475,6 +3550,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // controller - only for its explicit fallback.
                 if (server is not null)
                     ps.AddParameter("Server", server);
+
+                // The operator's permission, asked again on this thread once the write is built, immediately before it is
+                // sent: refused, nothing is sent.
+                if (RefusalAtTheCommand(recheck) is not null)
+                {
+                    ps.Commands.Clear();
+                    return DirectoryWriteResult.WithheldBy(recheck!.Refusal!);
+                }
+
                 // aud-a2q, aud-a2n's rule on this write: every outcome is held for the read-back below, not
                 // only a clean return. A Set-ADUser that committed and then threw - a timeout after the server
                 // took it - came back partial with the values in place. The error is the one it throws: under

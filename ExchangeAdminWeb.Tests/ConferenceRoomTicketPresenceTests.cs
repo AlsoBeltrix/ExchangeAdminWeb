@@ -185,12 +185,13 @@ public sealed class ConferenceRoomTicketPresenceTests : IDisposable
         var page = new Page();
         var authState = Substitute.For<AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "Negotiate"))));
+            RecheckBeforeWriteHarness.SignedIn(Operator, RecheckBeforeWriteHarness.OperatorSid)));
 
         SetProperty(page, "Audit", _audit);
         SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);

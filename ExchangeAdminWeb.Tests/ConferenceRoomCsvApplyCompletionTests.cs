@@ -184,6 +184,7 @@ public sealed class ConferenceRoomCsvApplyCompletionTests : IDisposable
         Set(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         Set(page, "AuthStateProvider", Authentication());
         Set(page, "AuthorizationService", Authorization(granted));
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "BulkJobs", _jobs);
         Set(page, "Logger", NullLogger<Page>.Instance);
         Set(page, "Progress", _progress);
@@ -215,7 +216,7 @@ public sealed class ConferenceRoomCsvApplyCompletionTests : IDisposable
 
     private static AuthenticationStateProvider Authentication()
     {
-        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator")], "test")));
+        var state = new AuthenticationState(RecheckBeforeWriteHarness.SignedIn(@"CONTOSO\operator", RecheckBeforeWriteHarness.OperatorSid));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

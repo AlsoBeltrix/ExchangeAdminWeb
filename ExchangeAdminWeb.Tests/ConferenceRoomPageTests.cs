@@ -525,6 +525,7 @@ public sealed class ConferenceRoomPageTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization(authorized));
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "OpTrace", _h.Trace);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
@@ -543,7 +544,7 @@ public sealed class ConferenceRoomPageTests : IDisposable
 
     private static AuthenticationStateProvider Authentication()
     {
-        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "test")));
+        var state = new AuthenticationState(RecheckBeforeWriteHarness.SignedIn(Operator, RecheckBeforeWriteHarness.OperatorSid));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

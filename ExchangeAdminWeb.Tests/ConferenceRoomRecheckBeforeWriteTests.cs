@@ -1,0 +1,258 @@
+using System.Collections;
+using System.Management.Automation.Runspaces;
+using System.Reflection;
+using System.Text.Json;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Page = ExchangeAdminWeb.Components.Pages.ConferenceRooms;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// The Conference Rooms page's single-room writes ask the operator's permission immediately before each one is sent: an
+/// operator whose permission is withdrawn, whose permission's store cannot be read, or whose circuit is marked revoked
+/// after the page's first ask and the room's reads is refused at the write - nothing more is sent, and what was written
+/// before is said.
+/// </summary>
+/// <remarks>
+/// A real <see cref="Page"/> with its injected services set through reflection, over the real
+/// <see cref="ConferenceRoomService"/> on <see cref="ExchangeWriteHarness"/> (its stand-in Exchange and directory record
+/// every call), the real <see cref="ConferenceRoomBinder"/> scripted to a synced room, and the permission of
+/// <see cref="RecheckBeforeWriteHarness"/>. Nothing here reaches Exchange, a directory, a vault or the network.
+/// </remarks>
+public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
+{
+    private const string Typed = "room1@contoso.test";
+    private static readonly Guid Checked = Guid.Parse("0f0f0f0f-1111-4222-8333-444444444444");
+    private const string CheckedObject = "5a5a5a5a-0000-4000-8000-000000000001";
+    private const string FinderAction = "ConferenceRooms_SetMetadata";
+
+    private readonly ExchangeWriteHarness _h = new();
+    private readonly RecheckBeforeWriteHarness _r = new();
+
+    public ConferenceRoomRecheckBeforeWriteTests()
+    {
+        _h.AddMailbox(Typed, Checked, recipientTypeDetails: "RoomMailbox");
+        _h.DirectoryObjects[CheckedObject] = new Hashtable
+        {
+            ["ObjectGUID"] = Guid.Parse(CheckedObject),
+            ["DistinguishedName"] = "CN=Room 1,OU=Rooms,DC=contoso,DC=test",
+        };
+    }
+
+    public void Dispose()
+    {
+        _r.Dispose();
+        _h.Dispose();
+    }
+
+    // ---- Room Finder: the first write ----
+
+    [Theory]
+    [InlineData("withdrawn")]
+    [InlineData("revoked")]
+    [InlineData("marked")]
+    public async Task APermissionWithdrawnAfterTheRoomIsRead_RefusesSetPlace_AndSendsNothing(string how)
+    {
+        // The room's read is the last step before Set-Place's ask: the page's first ask has passed by then.
+        _h.AtCall = command => { if (command == "Get-Mailbox") Withdraw(how); };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Set-Place", Sent());
+        Assert.DoesNotContain("Set-ADUser", Sent());
+        Assert.False(banner.Success);
+        Assert.False(banner.Partial);
+        Assert.Equal("Authorization denied.", banner.Message);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal("Authorization denied.", RecheckBeforeWriteHarness.Text(row, "error"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Equal(0, _r.AdminNotifications());
+        Assert.Contains("Authorization denied.", RenderedText());
+    }
+
+    [Fact]
+    public async Task APermissionWhoseStoreCannotBeReadAtSetPlace_RefusesIt_SayingSo()
+    {
+        _h.AtCall = command => { if (command == "Get-Mailbox") _r.PermissionStoreUnreadable = true; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Set-Place", Sent());
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, banner.Message);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, RecheckBeforeWriteHarness.Text(row, "error"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        Assert.Equal(0, _r.AdminNotifications());
+    }
+
+    [Fact]
+    public async Task APermissionThatHolds_SendsEveryWrite()
+    {
+        var banner = await SetUpTheRoom();
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.Equal(["Set-Place", "Set-ADUser", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration"], Writes());
+        var row = Assert.Single(FinderRows());
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal(1, _r.AdminNotifications());
+    }
+
+    [Fact]
+    public async Task TheFirstAsk_ReadsTheAccountItBindsTheRowTo()
+    {
+        // The page loaded as one name; the account the ask reads is the one the row carries.
+        RecheckBeforeWriteHarness.SetField(_page.Value, "currentUser", "stale-name");
+
+        await SetUpTheRoom();
+
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "user"));
+    }
+
+    // ---- Room Finder: a write after the first ----
+
+    [Theory]
+    [InlineData("Set-Place", "Set-ADUser", "Partial: Building/Capacity/Floor were set in Exchange Online. City/State/Country were not written: Not attempted: the re-check of your permission refused it (Authorization denied). Not attempted after it: the time zone and working hours.")]
+    [InlineData("Set-ADUser", "Set-MailboxRegionalConfiguration", "Partial: metadata and City/State/Country were set, but the time zone and working hours were not written: Not attempted: the re-check of your permission refused it (Authorization denied).")]
+    [InlineData("Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration", "Partial: metadata, City/State/Country and the time zone were set, but the working hours were not written: Not attempted: the re-check of your permission refused it (Authorization denied).")]
+    public async Task APermissionWithdrawnBetweenTwoWrites_KeepsTheFirst_AndSendsNotTheSecond(string written, string withheld, string said)
+    {
+        _h.AtCall = command => { if (command == written) _r.Permitted = false; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Contains(written, Sent());
+        Assert.DoesNotContain(withheld, Sent());
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.Equal(said, banner.Message);
+        // Recorded as the partial it is - what was written and what was not attempted - never as a refusal that wrote nothing.
+        var row = Assert.Single(FinderRows());
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(row, "error"));
+        Assert.Null(RecheckBeforeWriteHarness.Text(row, "refusedAt"));
+        Assert.DoesNotContain("Nothing was written", said);
+        var notice = Assert.Single(_r.AdminNotices());
+        Assert.False(notice.Success);
+        Assert.Equal(said, notice.Error);
+        Assert.Contains(said, RenderedText());
+    }
+
+    [Fact]
+    public async Task AStoreThatCannotBeReadBetweenTwoWrites_IsSaidAsThat()
+    {
+        _h.AtCall = command => { if (command == "Set-Place") _r.PermissionStoreUnreadable = true; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Set-ADUser", Sent());
+        Assert.True(banner.Partial);
+        Assert.Contains($"City/State/Country were not written: Not attempted: {AuthorizationRecheck.Unreadable}", banner.Message);
+        Assert.DoesNotContain("denied", banner.Message);
+    }
+
+    // ---- the harness ----
+
+    private Lazy<Page> _page => _built ??= new Lazy<Page>(BuildPage);
+    private Lazy<Page>? _built;
+
+    private void Withdraw(string how)
+    {
+        if (how == "marked")
+            _r.MarkTheCircuitRevoked();
+        else
+            _r.Withdraw(byRevokingTheCircuit: how == "revoked");
+    }
+
+    private async Task<RoomOperationResult> SetUpTheRoom()
+    {
+        await RecheckBeforeWriteHarness.Call(_page.Value, "SetupSingleRoom");
+        return Assert.IsType<RoomOperationResult>(typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_page.Value));
+    }
+
+    private Page BuildPage()
+    {
+        var page = new Page();
+        _r.Inject(page, checksPrincipals: false);
+        RecheckBeforeWriteHarness.SetProperty(page, "RoomService", new Service(_h));
+        RecheckBeforeWriteHarness.SetProperty(page, "OpTrace", _h.Trace);
+        RecheckBeforeWriteHarness.SetProperty(page, "RoomBinder", Binder());
+        RecheckBeforeWriteHarness.SetField(page, "roomEmail", Typed);
+        RecheckBeforeWriteHarness.SetField(page, "ticketNumber", RecheckBeforeWriteHarness.Ticket);
+        RecheckBeforeWriteHarness.SetField(page, "city", "Boston");
+        RecheckBeforeWriteHarness.SetField(page, "building", "");
+        RecheckBeforeWriteHarness.SetField(page, "capacity", 8);
+        RecheckBeforeWriteHarness.SetField(page, "floor", "2");
+        RecheckBeforeWriteHarness.SetField(page, "timezone", "GMT Standard Time");
+        RecheckBeforeWriteHarness.SetField(page, "authChecked", true);
+        return page;
+    }
+
+    // Every command the stand-ins were sent, in order.
+    private List<string> Sent() => _h.Calls.Cast<Hashtable>().Select(call => (string)call["__Command"]!).ToList();
+
+    private static readonly string[] WriteCommands =
+        ["Set-Place", "Set-ADUser", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration"];
+
+    private List<string> Writes() => Sent().Where(WriteCommands.Contains).ToList();
+
+    private List<JsonElement> FinderRows() =>
+        _r.AuditRows().Where(row => RecheckBeforeWriteHarness.Text(row, "action") == FinderAction).ToList();
+
+#pragma warning disable BL0006 // the render tree is read as the renderer reads it
+    private string RenderedText()
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_page.Value, [builder]);
+        (typeof(RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [_page.Value]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+
+    /// <summary>The room service with its credential and directory runspace replaced by the harness.</summary>
+    private sealed class Service(ExchangeWriteHarness h)
+        : ConferenceRoomService(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance)
+    {
+        protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken) =>
+            Task.FromResult<(string username, string password, string domain)?>(("svc", "secret", "CONTOSO"));
+
+        protected override Runspace OpenDirectoryRunspace() => h.OpenDirectoryRunspace();
+    }
+
+    /// <summary>The shared SID binder, binding the synced room to its account.</summary>
+    private sealed class RoomResolvingCheck(IWebHostEnvironment env, IConfiguration config, ModuleConfigService moduleConfig,
+        ProtectedPrincipalRepository repo, DelineaService delinea)
+        : ProtectedPrincipalService(env, config, moduleConfig, repo, delinea, NullLogger<ProtectedPrincipalService>.Instance)
+    {
+        public override Task<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)> BindSyncedRecipientAsync(
+            string identity, ResolvedRecipient recipient) =>
+            Task.FromResult<(ResolvedDirectoryPrincipal? principal, ResolutionStatus status)>((
+                new ResolvedDirectoryPrincipal("Test", "Room 1", Typed, null, Typed, null, CheckedObject, null, ExchangeGuid: Checked),
+                ResolutionStatus.Resolved));
+    }
+
+    private ConferenceRoomBinder Binder()
+    {
+        var env = Substitute.For<IWebHostEnvironment>();
+        env.ContentRootPath.Returns(_h.Dir);
+        var http = Substitute.For<IHttpClientFactory>();
+        http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
+        var extLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
+        var delinea = new DelineaService(http, _h.Config, NullLogger<DelineaService>.Instance, extLog, _h.Trace);
+        var check = new RoomResolvingCheck(env, _h.Config, _h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_h.Dir), delinea);
+        return new ConferenceRoomBinder(RoomBinderFixtures.ExchangeKnowsASyncedRoom(Checked), check, NullLogger<ConferenceRoomBinder>.Instance);
+    }
+}

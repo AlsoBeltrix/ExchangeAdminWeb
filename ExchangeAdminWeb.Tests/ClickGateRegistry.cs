@@ -3859,12 +3859,12 @@ public static class ClickGateRegistry
                 + "stale. Everything RefreshJobs' entry says about the Apply handlers reaches "
                 + "this method through it."),
 
-            new ForbiddenGuardSite("ReauthorizeAsync",
+            new ForbiddenGuardSite("FirstAskAsync",
                 ["SetupSingleRoom", "ApplyFinderCsv", "SetSingleRoomType", "ApplyTypeCsv"],
-                "Every mutating handler calls it after raising isLoading. It returns bool and the "
-                + "callers treat false as a denial, so a busy guard here would make every operation "
-                + "on the page report 'Authorization denied.' and stop - a refusal wearing the "
-                + "wrong reason, which is worse than no refusal because the operator escalates it."),
+                "Every mutating handler calls it after raising isLoading. Its callers treat a null "
+                + "answer as a refusal, so a busy guard here would make every operation on the page "
+                + "stop as refused with no refusal said - a refusal wearing the wrong reason, which "
+                + "is worse than no refusal because the operator escalates it."),
 
             new ForbiddenGuardSite("EnqueueConferenceRoomJob", ["ApplyFinderCsv", "ApplyTypeCsv"],
                 "Called by both Apply handlers while busy. It is the only thing that submits a "

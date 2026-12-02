@@ -9,6 +9,7 @@
 @inject TicketGate Tickets
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject OperationTraceService OpTrace
@@ -856,9 +857,7 @@
     }
     private async Task<bool> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        if (await ReauthorizeAsync()) return true;
-        AuditJobControl(action, job, success: false, "Authorization denied.", refusedAt: "Authorization");
-        return false;
+        return await FirstAskAsync(refusal => AuditJobControl(action, job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt)) is not null;
     }
     // One expanded row at a time; clicking the open one closes it.
     private string? detailsJobId;
@@ -1115,7 +1114,10 @@
                 return;
             }
 
-            if (!await ReauthorizeAsync()) { AuditRefusal("ConferenceRooms_SetMetadata", email, ticket, "Authorization denied.", "Authorization"); return; }
+            // The operation's first ask, before the room is bound: refused, nothing is read or written for this operator.
+            // The service asks the same permission again immediately before each write it sends.
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusal)) is not { } permission) return;
+            var authority = RoomAuthority(permission);
 
             // Room binding: the metadata write runs only inside onBound, so a target with no room to
             // bind never reaches old-value capture, the trace scope, or Set-Place. A refusal is
@@ -1150,9 +1152,17 @@
                     var r = await RoomService.SetRoomMetadataAndListAsync(
                         email, room, cityName, buildingName, seats,
                         floorName, floorText, display, video,
-                        country, stateName, tz, activity.CancellationToken); // kd-59, kd-73, kd-75, kd-58 A8: the token the navigation guard cancels, to every step before Set-Place - the room read, the room list's resolution, the preflights and Set-Place's wait for a connection
+                        country, stateName, tz, activity.CancellationToken, authority); // kd-59, kd-73, kd-75, kd-58 A8: the token the navigation guard cancels, to every step before Set-Place - the room read, the room list's resolution, the preflights and Set-Place's wait for a connection
 
                     op.Complete(r.Success, r.Message);
+
+                    // The operator's permission refused the first write at its ask: nothing was sent, and the row is the
+                    // refusal it is, mailed to no one. One refused after a write is the partial the row records below.
+                    if (r.RecheckRefusal is { } refusedFirst && !r.Partial)
+                    {
+                        AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusedFirst);
+                        return r;
+                    }
 
                     AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
                         undetermined: r.Undetermined); // a City/State/Country write whose read-back could not be made is filed Undetermined
@@ -1180,7 +1190,7 @@
         {
             isLoading = false;
             // Below the catch's own NotifyRoomAdminAsync, which is the last remote call anywhere
-            // in this handler's body. `completed` stays null when ReauthorizeAsync refuses: that
+            // in this handler's body. `completed` stays null when FirstAskAsync refuses: that
             // path writes its own reason into `result`, and reading the field back here - after
             // an await, with the dismiss control queued ahead of our continuation - is the trap
             // the local exists to avoid. The activity ends as a non-success with no message and
@@ -1381,11 +1391,11 @@
                 AuditFinderAction("(bulk)", false, ticket, ticketRefusal, refusedAt: ConferenceRoomService.TicketRefusalStep);
                 return;
             }
-            if (!await ReauthorizeAsync())
+            WriteRefusal? refused = null;
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal)) is null)
             {
-                // ReauthorizeAsync has put this refusal in the banner; the bar takes the same words here, not from it.
-                completed = new RoomOperationResult { Success = false, Message = "Authorization denied." };
-                AuditRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, "Authorization denied.", "Authorization");
+                // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
+                completed = new RoomOperationResult { Success = false, Message = refused!.Message };
                 return;
             }
 
@@ -1511,12 +1521,12 @@
                 return;
             }
 
-            // `completed` stays null on this path deliberately. ReauthorizeAsync writes the
+            // `completed` stays null on this path deliberately. FirstAskAsync writes the
             // refusal into `result` itself, and reading that field back here - after an await,
             // with the dismiss control queued ahead of our continuation - is the exact live-read
             // trap the local exists to avoid. The activity ends as a non-success with no message;
             // the banner carries the reason.
-            if (!await ReauthorizeAsync()) { AuditRefusal("ConferenceRooms_SetType", email, ticket, "Authorization denied.", "Authorization"); return; }
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal)) is null) return;
 
             if (!RoomTypeNames.TryParse(typeName, ignoreCase: false, out var roomType))
             {
@@ -1736,11 +1746,11 @@
                 AuditTypeAction("(bulk)", false, ticket, ticketRefusal, refusedAt: ConferenceRoomService.TicketRefusalStep);
                 return;
             }
-            if (!await ReauthorizeAsync())
+            WriteRefusal? refused = null;
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal)) is null)
             {
-                // ReauthorizeAsync has put this refusal in the banner; the bar takes the same words here, not from it.
-                completed = new RoomOperationResult { Success = false, Message = "Authorization denied." };
-                AuditRefusal("ConferenceRooms_SetType", "(bulk)", ticket, "Authorization denied.", "Authorization");
+                // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
+                completed = new RoomOperationResult { Success = false, Message = refused!.Message };
                 return;
             }
 
@@ -1844,16 +1854,49 @@
         }
     }
 
-    private async Task<bool> ReauthorizeAsync()
+    /// <summary>
+    /// An operation's first ask of the module's permission, through the shared permission: the operator read afresh, the
+    /// circuit's revocation mark read, and a store that cannot be read told apart from a denial. Granted, it answers the
+    /// permission every later ask of the operation is made of - each held to the account this ask read, whose name the
+    /// operation's rows and mails carry; refused, it puts the refusal in the banner, hands it to
+    /// <paramref name="refused"/> to record, and answers null. Asked before the room is bound or anything is read on the
+    /// operator's behalf, so an operator who no longer holds the permission gets no lookup's result.
+    /// </summary>
+    private async Task<WritePermission?> FirstAskAsync(Action<WriteRefusal> refused)
     {
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "ConferenceRooms");
-        if (!authCheck.Succeeded)
+        var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, ConferenceRoomService.RoomWrite)
+            .Requiring("ConferenceRooms", "Authorization denied.");
+        var ask = await permission.AskOperatorAsync();
+        if (!ask.Granted)
         {
-            result = new RoomOperationResult { Success = false, Message = "Authorization denied." };
-            return false;
+            result = new RoomOperationResult { Success = false, Message = ask.Refusal.Message };
+            refused(ask.Refusal);
+            return null;
         }
-        return true;
+
+        currentUser = ask.Operator.Identity?.Name is { Length: > 0 } asked ? asked : currentUser;
+        return permission;
+    }
+
+    /// <summary>
+    /// What a room write is allowed on: the module's permission, asked again by the service immediately before each write.
+    /// Conference Rooms runs no protected-principal check of any kind (owner rulings 2026-10-26, 2026-11-03).
+    /// </summary>
+    private static WriteAuthority RoomAuthority(WritePermission permission) =>
+        permission.ForTarget(TargetProtection.NotAPrincipal("Conference Rooms runs no protected-principal check (owner rulings 2026-10-26, 2026-11-03)"));
+
+    // A refusal of the operator's permission with nothing written: recorded by what refused, as every such refusal is.
+    private void AuditPermissionRefusal(string action, string target, string ticket, WriteRefusal refusal)
+    {
+        try
+        {
+            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal.Recorded,
+                extra: refusal.Extra());
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Audit failed");
+        }
     }
     private void AuditRefusal(string action, string target, string ticket, string refusal, string refusedAt)
     {

@@ -1311,6 +1311,14 @@ Room mailbox metadata configuration and booking policy management.
   - **Exception** — Restricted to an exception group, 1080-day window
   - **CEO** — CEO-group only; always clears existing calendar permissions, 1080-day window
   - **Executive** — Exec VP/admin groups, 1080-day window
+- **Permission, asked again before each write.** Every click asks the module's permission first, before the room is
+  read; a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
+  on the room's AD account, the time zone and the working hours. Each ask reads the app's own permission stores (module
+  enabled, section access) and whether the session has been revoked; a removal from a directory group is detected by the
+  next successful session re-check (see Session Revalidation). A refusal before the first write sends nothing and is
+  recorded as a refusal (`refusedAt`, `foundAtRecheck`), mailed to no one; one after a write is the partial it is, naming
+  what was written and what was not attempted. An ask that could not be made says "Authorization could not be
+  re-checked", never a denial. No protected-principal check applies to Conference Rooms.
 - **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
   Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
   from what Exchange reported when the room was bound:

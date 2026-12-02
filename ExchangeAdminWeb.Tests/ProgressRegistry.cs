@@ -1094,7 +1094,7 @@ public static class ProgressRegistry
                 + "its catch-block occurrence is the last remote call anywhere in the body - it "
                 + "reaches Email.SendAdminNotificationAsync, which cannot be named directly "
                 + "because it runs in the helper and condition 1 requires the method's own code. "
-                + "One call was read and deliberately NOT named: ReauthorizeAsync "
+                + "One call was read and deliberately NOT named: FirstAskAsync "
                 + "resolves from the Windows token's group SIDs plus a "
                 + "cached section-access read and makes no remote hop, exactly as "
                 + "ADAttributeEditor.ConfirmSave found for its own prechecks. Complete reads a "

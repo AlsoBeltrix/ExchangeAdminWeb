@@ -1022,7 +1022,10 @@ and Calendar Permissions (each cloud and on-premises Set, Add and removal, singl
 command through `CommandRecheck`; its target from `PermissionValidator.ProtectionForRecheck`) and Mailbox Permissions
 (Full Access, Send As and each side of a Send As on a synced mailbox, cloud and on-premises, single change and CSV
 row, each asked at its own command through `CommandRecheck`; a refusal after a write of the same change leaves that
-write standing and said, never "nothing was written"; its target as Calendar Permissions'). Every other
+write standing and said, never "nothing was written"; its target as Calendar Permissions') and, in part, Conference
+Rooms (the page's first ask of every click; the single-room Room Finder apply's Set-Place, City/State/Country,
+time zone and working hours, each asked at its own command through `CommandRecheck`, its target
+`TargetProtection.NotAPrincipal`; its room list, its Room Type apply and its job submission not yet). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
