@@ -1250,7 +1250,8 @@ public class MailboxPermissionService : ExchangeServiceBase
         // A first side found as asked after an error, with nothing changed on the second, shows no change granted or
         // removed anything: the right is said as found, with the note that keeps the error.
         SendAsSideState.Unchanged or SendAsSideState.NotNeeded => RightOutcome.Ok("SendAs", unchanged: first.State != SendAsSideState.Confirmed)
-            with { Note = first.FoundAfterError ? first.Note : null },
+            with
+        { Note = first.FoundAfterError ? first.Note : null },
         SendAsSideState.Unknown => RightOutcome.Unanswered("SendAs", OtherHalfMissing(grant, user, first, second)),
         _ => RightOutcome.Failed("SendAs", OtherHalfMissing(grant, user, first, second)),
     };
