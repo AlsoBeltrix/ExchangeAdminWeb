@@ -115,11 +115,32 @@ internal static class PermissionChangeFailure
     internal static LaterStepFailure LaterStep(string step, Exception ex, PermissionResult written, IReadOnlyList<string> notSent)
     {
         var said = written.Success
-            ? $"The change was written, but {step} failed: {Cause(ex)}."
+            ? $"{OwnWords(written.Message)}The change was written, but {step} failed: {Cause(ex)}."
             : $"{written.Message.Trim().TrimEnd('.')}. A later step also failed, {step}: {Cause(ex)}.";
         if (notSent.Count > 0)
             said += $" Not sent: {string.Join("; ", notSent)}.";
         return new(said, written.Unconfirmed ? AuditResult.Undetermined : AuditResult.Failed, notSent);
+    }
+
+    // A written change's own message - a warning it carries included - stands first, the later step after it.
+    private static string OwnWords(string? message) =>
+        string.IsNullOrWhiteSpace(message) ? "" : $"{message.Trim().TrimEnd('.')}. ";
+
+    /// <summary>
+    /// <paramref name="written"/> in the words its change shows it with when nothing after the write fails
+    /// (<paramref name="worded"/>: a CSV row's own message, a banner's no-change wording), for the later step to be added to;
+    /// the result as the write returned it when those words cannot be made. Asked from a catch, so it never throws.
+    /// </summary>
+    internal static PermissionResult InItsOwnWords(PermissionResult written, Func<PermissionResult, PermissionResult> worded)
+    {
+        try
+        {
+            return worded(written);
+        }
+        catch (Exception)
+        {
+            return written;
+        }
     }
 
     /// <summary>

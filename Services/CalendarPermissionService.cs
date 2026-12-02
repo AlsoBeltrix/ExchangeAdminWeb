@@ -515,6 +515,10 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// <summary>A calendar change that succeeded and that Exchange answered as changing nothing: no one is told of a change.</summary>
     internal static bool ChangedNothing(PermissionResult result) => result.Success && result.UnchangedRights is { Count: > 0 };
 
+    /// <summary>What a CSV row says whose Set of <paramref name="level"/> Exchange answered as changing nothing.</summary>
+    internal static string NoChangeRow(string user, string level, string target) =>
+        $"No change: {user} already had {level} on the calendar of {target} (Exchange reported nothing to set).";
+
     /// <summary>A calendar change's record, marked as changing nothing (<see cref="MailboxPermissionService.NothingChangedAuditKey"/>) where it did.</summary>
     internal static Dictionary<string, object?>? WithNothingChanged(Dictionary<string, object?>? extra, PermissionResult result) =>
         ChangedNothing(result)
@@ -816,9 +820,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                         User = row.User,
                         Permission = permType,
                         Status = "SUCCESS",
-                        Message = (changedNothing
-                            ? $"No change: {row.User} already had {level} on the calendar of {row.Target} (Exchange reported nothing to set)."
-                            : result.Message) + notRecorded,
+                        Message = (changedNothing ? NoChangeRow(row.User, level, row.Target) : result.Message) + notRecorded,
                         AuditRowNotWritten = !recorded, // named in the run's administrator mail, apart from the failed rows
                         NoGranteeNotified = changedNothing ? null : noGrantee, // and so is a row for a built-in entry, which has no grantee to tell
                     });
@@ -842,7 +844,8 @@ public class CalendarPermissionService : ExchangeServiceBase
             {
                 // As the Mailbox Permissions loop: the write has returned, so its result is the row's, and a throw after
                 // it changes nothing of what the row says about the write; the entry adds the step that failed.
-                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, written, recorded,
+                var later = PermissionChangeFailure.BulkRowLaterStep(step, ex, PermissionChangeFailure.InItsOwnWords(written, returned => // the row's own words come first
+                        ChangedNothing(returned) ? returned.WithMessage(NoChangeRow(row.User, writtenLevel, row.Target)) : returned), recorded,
                     people: PermissionChangeFailure.Owed(() => email.UserNotificationsEnabled && written.Success && written.UnchangedRights is not { Count: > 0 }),
                     followUp: false,
                     (said, filedAs) => audit.LogCalendarPermission(currentUser, ipAddress, writtenAction + PermissionChangeFailure.LaterStepRecordSuffix,

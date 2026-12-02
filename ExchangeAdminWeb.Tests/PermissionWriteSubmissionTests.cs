@@ -1061,10 +1061,17 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
     // its write was, its later step is recorded under the row's own action with "_Error" - never the name a row that threw
     // before its write is recorded under - and the run's administrators' mail names it.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ABulkRowWrittenWhoseLaterStepFails_StaysASuccess_IsRecordedUnderItsOwnAction_AndIsInTheRunsMail(bool mailbox)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ABulkRowWrittenWhoseLaterStepFails_StaysASuccess_IsRecordedUnderItsOwnAction_AndIsInTheRunsMail(bool mailbox, bool nothingToSet)
     {
+        if (nothingToSet)
+        {
+            // The entry is already at the level asked, and Exchange answers that nothing changed: the row's own words say so.
+            _h.HoldsACalendarEntry(Trustee);
+            _h.Warnings["Set-MailboxFolderPermission"] = "The command completed successfully but no settings of the folder have been modified.";
+        }
         var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, "shared@contoso.test", Checked);
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
         _h.Forest.AddUser("jdoe", upn: Trustee, mail: Trustee, proxies: [$"SMTP:{Trustee}"]);
@@ -1091,6 +1098,10 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("SUCCESS", entry.Status);
         Assert.True(entry.LaterStepFailed);
+        Assert.StartsWith(mailbox ? $"{Trustee} has been granted FullAccess"
+            : nothingToSet ? CalendarPermissionService.NoChangeRow(Trustee, "Reviewer", Typed) : $"{Trustee} granted Reviewer permission on the calendar of ",
+            entry.Message, StringComparison.Ordinal); // the row's own words first
+        Assert.EndsWith($". The change was written, but {PermissionChangeFailure.AfterTheWrite} failed: {failure.Message}.", entry.Message, StringComparison.Ordinal);
         Assert.Equal(1, bulk.SuccessCount);
         Assert.Contains($"LATER STEP FAILED - data row 1: {Typed} / {Trustee} ", bulk.AdminMailDetail(), StringComparison.Ordinal);
         var rows = _h.AuditRows();
@@ -1204,7 +1215,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
 
     public static TheoryData<string, string, string, bool> ResultsAWriteReturned => new()
     {
-        { "written", "SUCCESS", $"The change was written, but {Owner} failed: {LaterStep}.", false },
+        { "written", "SUCCESS", $"{Trustee} has been granted FullAccess rights to {Typed}. The change was written, but {Owner} failed: {LaterStep}.", false },
         { "refused", "FAILED", $"Refused: nothing of it could be bound. Nothing was written. A later step also failed, {Owner}: {LaterStep}.", false },
         { "failed", "FAILED", $"Failed on {Typed}: FullAccess: Access is denied. A later step also failed, {Owner}: {LaterStep}.", false },
         { "unknown", "FAILED", $"Whether FullAccess was granted on {Typed} could not be confirmed: the session was lost. Check the permissions before trying again. A later step also failed, {Owner}: {LaterStep}.", true },
@@ -1273,7 +1284,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var notSent = PermissionChangeFailure.NotSent(step, administrators: true, people: true, followUp: true);
 
         Assert.Equal(unsent, string.Join("; ", notSent));
-        Assert.Equal($"The change was written, but {step} failed: {LaterStep}." + (unsent.Length == 0 ? "" : $" Not sent: {unsent}."),
+        Assert.Equal($"{Trustee} has been granted FullAccess rights to {Typed}. The change was written, but {step} failed: {LaterStep}." + (unsent.Length == 0 ? "" : $" Not sent: {unsent}."),
             PermissionChangeFailure.LaterStep(step, new InvalidOperationException(LaterStep), Returned("written"), notSent).Said);
 
         // Only what the change owed: a CSV row has no administrators' mail of its own, a result nobody is told of owes
@@ -1290,6 +1301,28 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var notSent = PermissionChangeFailure.NotSent(PermissionChangeFailure.AfterTheWrite, administrators: true, people: true, followUp: false, grantee: false);
 
         Assert.Equal([PermissionChangeFailure.TellingTheAdministrators, PermissionChangeFailure.TellingTheOwner], notSent);
+    }
+
+    [Fact]
+    public void AWrittenChangesOwnWarning_StandsBeforeTheStepThatFailedAfterIt()
+    {
+        // A removal that left the grantee able to send says so in its own message: a later step's failure is added to it,
+        // never put in its place.
+        const string warned = $"SendAs rights removed for {Trustee} on {Typed}, but an inherited entry still grants it, so {Trustee} can still send as this mailbox.";
+
+        var said = PermissionChangeFailure.LaterStep(PermissionChangeFailure.TellingTheOwner, new InvalidOperationException(LaterStep),
+            PermissionResult.Ok(warned), []).Said;
+
+        Assert.Equal($"{warned} The change was written, but {Owner} failed: {LaterStep}.", said);
+    }
+
+    [Fact]
+    public void AResultsOwnWordsThatCannotBeMade_LeaveItAsTheWriteReturnedIt()
+    {
+        var written = PermissionResult.Ok("as returned");
+
+        Assert.Equal("as said", PermissionChangeFailure.InItsOwnWords(written, returned => returned.WithMessage("as said")).Message);
+        Assert.Same(written, PermissionChangeFailure.InItsOwnWords(written, _ => throw new InvalidOperationException("the words cannot be made")));
     }
 
     [Fact]
@@ -1347,7 +1380,7 @@ public sealed class PermissionWriteSubmissionTests : IDisposable
         var single = await PermissionChangeFailure.LaterStepFailedAsync(PermissionChangeFailure.Finishing, thrown, Returned("written"), own, people: true, followUp: true,
             Record, _ => Task.CompletedTask, new LoggerThatThrows<MailboxPermissionService>(), Typed);
 
-        var said = $"The change was written, but {PermissionChangeFailure.Finishing} failed: {LaterStep}." + notes;
+        var said = $"{Trustee} has been granted FullAccess rights to {Typed}. The change was written, but {PermissionChangeFailure.Finishing} failed: {LaterStep}." + notes;
         Assert.Equal(said, row.Said);
         Assert.Equal(said, single.Message);
         Assert.Equal("SUCCESS", row.Status);

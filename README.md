@@ -371,8 +371,9 @@ What a run does, row by row:
   change is being written - sent, and not yet answered - is not a plain failure: its outcome is unknown, so its
   entry says "Whether the change was made could not be confirmed ...", its record (`Bulk..._Error`) is filed
   Undetermined, and the administrator email marks it UNCONFIRMED. Once the write has answered, the row keeps that
-  answer whatever fails after it: a row that was written stays a success ("The change was written, but <the step>
-  failed: ..."), a row that was refused or failed stays that in its own words, with "A later step also failed,
+  answer whatever fails after it: a row that was written stays a success in its own words, a warning it carries
+  included, followed by "The change was written, but <the step> failed: ..." (a single change's banner the same),
+  a row that was refused or failed stays that in its own words, with "A later step also failed,
   <the step>: ..." added and nothing said to have been written, and neither is UNCONFIRMED unless the write itself
   left it so. The entry names the step and, when the failure left any out, ends "Not sent: ..." with them - the
   row's place in the run's mails to the grantee and to the mailbox owner, the follow-up for a Send As written on one
