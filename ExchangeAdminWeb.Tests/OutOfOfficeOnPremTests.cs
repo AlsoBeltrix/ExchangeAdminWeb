@@ -82,8 +82,12 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
             return Task.FromResult(Credential);
         }
 
+        /// <summary>Run as each on-premises session is opened, with its number counted from one: where a test acts while one opens.</summary>
+        public Action<int>? OnConnect;
+
         protected override void ConnectOnPrem(PowerShell ps, string username, string password, string domain, int maxRetries = 3, CancellationToken cancellationToken = default)
         {
+            OnConnect?.Invoke(Connects + 1);
             if (++Connects >= ConnectFailsFrom)
                 throw new InvalidOperationException("Failed to connect to on-prem Exchange at the stand-in after 3 attempts");
             if (ConnectFailure is not null)
@@ -121,7 +125,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
 
         var location = await service.ReadLocationAsync(CloudAddress, Validated(Cloud));
         var before = await service.GetOutOfOfficeAsync(Validated(Cloud), location);
-        var write = await service.SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), location);
+        var write = await service.SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), location, WriteAuthorityStandIn.Allowing());
         var checkedStatus = await service.GetOutOfOfficeAsync(CloudAddress);
 
         Assert.Equal(OutOfOfficeSide.ExchangeOnline, location.Side);
@@ -185,7 +189,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
 
         var location = await service.ReadLocationAsync(Typed, mailbox);
         var before = await service.GetOutOfOfficeAsync(mailbox, location);
-        var write = await service.SetOutOfOfficeAsync(Request(), mailbox, location);
+        var write = await service.SetOutOfOfficeAsync(Request(), mailbox, location, WriteAuthorityStandIn.Allowing());
 
         Assert.Null(location.Side);
         Assert.StartsWith($"Could not determine mailbox location for {Typed}: {names}", location.Refusal, StringComparison.Ordinal);
@@ -217,7 +221,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         var service = new Service(_h);
 
-        var write = await service.SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), null);
+        var write = await service.SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), null, WriteAuthorityStandIn.Allowing());
         var read = await service.GetOutOfOfficeAsync(Validated(Cloud), null);
 
         Assert.False(write.Result.Success);
@@ -243,7 +247,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));
         var checkedStatus = await service.GetOutOfOfficeAsync(OnPremAddress);
         // And a write that reaches the on-premises side all the same - its credential gone since the location was read.
-        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
         var read = await service.GetOutOfOfficeAsync(Validated(OnPrem), OutOfOfficeLocation.OnPremises);
 
         Assert.Null(location.Side);
@@ -279,7 +283,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var service = new Service(_h, serverSet: false);
 
         var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));
-        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.Null(location.Side);
         Assert.Equal(OutOfOfficeService.OnPremNotAsked(Typed, ExchangeServiceBase.OnPremNotConfigured, ExchangeServiceBase.NothingWritten), location.Refusal);
@@ -319,7 +323,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         var service = new Service(_h);
 
-        var write = await service.SetOutOfOfficeAsync(Request(state), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await service.SetOutOfOfficeAsync(Request(state), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.True(write.Result.Success, write.Result.Message);
         Assert.True(write.Sent);
@@ -360,7 +364,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     public async Task AnOnPremStatusCheck_ReadsTheSettingsFromOnPremises_AndSaysWhichSide()
     {
         var service = new Service(_h);
-        await service.SetOutOfOfficeAsync(Request(mailbox: OnPremAddress), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        await service.SetOutOfOfficeAsync(Request(mailbox: OnPremAddress), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         var before = await service.GetOutOfOfficeAsync(Validated(OnPrem), OutOfOfficeLocation.OnPremises);
         var checkedStatus = await service.GetOutOfOfficeAsync(OnPremAddress);
@@ -380,7 +384,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
@@ -425,7 +429,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         InPlace("Enabled", "Back on Monday", "Away (external)");
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
@@ -446,7 +450,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         InPlace("Scheduled", "Away until Friday", "Away (external)", StartUtc.AddHours(1), EndUtc);
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Scheduled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Scheduled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.Contains("Not as asked: the start time (2026-11-02 10:00 UTC in place, 2026-11-02 09:00 UTC asked). "
@@ -465,7 +469,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         InPlace("Scheduled", "Away until Friday", "Away (external)", new DateTime(2026, 11, 2, 9, 0, 0, DateTimeKind.Unspecified), EndUtc);
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Scheduled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Scheduled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.True(write.Result.Unconfirmed);
@@ -481,7 +485,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         _h.Failures["Get-MailboxAutoReplyConfiguration"] = "The mailbox database is temporarily unavailable.";
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.True(write.Result.Unconfirmed);
@@ -496,7 +500,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.RefusedOnPrem("The auto-reply could not be saved.");
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
@@ -510,7 +514,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         _h.OnPremTransportFailures["Set-MailboxAutoReplyConfiguration"] = "Processing data from remote server stand-in failed.";
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.True(write.Result.Unconfirmed);
@@ -525,7 +529,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.RefusedOnPrem("The connection to the server could not be completed, and the session has ended.");
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed, write.Result.Message);
@@ -547,7 +551,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
             _ => "The operation could not be completed.",
         };
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.True(write.Result.Unconfirmed, write.Result.Message);
@@ -564,7 +568,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         var service = new Service(_h) { ConnectFailure = new TimeoutException("The operation has timed out.") };
 
-        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed, write.Result.Message);
@@ -583,7 +587,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
             ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.")
             : new HttpRequestException("An error occurred while sending the request.");
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
@@ -594,7 +598,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         var service = new Service(_h) { ConnectFailsFrom = 1 };
 
-        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await service.SetOutOfOfficeAsync(Request(), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
@@ -615,7 +619,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         ExchangeOnlineIsSwitchedOff();
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
@@ -637,7 +641,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
             ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.")
             : "The operation could not be completed.";
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.True(write.Result.Unconfirmed);
@@ -656,7 +660,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     {
         _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.Refused(refusal);
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed, write.Result.Message);
@@ -723,7 +727,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         _h.AutoReplies[OnPrem.ToString("D")] = NoState();
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Disabled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(Request("Disabled"), Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.True(write.Result.Unconfirmed);
@@ -790,7 +794,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var request = OutOfOfficeRequest.FromForm(Typed, "Enabled", "Back <3pm", "x < y, and replies take >24h",
             DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.True(write.Result.Success, write.Result.Message);
         var stored = (Hashtable)_h.AutoReplies[OnPrem.ToString("D")]!;
@@ -805,7 +809,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         _h.AutoReplies[OnPrem.ToString("D")] = Held("Enabled", "<html><body>Back on 3May</body></html>");
         _h.LostWrites["Set-MailboxAutoReplyConfiguration"] = true;
 
-        var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await new Service(_h).SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Result.Unconfirmed);
@@ -824,7 +828,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         var service = new Service(_h);
         var request = OutOfOfficeRequest.FromForm(Typed, "Enabled", message, "", DateTime.Today, DateTime.Today, TimeZoneInfo.Utc, Ticket);
 
-        var write = await service.SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises);
+        var write = await service.SetOutOfOfficeAsync(request, Validated(OnPrem), OutOfOfficeLocation.OnPremises, WriteAuthorityStandIn.Allowing());
 
         Assert.False(write.Result.Success);
         Assert.False(write.Sent);
@@ -975,16 +979,52 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     private volatile bool _authorized = true;
     private volatile bool _authorizationUnreadable;
 
+    /// <summary>The operator the circuit holds at each read; the signed-in operator until a test revokes the circuit.</summary>
+    private ClaimsPrincipal? _operatorNow;
+
+    /// <summary>When set, the store that decides the permission cannot be read: the handler answers as the application's does then.</summary>
+    private volatile bool _permissionStoreUnreadable;
+
+    /// <summary>How many times the OutOfOffice permission was asked.</summary>
+    private int _asks;
+
+    /// <summary>Run once the permission's ask of the given number, counted from one, has been answered: where a test withdraws it.</summary>
+    private Action<int>? _afterAsk;
+
+    /// <summary>The circuit's revocation mark, as the page is handed it.</summary>
+    private readonly ExchangeAdminWeb.Authorization.CircuitRevocation _revocation = new();
+
+    /// <summary>What the handler asked or sent, in order: "ask" for each permission check, and each Exchange command.</summary>
+    private readonly List<string> _sequence = [];
+
     private (Page Page, EmailService Email, Service Service) BuildPage(string primary, Guid mailbox, string state = "Enabled")
     {
         var service = new Service(_h);
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
         var authentication = Substitute.For<AuthenticationStateProvider>();
-        authentication.GetAuthenticationStateAsync().Returns(Task.FromResult(new AuthenticationState(_h.Operator)));
+        authentication.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operatorNow ?? _h.Operator)));
         var authorization = Substitute.For<IAuthorizationService>();
-        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(_ =>
-            _authorizationUnreadable ? Task.FromException<AuthorizationResult>(new InvalidOperationException("The section access store could not be read."))
-            : Task.FromResult(_authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>()).Returns(call =>
+        {
+            var ask = Interlocked.Increment(ref _asks);
+            lock (_sequence)
+                _sequence.Add("ask");
+            Task<AuthorizationResult> answer = _authorizationUnreadable
+                ? Task.FromException<AuthorizationResult>(new InvalidOperationException("The section access store could not be read."))
+                : _permissionStoreUnreadable
+                    ? Task.FromResult(AuthorizationResult.Failed(AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<IAuthorizationHandler>(), "The groups allowed for OutOfOffice could not be read.")])))
+                    : Task.FromResult(_authorized && call.ArgAt<ClaimsPrincipal>(0).Identity?.IsAuthenticated == true
+                        ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+            _afterAsk?.Invoke(ask);
+            return answer;
+        });
+        _h.AtCall = command =>
+        {
+            lock (_sequence)
+                _sequence.Add(command);
+        };
 
         var page = new Page();
         SetProperty(page, "OofService", service);
@@ -994,6 +1034,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         SetProperty(page, "Validator", _h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows(Typed, primary, mailbox)));
         SetProperty(page, "AuthStateProvider", authentication);
         SetProperty(page, "AuthorizationService", authorization);
+        SetProperty(page, "Revocation", _revocation);
+        SetProperty(page, "Servicers", Servicers());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetField(page, "currentUser", ExchangeWriteHarness.OperatorLogonName);
@@ -1003,8 +1045,31 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         SetField(page, "internalMessage", "Away until Friday");
         SetField(page, "externalMessage", "Away (external)");
         SetField(page, "ticketNumber", Ticket);
+        SetField(page, "tabIndex", 1);
         return (page, email, service);
     }
+
+    /// <summary>The servicer entries as the page reads them: from the same section-access store the harness's validator reads.</summary>
+    private ProtectedPrincipalServicerService Servicers() =>
+        new(new SectionAccessService(_h.Config, NullLogger<SectionAccessService>.Instance, Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>(),
+                new ExchangeAdminWeb.Modules.ModuleCatalog(), new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(TestConfigStore.Create(_h.Dir))),
+            NullLogger<ProtectedPrincipalServicerService>.Instance);
+
+#pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
+    /// <summary>What the administrator sees: the page's rendered text.</summary>
+    private static string Rendered(Page page)
+    {
+        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
 
     private static void SetProperty(Page page, string name, object value) =>
         typeof(Page).GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, value);
@@ -1422,12 +1487,258 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         await SetOof(page);
 
         var shown = GetField<PermissionResult>(page, "setResult");
-        Assert.Equal("Your permission could not be checked again before the write. Nothing was written.", shown.Message);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, shown.Message);
         Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
         var row = SingleRow("OutOfOffice_Denied");
         Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
         Assert.Empty(email.ReceivedCalls());
+    }
+
+    // ---- the service's own ask, immediately before the command ---------------------------------------------
+    //
+    // The page asks the permission when the change begins and again before it calls the service. The service asks it
+    // once more as the last thing it awaits before the command: in Exchange Online with its pooled connection held,
+    // on-premises once its session is open. Withdrawn after the page's last ask, nothing is sent.
+
+    private const string PrecheckFailure = "You must call Connect-ExchangeOnline before calling any other cmdlet.";
+
+    /// <summary>The operator stops being allowed: the permission is taken away, the circuit is revoked, or only its mark is set.</summary>
+    private void Withdraw(string how)
+    {
+        switch (how)
+        {
+            case "permission":
+                _authorized = false;
+                break;
+            case "circuit":
+                _operatorNow = new ClaimsPrincipal(new ClaimsIdentity());
+                break;
+            default:
+                // The revalidation has marked the circuit revoked and not yet replaced its principal: the operator it
+                // holds still passes every policy, and only the mark refuses.
+                _revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+                break;
+        }
+    }
+
+    /// <summary>Nothing was sent: one refusal row, the refusal on the rendered page, no mail, the form free again.</summary>
+    private void AssertRefusedWithNothingSent(Page page, EmailService email, string shown, string refusedAt = "Authorization")
+    {
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var row = Assert.Single(_h.AuditRows(), r => r.TryGetProperty("category", out var c) && c.GetString() == "OutOfOffice");
+        Assert.Equal("OutOfOffice_Denied", row.GetProperty("action").GetString());
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(Typed, row.GetProperty("target").GetString());
+        Assert.Equal(Ticket, row.GetProperty("ticket").GetString());
+        Assert.Equal(shown, row.GetProperty("error").GetString());
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, refusedAt, foundAtRecheck: true);
+        Assert.False(row.TryGetProperty(ValidatedMailbox.AuditKey, out _));
+
+        Assert.Equal(shown, GetField<PermissionResult>(page, "setResult").Message);
+        Assert.Contains(shown, Rendered(page), StringComparison.Ordinal);
+        Assert.Empty(email.ReceivedCalls());
+        Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
+        Assert.Empty(_progress.Active);
+    }
+
+    [Theory]
+    [InlineData(false, "permission")]
+    [InlineData(false, "circuit")]
+    [InlineData(true, "permission")]
+    [InlineData(true, "circuit")]
+    public async Task PermissionWithdrawnAfterThePagesLastAsk_IsRefusedByTheServicesOwnAsk_AndNothingIsSent(bool onPrem, string how)
+    {
+        var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
+        _afterAsk = ask => { if (ask == 2) Withdraw(how); };
+
+        await SetOof(page);
+
+        // The first ask, the page's before the service, and the service's own.
+        Assert.Equal(3, _asks);
+        AssertRefusedWithNothingSent(page, email, SelfGrantRefusalRecord.ReauthorizationDenied);
+    }
+
+    // The mark alone refuses: set while the service's own ask runs, once its policy has answered, the operator the
+    // circuit holds still passing. A page handed another revocation than its circuit's would write here.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheCircuitMarkedRevokedDuringTheServicesAsk_IsRefused_ThoughItsOperatorWouldStillPass(bool onPrem)
+    {
+        var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
+        _afterAsk = ask => { if (ask == 3) Withdraw("mark"); };
+
+        await SetOof(page);
+
+        Assert.Equal(3, _asks);
+        Assert.True(_authorized);
+        AssertRefusedWithNothingSent(page, email, SelfGrantRefusalRecord.ReauthorizationDenied);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APermissionWhoseStoreCannotBeReadAtTheServicesAsk_IsRefusedAsACheckNotMade_AndNothingIsSent(bool onPrem)
+    {
+        var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
+        _afterAsk = ask => { if (ask == 2) _permissionStoreUnreadable = true; };
+
+        await SetOof(page);
+
+        Assert.Equal(3, _asks);
+        AssertRefusedWithNothingSent(page, email, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // On-premises, the service's ask comes once the write's own session is open: withdrawn while it opens, nothing is sent.
+    [Fact]
+    public async Task PermissionWithdrawnWhileTheWritesOnPremSessionOpened_SendsNothing_AndRecordsTheRefusal()
+    {
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        service.OnConnect = connect => { if (connect == 3) _authorized = false; };
+
+        await SetOof(page);
+
+        Assert.Equal(3, service.Connects);
+        Assert.Equal(3, _asks);
+        AssertRefusedWithNothingSent(page, email, SelfGrantRefusalRecord.ReauthorizationDenied);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PermissionHeldThroughout_IsAskedLastImmediatelyBeforeTheCommand_AndTheChangeIsWritten(bool onPrem)
+    {
+        var (page, _, service) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
+        service.OnConnect = connect => { lock (_sequence) _sequence.Add($"connect {connect}"); };
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success);
+        Assert.Equal(3, _asks);
+        // The remote wrapper each on-premises command is sent in is recorded beside the command itself.
+        var sequence = _sequence.Where(entry => entry != "Invoke-Command").ToList();
+        var write = sequence.IndexOf("Set-MailboxAutoReplyConfiguration");
+        Assert.True(write > 0, "the change was not written");
+        Assert.Equal("ask", sequence[write - 1]);
+        if (onPrem)
+            Assert.Equal(sequence.IndexOf("connect 3"), sequence.LastIndexOf("ask", write - 1) - 1);
+        Assert.Equal("Success", SingleRow(onPrem ? "OnPrem_OutOfOffice_Set" : "OutOfOffice_Set").GetProperty("result").GetString());
+    }
+
+    // The pool runs the cloud write again on a fresh connection after the error that shows its command never ran. The
+    // permission is asked again there: gone meanwhile, the second attempt sends nothing, and the refusal is the outcome.
+    [Fact]
+    public async Task PermissionWithdrawnBeforeThePoolsRetry_IsAskedAgain_AndTheRetrySendsNothing()
+    {
+        var (page, email, _) = BuildPage(CloudAddress, Cloud);
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = PrecheckFailure;
+        _h.AtCall = command => { if (command == "Set-MailboxAutoReplyConfiguration") _authorized = false; };
+
+        await SetOof(page);
+
+        // The first attempt's command, which the dead session refused before it ran; none after it.
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal(4, _asks);
+        Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, GetField<PermissionResult>(page, "setResult").Message);
+        var row = Assert.Single(_h.AuditRows(), r => r.TryGetProperty("category", out var c) && c.GetString() == "OutOfOffice");
+        Assert.Equal("OutOfOffice_Denied", row.GetProperty("action").GetString());
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+        Assert.Contains(SelfGrantRefusalRecord.ReauthorizationDenied, Rendered(page), StringComparison.Ordinal);
+        Assert.Empty(email.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task PermissionHeldThroughThePoolsRetry_IsAskedAgain_AndTheChangeIsWritten()
+    {
+        var (page, _, _) = BuildPage(CloudAddress, Cloud);
+        var calls = 0;
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] = PrecheckFailure;
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxAutoReplyConfiguration" && ++calls == 2)
+                _h.Failures.Remove("Set-MailboxAutoReplyConfiguration");
+        };
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success, GetField<PermissionResult>(page, "setResult").Message);
+        Assert.Equal(2, _h.CallsTo("Set-MailboxAutoReplyConfiguration").Count);
+        Assert.Equal(4, _asks);
+        Assert.Equal("Success", SingleRow("OutOfOffice_Set").GetProperty("result").GetString());
+    }
+
+    // ---- a protected mailbox, written only while the operator may service it -----------------------------------
+
+    private const string ServicerGroup = "S-1-5-21-1000-2000-3000-2222";
+    private const string OtherServicerGroup = "S-1-5-21-1000-2000-3000-3333";
+
+    private static void SetServicers(ExchangeWriteHarness h, params string[] groups) =>
+        new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(TestConfigStore.Create(h.Dir)).SaveAll(new Dictionary<string, string[]>
+        {
+            ["OutOfOffice"] = ["S-1-5-21-1000-2000-3000-1111"],
+            [ProtectedPrincipalServicerService.SectionKeyFor("OutOfOffice")] = groups,
+        });
+
+    /// <summary>The page for the protected on-premises mailbox, its operator a member of both servicer groups.</summary>
+    private (Page Page, EmailService Email, Service Service) ProtectedMailboxPage()
+    {
+        const string entraObject = "5e5e5e5e-0000-4000-8000-000000000001";
+        var account = _h.Forest.AddUser("onprem", upn: OnPremAddress, mail: OnPremAddress, proxies: ["SMTP:" + OnPremAddress]);
+        _h.GraphSids[entraObject] = account.Sid;
+        var exchange = Substitute.For<IIdentityResolver>();
+        exchange.ResolveRecipientAsync(Arg.Any<string>()).Returns((ResolvedRecipient?)null);
+        exchange.ResolveRecipientAsync(Typed).Returns(new ResolvedRecipient(OnPremAddress, entraObject, "MailUser", ExistsOnPrem: true, ExchangeGuid: OnPrem));
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        SetProperty(page, "Validator", _h.ProtectedValidator(exchange,
+            new ProtectedPrincipalConfig { Users = [OnPremAddress], UserIds = [$"{account.Sid}|{OnPremAddress}"] }));
+        var signedIn = _h.Operator.Identities.Single();
+        _operatorNow = new ClaimsPrincipal(new ClaimsIdentity(
+            signedIn.Claims.Concat([new Claim(ClaimTypes.Role, ServicerGroup), new Claim(ClaimTypes.Role, OtherServicerGroup)]),
+            signedIn.AuthenticationType));
+        return (page, email, service);
+    }
+
+    // The grant that let the change begin is an entry in the section-access store, read at every ask. Removed while the
+    // write's session opens, after the page's last ask, the service's own ask refuses as the protected mailbox's
+    // refusal, and nothing is sent.
+    [Fact]
+    public async Task TheServicerEntryRemovedWhileTheWritesSessionOpened_IsRefusedAsTheProtectedMailbox_AndNothingIsSent()
+    {
+        var (page, email, service) = ProtectedMailboxPage();
+        SetServicers(_h, ServicerGroup);
+        service.OnConnect = connect => { if (connect == 3) SetServicers(_h); };
+
+        await SetOof(page);
+
+        AssertRefusedWithNothingSent(page, email, $"Access denied: {Typed} is protected and cannot be modified through this interface.",
+            refusedAt: WriteRefusal.ProtectedPrincipalStep);
+    }
+
+    // Still serviced when the command is sent, by another entry than the one that held when the change began: the row
+    // names the grant of the last ask, with the rules the protected-principal check matched.
+    [Fact]
+    public async Task TheServicerEntryChangedAfterThePagesLastAsk_IsWritten_AndTheRowNamesTheGrantThatHeldAtTheLastAsk()
+    {
+        var (page, _, service) = ProtectedMailboxPage();
+        SetServicers(_h, ServicerGroup);
+        string? firstNote = null;
+        service.OnConnect = connect =>
+        {
+            if (connect != 3)
+                return;
+            firstNote = GetField<string?>(page, "servicedNote");
+            SetServicers(_h, OtherServicerGroup);
+        };
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success, GetField<PermissionResult>(page, "setResult").Message);
+        Assert.NotNull(firstNote);
+        Assert.EndsWith($"; authorised by {ServicerGroup}", firstNote, StringComparison.Ordinal);
+        var row = SingleRow("OnPrem_OutOfOffice_Set");
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal(firstNote[..^ServicerGroup.Length] + OtherServicerGroup, row.GetProperty(ProtectedPrincipalServicing.AuditKey).GetString());
     }
 
     [Fact]

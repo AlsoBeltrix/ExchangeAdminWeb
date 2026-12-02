@@ -29,7 +29,7 @@ public sealed class ValidatedWriteCallSiteTests
     [InlineData("CalendarPermissions.razor", @"CalendarService\.RemoveCalendarPermissionOnPremAsync\(\s*target,\s*onPremValidation\.Mailbox,")]
     [InlineData("OutOfOffice.razor", @"OofService\.ReadLocationAsync\(\s*target,\s*protectedValidation\.Mailbox\s*\)")]
     [InlineData("OutOfOffice.razor", @"OofService\.GetOutOfOfficeAsync\(\s*protectedValidation\.Mailbox,\s*location\s*\)")]
-    [InlineData("OutOfOffice.razor", @"OofService\.SetOutOfOfficeAsync\(\s*request,\s*protectedValidation\.Mailbox,\s*location\s*\)")]
+    [InlineData("OutOfOffice.razor", @"OofService\.SetOutOfOfficeAsync\(\s*request,\s*protectedValidation\.Mailbox,\s*location,\s*authority\s*\)")]
     [InlineData("ConferenceRooms.razor", @"RoomService\.GetRoomInfoAsync\(\s*room\s*\)")]
     [InlineData("ConferenceRooms.razor", @"RoomService\.SetRoomMetadataAndListAsync\(\s*email,\s*room,")]
     [InlineData("ConferenceRooms.razor", @"RoomService\.SetRoomTypeAsync\(\s*email,\s*room,")]
