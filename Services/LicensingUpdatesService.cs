@@ -251,7 +251,7 @@ public class LicensingUpdatesService
         // A protected account refused at the ask before its write - its servicer grant gone - wrote nothing: the run goes on
         // to the next account, but is no success.
         var refusedAtTheSend = results.Count(r => r.Status == "Protected" && r.Refusal is not null);
-        var overallSuccess = checkFailedCount == 0 && failed == 0 /* MUTATION && refusedAtTheSend == 0 */;
+        var overallSuccess = checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0;
         scope.Complete(overallSuccess, !overallSuccess
             ? $"{checkFailedCount} check failures, {failed} errors, {refusedAtTheSend} refused before the write"
             : null);
