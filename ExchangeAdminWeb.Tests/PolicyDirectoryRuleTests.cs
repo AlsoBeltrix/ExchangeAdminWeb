@@ -506,6 +506,111 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         }
     }
 
+    // ---- Module Configuration: a module admin's grant, where it authorises a write ------------------------------------------
+
+    private static readonly Type ModuleConfigPage = typeof(ExchangeAdminWeb.Components.Pages.ModuleConfig);
+
+    // The settings page over its real stores, its Admin Settings check refusing, its operator a module admin of
+    // moduleId who holds both the admin group and the module's admin group in the sign-in - and its module-admin grant
+    // decided through the real access check, over this rig's stand-in directory, in the given state.
+    private SettingsPageHarness DelegatedAdmin(string moduleId, string directory, out ClaimsPrincipal user)
+    {
+        var h = new SettingsPageHarness();
+        h.ModuleAdmins.SetModuleAdmins(moduleId, [SettingsPageHarness.AdminSid]);
+        var options = new CircuitRevalidationOptions(Rig.Interval, TimeSpan.FromSeconds(60));
+        var check = new OperatorAccessCheck(
+            _rig.Directory, new AuthorizationGroupInventory(h.SectionAccess, h.ModuleAdmins, _rig.Directory), options)
+        { Clock = _rig.Clock };
+        h.ModuleAdminAccess = new ModuleAdminAccess(h.ModuleAdmins, check, options);
+
+        var signedIn = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, h.AdminName),
+                new Claim(ClaimTypes.PrimarySid, AccountSid),
+                new Claim(ClaimTypes.GroupSid, SettingsPageHarness.AdminSid),
+                new Claim(ClaimTypes.GroupSid, AdminGroupSid),
+            ], "Negotiate"));
+        h.AuthState.GetAuthenticationStateAsync().Returns(_ => new AuthenticationState(signedIn));
+        user = signedIn;
+
+        switch (directory)
+        {
+            case "disabled":
+                _rig.Directory.Answer = new OperatorDirectoryMembership(
+                    new HashSet<string> { SettingsPageHarness.AdminSid, AdminGroupSid }, AccountEnabled: false);
+                break;
+            case "confirmed":
+                _rig.Directory.Answer = Member(SettingsPageHarness.AdminSid);
+                break;
+            default:
+                _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+                break;
+        }
+
+        return h;
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("confirmed")]
+    [InlineData("unreadable")]
+    public async Task ModuleConfig_AModuleAdminsConfigSave_IsDecidedOnTheDirectorysAnswer(string directory)
+    {
+        using var h = DelegatedAdmin("MailboxPermissions", directory, out _);
+        var page = h.OpenModuleConfig("MailboxPermissions");
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, ModuleConfigPage, "currentConfigState")["DelineaSecretId"] = "4242";
+        h.AdminAllowed = false;
+
+        await h.RunAsync(page, "SaveConfigAsync");
+
+        var saved = h.StoredModuleConfig("MailboxPermissions").Contains("4242", StringComparison.Ordinal);
+        Assert.Equal(directory == "confirmed", saved);
+        if (!saved)
+        {
+            Assert.Equal("You are not authorized to configure this module.",
+                SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "statusMessage"));
+        }
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("confirmed")]
+    [InlineData("unreadable")]
+    public async Task ModuleConfig_AModuleAdminsAllowlistSave_IsDecidedOnTheDirectorysAnswer(string directory)
+    {
+        using var h = DelegatedAdmin("ADAttributeEditor", directory, out _);
+        var page = h.OpenModuleConfig("ADAttributeEditor", h.CreateAttributeEditor());
+        await h.RunAsync(page, "AddAttribute");
+        await h.RunAsync(page, "UpdateAttrName", 0, new ChangeEventArgs { Value = "department" });
+        await h.RunAsync(page, "UpdateAttrLabel", 0, new ChangeEventArgs { Value = "Department" });
+        h.AdminAllowed = false;
+
+        await h.RunAsync(page, "SaveAllowlistAsync");
+
+        var stored = new AttributeEditorRepository(TestConfigStore.Create(h.Root)).ReadAllowlistSnapshot();
+        Assert.Equal(directory == "confirmed", stored.Rows.Any(row => row.Name == "department"));
+        if (directory != "confirmed")
+        {
+            Assert.Equal("You are not authorized to save the attribute allowlist.",
+                SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "allowlistError"));
+        }
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("confirmed")]
+    [InlineData("unreadable")]
+    public async Task ModuleConfig_AModuleAdminsVerify_IsDecidedOnTheDirectorysAnswer(string directory)
+    {
+        using var h = DelegatedAdmin("EmergencyDisable", directory, out var user);
+        h.AdminAllowed = false;
+        var actions = new ModuleConfigVerifyActions(h.ModuleConfig, h.ModuleAdminAccess, h.Authorization, h.Audit, NullLogger.Instance);
+
+        var allowed = await actions.AuthorizePressAsync(user, h.AdminName, SettingsPageHarness.Ip, new ModuleConfigVerifyScope("EmergencyDisable"));
+
+        Assert.Equal(directory == "confirmed", allowed);
+    }
+
     // ---- one account per decision -----------------------------------------------------------------------------------------
 
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";

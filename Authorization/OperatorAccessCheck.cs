@@ -255,6 +255,46 @@ public sealed class OperatorAccessCheck
     }
 
     /// <summary>
+    /// For a grant decided outside the policies (a module admin's): whether the account's answer - the recorded one if the
+    /// rule allows it, otherwise its lookup - shows the account enabled and in one of <paramref name="groupSids"/>. Confirmed
+    /// or Refused on the answer; Unverified when the sign-in's account cannot be read or no answer can be had.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">Only for <paramref name="cancellationToken"/>.</exception>
+    public async Task<AccessCheckOutcome> ConfirmsOneOfAsync(
+        ClaimsPrincipal user, IReadOnlyCollection<string> groupSids, string askedBy, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(groupSids);
+
+        var userSid = AccountSidOf(user);
+        if (!IsAccountSid(userSid))
+            return AccessCheckOutcome.Unverified;
+
+        AccountAnswerResult result;
+        try
+        {
+            result = await AnswerAsync(userSid!, user.Identity?.Name, askedBy, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return AccessCheckOutcome.Unverified;
+        }
+
+        if (result.Answer is not { } answer)
+            return AccessCheckOutcome.Unverified;
+
+        if (!answer.Membership.AccountEnabled)
+            return AccessCheckOutcome.Refused;
+
+        var current = new HashSet<string>(answer.Membership.GroupSids, StringComparer.OrdinalIgnoreCase);
+        return groupSids.Any(current.Contains) ? AccessCheckOutcome.Confirmed : AccessCheckOutcome.Refused;
+    }
+
+    /// <summary>
     /// The comparison a page request makes before its page is rendered: nothing captured, and a recorded answer that would
     /// refuse is read again, so the refusal is always the directory's current word.
     /// </summary>

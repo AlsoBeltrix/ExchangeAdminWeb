@@ -2669,7 +2669,8 @@ rendered (aud-a29g), and every permission policy the app evaluates.
   enabled. Gaining a group never ends a session.
 - **Which decisions need the directory's answer:** a page request (below), and every evaluation
   of a module's or Admin Settings' permission - a page's own check, a menu entry, the re-check
-  before a change. Where a module's groups, its being enabled and the access settings allow
+  before a change - and a module admin's Save or Verify on Module Configuration, which needs the
+  answer to show the account enabled and in one of that module's admin groups. Where a module's groups, its being enabled and the access settings allow
   something, it is allowed only while the account's answer - from a lookup started less than
   `RevalidationInterval` ago, or a new one - shows the account enabled and in one of that
   permission's groups; an Admin Settings permission makes the whole check above, and its answer
@@ -2682,8 +2683,8 @@ rendered (aud-a29g), and every permission policy the app evaluates.
 - **Which are decided on the sign-in's groups as captured, without the directory:** a queued
   job's check before each row, which uses the groups captured when the job was submitted (the job
   paragraph above) - so removing the submitter from a group in Active Directory, or disabling the
-  account, does not stop a running job; and a protected-principal servicer grant, read from the
-  sign-in's groups.
+  account, does not stop a running job; a protected-principal servicer grant, read from the
+  sign-in's groups; and which module Module Configuration opens for a module admin.
 - **The app's own access settings are checked too.** Each open session remembers the grants it
   was confirmed through - a group in a module's section access or module admins, or one of the
   static groups. If an administrator removes one of them, even from one section while the group

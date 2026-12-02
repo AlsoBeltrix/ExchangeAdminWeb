@@ -24,7 +24,7 @@ public sealed class ModuleConfigVerifyStoreTests : IDisposable
 
     public void Dispose() => _h.Dispose();
 
-    private ModuleConfigVerifyActions Actions() => new(_h.ModuleConfig, _h.ModuleAdmins, _h.Authorization, _h.Audit, NullLogger.Instance);
+    private ModuleConfigVerifyActions Actions() => new(_h.ModuleConfig, _h.ModuleAdminAccess, _h.Authorization, _h.Audit, NullLogger.Instance);
 
     private ClaimsPrincipal Admin => new(new ClaimsIdentity(
         [new Claim(ClaimTypes.Name, _h.AdminName), new Claim(ClaimTypes.GroupSid, SettingsPageHarness.AdminSid)], "test"));

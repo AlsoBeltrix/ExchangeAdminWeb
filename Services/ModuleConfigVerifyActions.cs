@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using ExchangeAdminWeb.Authorization;
 using ExchangeAdminWeb.Services.Storage;
 using Microsoft.AspNetCore.Authorization;
 
@@ -64,14 +65,14 @@ internal sealed class ModuleConfigVerifyActions
     public static string Section => ModuleGroupVerifyActions.SectionOf(VerifyIgnoreList.ConfigStore);
 
     private readonly ModuleConfigService _moduleConfig;
-    private readonly ModuleAdminService _moduleAdmins;
+    private readonly ModuleAdminAccess _moduleAdmins;
     private readonly IAuthorizationService _authorization;
     private readonly AuditService _audit;
     private readonly ILogger _logger;
     private static readonly ModuleConfigVerifyAdapter Adapter = new();
 
     public ModuleConfigVerifyActions(
-        ModuleConfigService moduleConfig, ModuleAdminService moduleAdmins, IAuthorizationService authorization, AuditService audit, ILogger logger)
+        ModuleConfigService moduleConfig, ModuleAdminAccess moduleAdmins, IAuthorizationService authorization, AuditService audit, ILogger logger)
     {
         _moduleConfig = moduleConfig;
         _moduleAdmins = moduleAdmins;
@@ -180,13 +181,15 @@ internal sealed class ModuleConfigVerifyActions
                 scope.ModuleId, item.RowKey, item.StoredValue, entry, item.SnapshotVersion, ignores)));
     }
 
-    // The page's own gate (ModuleConfig.razor's load, SaveConfigAsync): a global admin, or a module admin of this module.
+    // The page's own gate (SaveConfigAsync): a global admin, or a module admin of this module whose grant the directory
+    // confirms (ModuleAdminAccess).
     private async Task<string?> RefuseUnlessAuthorizedAsync(ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope, string action)
     {
         bool allowed;
         try
         {
-            allowed = (await _authorization.AuthorizeAsync(user, "AdminSettings")).Succeeded || _moduleAdmins.IsModuleAdmin(scope.ModuleId, user);
+            allowed = (await _authorization.AuthorizeAsync(user, "AdminSettings")).Succeeded
+                || await _moduleAdmins.DecideAsync(scope.ModuleId, user) == AccessCheckOutcome.Confirmed;
         }
         catch (Exception ex)
         {
