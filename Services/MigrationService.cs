@@ -1834,7 +1834,7 @@ https://admin.exchange.microsoft.com/#/migration";
     {
         try
         {
-            var extra = new Dictionary<string, object?> { ["mutationAttempted"] = false };
+            var extra = SelfGrantRefusalRecord.RefusalExtra(WriteRefusal.AuthorizationStep); // refusedAt and mutationAttempted, as the shared refusal's row
             if (targets is not null)
             {
                 extra["targetCount"] = targets.Count;
@@ -2011,6 +2011,16 @@ https://admin.exchange.microsoft.com/#/migration";
     /// <summary>What a run's row is filed under: Undetermined for a write not confirmed; otherwise by its success.</summary>
     internal static AuditResult? RunRowFiledAs(PermissionResult result) =>
         OutcomeOfRow(result) == RunRowOutcome.NotConfirmed ? AuditResult.Undetermined : null;
+
+    /// <summary>
+    /// The row of a run's mailbox or batch whose own write the operator's permission refused at its command: said of that
+    /// mailbox or batch, never of the selection - the selection-wide "nothing was done" is the refusal before the first
+    /// write, which the banner gives.
+    /// </summary>
+    internal static string RowRefusal(WriteRefusal refusal, string auditAction, string row) =>
+        refusal.CouldNotBeMade
+            ? $"{AuthorizationRecheck.Unreadable.TrimEnd('.')}, so {auditAction} on {row} was not sent."
+            : $"Not authorized to {auditAction} on {row}; it was not sent.";
 
     /// <summary>The row of a batch or mailbox a run did not attempt, once the operator's permission refused at an earlier one.</summary>
     internal const string NotAttemptedAfterRefusal = "Not attempted - the run stopped when your permission could no longer be confirmed.";

@@ -3990,7 +3990,8 @@
                 var result = await AuditedIfItThrows(() => action(batchName, authority), auditAction, batchName, ticket); // the same, for the batch in flight
                 if (result.RecheckRefusal is { } refused)
                 {
-                    actionOutcomes[batchName] = MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, batchName, ticket, refused);
+                    MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, batchName, ticket, refused);
+                    actionOutcomes[batchName] = MigrationService.RowRefusal(refused, auditAction, batchName); // of this batch, not the selection
                     actionFailures.Add(batchName);
                     return new BulkRowOutcome(batchName, false, refused.Message) { Refusal = refused };
                 }
@@ -4193,7 +4194,8 @@
                 var result = await AuditedIfItThrows(() => action(email, authority), auditAction, email, ticket); // the same, for the mailbox in flight
                 if (result.RecheckRefusal is { } refused)
                 {
-                    actionOutcomes[email] = MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, email, ticket, refused);
+                    MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, email, ticket, refused);
+                    actionOutcomes[email] = MigrationService.RowRefusal(refused, auditAction, email); // of this mailbox, not the selection
                     actionFailures.Add(email);
                     return new BulkRowOutcome(email, false, refused.Message) { Refusal = refused };
                 }

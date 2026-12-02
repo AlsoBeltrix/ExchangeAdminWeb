@@ -176,7 +176,9 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         var expected = $"Stopped part-way: your permission to manage migrations could no longer be confirmed ({why}). Queued pause of 1, 2 not attempted of 3 mailboxes.";
         Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
         Assert.Equal("Queued", Outcomes(page)[Alice]);
-        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationUser on 3 mailbox(es)"), Outcomes(page)[Bob]);
+        // Bob's row speaks of Bob's own write, never of the selection, and does not say nothing was done.
+        Assert.Equal(unreadable ? $"Authorization could not be re-checked, so StopMigrationUser on {Bob} was not sent."
+            : $"Not authorized to StopMigrationUser on {Bob}; it was not sent.", Outcomes(page)[Bob]);
         Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Carol]);
 
         var rows = _exchange.AuditEvents();
@@ -265,7 +267,8 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         var expected = $"Stopped part-way: your permission to manage migrations could no longer be confirmed ({why}). Queued stop of 1, 2 not attempted of 3 batches.";
         Assert.Equal((false, expected), (Shown(page).Success, Shown(page).Message));
         Assert.Equal("Queued", Outcomes(page)[Wave12]);
-        Assert.Equal(unreadable ? AuthorizationRecheck.UnreadableNothingWritten : Denied("StopMigrationBatch on 3 batch(es)"), Outcomes(page)[Wave13]);
+        Assert.Equal(unreadable ? $"Authorization could not be re-checked, so StopMigrationBatch on {Wave13} was not sent."
+            : $"Not authorized to StopMigrationBatch on {Wave13}; it was not sent.", Outcomes(page)[Wave13]);
         Assert.Equal(MigrationService.NotAttemptedAfterRefusal, Outcomes(page)[Wave14]);
 
         var rows = _exchange.AuditEvents();
