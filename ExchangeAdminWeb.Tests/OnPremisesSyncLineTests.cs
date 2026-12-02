@@ -18,7 +18,7 @@ namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
 /// The pages that write on-premises Active Directory only end the result of a write that changed something with the
-/// sentence that the cloud shows it only after the next directory sync - and never the result of a write that failed,
+/// sentence that the cloud shows it after the next sync if the directory sync covers it - and never the result of a write that failed,
 /// changed nothing or was only partly done. The compiled pages' handlers are driven by reflection with stand-in
 /// services; nothing reaches a directory.
 /// </summary>
@@ -51,18 +51,18 @@ public sealed class OnPremisesSyncLineTests : IDisposable
     [Fact]
     public void TheSentence_IsConditional_AndNamesNoInterval()
     {
-        var line = OnPremisesSyncNote.Line("the group is");
+        const string line = OnPremisesSyncNote.Line;
 
         Assert.Equal(
-            "This change was made in on-premises Active Directory only: if the group is synced to the cloud, the cloud shows it only after the next directory sync.",
+            "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud shows it after the next sync.",
             line);
-        Assert.Equal("Done.", OnPremisesSyncNote.After("Done.", changed: false, "the group is"));
-        Assert.Equal("Done. " + line, OnPremisesSyncNote.After("Done.", changed: true, "the group is"));
+        Assert.Equal("Done.", OnPremisesSyncNote.After("Done.", changed: false));
+        Assert.Equal("Done. " + line, OnPremisesSyncNote.After("Done.", changed: true));
     }
 
     // ---- AD Group Management ----------------------------------------------------------------
 
-    private static readonly string GroupLine = OnPremisesSyncNote.Line("the group is");
+    private const string GroupLine = OnPremisesSyncNote.Line;
 
     private static readonly GroupInfo Finance = new()
     {
@@ -310,7 +310,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
         Assert.True(shown.success);
         Assert.Single(h.Ad.Sets);
-        Assert.EndsWith(" " + OnPremisesSyncNote.Line("the account is"), shown.message, StringComparison.Ordinal);
+        Assert.EndsWith(" " + OnPremisesSyncNote.Line, shown.message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -389,7 +389,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
 
         var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
         Assert.True(shown.success);
-        Assert.EndsWith(" " + OnPremisesSyncNote.Line("an updated account is"), shown.message, StringComparison.Ordinal);
+        Assert.EndsWith(" " + OnPremisesSyncNote.Line, shown.message, StringComparison.Ordinal);
     }
 
     [Fact]

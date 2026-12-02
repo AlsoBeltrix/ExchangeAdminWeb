@@ -395,7 +395,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.16.13",
+            Version = "2.16.14",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
@@ -460,7 +460,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.14.9",
+            Version = "1.14.10",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",
@@ -876,7 +876,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.1.18",
+            Version = "1.1.19",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
@@ -898,7 +898,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.24",
+            Version = "1.7.25",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",

@@ -953,9 +953,10 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
   per-row outcome table shows Done / Not done with the reason, and each batch writes one
   summary audit event (success only when every row succeeded) and one summary admin email
 - An on-prem AD add or remove that changed membership - single, or a batch in which every row succeeded - ends its
-  result with "This change was made in on-premises Active Directory only: if the group is synced to the cloud, the
-  cloud shows it only after the next directory sync." The app does not know whether a group is synced, so the
-  sentence is conditional. A failed, partial, unconfirmed or no-change result does not carry it, and no mail quotes it
+  result with "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud
+  shows it after the next sync." The app does not know whether a group, or a member added to it, is in the sync's
+  scope, so the sentence promises neither. A failed, partial, unconfirmed or no-change result does not carry it, and no
+  mail quotes it
 - **Requires:** `GroupManagementOnPrem` section access for on-premises group modifications
 - Section access key: `GroupManagement`
 
@@ -984,9 +985,10 @@ module previously had no README entry.)
   batch writes one summary audit event (success only when every row succeeded) and one
   summary admin email
 - An add or remove that changed membership - single, or a batch in which every row succeeded - ends its result with
-  "This change was made in on-premises Active Directory only: if the group is synced to the cloud, the cloud shows
-  it only after the next directory sync." The app does not know whether a group is synced, so the sentence is
-  conditional. A failed, partial, unconfirmed or no-change result does not carry it, and no mail quotes it
+  "This change was made in on-premises Active Directory only. If your directory sync covers it, the cloud shows it
+  after the next sync." The app does not know whether a group, or a member added to it, is in the sync's scope, so
+  the sentence promises neither. A failed, partial, unconfirmed or no-change result does not carry it, and no mail
+  quotes it
 - Section access key: `SelfServiceGroups`
 
 ### M365 Group Management (`/m365-group-management`)
@@ -1076,9 +1078,9 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   back ("Reverted") and those it did not ("Not confirmed"). If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
   the save goes to the domain name
   and judges by the values' own types, as before (a warning is logged)
-- A save that wrote and read back ends its result with "This change was made in on-premises Active Directory only: if
-  the account is synced to the cloud, the cloud shows it only after the next directory sync." The app does not know
-  whether an account or an attribute is synced, so the sentence is conditional. A failed, refused or no-change save
+- A save that wrote and read back ends its result with "This change was made in on-premises Active Directory only. If
+  your directory sync covers it, the cloud shows it after the next sync." The app does not know whether an account or
+  an attribute is synced, so the sentence promises neither. A failed, refused or no-change save
   does not carry it, and no notice quotes it; an undo from the Event Log does not add it
 - Everything a save was allowed on is checked when it starts and again once the account has been re-read and
   verified, as the last thing before the write, against the operator as they are at that moment: the module
@@ -1109,8 +1111,8 @@ Bulk update Exchange licensing SKU assignments (extensionAttribute11) via CSV up
 - Configurable allowed license values (default: E5, EOP2+SOP2, F3, F3+EOP1)
 - Uses Delinea credentials for Active Directory operations
 - A run that completed with no failed row and updated at least one account ends its result with "This change was made
-  in on-premises Active Directory only: if an updated account is synced to the cloud, the cloud shows it only after the
-  next directory sync." The app does not know whether an account is synced, so the sentence is conditional. A run with
+  in on-premises Active Directory only. If your directory sync covers it, the cloud shows it after the next sync." The
+  app does not know whether an account or its attribute is synced, so the sentence promises neither. A run with
   a failed row, or one that updated nobody, does not carry it, and the admin mail does not quote it
 - Section access key: `LicensingUpdates`
 

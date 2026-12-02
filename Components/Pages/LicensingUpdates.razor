@@ -408,10 +408,10 @@
 
             if (applied.Success)
             {
-                // A run that updated someone says the cloud follows only at the next directory sync.
+                // A run that updated someone says the cloud follows at the next sync if the sync covers it.
                 operationResult = (true, OnPremisesSyncNote.After(
                     $"Completed: {applied.Succeeded} updated, {applied.Unchanged} unchanged, {applied.Protected} protected, {applied.Failed} failed.",
-                    applied.Succeeded > 0, "an updated account is"));
+                    applied.Succeeded > 0));
             }
             else
             {

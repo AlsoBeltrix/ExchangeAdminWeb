@@ -488,9 +488,6 @@
     private bool isChanging;
     private MembershipOperation? pendingOp;
     private PermissionResult? changeResult;
-
-    // What a write that changed membership says of the cloud: it wrote on-premises AD only.
-    private const string SyncSubject = "the group is";
     private GroupMember? pendingGroupRemoval;
 
     private IReadOnlyList<GroupMember> groupMembers = [];
@@ -706,7 +703,7 @@
         {
             var outcome = await RemoveOneAsync(group, member, sendAdminEmail: true);
             completed = ShowFor(group, outcome.Done
-                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed, SyncSubject))
+                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed))
                 : PermissionResult.Fail(outcome.Message));
         }
         finally
@@ -968,7 +965,7 @@
             selectedGuids.Clear();
             completed = ShowFor(group,
                 summary.Success
-                    ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) removed from {group.Name}.", summary.ChangedCount > 0, SyncSubject))
+                    ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) removed from {group.Name}.", summary.ChangedCount > 0))
                     : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not removed - see the outcome table."),
                 outcomes, $"Remove selected: {summary.Done} of {summary.Requested} removed");
         }
@@ -1010,7 +1007,7 @@
         {
             var outcome = await ChangeOneAsync(group, identity, operation, sendAdminEmail: true);
             completed = ShowFor(group, outcome.Done
-                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed, SyncSubject))
+                ? PermissionResult.Ok(OnPremisesSyncNote.After(outcome.Message, outcome.Changed))
                 : PermissionResult.Fail(outcome.Message));
             if (outcome.Done)
                 memberIdentity = "";
@@ -1273,7 +1270,7 @@
 
             completed = ShowFor(group,
                 summary.Success
-                    ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) added to {group.Name}.", summary.ChangedCount > 0, SyncSubject))
+                    ? PermissionResult.Ok(OnPremisesSyncNote.After($"{summary.Done} member(s) added to {group.Name}.", summary.ChangedCount > 0))
                     : PermissionResult.Fail($"{summary.NotDone} of {summary.Requested} member(s) were not added - see the outcome table."),
                 outcomes, $"Add resolved: {summary.Done} of {summary.Requested} added");
             if (summary.Success)
