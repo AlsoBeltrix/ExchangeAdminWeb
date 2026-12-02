@@ -204,12 +204,45 @@ public class PageRequestRevalidationTests
         Assert.True(status == HttpStatusCode.Forbidden, h.Log.Explain($"Expected 403, got {(int)status}."));
         Assert.DoesNotContain(PageRequestProbePage.Body, body, StringComparison.Ordinal);
         Assert.Equal(0, h.Effects.Initialized);
-        Assert.Contains(
-            WebUtility.HtmlEncode(PageRequestRefusalMessages.For(CircuitRevocationReason.LookupFailed)), body, StringComparison.Ordinal);
+        Assert.Contains(WebUtility.HtmlEncode(PageRequestRefusalMessages.Unverified), body, StringComparison.Ordinal);
+
+        // Recorded under its own reason, never one that means the directory said no.
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal("Unverified", audit.GetProperty("reason").GetString());
+        Assert.Equal("PageRequest", audit.GetProperty("trigger").GetString());
+        Assert.False(audit.TryGetProperty("removedGroupSids", out _));
+        Assert.Single(h.Log.Warnings, w => w.Contains("Page request for " + OperatorName + " refused", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnUnexpectedExceptionInTheCheck_RefusesThePageAsUnverified()
+    {
+        // A sign-in whose claims cannot be read throws where the check reads its account SID: a failure nothing anticipated.
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
+
+        await using var host = await h.StartHostAsync(new UnreadableClaimsPrincipal(Operator(SectionGroupSid, DomainUsersSid)));
+        var (status, body, _) = await host.GetAsync(ProbeRoute);
+
+        Assert.True(status == HttpStatusCode.Forbidden, h.Log.Explain($"Expected 403, got {(int)status}."));
+        Assert.DoesNotContain(PageRequestProbePage.Body, body, StringComparison.Ordinal);
+        Assert.Equal(0, h.Effects.Initialized);
+        Assert.Contains(WebUtility.HtmlEncode(PageRequestRefusalMessages.Unverified), body, StringComparison.Ordinal);
 
         var audit = Assert.Single(h.AuditEvents()).RootElement;
-        Assert.Equal("LookupFailed", audit.GetProperty("reason").GetString());
+        Assert.Equal("Unverified", audit.GetProperty("reason").GetString());
         Assert.Equal("PageRequest", audit.GetProperty("trigger").GetString());
+        Assert.Contains(UnreadableClaimsPrincipal.Failure, audit.GetProperty("error").GetString(), StringComparison.Ordinal);
+        _ = h.Directory.DidNotReceive().GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+    }
+
+    /// <summary>A signed-in principal whose claims throw when they are looked up.</summary>
+    private sealed class UnreadableClaimsPrincipal(ClaimsPrincipal user) : ClaimsPrincipal(user)
+    {
+        public const string Failure = "The sign-in's claims could not be read (stand-in).";
+
+        public override Claim? FindFirst(string type) => throw new InvalidOperationException(Failure);
     }
 
     [Fact]
@@ -363,7 +396,7 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
-    public async Task AReadByACircuitCheck_ConfirmsTheNextPageRequest()
+    public async Task AReadByACircuitCheck_DoesNotConfirmTheNextPageRequest_WhichLooksUpOnceForTheInterval()
     {
         using var h = new Harness();
         h.Grant("MailboxPermissions", SectionGroupSid);
@@ -373,10 +406,12 @@ public class PageRequestRevalidationTests
         using var provider = h.Provider(new CircuitRevocation());
         Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
 
-        // An open tab's own check keeps its operator's page requests free.
+        // The circuit keeps its own answers until it moves onto the page request's check: the page request makes its own
+        // lookup, once, and the next page request inside the interval makes none.
         h.Clock.Advance(TimeSpan.FromSeconds(30));
-        Assert.True((await h.Revalidator.RevalidatePageRequestAsync(user, Ct)).IsValid);
-        _ = h.Directory.Received(1).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
+        Assert.True((await h.AccessCheck.CheckPageRequestAsync(user, Ct)).IsConfirmed);
+        _ = h.Directory.Received(2).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
     }
 
     [Fact]
@@ -1175,10 +1210,9 @@ public class PageRequestRevalidationTests
         _ => throw new DirectoryUnavailableException("no domain controller answered");
 
     [Fact]
-    public async Task ReloadsWhileTheDirectoryIsDown_TheSecondFailedReadRefusesThePage()
+    public async Task ReloadsWhileTheDirectoryIsDown_EachFailedLookupRefusesThePage_WithNoOlderAnswerStandingIn()
     {
-        // rev-e1. A page request that fell back counted nothing, so reload after reload rendered from the recorded answer
-        // until it aged out (30 + 60 + 60 = 150 s). Now the first failed read renders from it, the second is refused.
+        // A page request whose lookup fails is refused at once: no older answer stands in for it and no failure is counted.
         using var h = ThirtySecondIntervalSixtySecondTimeout();
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Fails());
@@ -1186,19 +1220,25 @@ public class PageRequestRevalidationTests
 
         Assert.Equal(HttpStatusCode.OK, (await host.GetAsync(ProbeRoute)).Status);
         h.Clock.Advance(h.Options.Interval);
-        var first = await host.GetAsync(ProbeRoute);       // the first failed read: rendered from the recorded answer
-        Assert.True(first.Status == HttpStatusCode.OK, h.Log.Explain($"Expected 200, got {(int)first.Status}."));
-        h.Clock.Advance(h.Options.Interval);
+        var first = await host.GetAsync(ProbeRoute);       // the answer has aged out and its lookup fails: refused
+        h.Clock.Advance(TimeSpan.FromSeconds(1));
+        var (status, body, _) = await host.GetAsync(ProbeRoute);   // and again, by its own lookup
 
-        var (status, body, _) = await host.GetAsync(ProbeRoute);   // the second in a row: refused
-
+        Assert.True(first.Status == HttpStatusCode.Forbidden, h.Log.Explain($"Expected 403, got {(int)first.Status}."));
         Assert.True(status == HttpStatusCode.Forbidden, h.Log.Explain($"Expected 403, got {(int)status}."));
-        Assert.Contains(WebUtility.HtmlEncode(PageRequestRefusalMessages.For(CircuitRevocationReason.LookupFailed)), body, StringComparison.Ordinal);
-        Assert.Equal(2, h.Effects.Initialized);
-        var audit = Assert.Single(h.AuditEvents()).RootElement;
-        Assert.Equal("LookupFailed", audit.GetProperty("reason").GetString());
-        Assert.Equal("PageRequest", audit.GetProperty("trigger").GetString());
-        Assert.Contains("could not be read for 2 access re-checks in a row", audit.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains(WebUtility.HtmlEncode(PageRequestRefusalMessages.Unverified), body, StringComparison.Ordinal);
+        Assert.Equal(1, h.Effects.Initialized);
+        _ = h.Directory.Received(3).GetMembershipAsync(AnySid, AnyDomain, AnyToken);
+
+        var audits = h.AuditEvents().Select(audit => audit.RootElement).ToList();
+        Assert.Equal(2, audits.Count);
+        Assert.All(audits, audit => Assert.Equal("Unverified", audit.GetProperty("reason").GetString()));
+        Assert.All(audits, audit => Assert.Equal("PageRequest", audit.GetProperty("trigger").GetString()));
+        Assert.All(audits, audit => Assert.DoesNotContain("in a row", audit.GetRawText(), StringComparison.Ordinal));
+
+        // The good answer read first is still the account's, aged out, as the failed lookups left it.
+        Assert.NotNull(h.AccessCheck.RecordedAnswerFor(OperatorSid));
+        Assert.Null(h.AccessCheck.UsableAnswerFor(OperatorSid));
     }
 
     [Fact]
@@ -1227,10 +1267,10 @@ public class PageRequestRevalidationTests
     }
 
     [Fact]
-    public async Task ACircuitFailureThenAPageRequestFailure_RefusesThePage()
+    public async Task APageRequestsFailedLookup_IsNotChargedToTheCircuit_WhoseNextFailureIsItsFirstInARow()
     {
-        // rev-e1. One count for the session, whichever path saw the failure: the open tab's check fails and is forgiven, the
-        // reload's page request fails too, and that is the second in a row.
+        // The page request no longer shares the circuit's answers or its count: the tab's check answers, the reload's own
+        // lookup fails and the page is refused, and the tab's next failed check is still only its first in a row.
         using var h = ThirtySecondIntervalSixtySecondTimeout();
         h.Grant("MailboxPermissions", SectionGroupSid);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(Answers(), Fails(), Fails());
@@ -1240,14 +1280,18 @@ public class PageRequestRevalidationTests
         await using var host = await h.StartHostAsync(Operator(SectionGroupSid, DomainUsersSid));
 
         Assert.True(await provider.ValidateAsync(user, "CircuitOpened", Ct));
-        h.Clock.Advance(h.Options.Interval);
-        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
         h.Clock.Advance(TimeSpan.FromSeconds(5));
 
         var (status, _, _) = await host.GetAsync(ProbeRoute);
 
         Assert.True(status == HttpStatusCode.Forbidden, h.Log.Explain($"Expected 403, got {(int)status}."));
         Assert.Equal(0, h.Effects.Initialized);
+        Assert.Equal("Unverified", Assert.Single(h.AuditEvents()).RootElement.GetProperty("reason").GetString());
+
+        h.Clock.Advance(h.Options.Interval);
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        Assert.False(revocation.IsRevoked);
+        Assert.Equal(1, h.Revalidator.FallbackCount);
     }
 
     [Fact]
@@ -1575,7 +1619,7 @@ public class PageRequestRevalidationTests
         Assert.All(messages, m => Assert.DoesNotContain("S-1-", m, StringComparison.Ordinal));
 
         // No app markup, no script, so nothing in it can start a circuit; a full reload re-authenticates.
-        var page = PageRequestRevalidationMiddleware.RefusalPage(CircuitRevocationReason.LookupFailed);
+        var page = PageRequestRevalidationMiddleware.RefusalPage(PageRequestRefusalMessages.Unverified);
         Assert.DoesNotContain("<script", page, StringComparison.OrdinalIgnoreCase);
         Assert.Matches(new Regex(@"<a [^>]*data-enhance-nav=""false""[^>]*>Reload</a>"), page);
         Assert.Contains(WebUtility.HtmlEncode(SessionEndedMessages.ReloadAdvice), page, StringComparison.Ordinal);
@@ -1741,6 +1785,7 @@ public class PageRequestRevalidationTests
     {
         private readonly TempDir _temp = new();
         private CircuitMembershipRevalidator? _revalidator;
+        private OperatorAccessCheck? _accessCheck;
 
         public Harness(
             bool enabled = true, TimeSpan? lookupTimeout = null, TimeSpan? interval = null, IOperatorMembershipDirectory? directory = null)
@@ -1789,6 +1834,12 @@ public class PageRequestRevalidationTests
             _revalidator ??= new CircuitMembershipRevalidator(
                 Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options)
             { Clock = Clock, BeforeSettling = BeforeSettling, AfterSettling = AfterSettling };
+
+        /// <summary>The page request's check, one per test as the singleton is one per app; its answers are its own.</summary>
+        public OperatorAccessCheck AccessCheck =>
+            _accessCheck ??= new OperatorAccessCheck(
+                Directory, new AuthorizationGroupInventory(SectionAccess, ModuleAdmins, Directory), Options)
+            { Clock = Clock };
 
         /// <summary>Set before the revalidator is first used, to hold one settling path while the other settles.</summary>
         public Action<CircuitMembershipRevalidator.SettlingPath>? BeforeSettling { get; set; }
@@ -1843,7 +1894,7 @@ public class PageRequestRevalidationTests
             builder.Services.AddSingleton(new ProbeSignIn(user));
             builder.Services.AddSingleton(Effects);
             builder.Services.AddSingleton(Options);
-            builder.Services.AddSingleton(Revalidator);
+            builder.Services.AddSingleton(AccessCheck);
             builder.Services.AddSingleton(Audit);
 
             var app = builder.Build();

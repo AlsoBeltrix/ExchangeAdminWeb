@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
-using System.Security.Principal;
 
 namespace ExchangeAdminWeb.Authorization;
 
@@ -73,8 +72,10 @@ public sealed record MembershipRevalidationResult(
 /// the running directory command.
 /// </para>
 /// <para>
-/// Page requests are checked too (aud-a29g, <see cref="RevalidatePageRequestAsync"/>), by this same
-/// check, before the page is prerendered. Every successful directory read is recorded per account,
+/// The app's page requests are no longer checked here: <see cref="Middleware.PageRequestRevalidationMiddleware"/> asks
+/// <see cref="OperatorAccessCheck"/>, which keeps its own answers, so a page request neither reads nor charges this
+/// class's answers and count. What follows describes <see cref="RevalidatePageRequestAsync"/> as it stands until the
+/// circuit moves onto that check too. Every successful directory read is recorded per account,
 /// and a page request may be confirmed by a recorded answer whose read started less than
 /// <see cref="CircuitRevalidationOptions.Interval"/> ago - the window an open circuit already has -
 /// but never refused by one: an answer that would refuse is read again. Every recorded answer sweeps out
@@ -346,66 +347,30 @@ public sealed class CircuitMembershipRevalidator
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, bool acceptRecordedAnswer, CheckState state,
         CancellationToken cancellationToken)
     {
-        var userSid = user.FindFirst(ClaimTypes.PrimarySid)?.Value;
-        // kd-90: the name read once, beside the SID, as a string; nothing below reads the principal for it again.
-        var accountName = user.Identity?.Name;
-        if (!IsAccountSid(userSid))
+        // The sign-in and the settings, read by the steps the page-request check shares (OperatorAccessCheck.Prepare).
+        // Throws on a store that cannot be read or a name that cannot be translated, which the caller turns into
+        // LookupFailed: an unreadable store is never "nothing granted" here.
+        string userSid;
+        string? accountName;
+        IReadOnlyList<string> held;
+        IReadOnlySet<AuthorizationGrant> confirmed;
+        switch (OperatorAccessCheck.Prepare(user, captured, _inventory))
         {
-            return MembershipRevalidationResult.LookupFailed(
-                "The signed-in principal carries no usable account SID, so its access cannot be re-checked.");
+            case OperatorAccessCheck.SessionPreparation.CannotBeMade cannot:
+                return MembershipRevalidationResult.LookupFailed(cannot.Detail);
+            case OperatorAccessCheck.SessionPreparation.Withdrawn withdrawn:
+                return new MembershipRevalidationResult(CircuitRevocationReason.GrantRemoved, withdrawn.Sids, withdrawn.Detail);
+            case OperatorAccessCheck.SessionPreparation.NothingHeld nothing:
+                return MembershipRevalidationResult.Valid(nothing.Detail);
+            case OperatorAccessCheck.SessionPreparation.Compare { Session: var session }:
+                userSid = session.UserSid;
+                accountName = session.AccountName;
+                held = session.Held;
+                confirmed = session.Confirmed;
+                break;
+            default:
+                throw new InvalidOperationException("The session comparison came out in no known way.");
         }
-
-        // Throws on a store that cannot be read or a name that cannot be translated, which the
-        // caller turns into LookupFailed: an unreadable store is never "nothing granted" here.
-        var inventory = _inventory.Read();
-
-        // A grant this circuit came through that the app no longer grants. The page it opened may
-        // never ask again, so the removal itself ends the circuit; the directory has nothing to add.
-        var withdrawn = captured.Where(grant => !inventory.Grants.Contains(grant)).ToList();
-        if (withdrawn.Count > 0)
-        {
-            return new MembershipRevalidationResult(
-                CircuitRevocationReason.GrantRemoved,
-                withdrawn
-                    .Select(grant => grant.Sid)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(sid => sid, StringComparer.OrdinalIgnoreCase)
-                    .ToList(),
-                $"{withdrawn.Count} grant(s) this session's access came through no longer exist in the app's access settings.");
-        }
-
-        // What is compared: the grants already captured, plus every grant the token holds now. The
-        // captured ones stay in even when this token no longer carries their group - a reconnect's
-        // token is not evidence that the circuit stopped using them.
-        var tokenGroups = new HashSet<string>(GroupMembershipChecker.ExtractGroupClaims(user), StringComparer.OrdinalIgnoreCase);
-
-        // A static grant the directory cannot attest to (aud-a29e). Startup refuses these while
-        // revalidation is on; one that got past cannot be confirmed for a token that carries it, so it
-        // is not skipped - it fails closed. The detail names the setting, never the group.
-        var unconfirmable = inventory.Unrevalidatable
-            .Where(grant => tokenGroups.Contains(grant.Sid))
-            .Select(grant => grant.Source)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(source => source, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (unconfirmable.Count > 0)
-        {
-            return MembershipRevalidationResult.LookupFailed(
-                "This session's access may come through a configured group that cannot be re-checked "
-                + $"against the directory ({string.Join(", ", unconfirmable)}).");
-        }
-
-        var confirmed = new HashSet<AuthorizationGrant>(captured);
-        confirmed.UnionWith(inventory.Grants.Where(grant => tokenGroups.Contains(grant.Sid)));
-        var held = confirmed
-            .Select(grant => grant.Sid)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(sid => sid, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        // Holding nothing a gate consults, the token grants nothing a revocation could take away.
-        if (held.Count == 0)
-            return MembershipRevalidationResult.Valid("The principal holds no group an authorization gate consults.");
 
         // A page request may be confirmed by an answer read within the interval (aud-a29g), never
         // refused by one: a recorded answer that would refuse is read again below, so a refusal is
@@ -447,25 +412,10 @@ public sealed class CircuitMembershipRevalidator
     private static MembershipRevalidationResult Compare(
         OperatorDirectoryMembership membership, IReadOnlyList<string> held, IReadOnlySet<AuthorizationGrant> confirmed)
     {
-        // A disabled account keeps its group memberships, and disabling is the usual way someone
-        // leaves: comparing groups alone would let exactly that operator keep working.
-        if (!membership.AccountEnabled)
-        {
-            return new MembershipRevalidationResult(
-                CircuitRevocationReason.AccountDisabled, Array.Empty<string>(), "The account is disabled in the directory.");
-        }
-
-        var current = new HashSet<string>(membership.GroupSids, StringComparer.OrdinalIgnoreCase);
-        var removed = held.Where(sid => !current.Contains(sid)).ToList();
-        if (removed.Count > 0)
-        {
-            return new MembershipRevalidationResult(
-                CircuitRevocationReason.MembershipChanged,
-                removed,
-                $"The account is no longer in {removed.Count} group(s) this session's access was granted through.");
-        }
-
-        return MembershipRevalidationResult.Valid($"The account still holds all {held.Count} consulted group(s).", confirmed);
+        var (reason, removed, detail) = OperatorAccessCheck.Compare(membership, held);
+        return reason is { } refused
+            ? new MembershipRevalidationResult(refused, removed, detail)
+            : MembershipRevalidationResult.Valid(detail, confirmed);
     }
 
     // One directory read, whoever asked for it. A successful answer is recorded for the page-request
@@ -576,20 +526,7 @@ public sealed class CircuitMembershipRevalidator
             state.Report.Begun ? $"{detail} {state.Report.Describe()}" : detail);
     }
 
-    internal static bool IsAccountSid(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return false;
-
-        try
-        {
-            return new SecurityIdentifier(value).IsAccountSid();
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
+    internal static bool IsAccountSid(string? value) => OperatorAccessCheck.IsAccountSid(value);
 
     // A class, not a record: removal compares by reference, so only the very answer that was read is
     // ever removed, never one a later read put in its place. rev-e1: the account's count of failed reads in a row lives
