@@ -418,9 +418,13 @@ public class SelfServiceGroupService
     /// refuses. This does NOT replace <paramref name="callerSid"/>: ownership and eligibility still
     /// key on the SID, so the servicer grant cannot become a second, weaker route to those checks.
     /// </param>
+    /// <param name="permission">
+    /// What the write needs of its operator, from the page that holds the operator: asked again, with a protected
+    /// member's servicer grant, as the last thing awaited before the write. None refuses.
+    /// </param>
     public virtual async Task<MembershipChangeResult> ChangeMemberAsync(
         string callerSid, string groupObjectGuid, string memberIdentity, MembershipOperation operation,
-        ClaimsPrincipal? actingUser)
+        ClaimsPrincipal? actingUser, WritePermission? permission = null)
     {
         if (string.IsNullOrWhiteSpace(callerSid))
             throw new ArgumentException("Caller SID is required.", nameof(callerSid));
@@ -502,23 +506,22 @@ public class SelfServiceGroupService
         if (protection.Denial is not null)
             return MembershipChangeResult.From(protection.Denial);
 
-        return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser);
+        return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, operation, protection, actingUser, permission);
     }
 
     /// <summary>
     /// Single executor for every membership write (nesting plan S4): serialize per group,
-    /// re-check eligibility, idempotency pre-check, write, then read-back reconciliation. Both
-    /// public entry points - typed ChangeMemberAsync and list-driven RemoveListedMemberAsync -
-    /// feed this method, so the check-write-reconcile contract cannot diverge between them.
+    /// re-check eligibility, idempotency pre-check, the operator's authorization asked again, write,
+    /// then read-back reconciliation. Both public entry points - typed ChangeMemberAsync and
+    /// list-driven RemoveListedMemberAsync - feed this method, so the check-write-reconcile contract
+    /// cannot diverge between them.
     /// </summary>
     private async Task<MembershipChangeResult> ApplyMembershipChangeAsync(
         string callerSid, string groupObjectGuid,
         (string username, string password, string domain) creds,
         ResolvedDirectoryPrincipal member, MembershipOperation operation, ProtectionGate protection,
-        ClaimsPrincipal? actingUser)
+        ClaimsPrincipal? actingUser, WritePermission? permission)
     {
-        var memberDn = member.DistinguishedName!;
-
         // Audit finding A4: the DACL re-check below evaluates the caller's whole token. The
         // principal is non-null by the time execution reaches here - ChangeMemberAsync refuses
         // without one - and an empty set would make group-carried denies invisible, which is
@@ -534,150 +537,200 @@ public class SelfServiceGroupService
 
         try
         {
-            return await ThrottledAdAsync(async () => await Task.Run(() =>
+            // Two halves on the pool, with the group's write lock and the throttle held across them, as the admin
+            // module's membership writes: the first opens the session, re-reads the group, re-checks eligibility, reads
+            // the membership and builds the write; between them the operator's authorization is asked once more, as
+            // the last thing awaited before the write is sent.
+            return await ThrottledAdAsync(async () =>
             {
-                using var runspace = DirectorySessionPool.DefaultRunspace();
-                runspace.Open();
-                using var ps = PowerShell.Create();
-                ps.Runspace = runspace;
+                var (ended, prepared) = await Task.Run(() => PrepareMembershipChange(
+                    callerSid, groupObjectGuid, creds, member, operation, protection.ServicedNote, callerGroupSids, denyOnlySids));
+                if (prepared is null)
+                    return ended ?? throw new InvalidOperationException("The membership change's preparation ended with neither a result nor a write to make.");
 
-                var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
-                PrepareAdRunspace(ps);
-
-                var callerDn = ResolveCallerDn(ps, credential, callerSid);
-
-                // Re-read the group by its immutable objectGUID (AC5): resolves nothing if the group was
-                // deleted since load, and gives us the current DN for the ACL + membership operations.
-                var group = ResolveGroupByGuid(ps, credential, groupObjectGuid);
-                if (group is null)
-                    return MembershipChangeResult.From(PermissionResult.Fail("That group no longer exists, or could not be read. Reload your groups and try again."));
-                var groupDn = group.Properties["DistinguishedName"]?.Value?.ToString() ?? "";
-
-                // Whether the target is a SECURITY group decides if the affected user is notified (AC10,
-                // Constitution "Notifications" scopes affected-user notify to access changes; on-prem
-                // security-group membership is the access-bearing case). Read from the re-read group.
-                var isSecurityGroup = string.Equals(
-                    group.Properties["GroupCategory"]?.Value?.ToString(), "Security", StringComparison.OrdinalIgnoreCase);
-
-                // Re-check eligibility RIGHT NOW (AC5): the caller's member-write right may have been
-                // revoked since the page listed the group. Same fail-closed DACL check the list uses.
-                // kd-88: timed and logged, as every protection check in a write path is.
-                bool mayWriteMembers;
-                using (DirectoryReadOperation.BeginCheck(_logger, "Self-service access check", groupDn))
-                    mayWriteMembers = CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids);
-                if (!mayWriteMembers)
-                    return MembershipChangeResult.From(PermissionResult.Fail("You are no longer permitted to manage this group's membership."));
-
-                // Protected Group Targets deliberately do NOT gate self-service (owner ruling
-                // 2026-08-31, .agents/decisions.md): the eligibility check above means the
-                // caller already holds write-member rights on this group in AD itself, so an
-                // app-side refusal is inconvenience, not security. The admin module keeps its
-                // target gate - that path acts with the app's privileged credential.
-                var combinedNote = protection.ServicedNote;
-
-                // Idempotent desired-state (slice 5a): only write if the current membership requires it.
-                // Uses the member DN resolved once above - no second resolution.
-                var present = IsMemberOfGroup(ps, credential, groupDn, memberDn);
-                var plan = MembershipChangeReconciler.PlanWrite(operation, present);
-                if (plan == MembershipWriteAction.AlreadySatisfied)
+                using (prepared.Write)
                 {
-                    // No write happened, so no affected-user notification (MembershipChanged stays false).
-                    return new MembershipChangeResult(
-                        PermissionResult.Ok(operation == MembershipOperation.Add
-                            ? "That user is already a member of the group."
-                            : "That user is not a member of the group.",
-                            combinedNote),
-                        member.PrimarySmtpAddress, member.DisplayName, isSecurityGroup, MembershipChanged: false);
+                    return await SendMembershipChangeAsync(prepared, member, operation, protection, permission);
                 }
-
-                // The write sets the group's forward `member` link directly (2026-09-03). The
-                // Add-/Remove-ADGroupMember form made the CMDLET resolve the member, and it
-                // resolves against the -Server applied below - the group's own DC - so removing
-                // the cross-domain nested `Organization Management` (WINROOT) from an ANALOG
-                // group failed with "Cannot find an object with identity ... under:
-                // 'DC=ad,DC=analog,DC=com'". See GroupManagementService.BuildMemberAttributeWrite:
-                // the attribute carries a foreign-domain DN verbatim, and it is the same
-                // attribute IsMemberOfGroup reads back, from the same DN string.
-                if (operation == MembershipOperation.Add)
-                {
-                    ps.AddCommand("Set-ADGroup")
-                      .AddParameter("Identity", groupDn)
-                      .AddParameter("Add", GroupManagementService.BuildMemberAttributeWrite(memberDn))
-                      .AddParameter("Credential", credential)
-                      .AddParameter("ErrorAction", "Stop");
-                }
-                else
-                {
-                    ps.AddCommand("Set-ADGroup")
-                      .AddParameter("Identity", groupDn)
-                      .AddParameter("Remove", GroupManagementService.BuildMemberAttributeWrite(memberDn))
-                      .AddParameter("Credential", credential)
-                      .AddParameter("Confirm", false)
-                      .AddParameter("ErrorAction", "Stop");
-                }
-                // The write acts on the GROUP object, so it is routed to the group's own domain -
-                // the same rule the admin module's writes carry (fsr-1). The member may live in
-                // another domain; that is the group's stored DN, not this cmdlet's binding.
-                var writeServer = GroupManagementService.ServerFromDn(groupDn);
-                if (writeServer is not null)
-                    ps.AddParameter("Server", writeServer);
-                // The write (ErrorAction=Stop) can throw a TERMINATING error - including a timeout that
-                // fires AFTER the change already committed at the DC. Capture it rather than let it exit
-                // before reconciliation: whether the write "succeeded" is decided ONLY by the read-back
-                // below, never by the presence or absence of this exception (codex F10, Known Failure
-                // Class #2).
-                Exception? writeError = null;
-                try
-                {
-                    ps.Invoke();
-                }
-                catch (Exception ex)
-                {
-                    writeError = ex;
-                }
-                finally
-                {
-                    ps.Commands.Clear();
-                    ps.Streams.Error.Clear();
-                }
-
-                // Post-write read-back reconciliation (slice 5a / codex F10): confirm the membership
-                // actually reached the requested end state. A write that silently did nothing, threw, or
-                // timed out after we lost the response is reported as failure unless the read-back proves
-                // the change is in place. The read-back itself throws on a read error (IsMemberOfGroup),
-                // so an unverifiable outcome also fails closed rather than reading as success.
-                bool presentAfter;
-                try
-                {
-                    presentAfter = IsMemberOfGroup(ps, credential, groupDn, memberDn);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Post-write membership read-back failed - reporting the change as unconfirmed");
-                    return MembershipChangeResult.From(PermissionResult.Fail("The change could not be confirmed after writing. Reload your groups to check the current membership.").WithServicedNote(combinedNote));
-                }
-
-                if (!MembershipChangeReconciler.IsDesiredStateReached(operation, presentAfter))
-                {
-                    if (writeError is not null)
-                        _logger.LogWarning(writeError, "Membership write threw and the read-back shows the desired state was not reached");
-                    return MembershipChangeResult.From(PermissionResult.Fail("The change could not be confirmed after writing. Reload your groups to check the current membership.").WithServicedNote(combinedNote));
-                }
-
-                // Write applied and confirmed by read-back: carry the notify metadata so the caller can
-                // audit + notify (MembershipChanged true only here, where a real add/remove took effect).
-                return new MembershipChangeResult(
-                    PermissionResult.Ok(operation == MembershipOperation.Add
-                        ? "The user was added to the group."
-                        : "The user was removed from the group.",
-                        combinedNote),
-                    member.PrimarySmtpAddress, member.DisplayName, isSecurityGroup, MembershipChanged: true);
-            }));
+            });
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    private const string ChangeNotConfirmed =
+        "The change could not be confirmed after writing. Reload your groups to check the current membership.";
+
+    private const string ProtectedMemberRefusal =
+        "That user is a protected account and cannot be changed here. Contact the IT Support Desk.";
+
+    /// <summary>A membership write built in full, and whether its group is a security group (the affected-user notice).</summary>
+    private sealed record PreparedMembershipChange(GroupManagementService.PreparedMembershipWrite Write, bool IsSecurityGroup);
+
+    private (MembershipChangeResult? Ended, PreparedMembershipChange? Prepared) PrepareMembershipChange(
+        string callerSid, string groupObjectGuid, (string username, string password, string domain) creds,
+        ResolvedDirectoryPrincipal member, MembershipOperation operation, string? combinedNote,
+        IReadOnlyCollection<string> callerGroupSids, IReadOnlyCollection<string> denyOnlySids)
+    {
+        var memberDn = member.DistinguishedName!;
+        Runspace? runspace = CreateDirectoryRunspace();
+        PowerShell? ps = null;
+        try
+        {
+            runspace.Open();
+            ps = PowerShell.Create();
+            ps.Runspace = runspace;
+
+            var credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
+            PrepareAdRunspace(ps);
+
+            var callerDn = ResolveCallerDn(ps, credential, callerSid);
+
+            // Re-read the group by its immutable objectGUID (AC5): resolves nothing if the group was
+            // deleted since load, and gives us the current DN for the ACL + membership operations.
+            var group = ResolveGroupByGuid(ps, credential, groupObjectGuid);
+            if (group is null)
+                return (MembershipChangeResult.From(PermissionResult.Fail("That group no longer exists, or could not be read. Reload your groups and try again.")), null);
+            var groupDn = group.Properties["DistinguishedName"]?.Value?.ToString() ?? "";
+
+            // The write and its read-back are bound to the group's objectGUID, which a rename or a move does not change.
+            if (!Guid.TryParse(groupObjectGuid, out var groupGuid))
+                return (MembershipChangeResult.From(PermissionResult.Fail(GroupManagementService.GroupGuidUnread)), null);
+
+            // Whether the target is a SECURITY group decides if the affected user is notified (AC10,
+            // Constitution "Notifications" scopes affected-user notify to access changes; on-prem
+            // security-group membership is the access-bearing case). Read from the re-read group.
+            var isSecurityGroup = string.Equals(
+                group.Properties["GroupCategory"]?.Value?.ToString(), "Security", StringComparison.OrdinalIgnoreCase);
+
+            // Re-check eligibility RIGHT NOW (AC5): the caller's member-write right may have been
+            // revoked since the page listed the group. Same fail-closed DACL check the list uses.
+            // kd-88: timed and logged, as every protection check in a write path is.
+            bool mayWriteMembers;
+            using (DirectoryReadOperation.BeginCheck(_logger, "Self-service access check", groupDn))
+                mayWriteMembers = CallerCanManageMembers(ps, credential, groupDn, callerSid, callerGroupSids, denyOnlySids);
+            if (!mayWriteMembers)
+                return (MembershipChangeResult.From(PermissionResult.Fail("You are no longer permitted to manage this group's membership.")), null);
+
+            // Protected Group Targets deliberately do NOT gate self-service (owner ruling
+            // 2026-08-31, .agents/decisions.md): the eligibility check above means the
+            // caller already holds write-member rights on this group in AD itself, so an
+            // app-side refusal is inconvenience, not security. The admin module keeps its
+            // target gate - that path acts with the app's privileged credential.
+
+            // Idempotent desired-state (slice 5a): only write if the current membership requires it.
+            // Uses the member DN resolved once above - no second resolution. A membership that cannot
+            // be read throws, as before.
+            var present = GroupManagementService.IsDirectMemberOf(ps, credential, groupGuid, groupDn, memberDn);
+            var plan = MembershipChangeReconciler.PlanWrite(operation, present);
+            if (plan == MembershipWriteAction.AlreadySatisfied)
+            {
+                // No write happened, so no affected-user notification (MembershipChanged stays false).
+                return (new MembershipChangeResult(
+                    PermissionResult.Ok(operation == MembershipOperation.Add
+                        ? "That user is already a member of the group."
+                        : "That user is not a member of the group.",
+                        combinedNote),
+                    member.PrimarySmtpAddress, member.DisplayName, isSecurityGroup, MembershipChanged: false), null);
+            }
+
+            // The write sets the group's forward `member` link directly (2026-09-03). The
+            // Add-/Remove-ADGroupMember form made the CMDLET resolve the member, and it
+            // resolves against the -Server applied below - the group's own DC - so removing
+            // the cross-domain nested `Organization Management` (WINROOT) from an ANALOG
+            // group failed with "Cannot find an object with identity ... under:
+            // 'DC=ad,DC=analog,DC=com'". See GroupManagementService.BuildMemberAttributeWrite:
+            // the attribute carries a foreign-domain DN verbatim, and it is the same
+            // attribute the read-back matches, from the same DN string. Built in full before the ask.
+            if (operation == MembershipOperation.Add)
+            {
+                ps.AddCommand("Set-ADGroup")
+                  .AddParameter("Identity", groupGuid.ToString())
+                  .AddParameter("Add", GroupManagementService.BuildMemberAttributeWrite(memberDn))
+                  .AddParameter("Credential", credential)
+                  .AddParameter("ErrorAction", "Stop");
+            }
+            else
+            {
+                ps.AddCommand("Set-ADGroup")
+                  .AddParameter("Identity", groupGuid.ToString())
+                  .AddParameter("Remove", GroupManagementService.BuildMemberAttributeWrite(memberDn))
+                  .AddParameter("Credential", credential)
+                  .AddParameter("Confirm", false)
+                  .AddParameter("ErrorAction", "Stop");
+            }
+            // The write acts on the GROUP object, so it is routed to the group's own domain -
+            // the same rule the admin module's writes carry (fsr-1). The member may live in
+            // another domain; that is the group's stored DN, not this cmdlet's binding.
+            var writeServer = GroupManagementService.ServerFromDn(groupDn);
+            if (writeServer is not null)
+                ps.AddParameter("Server", writeServer);
+
+            var prepared = new GroupManagementService.PreparedMembershipWrite(runspace, ps, credential, groupGuid, groupDn, memberDn);
+            runspace = null;
+            ps = null;
+            return (null, new PreparedMembershipChange(prepared, isSecurityGroup));
+        }
+        finally
+        {
+            ps?.Dispose();
+            runspace?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The membership write's last step: the permission the page states, and a protected member's servicer grant
+    /// decided again from the servicer entry as it stands now, asked of the operator as they are now, as one call -
+    /// and then, on the pool, the write. A refusal sends nothing. Self-service consults no Protected Group Targets
+    /// (owner ruling 2026-08-31), so the protected principal the write is checked against is the member.
+    /// </summary>
+    private async Task<MembershipChangeResult> SendMembershipChangeAsync(
+        PreparedMembershipChange prepared, ResolvedDirectoryPrincipal member, MembershipOperation operation,
+        ProtectionGate protection, WritePermission? permission)
+    {
+        var authority = permission?.ForTarget(protection.ProtectedRules is { } rules
+            ? TargetProtection.Protected(_servicers, ServicerModuleId, rules, qualifier: null,
+                new WriteRefusal(ProtectedMemberRefusal, WriteRefusal.ProtectedPrincipalStep))
+            : TargetProtection.NotProtected);
+
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger,
+            operation == MembershipOperation.Add ? "a self-service membership add" : "a self-service membership removal",
+            () => ConfirmMembershipChange(prepared, member, operation, authority?.ServicedNote));
+        return sent.Refusal is { } refusal ? MembershipChangeResult.From(PermissionResult.Refused(refusal)) : sent.Result!;
+    }
+
+    // The write, issued on the pool by the thread that claimed it, and its read-back (slice 5a / codex F10, Known
+    // Failure Class #2). The write (ErrorAction=Stop) can throw a TERMINATING error - including a timeout that fires
+    // AFTER the change already committed at the DC - so whether it "succeeded" is decided ONLY by the read-back, never
+    // by the presence or absence of that exception. The read-back reads the group itself first, by its objectGUID: a
+    // member is believed gone only from a group that was read, and a group that could not be read leaves the change
+    // not confirmed.
+    private MembershipChangeResult ConfirmMembershipChange(
+        PreparedMembershipChange prepared, ResolvedDirectoryPrincipal member, MembershipOperation operation, string? note)
+    {
+        var writeError = prepared.Write.Issue();
+
+        var after = prepared.Write.ReadBack(_logger, "Post-write", member.DisplayName);
+        if (after == GroupManagementService.DirectMembership.Unreadable)
+            return MembershipChangeResult.From(PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note));
+
+        if (!MembershipChangeReconciler.IsDesiredStateReached(operation, after == GroupManagementService.DirectMembership.Member))
+        {
+            if (writeError is not null)
+                AuthorizationRecheck.Report(() => _logger.LogWarning(writeError, "Membership write threw and the read-back shows the desired state was not reached"));
+            return MembershipChangeResult.From(PermissionResult.Fail(ChangeNotConfirmed).WithServicedNote(note));
+        }
+
+        // Write applied and confirmed by read-back: carry the notify metadata so the caller can
+        // audit + notify (MembershipChanged true only here, where a real add/remove took effect).
+        return new MembershipChangeResult(
+            PermissionResult.Ok(operation == MembershipOperation.Add
+                ? "The user was added to the group."
+                : "The user was removed from the group.",
+                note),
+            member.PrimarySmtpAddress, member.DisplayName, prepared.IsSecurityGroup, MembershipChanged: true);
     }
 
     /// <summary>
@@ -696,9 +749,10 @@ public class SelfServiceGroupService
     /// object whose partition does not exist there. Optional: a caller without a DN keeps today's
     /// home-domain lookup, which still BLOCKS on no match.
     /// </summary>
+    /// <param name="permission">See <see cref="ChangeMemberAsync"/>: asked again as the last thing awaited before the write; none refuses.</param>
     public virtual async Task<MembershipChangeResult> RemoveListedMemberAsync(
         string callerSid, string groupObjectGuid, string memberObjectGuid, ClaimsPrincipal? actingUser,
-        string? memberDn = null)
+        string? memberDn = null, WritePermission? permission = null)
     {
         if (string.IsNullOrWhiteSpace(callerSid))
             throw new ArgumentException("Caller SID is required.", nameof(callerSid));
@@ -747,7 +801,7 @@ public class SelfServiceGroupService
         if (protection.Denial is not null)
             return MembershipChangeResult.From(protection.Denial);
 
-        return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, MembershipOperation.Remove, protection, actingUser);
+        return await ApplyMembershipChangeAsync(callerSid, groupObjectGuid, creds.Value, member, MembershipOperation.Remove, protection, actingUser, permission);
     }
 
     /// <summary>
@@ -960,7 +1014,8 @@ public class SelfServiceGroupService
     /// (dev, 2026-09-02). A row with no DN falls back to the home domain and still blocks on a
     /// miss - fail closed either way (Known Failure Class #3).
     /// </summary>
-    private static ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(
+    /// <remarks>Internal virtual as a TEST SEAM, as <see cref="CreateDirectoryRunspace"/>.</remarks>
+    internal virtual ResolvedDirectoryPrincipal? ResolveListedMemberByGuid(
         (string username, string password, string domain) creds, string memberObjectGuid, string? memberDn)
     {
         using var runspace = DirectorySessionPool.DefaultRunspace();
@@ -1024,7 +1079,11 @@ public class SelfServiceGroupService
     /// <paramref name="ServicedNote"/> is set only when the member was protected and an authorised
     /// servicer overrode the refusal; it must reach the page's audit call.
     /// </summary>
-    internal readonly record struct ProtectionGate(PermissionResult? Denial, string? ServicedNote);
+    /// <remarks>
+    /// <paramref name="ProtectedRules"/> are the rules a protected member matched, for the write's re-check to decide its
+    /// servicer grant again; null for a member that is not protected.
+    /// </remarks>
+    internal readonly record struct ProtectionGate(PermissionResult? Denial, string? ServicedNote, IReadOnlyList<string>? ProtectedRules = null);
 
     /// <remarks>
     /// Internal rather than private as a TEST SEAM (the project already exposes internals to
@@ -1050,15 +1109,19 @@ public class SelfServiceGroupService
             // will almost never match here; that is correct rather than pointless. An IT operator who
             // holds the grant and is also a group owner gets the same override they have elsewhere,
             // and every other self-service user keeps hitting the refusal.
+            // A servicer entry that could not be read says nothing of the operator's grant: a check that could not be
+            // made, refused in those words, never the protected member's refusal.
             if (check.IsProtected)
             {
-                var servicedNote = ProtectedPrincipalServicing.NoteFor(
+                var (servicedNote, servicerUnreadable) = ProtectedPrincipalServicing.Servicing(
                     _servicers, actingUser, ServicerModuleId, check.MatchedRules);
 
+                if (servicerUnreadable)
+                    return new(PermissionResult.Refused(ProtectedPrincipalServicing.ServicerUnreadableRefusal), null);
                 if (servicedNote is null)
-                    return new(PermissionResult.Fail("That user is a protected account and cannot be changed here. Contact the IT Support Desk."), null);
+                    return new(PermissionResult.Fail(ProtectedMemberRefusal), null);
 
-                return new(null, servicedNote);
+                return new(null, servicedNote, check.MatchedRules.ToList());
             }
 
             return new(null, null);
@@ -1115,7 +1178,8 @@ public class SelfServiceGroupService
     /// not-found or ambiguous identity is refused so the write never targets the wrong or an unintended
     /// principal. Runs in its own runspace so it can execute before the write-phase runspace is built.
     /// </summary>
-    private static ResolvedDirectoryPrincipal? ResolveUserMember(
+    /// <remarks>Internal virtual as a TEST SEAM, as <see cref="CreateDirectoryRunspace"/>.</remarks>
+    internal virtual ResolvedDirectoryPrincipal? ResolveUserMember(
         (string username, string password, string domain) creds, string memberIdentity)
     {
         using var runspace = DirectorySessionPool.DefaultRunspace();
@@ -1152,41 +1216,6 @@ public class SelfServiceGroupService
             ObjectGuid: u.Properties["ObjectGUID"]?.Value?.ToString(),
             EntraObjectId: null,
             ObjectSid: ProtectedPrincipalService.ObjectSidOf(u));
-    }
-
-    /// <summary>
-    /// True when the given member DN is currently a member of the group. Uses a bound -LDAPFilter with
-    /// both DNs LDAP-escaped (codex F11); checks direct membership on the group's <c>member</c>
-    /// attribute. Used both for the idempotency pre-check and the post-write read-back (slice 5a).
-    /// The query asks the GROUP object, in the GROUP's own domain, for its forward <c>member</c>
-    /// link (2026-09-02). The previous shape asked the MEMBER object for a <c>memberOf</c>
-    /// back-link in the credential's home domain: a cross-domain member is not in that partition
-    /// at all, so the read returned nothing and a real removal would have reported "not a member"
-    /// and written nothing. The forward link is where a foreign-domain member's DN actually lives
-    /// - the same attribute the listing reads.
-    /// </summary>
-    private static bool IsMemberOfGroup(PowerShell ps, PSCredential credential, string groupDn, string memberDn)
-    {
-        // Get-ADObject, not Get-ADUser (nesting plan S2): the filter is already class-agnostic,
-        // and a GROUP member must be visible to both the idempotency pre-check and the
-        // post-write read-back, or group operations misreport their end state.
-        ps.AddCommand("Get-ADObject")
-          .AddParameter("LDAPFilter", GroupManagementService.BuildDirectMembershipFilter(groupDn, memberDn))
-          .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop");
-        var server = GroupManagementService.ServerFromDn(groupDn);
-        if (server is not null)
-            ps.AddParameter("Server", server);
-        var result = ps.Invoke();
-        ps.Commands.Clear();
-        if (ps.HadErrors)
-        {
-            ps.Streams.Error.Clear();
-            // An errored membership read must not be treated as a definitive answer. Throw so the
-            // read-back reconciliation reports the change as unconfirmed rather than silently wrong.
-            throw new InvalidOperationException("Could not read the group's membership.");
-        }
-        return result.Count > 0;
     }
 
     /// <summary>

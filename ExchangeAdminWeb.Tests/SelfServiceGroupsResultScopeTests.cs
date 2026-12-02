@@ -184,9 +184,10 @@ public sealed class SelfServiceGroupsResultScopeTests : IDisposable
         var table = Field<List<BulkRowOutcome>>(page, "bulkOutcome");
         if (letTheBatchThrough)
         {
+            // The batch's only member is refused at its own ask: the batch stopped there, and its result is the refusal.
             var row = Assert.Single(table!);
             Assert.False(row.Done);
-            Assert.Contains("of 1 member(s) were not", shown.Message, StringComparison.Ordinal);
+            Assert.Contains("Authorization denied", shown.Message, StringComparison.Ordinal);
         }
         else
         {
@@ -231,6 +232,7 @@ public sealed class SelfServiceGroupsResultScopeTests : IDisposable
         SetProperty(page, "Email", _email);
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", authorization);
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);

@@ -248,8 +248,8 @@ public class GroupBulkActionsWiringTests
         Assert.Equal(1, CountOf(page, "GroupService.RemoveListedMemberAsync("));
         Assert.Contains("GroupService.RemoveListedMemberAsync(", Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync("), StringComparison.Ordinal);
 
-        Assert.Contains("await RemoveOneAsync(group, member, sendAdminEmail: true)", Body(page, "private async Task RemoveListedMember(GroupMember member)"), StringComparison.Ordinal);
-        Assert.Contains("await RemoveOneAsync(group, row, sendAdminEmail: false)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("await RemoveOneAsync(group, member, sendAdminEmail: true,", Body(page, "private async Task RemoveListedMember(GroupMember member)"), StringComparison.Ordinal);
+        Assert.Contains("RemoveOneAsync(group, row, sendAdminEmail: false, permission)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -258,11 +258,15 @@ public class GroupBulkActionsWiringTests
         var page = SelfServicePage();
         var one = Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync(");
 
-        Assert.Contains("AuthorizationService.AuthorizeAsync(authState.User, \"SelfServiceGroups\")", one, StringComparison.Ordinal);
-        Assert.Contains("\"Authorization denied\"", one, StringComparison.Ordinal);
-        var iAuth = one.IndexOf("AuthorizationService.AuthorizeAsync(", StringComparison.Ordinal);
+        // gba-1: the row asks before the lookups, a refusal is recorded as refused, and the row hands the permission to
+        // the service, which asks it again as the last step before the row's write
+        // (SelfServiceGroupsRecheckBeforeWriteTests drives the ask).
+        Assert.Contains("await permission.AskOperatorAsync()", one, StringComparison.Ordinal);
+        Assert.Contains("RefusedRowAsync(", one, StringComparison.Ordinal);
+        var iAuth = one.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var iWrite = one.IndexOf("GroupService.RemoveListedMemberAsync(", StringComparison.Ordinal);
-        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization re-check must precede the service write inside RemoveOneAsync.");
+        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization check must precede the service write inside RemoveOneAsync.");
+        Assert.Contains("member.DistinguishedName, permission)", one, StringComparison.Ordinal);
 
         var bulk = Body(page, "private async Task RemoveSelectedAsync()");
         Assert.DoesNotContain("GroupService.RemoveListedMemberAsync(", bulk, StringComparison.Ordinal);
@@ -276,7 +280,9 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"SelfServiceGroups_BulkRemoveMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        // The detail is the summary's, or - for a batch the permission stopped part-way - what was written and what was not.
+        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("AuditBatch(action, group, true,", bulk, StringComparison.Ordinal);
     }
 
@@ -288,7 +294,7 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(bulk, "Email.SendAdminNotificationAsync("));
-        var iLoop = bulk.IndexOf("foreach (var row in rows)", StringComparison.Ordinal);
+        var iLoop = bulk.IndexOf("await BulkOutcomeSummary.RunUntilRefusedAsync(rows,", StringComparison.Ordinal);
         var iEmail = bulk.IndexOf("Email.SendAdminNotificationAsync(", StringComparison.Ordinal);
         Assert.True(iLoop >= 0 && iEmail > iLoop, "The summary email must follow the loop.");
 
@@ -326,8 +332,8 @@ public class GroupBulkActionsWiringTests
         var page = SelfServicePage();
         var start = page.IndexOf("@if (showRemoveConfirm && SelectedCount > 0)", StringComparison.Ordinal);
         Assert.True(start >= 0, "Bulk confirmation block not found - tripwire is stale.");
-        // The confirmation block runs up to the outcome table that follows it.
-        var end = page.IndexOf("@if (bulkOutcome != null)", start, StringComparison.Ordinal);
+        // The confirmation block runs up to the member table that follows it.
+        var end = page.IndexOf("<table class=\"table table-sm align-middle mb-0\">", start, StringComparison.Ordinal);
         Assert.True(end > start, "Could not bound the bulk confirmation - update the tripwire.");
         var confirm = page[start..end];
 
@@ -397,9 +403,9 @@ public class GroupBulkActionsWiringTests
         Assert.Equal(1, CountOf(page, "GroupService.ChangeMemberAsync("));
         Assert.Contains("GroupService.ChangeMemberAsync(", Body(page, "private async Task<BulkRowOutcome> ChangeOneAsync("), StringComparison.Ordinal);
 
-        Assert.Contains("await ChangeOneAsync(group, identity, operation, sendAdminEmail: true)", Body(page, "private async Task ChangeMember(MembershipOperation operation, string? explicitIdentity = null)"), StringComparison.Ordinal);
+        Assert.Contains("await ChangeOneAsync(group, identity, operation, sendAdminEmail: true,", Body(page, "private async Task ChangeMember(MembershipOperation operation, string? explicitIdentity = null)"), StringComparison.Ordinal);
         // The batch commits by the resolved user's UPN (sAMAccountName fallback), Add only (AC8).
-        Assert.Contains("await ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
         Assert.Contains("private static string IdentityOf(BulkIdentityList.Candidate match)", page, StringComparison.Ordinal);
         Assert.Contains("!string.IsNullOrWhiteSpace(match.UserPrincipalName) ? match.UserPrincipalName : (match.SamAccountName ?? \"\")", page, StringComparison.Ordinal);
     }
@@ -410,11 +416,12 @@ public class GroupBulkActionsWiringTests
         var page = SelfServicePage();
         var one = Body(page, "private async Task<BulkRowOutcome> ChangeOneAsync(");
 
-        Assert.Contains("AuthorizationService.AuthorizeAsync(authState.User, \"SelfServiceGroups\")", one, StringComparison.Ordinal);
-        Assert.Contains("\"Authorization denied\"", one, StringComparison.Ordinal);
-        var iAuth = one.IndexOf("AuthorizationService.AuthorizeAsync(", StringComparison.Ordinal);
+        Assert.Contains("await permission.AskOperatorAsync()", one, StringComparison.Ordinal);
+        Assert.Contains("RefusedRowAsync(", one, StringComparison.Ordinal);
+        var iAuth = one.IndexOf("await permission.AskOperatorAsync()", StringComparison.Ordinal);
         var iWrite = one.IndexOf("GroupService.ChangeMemberAsync(", StringComparison.Ordinal);
-        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization re-check must precede the service write inside ChangeOneAsync.");
+        Assert.True(iAuth >= 0 && iWrite > iAuth, "The authorization check must precede the service write inside ChangeOneAsync.");
+        Assert.Contains("firstAsk.Operator, permission)", one, StringComparison.Ordinal);
 
         var bulk = Body(page, "private async Task AddResolvedAsync()");
         Assert.DoesNotContain("GroupService.ChangeMemberAsync(", bulk, StringComparison.Ordinal);
@@ -429,7 +436,8 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"SelfServiceGroups_BulkAddMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, summary.Success, summary.ErrorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines);", bulk, StringComparison.Ordinal);
+        Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         Assert.DoesNotContain("AuditBatch(action, group, true,", bulk, StringComparison.Ordinal);
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(bulk, "Email.SendAdminNotificationAsync("));
