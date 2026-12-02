@@ -329,6 +329,41 @@ public class OperatorAccessCheckTests
     // ------------------------------------------------------------------ the session comparison
 
     [Fact]
+    public async Task TwoOverlappingReloadsOnARecordedRefusal_ShareOneReread_AndBothGetItsOutcome()
+    {
+        // B takes the recorded refusal while A's re-read runs, and reaches its own re-read only after A's has failed: it
+        // takes that lookup's outcome, and starts no other.
+        var bAtItsReread = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var letBGoOn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rereads = 0;
+        using var h = new Harness(beforeReread: () =>
+        {
+            if (Interlocked.Increment(ref rereads) == 1)
+                return Task.CompletedTask;
+            bAtItsReread.TrySetResult();
+            return letBGoOn.Task;
+        });
+        h.Directory.Answers(Membership(enabled: true, DomainUsersSid));
+        Assert.Equal(AccessCheckOutcome.Refused, (await h.Check.CheckAsync(Operator(), NothingCaptured, "Tab", Ct)).Outcome);
+        var held = h.Directory.Holds();
+        h.Directory.Answers(Member());
+
+        var a = h.Check.CheckPageRequestAsync(Operator(), Ct);
+        await h.Directory.WaitForCallsAsync(2);
+        var b = h.Check.CheckPageRequestAsync(Operator(), Ct);
+        await bAtItsReread.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        held.SetException(new DirectoryUnavailableException("no domain controller answered (stand-in)"));
+        var first = await a;
+        letBGoOn.SetResult();
+        var second = await b;
+
+        Assert.Equal(AccessCheckOutcome.Unverified, first.Outcome);
+        Assert.Equal(AccessCheckOutcome.Unverified, second.Outcome);
+        Assert.Equal(first.Detail, second.Detail);
+        Assert.Equal(2, h.Directory.Calls);
+    }
+
+    [Fact]
     public async Task ARecordedRefusal_RefusesATabsCheckWithoutALookup_AndAPageRequestLooksUpAgain()
     {
         using var h = new Harness();
@@ -662,7 +697,8 @@ public class OperatorAccessCheckTests
         private readonly SectionAccessService _sectionAccess;
 
         public Harness(
-            TimeSpan? interval = null, TimeSpan? lookupTimeout = null, string[]? adminGroups = null, Func<Task>? beforeRead = null)
+            TimeSpan? interval = null, TimeSpan? lookupTimeout = null, string[]? adminGroups = null, Func<Task>? beforeRead = null,
+            Func<Task>? beforeReread = null)
         {
             var settings = new Dictionary<string, string?>();
             for (var i = 0; i < (adminGroups?.Length ?? 0); i++)
@@ -682,6 +718,7 @@ public class OperatorAccessCheckTests
             {
                 Clock = Clock,
                 BeforeRead = beforeRead,
+                BeforeReread = beforeReread,
             };
         }
 

@@ -189,6 +189,9 @@ public sealed class OperatorAccessCheck
     /// <summary>Awaited as a lookup's worker starts, before its read: a test holds the worker with it; nothing else sets it.</summary>
     internal Func<Task>? BeforeRead { get; init; }
 
+    /// <summary>Awaited before a page request reads a recorded refusal again: a test holds one with it; nothing else sets it.</summary>
+    internal Func<Task>? BeforeReread { get; init; }
+
     /// <summary>
     /// The account's answer: the recorded one if the rule allows it - returned at once, with no lookup and no thread hop -
     /// otherwise the outcome of the account's lookup, the one under way or a new one.
@@ -319,8 +322,13 @@ public sealed class OperatorAccessCheck
             // A page request is never refused by a recorded answer: one that would refuse is read again.
             if (rereadARefusal && verdict.Outcome == AccessCheckOutcome.Refused && !answer.FromLookup)
             {
+                if (BeforeReread is { } beforeReread)
+                    await beforeReread().ConfigureAwait(false);
+
+                // The lookup that was under way when the recorded answer was taken is the re-read, even if it has ended.
                 answer = await AnswerCoreAsync(
-                        session.UserSid, session.AccountName, askedBy, lookUpEvenIfUsable: true, progress, wait, cancellationToken)
+                        session.UserSid, session.AccountName, askedBy, lookUpEvenIfUsable: true, progress, wait, cancellationToken,
+                        join: progress.UnderWayWithTheRecordedAnswer)
                     .ConfigureAwait(false);
                 if (answer.Answer is null)
                     return AccessCheckResult.Unverified(answer.Detail);
@@ -351,7 +359,7 @@ public sealed class OperatorAccessCheck
     // The account's answer, or its lookup's outcome. Waits for a lookup with the caller's wait token; never cancels it.
     private async Task<AccountAnswerResult> AnswerCoreAsync(
         string userSid, string? accountName, string askedBy, bool lookUpEvenIfUsable, CheckProgress? progress,
-        CancellationToken wait, CancellationToken cancellationToken)
+        CancellationToken wait, CancellationToken cancellationToken, Lookup? join = null)
     {
         Lookup lookup;
         var started = false;
@@ -363,10 +371,19 @@ public sealed class OperatorAccessCheck
                 if (!_accounts.TryGetValue(userSid, out var account))
                     _accounts[userSid] = account = new AccountState();
 
-                if (!lookUpEvenIfUsable && account.Answer is { } recorded && IsUsable(recorded))
+                if (join is null && !lookUpEvenIfUsable && account.Answer is { } recorded && IsUsable(recorded))
+                {
+                    // Taken together with the recorded answer, so a re-read of it shares this lookup.
+                    if (progress is not null)
+                        progress.UnderWayWithTheRecordedAnswer = account.Lookup;
                     return new AccountAnswerResult(recorded, "The account's recorded answer.");
+                }
 
-                if (account.Lookup is { Ended: true } abandoned)
+                if (join is not null)
+                {
+                    lookup = join;
+                }
+                else if (account.Lookup is { Ended: true } abandoned)
                 {
                     held = abandoned;
                     lookup = abandoned;
@@ -811,5 +828,8 @@ public sealed class OperatorAccessCheck
     private sealed class CheckProgress
     {
         public volatile Lookup? Waiting;
+
+        // The account's lookup under way when the check took its recorded answer, if any.
+        public volatile Lookup? UnderWayWithTheRecordedAnswer;
     }
 }
