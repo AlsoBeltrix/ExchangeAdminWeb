@@ -2204,6 +2204,39 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Account Lockout (module disabled today) - the operator named in audit and mail is the first ask's
   `Identity.Name`; a serviced protected user's row is matched to the session rows by SamAccountName as the
   remote script labels them (if the labels differ the row reads failed, "see the session rows").
+  (cz) RE-CHECK BATCH 2, FAMILY E, EMERGENCY DISABLE MERGED 2e98398a (app 2.37.63 at 27fe426b - the shared Graph
+  write client gained the additive `PreparedWrite.AttemptAsync`; Emergency Disable 1.9.1). SUPERVISOR-GATED at
+  ffc80127 (master 50a08f00 merged in): build 17 warnings; 12676 xUnit = 12653 + 23; format; diff-check; ASCII;
+  merged tree identical outside `.agents`. The page's three checks go through the shared permission and the run
+  is recorded under the account that ask read; the lookup gate reads the servicer answer as three states
+  (`Servicing`, not `NoteFor`). The service asks: at the protection check (the servicer decision), before the
+  snapshot and the begun row (a refusal there is the ordinary `EmergencyDisable_Refused` row - no begun row),
+  and before EACH write - the four directory writes with the session open, the account re-read and the command
+  built first, then the ask, then `SendOnPoolAsync` (the move and the stamp share one session across both
+  asks); the two Graph writes with the token taken and the request built first, then `SendAsync` through
+  `AttemptAsync`. A full six-write disable makes 9 asks. A REFUSAL AT THE FIRST WRITE: the run's own closing
+  row (`LogClosedWithNothingWritten`; every write NOT MADE with the cause, `mutationAttempted` false), no
+  notice; the page says nothing was written and the account is still enabled. A REFUSAL AFTER A WRITE: the
+  existing stopped-part-way path with the refusal as a cause - what was done stands, each unsent write NOT MADE,
+  the cautious owed decision kept, the notice sent. Sign out again: asked at the protection check and before the
+  revoke; a refusal is `EmergencyDisable_SecondSignOut_Refused`, mails nobody, says the sign-out is still owed.
+  LEFT: the private controller locate (not behaviour-identical to the shared one: a host name that is neither
+  text nor a list reads "not located" here; a throwing locator call is logged here). SUPERVISOR'S NOTE: the
+  added distinguished-name comparison in the pre-write re-read reads the account BY that name, so it catches
+  only a difference of form; an account moved since its check still surfaces as the read failing, as before.
+  TRIPWIRES LOOSENED AND STILL BITING: `RefusalAuditTests` accepts exactly one `LogClosedWithNothingWritten`
+  as a refusal's record. HISTORY NOTE: 70b4e42f alone fails one test (the module-version pin landed a commit
+  before the bump, 616b4599) - bisect must skip it. REVIEW RUNNING: Codex general pass and narrow write pass on
+  282e4b4b..2e98398a. OWNER'S DEV CHECKS: one directory session held across two asks (move then stamp) against a
+  real controller; the name comparison does not refuse a normal run; a real revoke's answer through
+  `AttemptAsync`.
+  (da) CONFERENCE ROOMS: the second agent brought Room Type (each write of its pooled run, and a synced room's
+  on-premises mail tip and tag), the room list steps (cloud and on-premises) and both CSV job submissions to
+  the rule (commits 4592c6d7, 3669cd62, 872fdf2e on `fix/recheck-before-write-2d`; gates green at 12688 on the
+  tree merged with 1db5ed43). Cancel: established NOT a defect - the page cancels only a job object the server
+  built from this module's own list. A THIRD Opus agent (`brief-d2d3.md`) is doing the last group: a lost reply
+  on the Room Finder apply's five Exchange Online sends read as "not confirmed", and the assessment of the
+  module's own controller rediscovery. Merge, then its one review (general and narrow), after that hand-back.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2270,7 +2303,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.62). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.63). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

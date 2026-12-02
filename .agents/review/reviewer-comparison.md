@@ -1952,3 +1952,9 @@ items repaired, none disputed; the supervisor read the two services' diffs again
 3ee6d7b5 (master 2.37.62 merged; 12653 xUnit = 12645 + 8), MERGED 50a08f00; Licensing Updates 1.1.21, Account
 Lockout Remediation 1.3.12; no base app version (no app-wide code changed). No further Codex pass (spend rule):
 recorded UNREVIEWED, not clean. With this the 2bg review's repairs are complete (RA, RB, RC).
+
+## Re-check batch 2, family E, Emergency Disable, merge 2e98398a - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 282e4b4b .. head 2e98398a;
+2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
+UNREVIEWED, not clean.
