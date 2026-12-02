@@ -26,7 +26,8 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   check that could not be made - a servicer entry that cannot be read included - is told and recorded as
   "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
   answer in time included - stops the rest of that row and every later row; a protected mailbox the operator may no
-  longer service refuses its own row
+  longer service refuses its own row. The records, the mails and a run's digest name the account the first check
+  read, not the one the page was opened with
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -55,7 +56,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   a check that could not be made - a servicer entry that cannot be read included - is told and recorded as
   "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
   answer in time included - refuses every later row; a protected mailbox the operator may no longer service refuses
-  its own row
+  its own row. A Set sent and answered "no entry" whose Add is then refused is recorded as attempted, saying the Add
+  was not sent. The records, the mails and a run's digest name the account the first check read, not the one the
+  page was opened with
 
 ### Exchange Migration (`/migration`)
 
@@ -388,7 +391,8 @@ lives first, and reads or writes on that side.
   access and groups, and for a protected mailbox the servicer entry) and whether the session has been revoked; a
   removal from a directory group is detected by the next successful session re-check (see Session Revalidation). A denial refuses with
   nothing written; a check that could not be made is told and recorded as "Authorization could not be re-checked",
-  never as a denial.
+  never as a denial. The change's records and mails name the account the first of these checks read, not the one
+  the page was opened with.
 - **Audit:** a change to an on-premises mailbox is recorded as `OnPrem_OutOfOffice_Set` or
   `OnPrem_OutOfOffice_Disable` (a cloud one as `OutOfOffice_Set` or `OutOfOffice_Disable`), with `previousState`,
   `newState` and `writtenIdentity`, the GUID written. An unknown outcome is filed `Undetermined`. A change that was
