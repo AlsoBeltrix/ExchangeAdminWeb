@@ -89,8 +89,14 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
 
     private static OnPremGrantee CloudOnlyGrantee => OnPremGrantee.NoOnPremAccount with { ExchangeRecipient = TrusteeGuid };
 
-    private static SendAsOnPrem Bound(Func<Task<string?>>? reauthorize = null) =>
-        new(BoundGrantee, reauthorize ?? (() => Task.FromResult<string?>(null)));
+    private static SendAsOnPrem Bound() => new(BoundGrantee);
+
+    /// <summary>What the change is allowed on, answered by <paramref name="holds"/> at each ask (the n-th ask is given n).</summary>
+    private static WriteAuthority Asking(Func<int, bool> holds, string denied = Denied)
+    {
+        var asked = 0;
+        return WriteAuthorityStandIn.Permission(_ => holds(Interlocked.Increment(ref asked)), denied).ForTarget(TargetProtection.NotProtected);
+    }
 
     /// <summary>A recipient as the resolver answers it, with a GUID of its own; a grantee is also known to the stand-in Exchange by it.</summary>
     private ResolvedRecipient Named(ResolvedRecipient recipient, bool grantee = true)
@@ -101,9 +107,10 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         return recipient with { RecipientGuid = guid };
     }
 
-    private static Task<PermissionResult> Change(Service service, bool grant, ValidatedMailbox? mailbox, SendAsOnPrem? onPrem, bool fullAccess = false) => grant
-        ? service.AddMailboxPermissionsAsync(Typed, mailbox, Trustee, fullAccess, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, onPrem)
-        : service.RemoveMailboxPermissionsAsync(Typed, mailbox, Trustee, fullAccess, sendAs: true, TestContext.Current.CancellationToken, onPrem);
+    private static Task<PermissionResult> Change(Service service, bool grant, ValidatedMailbox? mailbox, SendAsOnPrem? onPrem, bool fullAccess = false,
+        WriteAuthority? authority = null) => grant
+        ? service.AddMailboxPermissionsAsync(Typed, mailbox, Trustee, fullAccess, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, onPrem, authority ?? WriteAuthorityStandIn.Allowing())
+        : service.RemoveMailboxPermissionsAsync(Typed, mailbox, Trustee, fullAccess, sendAs: true, TestContext.Current.CancellationToken, onPrem, authority ?? WriteAuthorityStandIn.Allowing());
 
     private static SendAsSide Side(PermissionResult result, string side) => Assert.Single(result.SendAsSides!, s => s.Side == side);
 
@@ -181,7 +188,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var service = new Service(_h);
 
         var result = await service.AddMailboxPermissionsAsync(Typed, ExchangeWriteHarness.Validated(Mailbox, null, synced: null), Trustee,
-            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken);
+            fullAccess: true, sendAs: false, autoMapping: false, TestContext.Current.CancellationToken, authority: WriteAuthorityStandIn.Allowing());
 
         Assert.True(result.Success, result.Message);
         Assert.Null(result.SendAsSides);
@@ -369,7 +376,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var service = new Service(_h, serverUri) { SecretUnset = !secretSet };
 
-        var result = await Change(service, grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        var result = await Change(service, grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee));
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(0, service.CredentialRequests);
@@ -1727,7 +1734,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(both.AppliedRights!, both, grant: true));
 
         _h.SendAsEntries.Clear();
-        var cloudOnlyGrantee = await Change(new Service(_h), grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        var cloudOnlyGrantee = await Change(new Service(_h), grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee));
         Assert.Equal(["SendAs"], MailboxPermissionService.RightsToTellPeopleOf(cloudOnlyGrantee.AppliedRights!, cloudOnlyGrantee, grant: true));
 
         _h.SendAsEntries.Clear();
@@ -1748,7 +1755,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n")),
             isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+            permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(1, bulk.SuccessCount);
         Assert.Single(_h.CallsTo("Add-ADPermission"));
@@ -1764,7 +1771,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Empty(Sent(cloudOnlyMailbox));
 
         _h.SendAsEntries.Clear();
-        var (cloudOnlyGrantee, result) = await Notified(new Service(_h), grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        var (cloudOnlyGrantee, result) = await Notified(new Service(_h), grant: true, Synced(), new SendAsOnPrem(CloudOnlyGrantee));
         Assert.True(result.Success, result.Message);
         Assert.Empty(Sent(cloudOnlyGrantee));
     }
@@ -1997,8 +2004,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bound = TrusteeGuid.ToString("D");
 
         var result = grant
-            ? await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, Bound())
-            : await new Service(_h).RemoveMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true, TestContext.Current.CancellationToken, Bound());
+            ? await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, Bound(), WriteAuthorityStandIn.Allowing())
+            : await new Service(_h).RemoveMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true, TestContext.Current.CancellationToken, Bound(), WriteAuthorityStandIn.Allowing());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Get-Recipient")), "Identity")?.ToString());
@@ -2015,7 +2022,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         _h.AddRecipient("other@contoso.test", SomeoneElse, aliases: TypedTrustee);
 
         var result = await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: false, sendAs: true,
-            autoMapping: false, TestContext.Current.CancellationToken, Bound());
+            autoMapping: false, TestContext.Current.CancellationToken, Bound(), WriteAuthorityStandIn.Allowing());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(TrusteeGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Add-RecipientPermission")), "Trustee")?.ToString());
@@ -2039,8 +2046,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bound = TrusteeGuid.ToString("D");
 
         var result = grant
-            ? await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: true, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, Bound())
-            : await new Service(_h).RemoveMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: true, sendAs: true, TestContext.Current.CancellationToken, Bound());
+            ? await new Service(_h).AddMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: true, sendAs: true, autoMapping: false, TestContext.Current.CancellationToken, Bound(), WriteAuthorityStandIn.Allowing())
+            : await new Service(_h).RemoveMailboxPermissionsAsync(Typed, Synced(), TypedTrustee, fullAccess: true, sendAs: true, TestContext.Current.CancellationToken, Bound(), WriteAuthorityStandIn.Allowing());
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(bound, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission")), "User")?.ToString());
@@ -2120,7 +2127,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var grantee = cloudOnlyGrantee ? OnPremGrantee.NoOnPremAccount : OnPremGrantee.Bound(GranteeAccount);
 
-        var result = await Change(new Service(_h), grant: true, Synced(), new SendAsOnPrem(grantee, () => Task.FromResult<string?>(null)));
+        var result = await Change(new Service(_h), grant: true, Synced(), new SendAsOnPrem(grantee));
 
         Assert.False(result.Success);
         Assert.Equal(MailboxPermissionService.SendAsGranteeNotBound(Typed, $"Exchange Online gave no object GUID for '{Trustee}' to write the right for"), result.Message);
@@ -2173,12 +2180,13 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var service = new Service(_h);
 
-        var result = await Change(service, grant: true, Synced(), Bound(() => Task.FromResult<string?>(Denied)));
+        var result = await Change(service, grant: true, Synced(), Bound(), authority: Asking(_ => false));
 
         Assert.False(result.Success);
         Assert.Equal(Denied, result.Message);
-        Assert.Empty(_h.Calls);
-        Assert.Equal(0, _h.Connects);
+        Assert.True(result.RecheckRefusal!.AtRecheck);
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
         Assert.Equal(0, service.Connects);
     }
 
@@ -2188,7 +2196,8 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var asked = 0;
         var service = new Service(_h);
 
-        var result = await Change(service, grant: true, Synced(), Bound(() => Task.FromResult(++asked == 1 ? null : Denied)));
+        // Held at the ask before the Exchange Online write, refused at the one before the on-premises session is opened.
+        var result = await Change(service, grant: true, Synced(), Bound(), authority: Asking(n => (asked = n) == 1));
 
         Assert.Equal(2, asked);
         Assert.False(result.Success);
@@ -2197,17 +2206,55 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Equal(0, service.Connects);
         Assert.Empty(_h.CallsTo("Invoke-Command"));
         Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
+        Assert.Null(result.RecheckRefusal); // the Exchange Online side stands: no refusal "with nothing written"
+    }
+
+    // The on-premises side's last ask is on the session's thread, immediately before its write command: withdrawn once
+    // its entries have been read, after the ask before the session was opened, the write is not sent.
+    [Fact]
+    public async Task AuthorizationLostAfterTheOnPremisesSideIsRead_IsRefusedImmediatelyBeforeItsWrite()
+    {
+        var asked = 0;
+        var service = new Service(_h);
+
+        var result = await Change(service, grant: true, Synced(), Bound(), authority: Asking(n => (asked = n) <= 2));
+
+        Assert.Equal(3, asked);
+        Assert.False(result.Success);
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization was refused before the on-premises write", result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(1, service.Connects); // the session was opened and read
+        Assert.Empty(_h.CallsTo("Add-ADPermission"));
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
     }
 
     [Fact]
     public async Task AnAuthorizationReCheckThatThrows_Refuses_AndIsNeverReadAsStillAuthorized()
     {
-        var result = await Change(new Service(_h), grant: true, Synced(),
-            Bound(() => Task.FromException<string?>(new InvalidOperationException("the stand-in provider is gone"))));
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound(),
+            authority: WriteAuthorityStandIn.Throwing("the stand-in provider is gone"));
 
         Assert.False(result.Success);
         Assert.Equal("Authorization could not be re-checked. Nothing was written.", result.Message);
-        Assert.Empty(_h.Calls);
+        Assert.True(result.RecheckRefusal!.CouldNotBeMade);
+        Assert.Empty(_h.Writes);
+    }
+
+    // Between the sides a check that could not be made is said as that, and never as "Nothing was written": the
+    // Exchange Online side stands.
+    [Fact]
+    public async Task AnAuthorizationReCheckThatCannotBeMadeBetweenTheSides_IsSaidAsUnreadable_AndTheFirstSideStands()
+    {
+        var asked = 0;
+        var result = await Change(new Service(_h), grant: true, Synced(), Bound(),
+            authority: Asking(n => (asked = n) == 1 ? true : throw new InvalidOperationException("the stand-in store is unreadable")));
+
+        Assert.False(result.Success);
+        Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization could not be re-checked before the on-premises write.",
+            result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AuthorizationRecheck.UnreadableNothingWritten, result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Add-RecipientPermission"));
+        Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.OnPremises).State);
     }
 
     // ---- the grantee ------------------------------------------------------------------------------------------------
@@ -2221,7 +2268,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
             _h.SendAsEntries[ExoEntry] = true;
         var service = new Service(_h);
 
-        var result = await Change(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        var result = await Change(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee));
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(["SendAs"], result.AppliedRights);
@@ -2241,7 +2288,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var service = new Service(_h);
         const string problem = "the on-premises group of 'jdoe@contoso.test' could not be identified: Microsoft Graph reports no on-premises SID for it";
 
-        var result = await Change(service, grant, Synced(), new SendAsOnPrem(OnPremGrantee.Unbound(problem), () => Task.FromResult<string?>(null)));
+        var result = await Change(service, grant, Synced(), new SendAsOnPrem(OnPremGrantee.Unbound(problem)));
 
         Assert.False(result.Success);
         Assert.Equal(MailboxPermissionService.SendAsGranteeNotBound(Typed, problem), result.Message);
@@ -2260,7 +2307,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var unbound = ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true);
 
         var result = await Change(new Service(_h), grant: true, unbound,
-            new SendAsOnPrem(BoundGrantee, () => Task.FromResult<string?>(null), OnPremGrantee.Bound(MailboxAccount)));
+            new SendAsOnPrem(BoundGrantee, OnPremGrantee.Bound(MailboxAccount)));
 
         Assert.True(result.Success, result.Message);
         Assert.All(_h.CallsTo("Invoke-Command"), call => Assert.Equal(MailboxAccount, ExchangeWriteHarness.Argument(call, 0)));
@@ -2278,7 +2325,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         const string problem = "the on-premises account of 'shared' could not be identified: no on-premises object holds the SID Microsoft Graph reports for it";
 
         var result = await Change(service, grant, ExchangeWriteHarness.Validated(Mailbox, directoryObjectGuid: null, synced: true),
-            new SendAsOnPrem(BoundGrantee, () => Task.FromResult<string?>(null), OnPremGrantee.Unbound(problem)));
+            new SendAsOnPrem(BoundGrantee, OnPremGrantee.Unbound(problem)));
 
         Assert.False(result.Success);
         Assert.Equal(MailboxPermissionService.SendAsNoDirectoryObject(Typed, problem), result.Message);
@@ -2344,7 +2391,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         }
         var service = new Service(_h);
 
-        var (email, result) = await Notified(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee, () => Task.FromResult<string?>(null)));
+        var (email, result) = await Notified(service, grant, Synced(), new SendAsOnPrem(CloudOnlyGrantee));
 
         Assert.False(result.Success);
         Assert.Equal(how == "unknown", result.Unconfirmed);
@@ -2661,7 +2708,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{CloudGrantee},False,True,False\n")),
             isAdd: true, _h.NothingProtectedValidator(resolver), ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100",
-            actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+            actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("FAILED", entry.Status);
@@ -2682,7 +2729,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGroup},False,True,False\n")),
             isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+            permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(1, bulk.SuccessCount);
         Assert.Equal(group.Guid, Guid.Parse(groupAccount));
@@ -2701,7 +2748,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGroup},False,True,False\n")),
             isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+            permission: WriteAuthorityStandIn.Permission(_ => true));
 
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("FAILED", entry.Status);
@@ -2723,7 +2770,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{sid},False,True,False\n")),
             isAdd: false, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+            permission: WriteAuthorityStandIn.Permission(_ => true));
 
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("SUCCESS", entry.Status);
@@ -2775,7 +2822,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var service = new Service(_h);
         var bulk = await service.ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes(csv)), isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName,
-            _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+            _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Equal(4, bulk.TotalRows);
         Assert.Equal(3, bulk.SuccessCount);
@@ -2839,7 +2886,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{BrokenBox},{OtherGrantee},False,True,False\n")),
             isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+            permission: WriteAuthorityStandIn.Permission(_ => true));
 
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
         Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name is "SendUserNotificationAsync"
@@ -2872,7 +2919,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{CloudBox},{CloudGrantee},False,True,False\n")),
             isAdd: false, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator,
-            reauthorize: () => Task.FromResult<string?>(null));
+            permission: WriteAuthorityStandIn.Permission(_ => true));
 
         var entry = Assert.Single(bulk.Entries);
         Assert.Equal("SUCCESS", entry.Status);
@@ -2902,7 +2949,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         {
             bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
                 new MemoryStream(Encoding.UTF8.GetBytes(csv)), isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName,
-                _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: () => Task.FromResult<string?>(null));
+                _h.Audit, email, "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => true));
         }
         finally
         {
@@ -2948,7 +2995,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var entry = Assert.Single(run.Bulk!.Entries);
         Assert.Equal("FAILED", entry.Status);
         Assert.Contains("Send As was granted in Exchange Online but NOT on-premises: authorization was refused before the on-premises write "
-            + $"({SelfGrantRefusalRecord.ReauthorizationDenied.TrimEnd('.')}). Nothing was written on-premises.", entry.Message, StringComparison.Ordinal);
+            + "(Authorization denied). Nothing was written on-premises.", entry.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Add-RecipientPermission"));
         Assert.Empty(_h.CallsTo("Add-ADPermission"));
         Assert.Equal(Enumerable.Repeat("MailboxPermissions", 5), run.PoliciesAsked);
@@ -2968,19 +3015,19 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         var refusedOnce = false;
 
         // Held until the row's Exchange Online side is written, refused once immediately after it, held again from then on.
-        Task<string?> Reauthorize()
+        bool Holds()
         {
             Interlocked.Increment(ref asked);
             if (refusedOnce || _h.CallsTo("Add-RecipientPermission").Count == 0)
-                return Task.FromResult<string?>(null);
+                return true;
             refusedOnce = true;
             askedAtTheRefusal = asked;
-            return Task.FromResult<string?>(Denied);
+            return false;
         }
 
         var bulk = await new Service(_h).ProcessMailboxPermissionsCsvAsync(
             new MemoryStream(Encoding.UTF8.GetBytes($"Target,User,FullAccess,SendAs,AutoMapping\n{SyncedBox},{SyncedGrantee},False,True,False\n{SyncedBox},{SyncedGrantee},True,False,False\n")),
-            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator, reauthorize: Reauthorize);
+            isAdd: true, validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit, Mail(), "10.0.0.5", "INC100", actingUser: _h.Operator, permission: WriteAuthorityStandIn.Permission(_ => Holds(), Denied));
 
         Assert.True(refusedOnce);
         Assert.Equal(["FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
@@ -3000,15 +3047,15 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
     {
         var page = File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Pages", "MailboxPermissions.razor"));
 
-        var bind = page.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), ReauthorizeAsync, await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))", StringComparison.Ordinal);
-        var write = page.IndexOf("await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)", StringComparison.Ordinal);
+        var bind = page.IndexOf("new SendAsOnPrem(await Validator.BindGranteeOnPremAsync(user), await Validator.BindMailboxOnPremAsync(target, validation.Mailbox))", StringComparison.Ordinal);
+        var write = page.IndexOf("await MailboxService.AddMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, autoMap, activity.CancellationToken, sendAsOnPrem, authority)", StringComparison.Ordinal);
         Assert.True(bind > 0 && write > bind, "the grantee is bound to its on-premises account before the grant is written");
         Assert.Contains("sendAs && validation.Mailbox?.Synced == true", page, StringComparison.Ordinal);
-        Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, ReauthorizeAsync)", page, StringComparison.Ordinal);
+        Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, authority)", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
-        Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, ReauthorizeAsync)", page, StringComparison.Ordinal);
+        Assert.Contains("Audit, Email, ipAddress, ticket, bulkAuthState.User, permission)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", page, StringComparison.Ordinal);
     }

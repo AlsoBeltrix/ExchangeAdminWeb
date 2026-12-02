@@ -1014,8 +1014,12 @@ protected user a servicer logs off is a requirement added with `.Also`) and Migr
 (Complete, Pause, Resume and Clear of one mailbox or of a selection, and the batch toolbar's Complete, Schedule, Stop,
 Resume, Delete and Remove completed, each write asked through `CommandRecheck` and a run stopped at a refusal of the
 operator's permission; its approval, whose up to seven writes in one pooled run each ask on the issuing thread
-through `RefusalAtTheCommand`; and its report export job submission, as Message Analysis's; not yet its creates).
-Every other
+through `RefusalAtTheCommand`; and its report export job submission, as Message Analysis's; not yet its creates)
+and Calendar Permissions (each cloud and on-premises Set, Add and removal, single change and CSV row, asked at the
+command through `CommandRecheck`; its target from `PermissionValidator.ProtectionForRecheck`) and Mailbox Permissions
+(Full Access, Send As and each side of a Send As on a synced mailbox, cloud and on-premises, single change and CSV
+row, each asked at its own command through `CommandRecheck`; a refusal after a write of the same change leaves that
+write standing and said, never "nothing was written"; its target as Calendar Permissions'). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
