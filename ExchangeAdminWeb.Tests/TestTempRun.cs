@@ -110,7 +110,17 @@ public sealed class TestTempRun : IDisposable
             // The sweep's own failures are already passed over.
         }
 
-        _redirect?.End(() => SqliteConnection.ClearAllPools());
+        // A process that never opened a SQLite connection (a discovery pass, an assembly-info query) has no pool to clear,
+        // and loading SQLite to clear none slows its exit enough for the runner to report foreground threads.
+        // The call is in a method of its own so that compiling this one does not load SQLite.
+        _redirect?.End(() =>
+        {
+            if (AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "Microsoft.Data.Sqlite"))
+                ClearEveryPool();
+        });
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ClearEveryPool() => SqliteConnection.ClearAllPools();
     }
 
     private static string? AnsweredTemp() => Path.GetDirectoryName(Path.Combine(Path.GetTempPath(), "probe"));
