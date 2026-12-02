@@ -9,7 +9,8 @@ namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
 /// A page instance whose services a test has set by hand, rendered by Blazor's own renderer - which rejects a render
-/// tree left unbalanced, as the circuit's does - with the services its child components need (the module version line).
+/// tree left unbalanced, as the circuit's does - with the services its child components need (the module version line,
+/// and a JavaScript runtime that answers nothing, for a file input).
 /// What a test asserts of the rendered page is read from the tree that renderer accepted, never from frames a test built.
 /// </summary>
 /// <remarks>
@@ -29,6 +30,7 @@ internal sealed class RenderedPage : IDisposable
         _renderer = new PageRenderer(new ServiceCollection()
             .AddSingleton<NavigationManager>(new TestNavigation(route))
             .AddSingleton<ExchangeAdminWeb.Modules.ModuleCatalog>()
+            .AddSingleton(NSubstitute.Substitute.For<Microsoft.JSInterop.IJSRuntime>())
             .BuildServiceProvider());
     }
 
