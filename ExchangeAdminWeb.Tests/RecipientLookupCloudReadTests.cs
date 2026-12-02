@@ -52,6 +52,7 @@ public sealed class RecipientLookupCloudReadTests : IDisposable
     private static string Rendered(RecipientInfoResult result)
     {
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         typeof(Page).GetField("result", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, result);
         using var builder = new RenderTreeBuilder();
         typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
