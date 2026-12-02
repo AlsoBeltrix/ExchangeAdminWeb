@@ -265,9 +265,30 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
             new GraphClientFactory(unreadable, null!, Substitute.For<IHttpClientFactory>()), _h.Protection, _h.Servicers,
             NullLogger<M365GroupManagementService>.Instance));
 
+        // A configuration that cannot be read is said as that - never as a Secret ID to set.
         var shown = RenderedText(page);
-        Assert.Contains("M365 Group Management module is not configured.", shown, StringComparison.Ordinal);
+        Assert.Contains("M365 Group Management module configuration could not be read. Try again shortly.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not configured", shown, StringComparison.Ordinal);
         Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
+    }
+
+    // A configuration that was read and holds no Secret ID says which field to set.
+    [Fact]
+    public void AModuleWithNoSecretId_SaysWhichFieldToSet()
+    {
+        var page = PageFor();
+        using var dir = new TempDir();
+        var env = Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+        env.ContentRootPath.Returns(dir.Path);
+        var unset = new ModuleConfigService(new ExchangeAdminWeb.Modules.ModuleCatalog(), env,
+            TestConfigStore.CreateModuleConfig(dir.Path), NullLogger<ModuleConfigService>.Instance);
+        SetProperty(page, "GroupService", new M365GroupManagementService(
+            new GraphClientFactory(unset, null!, Substitute.For<IHttpClientFactory>()), _h.Protection, _h.Servicers,
+            NullLogger<M365GroupManagementService>.Instance));
+
+        var shown = RenderedText(page);
+        Assert.Contains("M365 Group Management module is not configured. Set ", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be read", shown, StringComparison.Ordinal);
     }
 
     // An answer that does not show whether Graph applied the write - a gateway time-out - is never said as not done.

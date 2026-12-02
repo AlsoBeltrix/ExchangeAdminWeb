@@ -1116,6 +1116,8 @@ Create, modify, and delete Microsoft 365 groups via Graph API.
   or an answer that was lost after the request was sent (a time-out, a dropped connection). Its audit record is filed
   Undetermined and the administrators' mail is sent NOT CONFIRMED. A request that provably
   never left (the connection to Graph was never made) is a failure: "Graph could not be reached; nothing was sent."
+- The result of a write is shown above the "not configured" notice; a module configuration that could not be read is
+  told apart from a Secret ID that is not set, from one read of the configuration
 - **Requires:** Graph app registration with `Group.ReadWrite.All` permission, and
   `User.Read.All` to resolve a typed name or address to its object id
 - Section access key: `M365GroupManagement`

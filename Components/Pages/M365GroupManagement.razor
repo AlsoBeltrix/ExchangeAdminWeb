@@ -41,9 +41,16 @@
         </div>
     }
 
-    @if (!GroupService.IsAvailable)
+    @* One read of the configuration decides configured, Secret ID not set, or unreadable. *@
+    @{ var configuration = GroupService.Configuration; }
+    @if (configuration == GraphModuleConfiguration.SecretIdNotSet)
     {
-        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>    }
+        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>
+    }
+    else if (configuration == GraphModuleConfiguration.Unreadable)
+    {
+        <div class="alert alert-danger">M365 Group Management module configuration could not be read. Try again shortly.</div>
+    }
     else
     {
     @* An else, not a return: a return here would leave the container above open, and the renderer refuses the page. *@
