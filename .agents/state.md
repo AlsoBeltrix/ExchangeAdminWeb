@@ -1650,6 +1650,40 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   Management, Self-Service Groups, Licensing Updates, Account Lockout (after hybrid slice 8 merges); H = the
   admin pages' secret-id and display-name writes and the Verify retries. Each family is a NEW change: blind
   Codex review plus the narrow write pass, run on contiguous merged ranges of two or three families at a time.
+  (bo) RE-CHECK BATCH 2, FAMILY A FIRST HALF MERGED 7741de26 (app 2.37.49 at 0ac58f88; Named Locations 1.6.8,
+  DHCP Authorization 1.9.10). AGENT-GATED on the branch merged with master 6f56d317 (records only since): build
+  19 warnings; 11996 xUnit = 11971 + 25; format (after one whitespace commit in a test file, 46cc1ece, whose
+  class was re-run 10/10; the full suite ran at 99ca85c9); diff-check; ASCII; merged tree identical outside
+  `.agents`. Each create, update and delete of a named location, and DHCP authorize and deauthorize, now ask the
+  operator's permission as the last step before the send, through `AuthorizationRecheck.SendAsync` /
+  `SendOnPoolAsync`; an early ask is kept only to spare the ServiceNow lookup / the Enterprise Admin credential
+  read. Shared: `GraphTokenClient` gained `PreparePatch`, `PrepareWithBody`, `PreparedWrite.SendForDocumentAsync`.
+  AUDIT ROW CHANGE: the page's early denial row now carries `refusedAt: "Authorization"` and
+  `mutationAttempted: false`, as the reference modules' rows do; its text and action names are unchanged.
+  REVIEW: the blind Codex pass and the narrow write pass are RUNNING on 6f56d317..7741de26 (the first general
+  run died at start - two runs launched together collide on the harness's config file; start them a few seconds
+  apart). NOT DONE by that agent: Cloud Password Reset, Out of Office - IN FLIGHT with a fresh Opus agent
+  (branch `fix/recheck-before-write-2a2`, worktree `d2a2`, scratchpad `brief-d2a2.md`). OWNER'S DEV CHECKS: a
+  named location created, updated and deleted against the real Graph app (the create reads its id through the
+  new send); a DHCP authorize and deauthorize; in each, one refusal by removing the operator's section access
+  mid-flow.
+  (bp) HYBRID SLICE 8, SECOND HALF HANDED BACK at 3a2f5d23 (Delegation Report 1.1.3: for a mailbox with an
+  on-premises account, Send As is listed for Exchange Online and on-premises apart, read through Mailbox
+  Permissions' shared read with the module's OWN new setting "On-Prem Exchange Delinea Secret ID"; not
+  configured or unreadable is said, never an empty list; agent-gated 12012 = 11971 + 32 + 9). The supervisor
+  merged master into the branch (337f1009) and its gate is running. CODEX'S ONE REVIEW of the whole slice:
+  DEFECTS, 4 HIGH / 8 MEDIUM / 1 LOW (`.agents/review/hybrid-8-codex-2026-12-02.md`; triage in
+  `reviewer-comparison.md`). NOT merged. Repairs by a fresh Opus agent on the branch (scratchpad
+  `brief-h8-repairs.md`): the report asks its policy on submission; the module's configuration is settled from
+  one snapshot before any directory work; credential after the throttle slot; an empty list only when the
+  account was found; the cloud column keeps Allow/Deny; a report that fails early is still audited; the sync
+  sentence becomes "This change was made in on-premises Active Directory only. If your directory sync covers
+  it, the cloud shows it after the next sync."; a mixed bulk batch counts what changed. TWO OLDER DEFECTS FOUND
+  BESIDE THE SLICE, ROUTED TO RE-CHECK FAMILY G (must be in its brief): (9) both group modules' removal
+  read-back filters by the group's DN and reads "no row" as "not a member" - a group renamed after the
+  pre-check makes a failed removal read as done; (10) Licensing checks the account by GUID, then writes by
+  distinguished name with no read-back. OWNER SET-UP for the dev deploy: Module Config, Delegation Report, "On-Prem
+  Exchange Delinea Secret ID" (the same id as Mailbox Permissions' is allowed).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -1716,7 +1750,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.48). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.49). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
