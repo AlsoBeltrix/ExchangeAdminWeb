@@ -625,3 +625,5 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-01 permissions r8 (part A rest): Opus agent; merged, app 2.37.44; no further review pass (repair).
 - 2026-12-01 Emergency Disable repairs (two Codex pairs, three Opus agents; third agent 2b cut by the disk incident, finished by a fourth): merged 91f3d488, app 2.37.45; supervisor-gated at 055cf50d (11872); repair range not re-reviewed (spend rule).
 - 2026-12-01 permissions r9b (items 4-5 of part B): Opus 241K tokens; NOT merged - held for a read-back defect found in triage; r9c continues the branch.
+- 2026-12-01 permissions r9c (item 0 + items 6-9 of part B): Opus 289K tokens; merged 150d0912 with r9/r9b, app 2.37.46; supervisor-gated at cebb9c0b (11916); no further review pass (repair).
+- 2026-12-01 test temp cleanup: Opus 121K tokens; one Codex review, BLOCK; repair round in flight; not merged.
