@@ -1640,8 +1640,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
   the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,
   each write not sent is `NOT MADE` with the cause, what is owed is said, and the row (`refusedAt`, `foundAtRecheck`)
-  and the notice are written. A write whose account the directory now answers under another name than the one its
-  protection was checked on is not sent either (`ChangedInTheDirectory`).
+  and the notice are written. Each directory write is addressed to the account's object GUID, and on the worker that
+  sends it the account is read again by that GUID immediately before it: an account that has moved or been renamed since
+  its protection was checked (after this run's own lockdown move: anywhere but where that move put it), or that cannot be
+  read by its GUID, is not written, nor is anything after it, and the run stops the same way (`ChangedInTheDirectory`).
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which

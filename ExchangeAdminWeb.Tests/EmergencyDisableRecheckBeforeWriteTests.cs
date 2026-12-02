@@ -131,7 +131,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Equal(cut > Array.IndexOf(WriteOrder, "DisableEntra"), _graphCalls.Contains("PATCH user"));
         Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
         Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownMove"), _directoryCalls.Any(call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal)));
-        Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownStamp"), _directoryCalls.Any(call => call.StartsWith("Set-ADUser|" + Account.ObjectGuid, StringComparison.Ordinal)));
+        Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownStamp"), _directoryCalls.Contains(StampSent));
 
         // The run's sign-out was not made, so a sign-out is owed now, and said so.
         Assert.Contains(result.Steps, row => row.Step == "SecondSignOut" && row.Status == "OWED");
@@ -273,6 +273,60 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-ADAccountPassword|", StringComparison.Ordinal));
         var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
         Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(closing, "refusedAt"));
+    }
+
+    // The four directory writes in the order they are issued, each on a worker of its own.
+    private static readonly string[] DirectoryWriteOrder = ["DisableAD", "ResetPassword", "LockdownMove", "LockdownStamp"];
+
+    public static TheoryData<string, bool> EachDirectoryWrite_WithAndWithoutAnotherObjectAtTheOldName()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var write in DirectoryWriteOrder)
+        {
+            data.Add(write, true);
+            data.Add(write, false);
+        }
+        return data;
+    }
+
+    // The account moved by someone else while a directory write's ask is held - another object taking the name it had, or
+    // nothing at it. The read at the write's issue, by the account's GUID, finds it elsewhere: that write is not sent, nor
+    // is any after it - nothing is written to the name it had, nor in the cloud - and the run stops through its refusal,
+    // never a FAILED step it walks past.
+    [Theory]
+    [MemberData(nameof(EachDirectoryWrite_WithAndWithoutAnotherObjectAtTheOldName))]
+    public async Task TheAccountMovedWhileAWritesAskIsHeld_ThatWriteAndEveryLaterOneAreNotSent_AndTheRunStops(string write, bool anotherObjectAtTheOldName)
+    {
+        ConfigureTheLockdownOu();
+        _synced = false;
+        _anotherObjectAtTheOldName = anotherObjectAtTheOldName;
+        var cut = Array.IndexOf(DirectoryWriteOrder, write);
+        var issued = 0;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            if (issued++ == cut)
+                _directoryCalls.Add(MovedMeanwhile);
+        };
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        var moved = _directoryCalls.IndexOf(MovedMeanwhile);
+        Assert.True(moved >= 0, "The account was not moved while the ask was held.");
+        Assert.DoesNotContain(_directoryCalls.Skip(moved), call => call.StartsWith("Set-", StringComparison.Ordinal) || call.StartsWith("Move-", StringComparison.Ordinal));
+        foreach (var earlier in DirectoryWriteOrder[..cut])
+            Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == earlier).Status);
+        Assert.Equal(
+            new DisableStepResult(write, EmergencyDisableService.NotMadeStatus, "Not made - the account changed in the directory since it was checked."),
+            Assert.Single(result.Steps, step => step.Step == write));
+        Assert.DoesNotContain(result.Steps, step => step.Status == "FAILED");
+        Assert.DoesNotContain("PATCH user", _graphCalls);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+
+        Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(ClosingRow(), "refusedAt"));
+        Assert.False(result.Success);
+
+        // A run that had written closes with its notice; one stopped at its first write sent nothing and mails nobody.
+        Assert.Equal(cut == 0 ? 0 : 1, Mails().Count(mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)));
     }
 
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
