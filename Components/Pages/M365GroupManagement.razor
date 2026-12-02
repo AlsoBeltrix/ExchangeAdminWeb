@@ -35,15 +35,22 @@
        below finds at this render. *@
     @if (operationResult != null)
     {
-        <div class="alert @(operationResult.Success ? "alert-success" : "alert-danger") alert-dismissible">
+        <div class="alert @(operationResult.Success ? "alert-success" : operationResult.OutcomeUnknown ? "alert-warning" : "alert-danger") alert-dismissible">
             @operationResult.Message
             <button type="button" class="btn-close" @onclick="() => operationResult = null" disabled="@(isOperating || isMemberOp)"></button>
         </div>
     }
 
-    @if (!GroupService.IsAvailable)
+    @* One read of the configuration decides configured, Secret ID not set, or unreadable. *@
+    @{ var configuration = GroupService.Configuration; }
+    @if (configuration == GraphModuleConfiguration.SecretIdNotSet)
     {
-        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>    }
+        <div class="alert alert-danger">M365 Group Management module is not configured. Set @GroupService.SecretIdFieldLabel in Module Config.</div>
+    }
+    else if (configuration == GraphModuleConfiguration.Unreadable)
+    {
+        <div class="alert alert-danger">M365 Group Management module configuration could not be read. Try again shortly.</div>
+    }
     else
     {
     @* An else, not a return: a return here would leave the container above open, and the renderer refuses the page. *@
@@ -617,13 +624,19 @@
             operationResult = result;
             completed = result;
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket, result.Success ? null : result.Message); }
+            // A write whose outcome is not known is filed and mailed as that - Undetermined, NOT CONFIRMED - never as failed.
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket,
+                    result.Success ? null : result.Message, filedAs: FiledAs(result));
+            }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
-                    new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message);
+                    new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message,
+                    outcomeUnknown: result.OutcomeUnknown);
             }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
 
@@ -720,13 +733,18 @@
             operationResult = result;
             completed = result;
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, result.Success, ticket, result.Success ? null : result.Message); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, result.Success,
+                    ticket, result.Success ? null : result.Message, filedAs: FiledAs(result));
+            }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365 group delete"); }
 
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", result.Success, ticket,
-                    new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message);
+                    new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message,
+                    outcomeUnknown: result.OutcomeUnknown);
             }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for M365 group delete"); }
 
@@ -878,14 +896,18 @@
             // written as null on success and the record of who permitted it would vanish.
             var extra = ProtectedPrincipalServicing.Extra(result.ServicedNote);
 
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket, result.Success ? null : result.Message, extra); }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket,
+                    result.Success ? null : result.Message, extra, FiledAs(result));
+            }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
             try
             {
                 await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
                     new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel },
-                    result.Success ? null : result.Message);
+                    result.Success ? null : result.Message, outcomeUnknown: result.OutcomeUnknown);
             }
             catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
 
@@ -947,6 +969,9 @@
         }
     }
 
+
+    /// <summary>The result a write's row is filed under: Undetermined for one whose outcome is not known, otherwise from its success.</summary>
+    private static AuditResult? FiledAs(M365GroupResult result) => result.OutcomeUnknown ? AuditResult.Undetermined : null;
 
     /// <summary>What a write of an M365 group itself states as its target: the module checks no group as a protected principal.</summary>
     private const string NoGroupProtectionCheck = "an M365 group's own create, update or delete; the module checks no group as a protected principal";

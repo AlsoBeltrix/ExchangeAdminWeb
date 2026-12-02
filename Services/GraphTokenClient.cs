@@ -188,6 +188,16 @@ public sealed class GraphTokenClient
         or System.Net.HttpStatusCode.RequestTimeout;
 
     /// <summary>
+    /// The answers that confirm a write which changes or removes an object - an update, a delete, a reference added or
+    /// removed: Graph's completion status, 204 No Content, or 200 OK where it answers with the object. Another success -
+    /// 202 Accepted among them - says the request was taken, not that it was applied. A create is confirmed by 201 Created
+    /// alone.
+    /// </summary>
+    public static bool ConfirmsTheChange(System.Net.HttpStatusCode status) => status is
+        System.Net.HttpStatusCode.NoContent
+        or System.Net.HttpStatusCode.OK;
+
+    /// <summary>
     /// A write that threw is unknown unless the throw proves the request never left: the transport says it could not
     /// resolve the host, connect, secure the connection or open a proxy tunnel - each before the request is written.
     /// Every other throw may have followed the request reaching Graph. The rule beside
@@ -258,14 +268,30 @@ public sealed class GraphTokenClient
     /// </summary>
     public sealed class PreparedWrite
     {
+        /// <summary>
+        /// How long the optional body of a confirmed write may take to arrive once its status has (<see cref="SendForDocumentAsync(CancellationToken)"/>).
+        /// It is read for an id in the log; a healthy body arrives with its headers.
+        /// </summary>
+        public static readonly TimeSpan OptionalBodyDeadline = TimeSpan.FromSeconds(5);
+
         private readonly HttpClient _httpClient;
         private readonly HttpRequestMessage _request;
+        private readonly Uri? _sentTo;
 
         internal PreparedWrite(HttpClient httpClient, HttpRequestMessage request)
         {
             _httpClient = httpClient;
             _request = request;
+            _sentTo = request.RequestUri;
         }
+
+        /// <summary>
+        /// Whether a send of this request that threw <paramref name="ex"/> provably never left
+        /// (<see cref="GraphTokenClient.ProvablyNotSent"/>) - to the address it was first sent to: a connection that fails
+        /// after a redirect was followed is a later hop, after the first reached a server. Every other throw of the send
+        /// leaves the write's outcome unknown.
+        /// </summary>
+        public bool ProvablyNotSent(Exception ex) => GraphTokenClient.ProvablyNotSent(ex) && _request.RequestUri == _sentTo;
 
         public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, string? SafeError)> SendAsync(CancellationToken cancellationToken = default)
         {
@@ -283,10 +309,17 @@ public sealed class GraphTokenClient
         /// status decides the write, as <see cref="SendAsync"/>'s does; the document is optional data beside it - null
         /// for a failure, for a success that answered nothing and for one whose answer is not JSON - and never turns
         /// a success into a failure. The answer is taken once its headers arrive, so a body that breaks or cannot be
-        /// decoded afterwards is no document, never a failed write.
+        /// decoded afterwards is no document, never a failed write. The body has a deadline of its own,
+        /// <see cref="OptionalBodyDeadline"/>: the client's time-out ends when the headers arrive, so a body that stalls
+        /// would otherwise hold the caller - and the write's record - for as long as it stalls. Past it, there is no document.
         /// </summary>
-        public async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, JsonDocument? Document)> SendForDocumentAsync(
-            CancellationToken cancellationToken = default)
+        public Task<(bool Ok, System.Net.HttpStatusCode StatusCode, JsonDocument? Document)> SendForDocumentAsync(
+            CancellationToken cancellationToken = default) =>
+            SendForDocumentAsync(OptionalBodyDeadline, cancellationToken);
+
+        /// <summary><see cref="SendForDocumentAsync(CancellationToken)"/> with the body's deadline given: a test seam.</summary>
+        internal async Task<(bool Ok, System.Net.HttpStatusCode StatusCode, JsonDocument? Document)> SendForDocumentAsync(
+            TimeSpan bodyDeadline, CancellationToken cancellationToken = default)
         {
             using var request = _request;
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -294,7 +327,10 @@ public sealed class GraphTokenClient
 
             try
             {
-                var content = await response.Content.ReadAsStringAsync(cancellationToken);
+                // WaitAsync as well as the token: a body read that does not honour its token still ends at the deadline.
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(bodyDeadline);
+                var content = await response.Content.ReadAsStringAsync(deadline.Token).WaitAsync(deadline.Token);
                 return string.IsNullOrWhiteSpace(content)
                     ? (true, response.StatusCode, null)
                     : (true, response.StatusCode, JsonDocument.Parse(content));

@@ -93,8 +93,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
                     : AuthorizationResult.Failed()));
 
         var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(
-            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"))));
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(CurrentOperator)));
 
         Protection = new StandInProtection(
             Backend.Environment, Backend.Settings, Backend.ModuleConfig,
@@ -152,6 +151,10 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
 
     /// <summary>How many times the reset permission was asked.</summary>
     public int ResetChecks => Volatile.Read(ref _resetChecks);
+
+    /// <summary>The operator the circuit holds at each read: the signed-in operator until a test puts another account there.</summary>
+    public ClaimsPrincipal CurrentOperator { get; set; } = new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, @"CONTOSO\operator"), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "Negotiate"));
 
     /// <summary>The circuit's revocation the page's asks read.</summary>
     public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
@@ -213,6 +216,20 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
                            && call.GetArguments()[5] is IReadOnlyDictionary<string, string>
                            && Equals(call.GetArguments()[2], action))
             .Select(call => ((bool)call.GetArguments()[3]!, (IReadOnlyDictionary<string, string>)call.GetArguments()[5]!))
+            .ToList();
+
+    /// <summary>The administrator alerts sent with <paramref name="action"/> as their action, rendered as they are mailed: subject and body.</summary>
+    public List<(string Subject, string Body)> AdminMails(string action) =>
+        Email.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)
+                           && call.GetArguments().Length == 8
+                           && Equals(call.GetArguments()[2], action))
+            .Select(call =>
+            {
+                var a = call.GetArguments();
+                return EmailService.ModuleNotificationMail((string)a[0]!, (string)a[1]!, (string)a[2]!, (bool)a[3]!, (string)a[4]!,
+                    (IReadOnlyDictionary<string, string>)a[5]!, (string?)a[6], (bool)a[7]!);
+            })
             .ToList();
 
     /// <summary>Every argument list the owner's password mail was sent with.</summary>

@@ -137,6 +137,37 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
     }
 
+    // The policy check passes and the snapshot's own read of the section store then fails - a failure BETWEEN the two
+    // reads: refused as a check that could not be made, never a job queued with no grants.
+    [Fact]
+    public async Task ASnapshotReadThatFailsAfterThePolicyPassed_QueuesNothing_AndSaysSo()
+    {
+        var page = OpenedPage();
+        var failing = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_temp.Path)) { ReadsFail = true };
+        // The policies read the healthy stores; the page's snapshot read is this one, which fails.
+        MigrationStubExchange.Set(page, "SectionAccess", new SectionAccessService(new ConfigurationBuilder().Build(),
+            NullLogger<SectionAccessService>.Instance, _exchange.Environment, new ExchangeAdminWeb.Modules.ModuleCatalog(),
+            new SectionAccessRepository(failing)));
+
+        await Submit(page);
+
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // An account the ask read that gives no usable name: the job's owner cannot come from it, and the page-load name is
+    // not used in its place - refused as a check that could not be made.
+    [Fact]
+    public async Task AnAskedAccountWithNoName_QueuesNothing_AndIsNotGivenThePageLoadName()
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        _current = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.PrimarySid, OperatorSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+
+        await Submit(page);
+
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
     // The job is of the operator the submission's ask read: the principal the page was opened with is in no group and
     // named otherwise; the one the circuit holds at the click is in the section's group. The job carries the click's
     // snapshot and owner, and the runner accepts it.

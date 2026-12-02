@@ -2085,6 +2085,64 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (cr) RB IN FLIGHT (Licensing Updates, Account Lockout Remediation; branch `fix/recheck-2bg-repairs-licensing`
   from fa0b6735, worktree `rb`, scratchpad `brief-d2bg-rb.md`, ten items). Also in flight: RC, RD, RE, and
   session-check slice 2.
+  (cs) THE PERMISSIONS MODULES' REVIEW REPAIRS (RE) MERGED 5bb1d5b5 (app 2.37.60 at 2a4abfaa; Mailbox
+  Permissions 1.9.7, Calendar Permissions 1.5.7, Out of Office 1.2.5). SUPERVISOR-GATED at a524c429 (the branch
+  merged with master fc7204de by the supervisor): build 18 warnings; 12564 xUnit = 12544 + 20; format;
+  diff-check; ASCII; merged tree identical outside `.agents`. Done, one commit each with a guard proof: every
+  first-write site checks cancellation again after its ask (items listed in the agent's hand-back; one path
+  left - on-premises Send As alone on a synced mailbox marks "sent" before its second ask); `CsvRunPermission`
+  takes the row's authority, asks once with its own bound and keeps the typed refusal, so a time-out of the
+  operator's check stops the run; a withheld Send As is `NotAttempted` on the Exchange Online side (an
+  on-premises-only mailbox's unsent Send As row is still `Failed` - left); a partial result says "granted /
+  removed" only of rights that changed; a calendar Set sent before its Add was refused is recorded
+  `mutationAttempted` true; the three pages take the operator's name from the first ask. NOT DONE (item 6, the
+  servicer note per right: it needs a field on the shared `PermissionResult`, which Migration's result copies
+  must carry - QUEUED LOW). Repair range NOT re-reviewed (spend rule).
+  (ct) RC AND RD HANDED BACK, BOTH COMPLETE; THE SUPERVISOR'S COMBINED TRIAL GATE IS RUNNING (worktree `trial`
+  at e2f83f0e = master 2a4abfaa + `fix/recheck-2bg-repairs-graph` 8335addd + `fix/recheck-2cf-repairs-migration`
+  c1ea8633, no conflicts). RC (M365 Group Management 1.9.11, Named Locations 1.6.11, Cloud Password Reset
+  1.2.12, Message Analysis 1.9.2; nine items): a write is done only on its completion status (201 create,
+  204/200 otherwise - `GraphTokenClient.ConfirmsTheChange`), anything else that is not a definite refusal is
+  "not known", filed `Undetermined`, mailed NOT CONFIRMED; a 5-second deadline on the optional body read; the
+  revealed password is asked for again through the bound permission before it is shown, and refused it is
+  discarded ("changed but could not be shown ... Run the reset again", `passwordDelivery` `RevealRefused`); a
+  throwing logger changes no outcome; the Message Analysis export's owner and default recipient come from the
+  asked account and an unreadable snapshot queues nothing. RD (Migration 1.27.23; nine items): the create's
+  `Start-` and `Set- -CompleteAfter` go by the `BatchGuid` the create returned (no GUID in the answer = options
+  not sent, Partial); the payload built before the ask; a scheduled completion time checked again immediately
+  before its command; a stopped run counts queued / part-way / not confirmed / refused / not attempted apart
+  and a lost reply is "Not confirmed" (bulk rows filed `Undetermined`); a refused row names its own mailbox;
+  stored reports invalidated after any write that landed; exclusions kept on a refused create; a protected
+  mailbox with an unreadable servicer entry is its own kind; the report export queues nothing on an unreadable
+  snapshot or a nameless account. UNVERIFIED, FOR THE DEV CHECK (fails visibly as Partial, not silently):
+  `Start-MigrationBatch -Identity <BatchGuid>` - Microsoft's page for Set-MigrationBatch states the GUID is
+  accepted, the page for Start- names only the batch Name though the parameter type is the same; and that
+  `New-MigrationBatch` returns an object carrying `BatchGuid`. RD's agent saw one failure in an unrelated
+  logging test (`ExtendedLogServiceTests.ALogFolderThatCannotBeCreatedAtStartUp_...`, passed alone) - the known
+  flaky class.
+  (cu) RC AND RD MERGED: 966a576b (the Graph modules' repairs) and 238edc9d (Migration's repairs), app 2.37.61
+  at e3d9ea28. SUPERVISOR-GATED TOGETHER on the trial tree e2f83f0e (master 2a4abfaa + both branches): build 18
+  warnings; 12626 xUnit = 12564 + 50 + 12; format; diff-check; ASCII; master's tree after both merges identical
+  to the gated trial outside `.agents`. As (ct) describes. Repair ranges NOT re-reviewed (spend rule). WITH
+  THIS, EVERY ADMITTED FINDING OF THE FOUR BATCH-2 REVIEWS IS REPAIRED OR NAMED AS QUEUED, except RB (Licensing,
+  Account Lockout - in flight). QUEUED from these rounds (LOW, not started): the servicer note per right on
+  Mailbox Permissions' rows; a mailbox that changed between its protection check and the write; the
+  on-premises Send As alone path's cancel during its second ask; Named Locations logs inside its success
+  closures; M365 and Named Locations still name the page-load account on rows; Migration's single-action path
+  files a not-confirmed result as Failed; `GraphTokenClient.WriteAttemptAsync`'s success-body read has no
+  deadline. OWNER'S DEV CHECKS added: a Migration create with auto-start and auto-complete really starts and
+  schedules (the test of `Start-MigrationBatch -Identity <BatchGuid>`); M365 and Named Locations writes still
+  show done on real 201/204 answers; a Cloud Password Reset reveal still shows the password once to the same
+  operator; a Message Analysis export still notifies the prefilled address.
+  (cv) RE-CHECK BATCH 2, FAMILIES D AND E STARTED (two Opus agents): D Conference Rooms (branch
+  `fix/recheck-before-write-2d`, worktree `d2d`, scratchpad `brief-d2d.md` - its protection exemption kept
+  exactly, the page's bool `ReauthorizeAsync` replaced by the shared permission, the ask before each write of
+  a multi-write click, the job submission / cancel / remove in scope, the queued job's own rows out of scope);
+  E Emergency Disable (branch `fix/recheck-before-write-2e`, worktree `d2e`, `brief-d2e.md` - a refusal
+  part-way is a step outcome: later writes are not sent and the run still ends with its closing row, its owed
+  decision and its notice; `NoteFor` moved; stop-and-hand-back if the service needs more than the reference
+  reshaping). Each is a NEW change: one Codex general + narrow pass after its merge. STILL TO START: H the
+  admin pages; session-check slice 3 (after slice 2's review). STILL IN FLIGHT: RB, session-check slice 2.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2151,7 +2209,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.59). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.61). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

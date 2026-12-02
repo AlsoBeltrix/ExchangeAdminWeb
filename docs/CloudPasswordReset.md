@@ -163,8 +163,10 @@ The owner's email wording follows the checkbox and never promises a prompt that 
 Category `CloudPasswordReset`, actions `CloudPasswordReset_Execute`,
 `CloudPasswordReset_Revealed` and `CloudPasswordReset_DeliveryFailed`, and from `1.2.0`
 `CloudPasswordReset_EmployeeIdSet`, written immediately after a save of a filled-in employee ID:
-success when Entra accepted it, failure otherwise, with the reason (a status code at most) as its
-error.
+success when Entra accepted it, Undetermined when Entra's answer did not show whether it was saved
+(`WriteIndeterminate`), failure otherwise, with the reason (a status code at most) as its error. A
+password write whose outcome is not known (`passwordDelivery` `Indeterminate`) is filed Undetermined
+too, and both alerts of such a write are sent NOT CONFIRMED, never FAILED.
 
 **These events go to Splunk, so the field names are an interface, not a convenience.** Successes
 and refusals carry the same key set, with the string `"n/a"` where a field does not apply - the
@@ -207,6 +209,12 @@ discards the password rather than displaying it - showing it would hand every op
 see a password by provoking a send failure. The account is briefly in a state where nobody knows
 its password; running the reset again fixes it. This logs at **Critical** and audits as
 `CloudPasswordReset_DeliveryFailed`.
+
+**The password was changed but could not be shown.** A password to be revealed is shown only to the
+account that asked for it: after Entra accepts the write, the reset and reveal permissions are asked
+once more, held to the account of the reset's first ask. A changed account, a revoked session or a
+withdrawn reveal permission drops the password unshown, logs at **Critical** and audits as
+`CloudPasswordReset_DeliveryFailed` with `passwordDelivery` `RevealRefused`. Run the reset again.
 
 **An operator can still direct a password wrongly, but only by changing the directory.** The
 module reads the destination from the directory and does not second-guess it. If the directory

@@ -708,6 +708,48 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(2, bulk.FailedCount);
     }
 
+    // A check of the operator that does not answer in time on the second row is a check that could not be made: a refusal
+    // of the operator, so it stops the run. The store answering again for the third row writes nothing more - the run
+    // keeps the time-out's refusal, typed, for every later row, and asks nothing more.
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task AnOperatorCheckThatTimesOutOnTheSecondRow_StopsTheRun_ThoughTheStoreAnswersAgainForTheThird(bool mailbox, bool grant)
+    {
+        var bound = TimeSpan.FromSeconds(2);
+        var asks = 0;
+        var permission = WriteAuthorityStandIn.Permission(_ =>
+        {
+            // The first row is asked as it is routed and again immediately before its command; the second row's route ask stalls.
+            if (Interlocked.Increment(ref asks) == 3)
+                Thread.Sleep(bound * 3);
+            return true;
+        }, SelfGrantRefusalRecord.ReauthorizationDenied).WithBound(bound);
+        var csv = new StringBuilder(mailbox ? "Target,User,FullAccess,SendAs,AutoMapping\n" : "Target,User,AccessRight\n");
+        foreach (var target in new[] { CloudBox, OtherCloudBox, OnPremBox, OtherOnPremBox })
+            csv.Append(mailbox ? $"{target},{Trustee},True,False,False\n" : $"{target},{Trustee},Reviewer\n");
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv.ToString()));
+
+        var bulk = mailbox
+            ? await new MailboxService(_h, _rig).ProcessMailboxPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
+                _email, Ip, Ticket, actingUser: _h.Operator, permission: permission)
+            : await new CalendarService(_h, _rig).ProcessCalendarPermissionsCsvAsync(stream, grant, _validator, ExchangeWriteHarness.OperatorLogonName, _h.Audit,
+                _email, Ip, Ticket, actingUser: _h.Operator, permission: permission);
+
+        Assert.Equal(["SUCCESS", "FAILED", "FAILED", "FAILED"], bulk.Entries.Select(entry => entry.Status));
+        Assert.All(bulk.Entries.Skip(1), entry => Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, entry.Message));
+        Assert.Single(_h.CallsTo(Write(mailbox, grant))); // the first row's write alone
+        Assert.Empty(OnPremWrites());
+        Assert.Equal(3, asks); // nothing more was asked once the check timed out
+        var refused = Rows(Action(mailbox, grant)).Where(row => row.GetProperty("result").GetString() == "Failed").ToList();
+        Assert.Equal(3, refused.Count);
+        Assert.All(refused, row =>
+        {
+            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, row.GetProperty("error").GetString());
+            Assert.Equal(SelfGrantRefusalRecord.AuthorizationRefusalStep, row.GetProperty("refusedAt").GetString());
+            Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        });
+    }
+
     // ---- a location that cannot be read refuses the row; it is never taken for a cloud mailbox ------------------------
 
     [Theory]

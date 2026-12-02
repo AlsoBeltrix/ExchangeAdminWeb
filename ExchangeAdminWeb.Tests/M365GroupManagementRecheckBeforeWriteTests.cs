@@ -265,9 +265,30 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
             new GraphClientFactory(unreadable, null!, Substitute.For<IHttpClientFactory>()), _h.Protection, _h.Servicers,
             NullLogger<M365GroupManagementService>.Instance));
 
+        // A configuration that cannot be read is said as that - never as a Secret ID to set.
         var shown = RenderedText(page);
-        Assert.Contains("M365 Group Management module is not configured.", shown, StringComparison.Ordinal);
+        Assert.Contains("M365 Group Management module configuration could not be read. Try again shortly.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("is not configured", shown, StringComparison.Ordinal);
         Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown, StringComparison.Ordinal);
+    }
+
+    // A configuration that was read and holds no Secret ID says which field to set.
+    [Fact]
+    public void AModuleWithNoSecretId_SaysWhichFieldToSet()
+    {
+        var page = PageFor();
+        using var dir = new TempDir();
+        var env = Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+        env.ContentRootPath.Returns(dir.Path);
+        var unset = new ModuleConfigService(new ExchangeAdminWeb.Modules.ModuleCatalog(), env,
+            TestConfigStore.CreateModuleConfig(dir.Path), NullLogger<ModuleConfigService>.Instance);
+        SetProperty(page, "GroupService", new M365GroupManagementService(
+            new GraphClientFactory(unset, null!, Substitute.For<IHttpClientFactory>()), _h.Protection, _h.Servicers,
+            NullLogger<M365GroupManagementService>.Instance));
+
+        var shown = RenderedText(page);
+        Assert.Contains("M365 Group Management module is not configured. Set ", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be read", shown, StringComparison.Ordinal);
     }
 
     // An answer that does not show whether Graph applied the write - a gateway time-out - is never said as not done.
@@ -284,19 +305,88 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         var shown = RenderedText(page);
         Assert.Contains("does not show whether", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write);
     }
 
-    // A create is confirmed by Graph's 201 Created, not by any other success.
+    // The request went and its answer was lost - the connection dropped, or the client timed out: Graph may have acted on
+    // it, so it is never said as failed, and the administrator is told to check the group before trying again.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ALostAnswer_IsSaidAsAnOutcomeNotKnown_NeverAsFailed(string write)
+    {
+        _h.Graph.Faults[RequestOf(write)] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var shown = RenderedText(page);
+        Assert.Contains("was not received, so whether it was applied is not known. Check the group before trying again.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("canceled", shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write);
+    }
+
+    // A write whose outcome is not known is filed Undetermined and mailed NOT CONFIRMED - never Failed, never FAILED.
+    private void AssertRecordedAndMailedAsNotKnown(string write)
+    {
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"M365GroupManagement_{write}", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.False(row.TryGetProperty("refusedAt", out _));
+
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains(StatusRow("NOT CONFIRMED"), mail.Body, StringComparison.Ordinal);
+    }
+
+    // A request that provably never left - the connection to Graph was never made - is a failure, and says nothing was sent.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ARequestThatNeverLeft_IsAFailure_ThatSaysNothingWasSent(string write)
+    {
+        _h.Graph.Faults[RequestOf(write)] = new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made.");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        var shown = RenderedText(page);
+        Assert.Contains(M365GroupManagementService.GraphNotReached, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("not known", shown, StringComparison.Ordinal);
+    }
+
+    // 202 Accepted takes a request without confirming it, for any write: never said as done, nor as failed.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AnAcceptedAnswer_IsSaidAsNotConfirmed_NeverAsDoneOrFailed(string write)
+    {
+        _h.Graph[RequestOf(write)] = (HttpStatusCode.Accepted, "");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        var shown = RenderedText(page);
+        Assert.Contains("(202 Accepted) but did not confirm it was applied. Check the group before trying again.", shown, StringComparison.Ordinal);
+        foreach (var done in new[] { "Created M365 group", "Updated '", "Deleted '", "Added member", "Added owner", "Removed member", "Removed owner", "Failed to" })
+            Assert.DoesNotContain(done, shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write);
+    }
+
+    // A create is confirmed by Graph's 201 Created, not by any other success - and one so answered may exist, so it is not
+    // known, not failed.
     [Fact]
-    public async Task ACreateAnsweredWithoutCreated_IsNotReportedAsCreated()
+    public async Task ACreateAnsweredWithoutCreated_IsNotReportedAsCreated_NorAsFailed()
     {
         _h.Graph["POST /groups"] = (HttpStatusCode.OK, "{}");
         var page = PageFor();
 
         await Run(page, "Create");
 
-        Assert.DoesNotContain("Created M365 group", RenderedText(page), StringComparison.Ordinal);
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditRows()), "result"));
+        var shown = RenderedText(page);
+        Assert.DoesNotContain("Created M365 group", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Failed to", shown, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown("Create");
     }
 
     /// <summary>A config store that cannot be read.</summary>

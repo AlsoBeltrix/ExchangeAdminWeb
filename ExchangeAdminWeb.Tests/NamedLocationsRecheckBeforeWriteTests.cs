@@ -158,6 +158,76 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(1, _h.AdminNotifications());
     }
 
+    // The request went and its answer was lost: Graph may have acted on it, so it is never said as failed, and the
+    // administrator is told to refresh the list before trying again.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ALostAnswer_IsSaidAsAnOutcomeNotKnown_NeverAsFailed(string write)
+    {
+        _h.Graph.Faults[RequestOf(write)] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.True(shown.OutcomeUnknown);
+        Assert.StartsWith("Graph's answer was not received, so it is not known whether ", shown.Message, StringComparison.Ordinal);
+        Assert.Contains("Refresh the list", shown.Message, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write, shown.Message);
+    }
+
+    // A write whose outcome is not known is filed Undetermined and mailed NOT CONFIRMED - never Failed, never FAILED.
+    private void AssertRecordedAndMailedAsNotKnown(string write, string said)
+    {
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"NamedLocations_{write}", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal(said, Text(row, "error"));
+
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
+    }
+
+    // A request that provably never left is a failure, and says nothing was sent.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ARequestThatNeverLeft_IsAFailure_ThatSaysNothingWasSent(string write)
+    {
+        _h.Graph.Faults[RequestOf(write)] = new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made.");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        var shown = Shown(page);
+        Assert.False(shown.OutcomeUnknown);
+        Assert.Equal(NamedLocationsService.GraphNotReached, shown.Message);
+    }
+
+    // An answer that leaves the outcome unknown - a gateway time-out - and a success that is not the write's completion
+    // status are never said as done, nor as failed: for the create, the update and the delete.
+    [Theory]
+    [InlineData("Create", HttpStatusCode.GatewayTimeout, "Graph's answer (504) does not show whether location 'Head office' was created.")]
+    [InlineData("Update", HttpStatusCode.GatewayTimeout, "Graph's answer (504) does not show whether 'Head office' was updated.")]
+    [InlineData("Delete", HttpStatusCode.GatewayTimeout, "Graph's answer (504) does not show whether 'Head office' was deleted.")]
+    [InlineData("Update", HttpStatusCode.Accepted, "Graph accepted the request (202) but did not confirm whether 'Head office' was updated.")]
+    [InlineData("Delete", HttpStatusCode.Accepted, "Graph accepted the request (202) but did not confirm whether 'Head office' was deleted.")]
+    public async Task AnAnswerThatDoesNotConfirmTheWrite_IsSaidAsNotKnown_NeverAsDoneOrFailed(string write, HttpStatusCode status, string said)
+    {
+        _h.Graph[RequestOf(write)] = (status, "");
+        var page = PageFor();
+
+        await Run(page, write);
+
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.True(shown.OutcomeUnknown);
+        Assert.StartsWith(said, shown.Message, StringComparison.Ordinal);
+        AssertRecordedAndMailedAsNotKnown(write, shown.Message);
+    }
+
     private static string RequestOf(string write) => write switch
     {
         "Create" => $"POST {Endpoint}",
