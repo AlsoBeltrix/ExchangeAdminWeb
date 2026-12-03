@@ -648,6 +648,24 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains("would create a membership cycle", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // The group picked to be added is the group being edited: refused before anything is sent, and its row carries the
+    // refusal fields, so a search for refusedAt finds it.
+    [Fact]
+    public async Task AGroupAddedToItself_IsRefusedBeforeAnyWrite_AndRecordedAsARefusal()
+    {
+        var page = NewPage([]);
+        SetField(page, "newMember", Finance.Name);
+        SetField(page, "newMemberSelection", new ADSearchResult(Finance.Name, GroupDn, null, null, null, "group", ObjectGuid: GroupGuid.ToString()));
+
+        await Call(page, "AddMember");
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        AssertRefusalRow(row, GroupManagementService.SelfNestingStep, foundAtRecheck: false);
+        Assert.Contains("Refused: a group cannot be nested inside itself.", RenderedText(page), StringComparison.Ordinal);
+    }
+
     // ---- a change inside a read: after its names were read, before it answered ---------------------------------------
 
     public static TheoryData<string, string> WritesAndChanges()

@@ -2776,7 +2776,8 @@ Cancelling or removing a job - on the Bulk Jobs page, or on Conference Rooms' or
 the page's permission when the click starts and again immediately before the job store is written,
 reading the circuit's revocation mark once more. Refused, the job is untouched, the page says so -
 "Authorization could not be re-checked. Nothing was written." when the access settings cannot be
-read - and the refusal is audited with `refusedAt` and `foundAtRecheck`. These asks read the app's
+read - and the refusal is audited with `refusedAt`; one found at the ask immediately before the store
+write also carries `foundAtRecheck` `true`, one refused at the first ask does not. These asks read the app's
 own access settings and the session's revocation; a removal from a directory group is detected by
 the next successful session re-check (Session Revalidation).
 
@@ -3190,8 +3191,18 @@ action name still differs by page and is unchanged:
    a change or CSV run in which an outcome not known sits beside a failure; one with only outcomes not known is mailed
    NOT CONFIRMED under its own action) on Mailbox Permissions.
 
-To find every refusal, search for `refusedAt=*`; a refusal row written with no refusal fields at all is not caught by
-that test, so a search that must miss nothing also ORs `action="*_Denied"` and `action="*_Refused"`.
+Which search finds which refusal:
+
+- `refusedAt=*` finds every row built with the refusal fields - every refusal of the forms above, AD Group
+  Management's self-nesting refusal (`refusedAt` `SelfNesting`) among them.
+- `action="*_Denied"` and `action="*_Refused"` find the rows of those actions, including any written without the
+  refusal fields.
+- `action="Comms10k_Replace"` with `Outcome="RefusedBeforeAnyChange"` finds a Comms-10k replacement refused before any
+  change: one refused by the operator's permission also carries `refusedAt`, but one refused because the file did not
+  resolve completely, or whose submission failed, carries only that `Outcome`.
+
+A search that must miss nothing ORs all three. Other failed operations - an AD write the directory refused, a check
+that failed - are not refusals and carry none of these; their `error` says why.
 
 **Operation trace records:** Each audit transaction writes structured trace events with the same `operationId`:
 - `operation.start` — transaction accepted by the logging pipeline

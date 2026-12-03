@@ -793,7 +793,7 @@ public class GroupManagementService
                 // module already shipped and had bypassed). TARGET = the group being edited,
                 // CANDIDATE = the group being added.
                 if (IsSelfNest(resolvedGroupDn, candidateDn))
-                    return (PermissionResult.Fail("Refused: a group cannot be nested inside itself.").WithServicedNote(combinedNote), null);
+                    return (RefusedBeforeWrite("Refused: a group cannot be nested inside itself.", SelfNestingStep).WithServicedNote(combinedNote), null);
 
                 // Cycle: refuse when TARGET already sits inside CANDIDATE (directly or
                 // transitively) - adding CANDIDATE under TARGET would then close a loop. The
@@ -931,6 +931,9 @@ public class GroupManagementService
 
     /// <summary>The step a membership operation is refused at when its group or member is not where it was checked.</summary>
     internal const string ChangedSinceCheckedStep = "ChangedSinceChecked";
+
+    /// <summary>The step a group add is refused at when the group being added is the group being edited.</summary>
+    internal const string SelfNestingStep = "SelfNesting";
 
     /// <summary>A membership operation refused before anything was sent, at <paramref name="step"/>: its record says so.</summary>
     internal static PermissionResult RefusedBeforeWrite(string message, string step) =>
