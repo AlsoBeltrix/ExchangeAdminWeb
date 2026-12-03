@@ -571,6 +571,48 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal(ip, Text(row, "ip"));
     }
 
+    // A list read or a download whose check is still out when a later click of the page is refused is stale: when its
+    // check then grants, the rendered table shows no export and no file is handed to the browser. A download read but
+    // not handed over is recorded as one that did not succeed, saying why.
+    [Theory]
+    [InlineData("Refresh")]
+    [InlineData("Download")]
+    public async Task DownloadableReports_AClickWhoseCheckGrantsAfterALaterClickWasRefused_ShowsAndHandsOverNothing(string first)
+    {
+        var jobId = SeedExportWithItsFile();
+        var page = ReportsFor(Searcher);
+        var held = new TaskCompletionSource<AuthorizationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var policy = NSubstitute.Substitute.For<IAuthorizationService>();
+        NSubstitute.SubstituteExtensions.Returns(
+            policy.AuthorizeAsync(NSubstitute.Arg.Any<ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), Search),
+            held.Task, Task.FromResult(AuthorizationResult.Failed()));
+        PageAuthorizationStandIn.SignIn(page, Searcher, policy);
+
+        var firstClick = first == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh");
+        await Call(page, "Refresh").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Equal(ExportsDenied, Field<string>(page, "error"));
+        held.SetResult(AuthorizationResult.Success());
+        await firstClick.WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Empty(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        Assert.Empty(_browser.FileNames);
+        Assert.Equal(ExportsDenied, Field<string>(page, "error"));
+        using var rendered = new RenderedPage(page, "message-analysis/reports");
+        var text = rendered.Text();
+        Assert.DoesNotContain("Jane Doe", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("INC42", text, StringComparison.Ordinal);
+        Assert.Contains(ExportsDenied, text, StringComparison.Ordinal);
+
+        var rows = _credentials.AuditRows();
+        Assert.DoesNotContain(rows, row => Text(row, "result") == "Success");
+        Assert.Equal(first == "Download" ? 2 : 1, rows.Count);
+        if (first == "Download")
+        {
+            var download = Assert.Single(rows, row => Text(row, "action") == "MessageTrace_ExportDownload");
+            Assert.Equal("The export was not handed over: a later permission check on this page refused.", Text(download, "error"));
+        }
+    }
+
     /// <summary>A signed-in account holding <paramref name="groupSid"/>, whose name throws when it is read.</summary>
     private sealed class NameThrowingIdentity(string groupSid) : ClaimsIdentity(
         [new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test")

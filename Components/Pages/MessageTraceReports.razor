@@ -118,6 +118,11 @@
     private const string ListAuditAction = "MessageTrace_ExportList";
     private const string SearchDenied = "Authorization denied. The trace exports require the Trace Search permission.";
     private const string SearchUnreadable = "Your permission to use the trace exports could not be checked, so nothing was read. Try again.";
+    private const string NotHandedOver = "The export was not handed over: a later permission check on this page refused.";
+
+    // How many of this page's checks have refused. A list read or a download whose own check was asked before a later
+    // one refused is stale: it shows no list and hands over no file.
+    private int refusals;
 
     protected override async Task OnInitializedAsync()
     {
@@ -170,6 +175,7 @@
         if (refusal is null)
             return (true, actor, actorAddress);
 
+        refusals++;
         items = Array.Empty<MessageTraceExportListItem>();
         error = refusal;
         try
@@ -185,7 +191,12 @@
     private async Task Refresh()
     {
         error = null;
+        var seen = refusals;
         if (!(await MaySearchAsync(ListAuditAction, "export list", ticketNumber)).Allowed)
+            return;
+
+        // A later click's check refused while this one's was out: its list is not shown.
+        if (refusals != seen)
             return;
 
         items = Exports.GetExports();
@@ -200,6 +211,7 @@
         busy = true;
         busyJobId = jobId;
         var ticket = ticketNumber;
+        var seen = refusals;
         // The account every row of this click names, and the address beside it: the page's own until the click's
         // check, then the account that check read (Unknown when it read no name) and that account's address.
         var actor = currentUser;
@@ -220,13 +232,24 @@
             // is already gone, and a blank ticket never reaches the filesystem.
             var result = await Exports.TryDownloadAsync(jobId, ticket);
 
-            if (result.Succeeded)
+            // A later click's check refused while this download was out: the export is not handed over and the list
+            // is not put back. It is recorded as a download that did not succeed, with why.
+            var handedOver = false;
+            string? notDone;
+            if (refusals != seen)
             {
+                notDone = NotHandedOver;
+            }
+            else if (result.Succeeded)
+            {
+                handedOver = true;
+                notDone = null;
                 await JS.InvokeVoidAsync("downloadFile", result.FileName, "text/csv",
                     Convert.ToBase64String(result.Bytes!));
             }
             else
             {
+                notDone = result.Error;
                 error = result.Error;
                 // Refresh the whole list so a vanished file stops showing a live action everywhere,
                 // not only on the row that was clicked.
@@ -237,16 +260,16 @@
             // base64-encoded and pushed to the browser over the circuit, and that is the last
             // thing the operator waits on.
             //
-            // Reads `result`, a local assigned above and never reassigned, so there is no field
-            // for another handler to null while this one is suspended at the interop await.
-            activity.Complete(result.Succeeded, result.Error);
+            // Reads locals assigned above and never reassigned, so there is no field for another
+            // handler to null while this one is suspended at the interop await.
+            activity.Complete(handedOver, notDone);
 
             // Audit every attempt, hit and miss. The ticket is recorded, never validated. An audit
             // failure must never fail the download (Constitution).
             try
             {
                 Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}",
-                    result.Succeeded, result.Error, ticket);
+                    handedOver, notDone, ticket);
             }
             catch { }
         }
