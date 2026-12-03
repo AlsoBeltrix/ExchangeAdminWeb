@@ -3801,21 +3801,24 @@
             }
             catch (Exception writeEx)
             {
-                // A write that threw is a failed change, so the administrators get the failed-change mail every other
-                // failure of this action gets, with the words the page shows. The throw then goes on to the catch below,
-                // which sets what the page shows, as before.
+                // A write that threw is said, on the page and in the administrators' mail, as the audit row files it: a
+                // command never sent is a failure (FAILED), in the error's own words; one that was sent and then threw may
+                // have taken effect, so it is NOT CONFIRMED, and the administrator is told to look before retrying.
+                var (neverSent, said) = ThrownWrite(writeEx);
+                var shown = neverSent ? ExchangeServiceBase.ResolveFailure(writeEx).primary : $"{said} Look at Migration Status before retrying.";
                 try
                 {
                     await Email.SendAdminNotificationAsync(
                         currentUser, clientIpAddress, $"Migration_{auditAction}", false, ticket,
-                        new Dictionary<string, string> { ["Mailbox"] = target }, ExchangeServiceBase.ResolveFailure(writeEx).primary);
+                        new Dictionary<string, string> { ["Mailbox"] = target }, shown, outcomeUnknown: !neverSent);
                 }
                 catch (Exception ex)
                 {
                     Logger.LogWarning(ex, "Failed to send admin notification for Migration_{Action} on {Target}", auditAction, target);
                 }
 
-                throw;
+                batchActionResult = PermissionResult.Fail(actionFailure = shown);
+                return;
             }
 
             // The service's own ask refused, immediately before the command: nothing was sent. Recorded as the refusal it is,
@@ -3907,12 +3910,10 @@
         }
         catch (Exception ex)
         {
-            var neverSent = ex is PermissionWriteNotSubmittedException;
-            var cause = ExchangeServiceBase.ResolveFailure(ex is PermissionWriteNotSubmittedException { InnerException: { } wrapped } ? wrapped : ex).primary.Trim().TrimEnd('.');
+            var (neverSent, said) = ThrownWrite(ex);
             try
             {
-                Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, target, false, ticket,
-                    neverSent ? $"Nothing was written: the connection to Exchange failed: {cause}." : $"Whether the change was made could not be confirmed: {cause}.",
+                Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, target, false, ticket, said,
                     filedAs: neverSent ? AuditResult.Failed : AuditResult.Undetermined);
             }
             catch (Exception auditEx)
@@ -3922,6 +3923,18 @@
 
             throw;
         }
+    }
+
+    // How a write that threw is classified and said: never sent - the service's PermissionWriteNotSubmittedException - is a
+    // definite failure; anything else may have reached Exchange, so whether it took effect is not known. The cause in its own
+    // words, looked for inside the not-sent wrapper.
+    private static (bool NeverSent, string Said) ThrownWrite(Exception ex)
+    {
+        var neverSent = ex is PermissionWriteNotSubmittedException;
+        var cause = ExchangeServiceBase.ResolveFailure(ex is PermissionWriteNotSubmittedException { InnerException: { } wrapped } ? wrapped : ex).primary.Trim().TrimEnd('.');
+        return (neverSent, neverSent
+            ? $"Nothing was written: the connection to Exchange failed: {cause}."
+            : $"Whether the change was made could not be confirmed: {cause}.");
     }
 
     // The verbs say QUEUED, not done. Remove-MigrationBatch and Start-MigrationBatch return when

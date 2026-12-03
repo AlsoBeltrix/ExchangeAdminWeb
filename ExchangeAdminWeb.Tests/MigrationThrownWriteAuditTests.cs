@@ -165,8 +165,9 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
     }
 
     // A mailbox action whose write throws is a failed change, and mails the administrators as its other failures do. The
-    // fault enters at the pool's sign-in inside the service's write, is audited by the executor's wrapper and rethrown, and
-    // reaches the executor's own catch, which sets the page's message - with the mail sent on the way.
+    // fault enters at the pool's sign-in inside the service's write - before the command (never sent) or at the retry's
+    // sign-in after it (sent, then a throw) - is audited by the executor's wrapper and rethrown, and reaches the executor's
+    // catch around the write, which mails and sets the page's message by the audit's own classification.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -200,6 +201,14 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
         Assert.Equal(Ticket, mail.Ticket);
         Assert.Equal([$"Mailbox={Address}"], mail.Rows);
         Assert.Equal(shown.Message, mail.Error);
+        // The mail says what the audit row files: a command never sent FAILED, one sent and then thrown NOT CONFIRMED,
+        // with the page and the mail telling the administrator to look before retrying.
+        Assert.Equal(afterTheCommand, mail.OutcomeUnknown);
+        var (subject, _) = EmailService.ModuleNotificationMail("operator", "192.0.2.7", mail.Action, mail.Success, mail.Ticket,
+            new Dictionary<string, string>(), mail.Error, mail.OutcomeUnknown);
+        Assert.Contains(afterTheCommand ? " - NOT CONFIRMED - " : " - FAILED - ", subject, StringComparison.Ordinal);
+        Assert.Equal(afterTheCommand, shown.Message.Contains("Look at Migration Status before retrying.", StringComparison.Ordinal));
+        Assert.Equal(afterTheCommand, shown.Message.StartsWith("Whether the change was made could not be confirmed:", StringComparison.Ordinal));
     }
 
     // A bulk run that throws part-way: the rows written as the earlier actions returned stay, the action in flight gets its

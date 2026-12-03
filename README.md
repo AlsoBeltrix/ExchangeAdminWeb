@@ -92,7 +92,9 @@ Check migration eligibility and create move batches between Exchange Online and 
   batch ("Not authorized to StopMigrationUser on bob@...; it was not sent."), and the selection-wide "nothing was done"
   is only the banner of a refusal before the first write. Approve asks before each of its up to seven writes; one
   stopped after some of them says "stopped part-way" and names the steps applied and the steps not attempted, recorded
-  and mailed as that
+  and mailed as that. A single mailbox's action that throws is mailed as its record files it: FAILED when the command
+  was never sent; NOT CONFIRMED when it was sent and then threw, with "Whether the change was made could not be
+  confirmed ... Look at Migration Status before retrying." on the page and in the mail
 - **A selection's summary counts each outcome apart** - queued, stopped part-way, not confirmed, refused, not attempted
   - in the banner, the activity and the administrators' mail (a row per count beside `Succeeded`). A command whose
   answer never came back is "Not confirmed: Exchange's answer to the command was not received (...)", filed

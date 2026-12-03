@@ -611,8 +611,11 @@ internal sealed class MigrationStubExchange : IDisposable
     {
         private readonly List<AdminMail> _mails = [];
 
-        /// <summary>One administrators' notification as the page asked for it: its rows in the order given.</summary>
-        public sealed record AdminMail(string Action, bool Success, string Ticket, IReadOnlyList<string> Rows, string? Error);
+        /// <summary>
+        /// One administrators' notification as the page asked for it: its rows in the order given, and whether it was sent
+        /// as an outcome that is not known (its subject then says NOT CONFIRMED rather than FAILED).
+        /// </summary>
+        public sealed record AdminMail(string Action, bool Success, string Ticket, IReadOnlyList<string> Rows, string? Error, bool OutcomeUnknown = false);
 
         /// <summary>Every notification, in the order sent.</summary>
         public IReadOnlyList<AdminMail> Mails
@@ -632,7 +635,7 @@ internal sealed class MigrationStubExchange : IDisposable
             string ticketNumber, IReadOnlyDictionary<string, string> details, string? errorDetail = null, bool outcomeUnknown = false)
         {
             lock (_mails)
-                _mails.Add(new AdminMail(action, success, ticketNumber, details.Select(row => $"{row.Key}={row.Value}").ToList(), errorDetail));
+                _mails.Add(new AdminMail(action, success, ticketNumber, details.Select(row => $"{row.Key}={row.Value}").ToList(), errorDetail, outcomeUnknown));
             return throws
                 ? Task.FromException(new InvalidOperationException("the mail relay refused the message"))
                 : Task.CompletedTask;
