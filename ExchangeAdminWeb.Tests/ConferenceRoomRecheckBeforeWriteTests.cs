@@ -398,6 +398,44 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
+    // Set-Place's read-back confirms only what the place reports, compared as each property's type: a Building the answer
+    // omits does not confirm a clear, a floor typed "02" is the floor 2 reported, and a reported null confirms a clear.
+    [Theory]
+    [InlineData("building omitted", false)]
+    [InlineData("floor as a number", true)]
+    [InlineData("building null", true)]
+    public async Task ASetPlaceWhoseReplyIsLost_IsConfirmedOnlyByWhatThePlaceReports(string answer, bool confirmed)
+    {
+        _h.Failures["Set-Place"] = new TaskCanceledException(LostReply);
+        if (answer == "floor as a number")
+            RecheckBeforeWriteHarness.SetField(_page.Value, "floor", "02");
+        _h.AtCall = command =>
+        {
+            if (command != "Set-Place")
+                return;
+            _h.ReadAnswers["Get-Place"] = answer switch
+            {
+                "building omitted" => new Hashtable { ["Capacity"] = 8, ["Floor"] = 2, [ExchangeWriteHarness.OmittedProperties] = new[] { "Building" } },
+                "floor as a number" => new Hashtable { ["Building"] = "", ["Capacity"] = 8, ["Floor"] = 2 },
+                _ => new Hashtable { ["Building"] = null, ["Capacity"] = 8, ["Floor"] = 2 },
+            };
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Equal(confirmed, banner.Success);
+        Assert.Equal(!confirmed, banner.Undetermined);
+        if (confirmed)
+        {
+            Assert.Contains("Set-ADUser", Sent());
+        }
+        else
+        {
+            Assert.DoesNotContain("Set-ADUser", Sent());
+            Assert.Contains("Read back, the room's place does not show the values sent.", banner.Message, StringComparison.Ordinal);
+        }
+    }
+
     // Each write is read by its own failure: a time zone whose reply was lost and that read back as set does not make
     // Exchange's refusal of the working hours after it read as not known.
     [Fact]

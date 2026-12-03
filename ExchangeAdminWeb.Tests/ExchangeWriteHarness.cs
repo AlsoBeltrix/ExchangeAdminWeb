@@ -609,6 +609,12 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public Hashtable ReadAnswers { get; } = Hashtable.Synchronized(new Hashtable(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
+    /// The key of a <see cref="ReadAnswers"/> entry for <c>Get-Place</c> whose value names the properties the answer
+    /// leaves out altogether - not empty, absent.
+    /// </summary>
+    public const string OmittedProperties = "__Omitted";
+
+    /// <summary>
     /// Exchange Online's default page for <c>Get-DistributionGroupMember</c>: the most members a read
     /// without <c>-ResultSize</c> returns. A test list one longer has a member only the whole list shows.
     /// </summary>
@@ -1847,7 +1853,8 @@ internal sealed class ExchangeWriteHarness : IDisposable
             if ($null -ne (Find-StandInMailbox $Identity)) {
                 $place = @{ City = ''; Building = ''; Capacity = 0; Floor = ''; FloorLabel = ''; DisplayDeviceName = ''; VideoDeviceName = ''; CountryOrRegion = ''; State = '' }
                 $answer = $global:ReadAnswers['Get-Place']
-                if ($answer) { foreach ($key in $answer.Keys) { $place[$key] = $answer[$key] } }
+                if ($answer) { foreach ($key in $answer.Keys) { if ($key -ne '__Omitted') { $place[$key] = $answer[$key] } } }
+                if ($answer -and $answer.ContainsKey('__Omitted')) { foreach ($name in @($answer['__Omitted'])) { $place.Remove("$name") } }
                 [pscustomobject]$place
             }
         }

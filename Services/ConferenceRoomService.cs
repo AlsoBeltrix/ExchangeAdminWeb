@@ -1088,14 +1088,35 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         if (place is null)
             return "The room's place could not be read back.";
 
-        string Read(string name) => place.Properties[name]?.Value?.ToString() ?? "";
-        var shown = Read("Building") == building
-            && Read("Capacity") == capacity.ToString(CultureInfo.InvariantCulture)
-            && Read("Floor") == floor
-            && (string.IsNullOrWhiteSpace(floorLabel) || Read("FloorLabel") == floorLabel)
-            && (string.IsNullOrWhiteSpace(displayDevice) || Read("DisplayDeviceName") == displayDevice)
-            && (string.IsNullOrWhiteSpace(videoDevice) || Read("VideoDeviceName") == videoDevice);
-        return shown ? null : "Read back, the room's place does not show the values sent.";
+        // Each property sent must be on the answer, and compare as its type: Set-Place takes Building and the labels as
+        // text and Capacity and Floor as whole numbers. A property the answer omits, or one that cannot be compared,
+        // shows nothing; a text sent empty - a clear - is shown by an empty or a null value.
+        object? Reported(string name, out bool present)
+        {
+            var property = place.Properties[name];
+            present = property is not null;
+            return property?.Value is PSObject wrapped ? wrapped.BaseObject : property?.Value;
+        }
+        bool ShowsText(string name, string sent)
+        {
+            var value = Reported(name, out var present);
+            return present && (string.IsNullOrEmpty(sent) ? string.IsNullOrEmpty(value?.ToString()) : value?.ToString() == sent);
+        }
+        static bool WholeNumber(object? value, out long number)
+        {
+            number = 0;
+            return value is not null
+                && long.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
+        }
+        bool ShowsNumber(string name, string sent) =>
+            WholeNumber(sent, out var asked) && WholeNumber(Reported(name, out var present), out var shown) && present && shown == asked;
+        var matches = ShowsText("Building", building)
+            && ShowsNumber("Capacity", capacity.ToString(CultureInfo.InvariantCulture))
+            && ShowsNumber("Floor", floor)
+            && (string.IsNullOrWhiteSpace(floorLabel) || ShowsText("FloorLabel", floorLabel))
+            && (string.IsNullOrWhiteSpace(displayDevice) || ShowsText("DisplayDeviceName", displayDevice))
+            && (string.IsNullOrWhiteSpace(videoDevice) || ShowsText("VideoDeviceName", videoDevice));
+        return matches ? null : "Read back, the room's place does not show the values sent.";
     }
 
     /// <summary>

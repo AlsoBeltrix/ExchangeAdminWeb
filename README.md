@@ -1392,7 +1392,9 @@ Room mailbox metadata configuration and booking policy management.
     confirmed: ..." in the step list (marked `?`), never failed: the row stops there, says "whether <it> was set is not
     known", is filed `Undetermined`, mailed NOT CONFIRMED, and ends "Check the room in Exchange Online before
     re-running." Set-Place and the time zone are read back once on the same connection (Get-Place,
-    Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done; the room's add
+    Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
+    present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
+    is shown by an empty or null value, never by a property the answer leaves out); the room's add
     reads the list again, as it does after any failed add: a list that holds the room is "Already in '<list>'", one
     that does not is "Read again, the list did not show the room.", and one that cannot be read is "The list could not
     be read again, so whether it holds the room is not known.". A list the row created is named, with the identity
