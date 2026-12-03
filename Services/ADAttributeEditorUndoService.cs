@@ -371,9 +371,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
             var reversalOperationId = _operationTrace.CurrentOperationId;
             scope.Complete(true);
 
-            _logger.LogInformation(
+            // The reversal is written and recorded as done: a log call that throws must not reach the catch
+            // below, which would record a failed undo of a change the directory did reverse.
+            AuthorizationRecheck.Report(() => _logger.LogInformation(
                 "Undo completed for ADAttributeEditor operation {OriginalOperationId} on {Target} by {User}",
-                originalOperationId, target, performedBy);
+                originalOperationId, target, performedBy));
 
             return new UndoResult(true, null, reversalOperationId);
         }
