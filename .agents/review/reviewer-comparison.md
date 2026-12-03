@@ -2292,3 +2292,9 @@ with each module's own precedence for cancellation, its `finally` mail and its r
 only within one scope), slices by module family as the re-check batch was done, each with its own review, and
 the runner's six actions as candidates that must reproduce their page in tests or stay. If revision 3's
 review again blocks, the obstacle goes to the owner as it is, with the supervisor's recommendation.
+
+## Package Y, merge 5c3f21b2 - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 7cbbd618 .. head 5c3f21b2;
+2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
+UNREVIEWED, not clean.

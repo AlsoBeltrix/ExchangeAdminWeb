@@ -2621,6 +2621,38 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   marginal. Its SECOND Codex plan review is running; the exec summary goes to the owner after it, one question
   at a time. (2) THE DEPLOY-BACKUP PLAN (`docs/DeployBinariesBackup-Plan.md`, branch
   `plan/deploy-binaries-backup`, a Fable planner, `brief-pw.md`): in work.
+  (dz) THE PHASE 4 PLAN'S SECOND REVIEW: NOT READY (13 HIGH, 1 MEDIUM; verbatim
+  `.agents/review/operation-runner-plan-r2-codex-2026-12-02.md`). Revision 3 asked of the planner on a
+  module-by-module footing (the rules stated once as what must be true; a table per module of what changes and
+  what is kept; slices by module family, each with its own review; the runner's six actions as candidates).
+  If its review blocks again the obstacle goes to the owner as it is, with the supervisor's recommendation.
+  (ea) PACKAGE Y MERGED 5c3f21b2 (app 2.37.71 at 50d2f532; Calendar Permissions 1.5.9, Mailbox Permissions
+  1.9.9, MFA Reset 1.6.17, Risky Users 1.6.16, Intune Devices 1.6.16, Account Lockout Remediation 1.3.13). The
+  agent's gate stands (it merged master 2.37.70; master's code did not move after except the deploy-backup
+  merge and its revert, which cancel): build 17 warnings; 13075 xUnit = 13029 + 46; format; diff-check; ASCII.
+  The merged tree differs from the gated one ONLY by that revert (the branch had merged master while the
+  deploy-backup change was in; master's revert stands - `deploy.ps1` and `tests/ps` are identical to
+  69d543ce, checked). Five items: (1) the seven permission mails on the row-shaped call - subject `[Admin]
+  <action> - SUCCESS|FAILED - Ticket #<t>`, heading the action name, the rows Target Mailbox / Affected User /
+  Permission Type; the old overload and `AdminNotificationMail` deleted; a tripwire by parameter shape and by
+  the old heading and subject text; SHARED CHANGE: the row-shaped mail's Error row turns line breaks into
+  `<br>` for every module's mail; an outcome not known still goes out as `<action>_UNCONFIRMED` under FAILED,
+  as before; (2) Mailbox Permissions' Send As alone (grant, removal, and a well-known principal's removal):
+  the ask before the reads is a check only, the claim is made at the Send As write after the cancel is looked
+  at again - local to `MailboxPermissionService`, the shared piece unchanged; (3) MFA Reset, Risky Users and
+  Intune Devices refuse through `GraphClientLookup.ClientOrThrow` and say the cause in the other modules'
+  words (Service Health already did); (4) Account Lockout's typed confirmation trimmed, any case; (5) the
+  leave prompt: "Leaving will not stop the operation in progress: it carries on, any change it makes is
+  recorded as usual, and a lookup's result is simply not shown." A25 NOT DONE, BY THE SUPERVISOR'S DECISION:
+  `PermissionValidator.IsUserExcludedAsync` stays. The agent tried; the public path spends the change
+  watcher's first poll inside the first validation (the validator initialises twice per call), so the test of
+  "a change made before the first poll is seen" cannot be driven through it without a production change to the
+  validator's polling - and changing a fail-closed validator's polling to delete a test seam is not the
+  correct trade. The ledger's A25 row keeps "declined" with this reason; the owner may overturn. REVIEW
+  RUNNING: Codex general pass and narrow write pass on 7cbbd618..5c3f21b2. OWNER'S DEV CHECKS: a real admin
+  mail for a single permission change and for a CSV run (subject, heading, the several-line Error row); Send
+  As alone against real on-premises Exchange; each Graph module's sentence with a missing or wrong Secret ID;
+  the leave prompt in the browser; Account Lockout's confirmation on dev (the module is disabled in production).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2687,7 +2719,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.70). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.71). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
