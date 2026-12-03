@@ -3179,6 +3179,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   stays the name read inside the send's check (where a name that cannot be read refuses the submission); a
   name read from the live identity AFTER a check is replaced by the check's own string; a later check of
   the same click names the account that clicked; a ticket refusal before any check keeps the page-load name.
+  (fe) PACKAGE V2: BOTH AGENTS HANDED BACK; ONLY MIGRATION IS LEFT (2026-12-03). P finished its eight pages
+  and README (tip 9365c0ec, 13476 = 13394 + 82, its gates green); Q finished ten of eleven (tip 85001f58,
+  13558 = 13394 + 164, its gates green) and stopped before Migration for context. The supervisor combined
+  them on `fix/queue-v2-click-actor` (merge 836cf084; only `Modules/ModuleCatalog.cs` was touched by both;
+  master's code has not moved since the branch point) - NOT yet gated as one tree: the Migration agent
+  (`brief-qv2click-migration.md`, Opus, same worktree) runs the combined baseline first (expected 13640) and
+  hands back at once if it differs. `fix/queue-v2-click-actor-b` and its worktree `qv2b` go once the package
+  is on master. TRIAGED against the code: Account Lockout's service takes the name from the page's own first
+  check (no second check); Message Trace's job owner was in fact read from the live identity AFTER the check
+  (the brief said inside it - wrong) and now comes from the check's own string with the same fallback -
+  accepted, same rule as the other pages. LEFT, for the review to weigh (UNVERIFIED how a throw there ends):
+  the self-grant check in `Services/PermissionValidator.cs` reads the operator's name from the live identity
+  after the click's check, on Calendar and Mailbox Permissions grants; Admin Event Log reads the name from the
+  auth state BEFORE its check for the pre-check refusal rows (a name that throws there is recorded "unknown").
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
