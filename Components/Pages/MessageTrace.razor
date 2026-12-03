@@ -1428,6 +1428,10 @@
         // The ticket the job and its record carry, read before the permission check's await: the box is not
         // disabled while a submit runs.
         var ticket = ticketNumber;
+        // The account every row of this click names, and the address beside it: the page's own until the click's first ask,
+        // then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // What the submission is allowed on: the module's permission and Trace Search beside it, the two the job's
@@ -1443,16 +1447,19 @@
             // the default recipient. An address the operator typed is kept as typed. Asked here, before that account's
             // address is looked up on its behalf.
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 detailActionError = firstAsk.Refusal.Message;
                 // Recorded under the account this ask read, not the one that opened the page.
-                Audit.LogLookupAction(firstAsk.AccountRead ?? "Unknown", clientIpAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
+                Audit.LogLookupAction(actor, actorAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
                     ticket, firstAsk.Refusal.Extra());
                 return;
             }
 
-            var submitter = firstAsk.Operator.Identity?.Name is { Length: > 0 } askedName ? askedName : currentUser;
+            // The job's owner: the account the ask read, or, when it read none, the account the page was opened with.
+            var submitter = firstAsk.AccountRead is { Length: > 0 } askedName ? askedName : currentUser;
             var submitterSid = firstAsk.Operator.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
             var submitterEmail = userEmail;
             if (!string.Equals(submitterSid, operatorSid, StringComparison.OrdinalIgnoreCase))
@@ -1536,7 +1543,7 @@
             if (sent.Refusal is { } refusal)
             {
                 detailActionError = refusal.Message;
-                Audit.LogLookupAction(submitter, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, refusal.Recorded, ticket,
+                Audit.LogLookupAction(actor, actorAddress, "MessageTrace_DetailEmailJob", target, false, refusal.Recorded, ticket,
                     refusal.Extra());
                 return;
             }
@@ -1548,12 +1555,12 @@
             emailJobSubmitted = true;
             AuthorizationRecheck.Report(() => exportActivity.Complete(true, $"Queued as job {jobId}."));
             var notified = recipients.Count == 0 ? "no notification" : string.Join(", ", recipients);
-            Audit.LogLookupAction(submitter, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {jobId}; notify: {notified}", ticket);
+            Audit.LogLookupAction(actor, actorAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {jobId}; notify: {notified}", ticket);
         }
         catch (Exception ex)
         {
             detailActionError = ex.Message;
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, ex.Message, ticket);
+            Audit.LogLookupAction(actor, actorAddress, "MessageTrace_DetailEmailJob", target, false, ex.Message, ticket);
         }
         finally
         {
