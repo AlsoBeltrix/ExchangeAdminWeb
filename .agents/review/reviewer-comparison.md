@@ -2155,3 +2155,33 @@ what a tab does after a check that could not be made (`.agents/state.md`, "OPEN 
 Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 3a0bf5ea .. head 87bdab26;
 2026-12-02; one general pass with the fail-open lens. Until it returns and is triaged here the range is
 UNREVIEWED, not clean.
+
+## The phase 4 plan (docs/OperationRunner-Plan.md, draft 03e26e24) - cross-family (Codex) plan review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base def601fa .. head
+03e26e24; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/operation-runner-plan-codex-2026-12-02.md`.
+
+Verdict: DO NOT APPROVE THIS DRAFT. 14 HIGH, 1 MEDIUM, against the plan's claims and its exec summary: the
+inventory count (49 / 9 / 40) does not add up and mixes units; "permission, then ticket" opens a window on
+pages that asked the permission after the awaited ticket check (a protection verdict disclosed, a mail sent,
+on a permission since withdrawn) and loses the plain missing-ticket message during a directory outage; the
+"refuse what needs no lookup first" step would drop audit rows some pages write today; the runner's ticket
+switch could weaken a gate, and Cloud Password Reset's own validator is not the ordinary gate; the owner's
+recorded words are "one action name for a check that throws before the write" and the draft standardises a
+field instead; a raw exception message in the banner and audit discloses what some modules withhold; "nothing
+was changed" is untrue after a job was queued, after a first of two writes, or after a password was changed
+and its delivery failed; the runner can turn a known outcome into "not confirmed" (a throw while building the
+mail) or invent uncertainty before a request was sent; none of the nine "fits as it is" without changing a
+row, a mail or a timing (Risky Users and Out of Office least of all); the summary's "you stop getting failed
+mails" is untrue of several paths and one gains a mail; the trace change can record success for a failed
+Account Lockout sweep and let steps follow the completion; the trace and the audit can name different
+operators; the runner under `Services/` fails the existing tripwire that no service asks a permission on its
+own. Found sound: permission before an external ticket lookup as an opening; keeping the service's own last
+ask; keeping multi-write, staged and job-owned work out of a simple runner; the three protection exemptions
+exactly as ruled. The reviewer adds that the owner's November ruling and the approved outline's limit ("a
+module is not moved if its flow does not fit") already decide the question the draft puts to him as A or B.
+
+Supervisor (2026-12-02): the draft is NOT put to the owner. It goes back to the planner for revision 2: each
+finding checked against the code by the planner (accepted, or disputed with the lines), the supervisor then
+checks the disputed ones; the corrected plan gets one more plan review before its exec summary goes to him.
