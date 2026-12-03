@@ -323,6 +323,16 @@ public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRe
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Operator))]
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(false, nameof(Refusal))]
     public bool Granted => Operator is not null && Refusal is null;
+
+    /// <summary>
+    /// The name of the signed-in account this ask read, granted or refused - so a refusal can be recorded under the account
+    /// that made the click. Null when no signed-in account was read: the circuit was marked revoked before the read, the
+    /// read itself failed or did not answer, or the principal read was not signed in.
+    /// </summary>
+    public string? AccountRead { get; init; }
+
+    internal static string? NameOf(ClaimsPrincipal? read) =>
+        read?.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name } ? name : null;
 }
 
 /// <summary>What a requirement added with <see cref="WritePermission.Also"/> is asked with: the operator as read for this ask.</summary>
@@ -498,9 +508,10 @@ public sealed class WritePermission
         if (!made)
             return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)));
 
+        var accountRead = OperatorRecheck.NameOf(answer.Read);
         return (AccountChangedRefusal(answer.Account) ?? answer.Refusal) is { } refusal
-            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck })
-            : new OperatorRecheck(answer.Operator, null);
+            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck }) { AccountRead = accountRead }
+            : new OperatorRecheck(answer.Operator, null) { AccountRead = accountRead };
     }
 
     /// <summary>
@@ -554,7 +565,9 @@ public sealed class WritePermission
     }
 
     /// <param name="Account">The signed-in account the ask read; null when it read none.</param>
-    internal readonly record struct Decision(ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal, string? Account = null);
+    /// <param name="Read">The principal the ask read, whatever it decided; null when it read none.</param>
+    internal readonly record struct Decision(
+        ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal, string? Account = null, ClaimsPrincipal? Read = null);
 
     // The account of a signed-in operator: its account SID, the one the session revalidation checks. Null for a principal
     // that is not signed in, which its policies refuse. A signed-in principal without one cannot be held to an account, so
@@ -590,11 +603,13 @@ public sealed class WritePermission
         // A circuit marked revoked keeps its principal until the revocation has been logged and audited. The mark is
         // read first, and again last for a revocation that lands while this ask runs.
         string? account = null;
+        ClaimsPrincipal? read = null;
         if (_revocation.IsRevoked)
             return Refused(_policies[0]);
 
         var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
         account = AccountOf(operatorNow);
+        read = operatorNow;
         foreach (var policy in _policies)
         {
             if (!await HoldsAsync(operatorNow, policy))
@@ -605,7 +620,7 @@ public sealed class WritePermission
         foreach (var requirement in _also)
         {
             if (await requirement(ask) is { } refusal)
-                return new Decision(null, null, refusal, account);
+                return new Decision(null, null, refusal, account, read);
         }
 
         string? servicedNote = null;
@@ -613,13 +628,13 @@ public sealed class WritePermission
         {
             var (note, refusal) = target.Decide(operatorNow);
             if (refusal is not null)
-                return new Decision(null, null, refusal, account);
+                return new Decision(null, null, refusal, account, read);
             servicedNote = note;
         }
 
-        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null, account);
+        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null, account, read);
 
-        Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy), account);
+        Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy), account, read);
     }
 
     private static WriteRefusal PolicyRefusal(Policy policy) =>
