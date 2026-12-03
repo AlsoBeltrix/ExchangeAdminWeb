@@ -619,11 +619,19 @@ try {
                 }
                 # robocopy skips a file whose size and last-write time match the backup's, and the copy
                 # of dev's appsettings.json kept dev's time, so a dev file of the same size and time
-                # would stay. The one file the settings step replaced is copied back by name; a copy
-                # that fails leaves the rollback not complete.
-                $backupAppSettings = Join-Path $backup 'appsettings.json'
-                if ($CopyAppSettings -and $settingsStepReached -and (Test-Path -LiteralPath $backupAppSettings -PathType Leaf)) {
+                # would stay. When prod had the file at the start, the one file the settings step
+                # replaced is copied back by name and its bytes compared with the backup's; a backup
+                # copy that is not there, a copy that fails or bytes that differ leave the rollback not
+                # complete. When prod had none, the mirror has removed the one this run created.
+                if ($CopyAppSettings -and $settingsStepReached -and $settingsFileAtStart) {
+                    $backupAppSettings = Join-Path $backup 'appsettings.json'
+                    if (-not (Test-Path -LiteralPath $backupAppSettings -PathType Leaf)) {
+                        throw "the backup's copy of prod's appsettings.json, $backupAppSettings, is not there, so prod's appsettings.json was not brought back and may hold dev's settings"
+                    }
                     Copy-Item -LiteralPath $backupAppSettings -Destination $prodAppSettings -Force -ErrorAction Stop
+                    if ((Get-FileHash -LiteralPath $backupAppSettings -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $prodAppSettings -Algorithm SHA256).Hash) {
+                        throw "prod's appsettings.json, $prodAppSettings, does not match the backup's copy, $backupAppSettings, after it was copied back, so it may hold dev's settings"
+                    }
                 }
                 $rollbackCopySucceeded = $true
             }

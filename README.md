@@ -2607,9 +2607,10 @@ prod's, never `logs` or `config`. Prod's settings files (`appsettings*.json`) ar
 so an edit made after the backup survives - except when the run was started with
 `-CopyAppSettings` and had reached its settings step: it was told to replace prod's settings with
 dev's, so the rollback mirror then includes them (one the copy created where prod had none is
-removed), and the backup's `appsettings.json` is then copied over prod's by name, because robocopy
-skips a file whose size and time match and dev's copy keeps dev's time. A copy back that fails
-leaves the rollback not complete.
+removed), and when prod had one at the start the backup's `appsettings.json` is then copied over
+prod's by name and compared byte for byte, because robocopy skips a file whose size and time match
+and dev's copy keeps dev's time. A backup copy that is not there, a copy back that fails or bytes
+that differ leave the rollback not complete.
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
 is excluded by its full path as a file and as a folder, so the rollback copies nothing from that
 path into the site folder, whatever stands there. The rollback is
