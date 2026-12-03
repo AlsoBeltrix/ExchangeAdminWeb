@@ -683,11 +683,13 @@
 
             // Asked here first, so an operator without the permission is refused before the member and the group are
             // looked up and put through the protection check on their behalf. The service asks all of it again - with
-            // the member's and the group's servicer grants - as the last thing it awaits before the write.
+            // the member's and the group's servicer grants - as the last thing it awaits before the write. Refused at the
+            // click's first ask (a single add), the row names the account that ask read; refused when a batch asks again
+            // for this member, it is recorded as the batch's other rows are.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
                 return await RefusedRowAsync("GroupManagement_AddMember", group, memberLabel, ticket, addExtra, firstAsk.Refusal, sendAdminEmail, "Member Added", memberLabel,
-                    firstAsk.AccountRead ?? "Unknown");
+                    firstAsk.Refusal.AtRecheck ? null : firstAsk.AccountRead ?? "Unknown");
 
             // Protected-principal enforcement lives in GroupManagementService.AddMemberAsync
             // (CheckProtectedAsync plus the unconditional resolved-principal gate, gmn-6): it
@@ -871,11 +873,12 @@
             // gmn-9: GUID and DN travel in EVERY audit branch, not just this one.
             var removeExtra = new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid, ["memberDn"] = listed.DistinguishedName };
 
-            // Asked here first, before the lookups made on the operator's behalf; the service asks again last: see AddOneAsync.
+            // Asked here first, before the lookups made on the operator's behalf; the service asks again last, and the row's
+            // account is chosen: see AddOneAsync.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
                 return await RefusedRowAsync("GroupManagement_RemoveMember", group, listed.DisplayName, ticket, removeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", member,
-                    firstAsk.AccountRead ?? "Unknown");
+                    firstAsk.Refusal.AtRecheck ? null : firstAsk.AccountRead ?? "Unknown");
 
             // Protected-principal enforcement lives in GroupManagementService.RemoveMemberAsync
             // (CheckProtectedAsync plus the unconditional resolved-principal gate, gmn-6); see
