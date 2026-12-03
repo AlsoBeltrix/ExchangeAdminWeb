@@ -234,15 +234,23 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // counted from the job's recorded rows - never from this processor's own run, which a job the next start
         // completes after a restart did not make. Rows that cannot be read are said as that, not as none.
         string unknown;
+        // How many recorded rows are outcomes not known; null when the rows could not be read.
+        int? unknownRows = 0;
         try
         {
-            unknown = job.PartialCount > 0 ? OutcomeUnknownNote(_jobRows.GetRows(job.Id)) : "";
+            var rows = job.PartialCount > 0 ? _jobRows.GetRows(job.Id) : [];
+            unknown = OutcomeUnknownNote(rows);
+            unknownRows = rows.Count(IsOutcomeUnknown);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "The rows of bulk job {Job} could not be read for its completion notice", job.Id);
             unknown = OutcomeUnknownNotCounted;
+            unknownRows = null;
         }
+        // A job that ran to its end whose only incomplete rows are outcomes not known is mailed NOT CONFIRMED, not FAILED.
+        var onlyNotKnown = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount > 0
+            && unknownRows == job.PartialCount;
         var summary =
             $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed " +
             $"of {job.TotalRows} ({job.Status}).";
@@ -255,7 +263,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                 ["Result"] = summary,
                 ["JobId"] = job.Id
             },
-            success ? null : summary);
+            success ? null : summary,
+            outcomeUnknown: onlyNotKnown);
     }
 
     // -------------------------------------------------------------------------

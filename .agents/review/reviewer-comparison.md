@@ -2138,3 +2138,9 @@ on-premises step and the cloud containment still goes; only a directory that ANS
 run). Gates on the merged tree at 1164da4c (12816 xUnit), MERGED 04924890, app 2.37.67, Emergency Disable 1.9.2.
 No further Codex pass (spend rule): recorded UNREVIEWED, not clean. Queued from this review, older than the
 range: the begun row's audit write is not checked; writes not pinned to a controller when the locator fails.
+
+OUTCOME, family D review, Conference Rooms (2026-12-02): the twelve admitted items repaired, none disputed.
+Supervisor-gated at 48acef5a (12849 xUnit), MERGED 42bad12a, app 2.37.68, Conference Rooms 2.22.5. No further
+Codex pass (spend rule): recorded UNREVIEWED, not clean. Found by the repair in two other modules and queued:
+a job submitted on a snapshot that holds none of the operator's groups (Message Analysis, Migration's report
+export).
