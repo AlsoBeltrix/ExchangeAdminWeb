@@ -305,6 +305,10 @@ public class RoomOperationResult
     // operation that sent nothing.
     public bool WriteSent { get; set; }
 
+    // The identity Exchange returned for a room list this operation created; null when it created none, or Exchange
+    // returned none.
+    public string? CreatedRoomListIdentity { get; set; }
+
     public List<RoomOperationStep> Steps { get; set; } = [];
     public bool AdAttributeFixRequired { get; set; }
     public string? AdAttributeDetail { get; set; }

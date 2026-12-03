@@ -1393,7 +1393,10 @@ Room mailbox metadata configuration and booking policy management.
     known", is filed `Undetermined`, mailed NOT CONFIRMED, and ends "Check the room in Exchange Online before
     re-running." Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done; the room's add
-    reads the list again, as it does after any failed add, and a list that holds the room is "Already in '<list>'". A
+    reads the list again, as it does after any failed add: a list that holds the room is "Already in '<list>'", one
+    that does not is "Read again, the list did not show the room.", and one that cannot be read is "The list could not
+    be read again, so whether it holds the room is not known.". A list the row created is named, with the identity
+    Exchange returned, in every outcome after it (a job's row keeps only the message). A
     lost create is not read back - a list is never found by its name - so the add is not attempted. Exchange Online's own
     "already a member" names the room and the list otherwise than the add (which sends their GUIDs), so on a list that
     read again does not hold the room it is "Not confirmed" too; a refusal the rule recognises stays failed. A lost

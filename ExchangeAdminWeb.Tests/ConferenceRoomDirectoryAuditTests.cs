@@ -446,6 +446,40 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         }
     }
 
+    // A job's row keeps the message, not the steps: a list the row created, and an add not confirmed after it, are both
+    // in the row's message, the list by its name and the identity Exchange returned; and a list that could not be read
+    // again is said as that.
+    [Theory]
+    [InlineData("created")]
+    [InlineData("unreadable")]
+    public async Task AJobRowWhoseAddIsNotConfirmed_SaysWhatIsKnown_InItsMessage(string apply)
+    {
+        var list = ConferenceRoomService.BuildRoomListName(Building);
+        if (apply == "created")
+        {
+            _h.MissingLists.Add(list);
+            _h.MissingLists.Add(ConferenceRoomService.BuildLegacyRoomListName(Building));
+        }
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+        if (apply == "unreadable")
+        {
+            _h.AtCall = command =>
+            {
+                if (command == "Add-DistributionGroupMember")
+                    _h.Failures["Get-DistributionGroupMember"] = ExchangeWriteHarness.ServiceError("The stand-in cannot read the list.");
+            };
+        }
+
+        await ApplyAndReadAudit("bulk");
+
+        var message = Assert.IsType<BulkJobRowOutcome>(_bulkRow).Message!;
+        Assert.StartsWith(ConferenceRoomBulkProcessor.OutcomeUnknownRow, message, StringComparison.Ordinal);
+        if (apply == "created")
+            Assert.Contains($"room list '{list}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid})", message, StringComparison.Ordinal);
+        else
+            Assert.Contains("The list could not be read again, so whether it holds the room is not known.", message, StringComparison.Ordinal);
+    }
+
     // ---- the harness ---------------------------------------------------------------------------
 
     // aud-a2r. The one admin notification the page's Room Finder apply sent: its outcome, its detail rows and its error.

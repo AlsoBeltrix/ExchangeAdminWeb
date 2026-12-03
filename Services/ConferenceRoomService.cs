@@ -963,16 +963,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // object is named for it: the audit records this in its place.
             result.DirectoryMembershipConfirmed = listResult.DirectoryMembershipConfirmed;
             result.Steps.AddRange(listResult.Steps);
+            // A list this row created is said in every outcome after it - its name and the identity Exchange returned -
+            // since a job's row keeps the message and not the steps.
+            var createdList = listResult.Steps.Any(s => s.Success && s.Stage.StartsWith("Create room list", StringComparison.Ordinal));
+            var listCreated = $"room list '{roomList.Name}' was created"
+                + (listResult.CreatedRoomListIdentity is { } createdIdentity ? $" (identity {createdIdentity})" : "");
             if (listResult.RecheckRefusal is { } listWithheld)
             {
                 // The operator's permission refused the room list's create or add at its ask: what was written before it
                 // stands and is said, and nothing after the refusal was sent.
-                var createdList = listResult.Steps.Any(s => s.Success && s.Stage.StartsWith("Create room list", StringComparison.Ordinal));
                 result.Success = false;
                 result.Partial = true;
                 result.RecheckRefusal = listWithheld;
                 result.Message = createdList
-                    ? $"Partial: room metadata was set and room list '{roomList.Name}' was created, but the room was not added to it: {listResult.Message}"
+                    ? $"Partial: room metadata was set and {listCreated}, but the room was not added to it: {listResult.Message}"
                     : $"Partial: room metadata was set, but the room was not added to room list '{roomList.Name}': {listResult.Message}";
                 return result;
             }
@@ -983,7 +987,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Success = false;
                 result.Partial = true;
                 result.Undetermined = true;
-                result.Message = $"Partial: room metadata was set, but {listResult.Message} {CheckBeforeReRunning}";
+                result.Message = $"Partial: room metadata was set{(createdList ? $" and {listCreated}" : "")}, but {listResult.Message} {CheckBeforeReRunning}";
                 return result;
             }
             if (!listResult.Success)
@@ -997,7 +1001,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // membership failed, so the room is half-configured.
                 result.Success = false;
                 result.Partial = true;
-                result.Message = $"Partial: room metadata was set, but adding the room to its room list failed: {listResult.Message} Re-run this row after fixing the cause.";
+                result.Message = createdList
+                    ? $"Partial: room metadata was set and {listCreated}, but adding the room to it failed: {listResult.Message} Re-run this row after fixing the cause."
+                    : $"Partial: room metadata was set, but adding the room to its room list failed: {listResult.Message} Re-run this row after fixing the cause.";
                 return result;
             }
         }
@@ -1199,6 +1205,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 }
                 result.Steps.Add(new RoomOperationStep { Stage = $"Create room list '{roomListName}'", Success = true });
                 listGuid = created.Count == 1 ? ReadListGuid(created[0]) : null;
+                result.CreatedRoomListIdentity = listGuid;
             }
             else if (isLegacy)
             {
@@ -1254,7 +1261,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // Not on the list, read again: an add sent and not answered - by the rule Room Type's writes are read
                     // by - is not confirmed, never failed; a refusal, and the two the row reads by their words (the room's
                     // own attributes, a list mastered on-premises), leave as they did.
-                    if (!RoomIsOnTheListNow(ps, listGuid, roomPrimary))
+                    var onTheList = RoomIsOnTheListNow(ps, listGuid, roomPrimary);
+                    if (onTheList != true)
                     {
                         // The failure's structure is read first: a reply that was lost is not confirmed whatever its
                         // words, and the two wordings are read only of a failure that is not one.
@@ -1262,7 +1270,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         if ((!replyLost && ClassifyRoomListAddFailure(ResolveFailure(addFailure).primary) != RoomListAddAction.Surface)
                             || NotAnswered(addFailure, tracker) is not { } lost)
                             throw;
-                        notConfirmed = $"{lost.NotKnownBecause} Read again, the list did not show the room.";
+                        notConfirmed = $"{lost.NotKnownBecause} " + (onTheList is null
+                            ? "The list could not be read again, so whether it holds the room is not known."
+                            : "Read again, the list did not show the room.");
                         result.Steps.Add(NotConfirmedStep($"Add to '{roomListName}'", $"Add-DistributionGroupMember was sent, and {notConfirmed}"));
                         return;
                     }
@@ -1413,18 +1423,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         return IsListMember(InvokeOptional(ps, tracker), roomPrimary);
     }
 
-    // The list's members read again after an add that failed: whether the list holds the room now. A read that fails
-    // shows nothing, and is read on a tracker of its own - the failed add's is the row's.
-    private static bool RoomIsOnTheListNow(PowerShell ps, string listGuid, string roomPrimary)
+    // The list's members read again after an add that failed, the whole list by its Guid as the add's own check reads
+    // it: true when the list holds the room now, false when it does not, null when it could not be read - any error of
+    // the read, which is read on a tracker of its own (the failed add's is the row's).
+    private static bool? RoomIsOnTheListNow(PowerShell ps, string listGuid, string roomPrimary)
     {
         try
         {
-            return ReadIsListMember(ps, new ConnectionErrorTracker(), listGuid, roomPrimary);
+            ps.AddCommand("Get-DistributionGroupMember")
+              .AddParameter("Identity", listGuid)
+              .AddParameter("ResultSize", "Unlimited")
+              .AddParameter("ErrorAction", "Stop");
+            return IsListMember(Invoke(ps, new ConnectionErrorTracker()), roomPrimary);
         }
         catch (Exception)
         {
             ps.Commands.Clear();
-            return false;
+            return null;
         }
     }
 

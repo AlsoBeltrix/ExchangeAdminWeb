@@ -190,7 +190,7 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
 
         Assert.Contains("New-DistributionGroup", Sent());
         Assert.DoesNotContain("Add-DistributionGroupMember", Sent());
-        AssertThePartial(banner, $"Partial: room metadata was set and room list '{List}' was created, but the room was not added to it: "
+        AssertThePartial(banner, $"Partial: room metadata was set and room list '{List}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid}), but the room was not added to it: "
             + "Not attempted: the re-check of your permission refused it (Authorization denied).");
     }
 
@@ -417,6 +417,58 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.StartsWith($"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: ", banner.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("msExchRemoteRecipientType", RenderedText(), StringComparison.Ordinal);
         Assert.Equal("Undetermined", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+    }
+
+    [Fact]
+    public async Task AnAddWhoseReplyIsLost_OnAListThatCannotBeReadAgain_SaysThat_NotThatTheListLacksTheRoom()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException(LostReply);
+        _h.AtCall = command =>
+        {
+            if (command == "Add-DistributionGroupMember")
+                _h.Failures["Get-DistributionGroupMember"] = ExchangeWriteHarness.ServiceError("The stand-in cannot read the list.");
+        };
+
+        var banner = await SetUpTheRoom();
+
+        var said = $"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: {NotKnown} "
+            + "The list could not be read again, so whether it holds the room is not known. Check the room in Exchange Online before re-running.";
+        Assert.True(banner.Undetermined);
+        Assert.Equal(said, banner.Message);
+        Assert.DoesNotContain("did not show the room", banner.Message, StringComparison.Ordinal);
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "error"));
+        Assert.Contains(said, RenderedText());
+    }
+
+    [Fact]
+    public async Task AListCreated_ThenAnAddWhoseReplyIsLost_SaysTheCreationAndItsIdentity()
+    {
+        WithTheRoomList("no list yet");
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException(LostReply);
+
+        var banner = await SetUpTheRoom();
+
+        var said = $"Partial: room metadata was set and room list '{List}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid}), "
+            + $"but whether the room was added to room list '{List}' is not known: {NotKnown} Read again, the list did not show the room. "
+            + "Check the room in Exchange Online before re-running.";
+        Assert.True(banner.Undetermined);
+        Assert.Equal(said, banner.Message);
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "error"));
+        Assert.Equal(said, Assert.Single(_r.AdminNotices()).Error);
+    }
+
+    [Fact]
+    public async Task AListCreated_ThenAnAddExchangeRefuses_SaysTheCreationAndItsIdentity()
+    {
+        WithTheRoomList("no list yet");
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused("The stand-in refuses the change.");
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Undetermined);
+        Assert.StartsWith($"Partial: room metadata was set and room list '{List}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid}), "
+            + "but adding the room to it failed: ", banner.Message, StringComparison.Ordinal);
     }
 
     [Fact]
