@@ -3199,13 +3199,15 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         # exchangeadmin.*.db anywhere, and tells the operator where the backup is.
         $rollbackBlock = [regex]::Match($s.Text, '(?s)Rolling back prod binaries from backup.*?Rolled back prod binaries').Value
         $rollbackBlock | Should -Not -BeNullOrEmpty
-        $rollbackBlock | Should -Match "'/XD' 'logs' 'config'" `
+        $rollbackBlock | Should -Match "\`$rollbackXd = @\('/XD', 'logs', 'config'\)" `
             -Because 'the rollback mirror must leave config\ alone'
         $rollbackBlock | Should -Match "if \(-not \(\`$CopyAppSettings -and \`$settingsStepReached\)\) \{ \`$rollbackExcludes \+= 'appsettings\*\.json' \}" `
             -Because 'the rollback mirror leaves the settings files alone, as the forward mirror does, unless this run replaced them with dev''s'
         $rollbackBlock | Should -Match 'if \(\$prodDbBackup\) \{ \$rollbackExcludes \+= \$prodDbBackup \}' `
             -Because 'the database backup is excluded by the full path the backup helper returned'
-        $rollbackBlock | Should -Match "& robocopy \`$backup \`$prod '/MIR' @rollbackXf '/XD' 'logs' 'config'"
+        $rollbackBlock | Should -Match 'if \(\$prodDbBackup\) \{ \$rollbackXd \+= \$prodDbBackup \}' `
+            -Because '/XF matches only files: the same path is excluded as a folder too'
+        $rollbackBlock | Should -Match "& robocopy \`$backup \`$prod '/MIR' @rollbackXf @rollbackXd"
         $rollbackBlock | Should -Not -Match 'Test-SqliteConfigDbIntegrity' `
             -Because 'nothing is restored, so nothing is re-checked'
         $rollbackBlock | Should -Match 'NOT restored by the rollback.*A verified pre-promotion backup is at \$prodDbBackup' `

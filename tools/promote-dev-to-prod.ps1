@@ -546,7 +546,7 @@ try {
         } else {
             "/XF appsettings*.json (prod's settings files are left as they are)"
         }
-        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool $ProdAppPoolName is started again"
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config and that same full path, so nothing at it is copied, file or folder. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool $ProdAppPoolName is started again"
     }
 } catch {
     $promotionFailed = $true
@@ -575,8 +575,9 @@ try {
                 # jobs database or a per-instance config DB, and the shared config database (outside
                 # the publish folder) was never changed by this promotion. Restoring the verified DB
                 # backup would roll back dev's live data too, so it is a deliberate manual act; the
-                # backup of it in the backup folder is excluded by its full path, so it is never
-                # copied into the site folder. The settings files are excluded as the forward mirror
+                # backup of it in the backup folder is excluded by its full path under /XF and /XD
+                # both, since /XF matches only files, so nothing at that path is copied into the site
+                # folder, file or folder. The settings files are excluded as the forward mirror
                 # excludes them, unless this run was told to replace them with dev's and got as far
                 # as doing so: then they come back from the backup, and one the copy created where
                 # prod had none is purged.
@@ -585,7 +586,9 @@ try {
                 if ($prodDbBackup) { $rollbackExcludes += $prodDbBackup }
                 $rollbackXf = @()
                 if ($rollbackExcludes.Count -gt 0) { $rollbackXf = @('/XF') + $rollbackExcludes }
-                & robocopy $backup $prod '/MIR' @rollbackXf '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+                $rollbackXd = @('/XD', 'logs', 'config')
+                if ($prodDbBackup) { $rollbackXd += $prodDbBackup }
+                & robocopy $backup $prod '/MIR' @rollbackXf @rollbackXd '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
                 $rollbackCopyAnswered = $true
                 # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {

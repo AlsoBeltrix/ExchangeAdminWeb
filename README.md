@@ -2609,7 +2609,8 @@ so an edit made after the backup survives - except when the run was started with
 dev's, so the rollback mirror then includes them, and robocopy's own comparison of size and time
 decides which it copies back from the backup (one the copy created where prod had none is removed).
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
-is excluded by its full path, so the rollback never copies it into the site folder. The rollback is
+is excluded by its full path as a file and as a folder, so the rollback copies nothing from that
+path into the site folder, whatever stands there. The rollback is
 complete only if its robocopy exits 0 to 7 and an `appsettings.json` that was there at the start is
 still a file; a check that cannot be made counts as not complete. Prod is always started: once the
 promotion has asked prod's pool to stop, it starts it again at the end however the promotion and

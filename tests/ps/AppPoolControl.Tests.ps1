@@ -2491,7 +2491,10 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 }
                 if ($t.Vanish) { Remove-Item -LiteralPath $t.ProdSettings -Force }
                 if ($t.DbVanish -or $t.DbIsDir) { Remove-Item -LiteralPath (Join-Path $t.Backup $t.DbName) -Force }
-                if ($t.DbIsDir) { New-Item -ItemType Directory -Path (Join-Path $t.Backup $t.DbName) | Out-Null }
+                if ($t.DbIsDir) {
+                    New-Item -ItemType Directory -Path (Join-Path $t.Backup $t.DbName) | Out-Null
+                    Set-Content -LiteralPath (Join-Path $t.Backup "$($t.DbName)\inside.txt") -Value 'a file in the folder'
+                }
                 if ($t.NoBackup) { Remove-Item -LiteralPath $t.Backup -Recurse -Force }
                 # The live config database changes after its backup, as the running instances write to it.
                 if (Test-Path -LiteralPath $t.LiveDb -PathType Leaf) {
@@ -2787,12 +2790,30 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Output | Should -Match ([regex]::Escape("Its verified pre-promotion backup was taken to $($r.DbBackup), which is not there now."))
     }
 
+    It 'a folder standing where the database backup file was: the rollback copies nothing from that path into prod' {
+        # robocopy's /XF matches files only, so a folder at the excluded path would be mirrored into
+        # the site folder; the rollback names that path under /XD as well.
+        $r = Invoke-TPromotion -Mirror 'fails' -DbBackupIsDir $true
+        Test-Path -LiteralPath (Join-Path $r.Backup "$($r.DbName)\inside.txt") -PathType Leaf | Should -BeTrue -Because 'the folder is really there in the backup'
+        Test-Path -LiteralPath (Join-Path $r.Prod $r.DbName) | Should -BeFalse -Because 'nothing at the database backup''s path reaches the site folder, file or folder'
+        $xd = [array]::IndexOf($r.RollbackArgs, '/XD')
+        $xd | Should -BeGreaterThan 0
+        @($r.RollbackArgs[$xd..($r.RollbackArgs.Count - 1)]) | Should -Contain $r.DbBackup -Because 'the path is excluded as a folder'
+        $xf = [array]::IndexOf($r.RollbackArgs, '/XF')
+        $xf | Should -BeGreaterThan 0
+        @($r.RollbackArgs[$xf..($xd - 1)]) | Should -Contain $r.DbBackup -Because 'and as a file'
+        $r.Binary | Should -BeExactly 'old build'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r)
+        $r.Output | Should -Match ([regex]::Escape("Its verified pre-promotion backup was taken to $($r.DbBackup), which is not there now.")) -Because 'a folder at that path is not the backup file'
+    }
+
     It 'a dry run prints the recovery for this run''s switches' {
         $Apply = $false; $ProdAppPoolName = 'Prod'; $prodConfigDbPath = Join-Path $TestDrive 'shared\exchangeadmin.db'
         $backup = Join-Path $TestDrive "$script:TOddName\backups\ExchangeAdminWeb.backup.1"; $prod = Join-Path $TestDrive "$script:TOddName\Prod"
         $prodAppSettings = Join-Path $prod 'appsettings.json'
         $null = $Apply, $ProdAppPoolName, $prodConfigDbPath, $backup, $prod, $prodAppSettings
-        $tail = ", plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool Prod is started again"
+        $tail = ", plus /XF of the database backup's full path when a database backup is taken, /XD logs config and that same full path, so nothing at it is copied, file or folder. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool Prod is started again"
         $CopyAppSettings = $false
         $printed = @(. $script:TPlan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -like 'DRY  If the mirror*' })
         $printed.Count | Should -Be 1
