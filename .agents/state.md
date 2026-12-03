@@ -2749,6 +2749,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
      five smaller ones (listed in `.agents/review/reviewer-comparison.md`, third-round entry); (B) carry on:
      a fourth revision of the plan and then ten slices across nearly every module, each reviewed - weeks of
      work re-touching code that has just been through a month of review, before the dev deployment.
+  (eg) THE ADMIN PAGES' REVIEW REPAIRS MERGED a9e0758a (app 2.37.72 at 1a3700c4; no module version). The
+  agent's gate stands (it merged master 2.37.71, whose code did not move after): build 17 warnings; 13093 xUnit
+  = 13075 + 18; format; diff-check; ASCII; merged tree identical outside `.agents`. All eleven items, one
+  commit each: `ModuleAdminAccess.DecideAsync` reads the module's admin groups again after a confirmation that
+  really waited and reads the store once with a call that reports failure (a failed read is Unverified);
+  `RequiringEither`'s alternative sits on its own requirement (`Policy.Otherwise`) - every other lookup of the
+  permission uses the original authorization service; a Verify press writes its last-verified line first and
+  its audit row carries `summarySaved` (the page says when the summary could not be saved; the findings still
+  show); section access's display-name write returns its real outcome and names not stored stay pending for
+  the next Save; a refused pool drain is recorded under `DrainConnectionPool` with the refusal's fields; the
+  three pages take the circuit's own address for their rows; the log-level row's "from" is the value the write
+  replaced (`AppSettingRepository.Replace`); the Graph Secret ID refusal says what was saved before it; README
+  and four Verify tips; two tests that could not fail. One tripwire count raised openly
+  (`AuditWriterThrowFreeTests`, 15 to 16 - the drain audit's new parameter). NOT DONE: a refusal at the FIRST
+  ask still names the page-load account (the shared piece gives no operator back on a refusal). FOUND
+  ELSEWHERE, QUEUED: about thirty other pages take the audit row's address by the page-load account's name
+  (`ClientInfo.GetIpForUser(currentUser)`). No review pass (repair): UNREVIEWED, not clean. The admin pages are
+  NO LONGER HELD from the dev deployment.
   STARTED WITHOUT WAITING, because they are defects under the standing mandate whatever is decided on item 3:
   the repairs named under (A) are queued as package Z, to start when packages X and Y's repairs have merged
   (they touch the same files).
@@ -2818,7 +2836,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.71). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.72). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
