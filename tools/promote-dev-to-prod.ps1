@@ -473,6 +473,10 @@ $poolStartError = $null
 # ($prodStopRequested) - a refusal before the stop changes nothing and starts nothing.
 $script:prodStopRequested = $false
 $mirrorStarted = $false
+# Set just before the settings step, the only step of this run that writes prod's appsettings.json.
+# The rollback restores that file from the backup only when it is set; otherwise the file is left
+# as it is, so an edit made to it after the backup was taken survives a failed promotion.
+$settingsStepStarted = $false
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -486,6 +490,7 @@ try {
         '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
     )
 
+    $settingsStepStarted = $true
     if ($CopyAppSettings) {
         Copy-FileChecked -Source $devAppSettings -Destination $prodAppSettings
     }
@@ -497,6 +502,7 @@ try {
     # file - whichever build starts first migrates it and the other accepts it.
     if (-not $Apply) {
         Write-Plan "Config database at $prodConfigDbPath is shared with dev and is NOT copied or replaced by promotion"
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json /XD logs config (the binaries are rolled back; prod's settings files are left as they are), then, only if the settings step had started, Copy-Item '$(Join-Path $backup 'appsettings.json')' '$prodAppSettings' -Force"
     }
 } catch {
     $promotionFailed = $true
@@ -516,11 +522,27 @@ try {
             # jobs database or a per-instance config DB, and the shared config database (outside
             # the publish folder) was never changed by this promotion. Restoring the verified DB
             # backup would roll back dev's live data too, so it is a deliberate manual act.
-            & robocopy $backup $prod '/MIR' '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+            # appsettings*.json is excluded exactly as the forward mirror excludes it: the mirror
+            # never changed those files, and the backup's copies may be older than prod's.
+            & robocopy $backup $prod '/MIR' '/XF' 'appsettings*.json' '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
             # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
             if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                 Write-Host "  X  Rollback robocopy failed with exit code $LASTEXITCODE - prod may be in an inconsistent state" -ForegroundColor Red
             } else {
+                if ($settingsStepStarted) {
+                    # The settings step may have rewritten appsettings.json (or, with
+                    # -CopyAppSettings and no earlier file, created it), so undo it from the
+                    # backup's copy. A failure here throws to the catch below, and the rollback is
+                    # then not reported as complete.
+                    $backupAppSettings = Join-Path $backup 'appsettings.json'
+                    if (Test-Path -LiteralPath $backupAppSettings -PathType Leaf) {
+                        Copy-Item -LiteralPath $backupAppSettings -Destination $prodAppSettings -Force
+                        Write-Ok "Restored prod's appsettings.json from the backup, undoing this promotion's settings step"
+                    } elseif (Test-Path -LiteralPath $prodAppSettings -PathType Leaf) {
+                        Remove-Item -LiteralPath $prodAppSettings -Force
+                        Write-Ok "Removed the appsettings.json this promotion's settings step wrote: prod had none before it"
+                    }
+                }
                 $verifiedDb = Join-Path $backup "exchangeadmin.${timestamp}.db"
                 Write-Warn "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $verifiedDb should you decide to restore it by hand - stop BOTH app pools first."
                 $rolledBack = $true

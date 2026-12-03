@@ -3156,6 +3156,8 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $rollbackBlock | Should -Not -BeNullOrEmpty
         $rollbackBlock | Should -Match "'/XD' 'logs' 'config'" `
             -Because 'the rollback mirror must leave config\ alone'
+        $rollbackBlock | Should -Match "'/XF' 'appsettings\*\.json'" `
+            -Because 'the rollback mirror must leave the settings files alone, as the forward mirror does'
         $rollbackBlock | Should -Not -Match 'Copy-Item -LiteralPath \$verifiedDb' `
             -Because 'rollback must not overwrite the config DB'
         $rollbackBlock | Should -Not -Match 'Test-SqliteConfigDbIntegrity' `
