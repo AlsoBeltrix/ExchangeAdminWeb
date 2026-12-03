@@ -4241,6 +4241,27 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
         Invoke-LiftedRefusal -Script $s -DbPath "$TestDrive\shared\exchangeadmin.db" -Vars @{ prod = $Site } | Should -BeNullOrEmpty
     }
 
+    It 'the promotion refuses before its first write: a backup root that does not exist is not created' {
+        $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $rootWrite = Get-ScriptLevelStatement $s 'if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {'
+        $check.Index | Should -BeLessThan $rootWrite.Index -Because 'the backup root is the first thing a real promotion writes'
+        $from = (Get-ScriptLevelStatement $s '$dev = Resolve-ExistingDirectory').Index
+        $region = [scriptblock]::Create(($check.All[$from..$rootWrite.Index] | ForEach-Object { $_.Extent.Text }) -join "`n")
+        foreach ($name in 'Resolve-ExistingDirectory', 'Assert-SafeDeploymentPath', 'Assert-DevProdPaths', 'Write-Fail', 'Write-Plan') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        $root = Join-Path $TestDrive 'first write'
+        $DevPath = Join-Path $root 'AppDev'; $ProdPath = Join-Path $root 'App'
+        foreach ($dir in $DevPath, $ProdPath) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        Set-Content -LiteralPath (Join-Path $ProdPath 'appsettings.json') -Value (@{ 'ConfigStore:Path' = (Join-Path $ProdPath 'data\live.db') } | ConvertTo-Json)
+        $BackupRoot = Join-Path $root 'backups'
+        $Apply = $true; $IUnderstandThisOverwritesProd = $true
+        $null = $DevPath, $ProdPath, $BackupRoot, $Apply, $IUnderstandThisOverwritesProd
+        { . $region 6>$null } | Should -Throw -ExpectedMessage "The config database '*App\data\live.db' is inside*Nothing was promoted; prod is unchanged."
+        Test-Path -LiteralPath $BackupRoot | Should -BeFalse -Because 'a refused promotion writes nothing'
+    }
+
     It 'the installer refuses the database it decided on, in plan and apply mode, before anything is written' {
         $s = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
         $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
