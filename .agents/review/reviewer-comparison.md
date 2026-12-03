@@ -2334,3 +2334,36 @@ Triage by the supervisor (2026-12-02):
 
 Repairs: one Opus agent (`brief-qy-repairs.md`). Verified by gates and guard proofs; no further Codex pass
 (spend rule): the repair range will be recorded UNREVIEWED, not clean.
+
+## The deploy-backup plan (docs/DeployBinariesBackup-Plan.md, draft 576daa4e) - cross-family (Codex) plan review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base d9f64ce6 .. head
+576daa4e; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/deploy-binaries-backup-plan-codex-2026-12-02.md`.
+
+Verdict: NOT READY FOR APPROVAL. 6 CRITICAL, 11 HIGH, 2 MEDIUM - against the plan, not against code (nothing
+is built). The criticals: the database the script checks need not be the database the running app uses (an
+environment-specific settings file or an IIS override), so the mirror can still purge the live one; a
+protected folder NAME does not protect every path to its contents (a file that is itself a link, a junction
+named `config`, hard links, a UNC spelling); the script validates one path and keeps acting on another
+spelling of it; a folder's name is still taken as proof that the deploy owns it (the state folder, and the
+plan's advice that leftover copies "may be deleted" by hand); the link scan is made long before the mirror
+and the restore that rely on it; the death of the PowerShell process does not prove the death of the robocopy
+it started, so a retry can run beside a copy still writing. The highs include: audit logs and the verified
+backup can sit inside the purge target; the losing run of two has already changed IIS and permissions before
+it meets the lock; a missing record can certify a mixed folder; an inventory taken before the pool stops is
+not a point-in-time copy; "every file checked" leaves out alternate streams, attributes and the order of
+access entries; a robocopy success code is not proof the new build is whole; restarting the pool on a record
+written by another day's run; the exit table; and an exec summary whose terms differ from the design. Found
+sound: no automatic pruning of siblings; a non-purging backup copy; the system copy program; checking the
+copy before a restore and the folder after; failing the deploy even after a good rollback.
+The reviewer's own answer to the question the brief asked: keeping a verified copy and leaving a failed
+mirror stopped is the safer change - and it is not what the recorded decision says, so adopting it needs the
+owner to change that decision.
+
+Supervisor (2026-12-02): one implementation reverted and one plan blocked with six criticals. What the
+recorded one-line decision asks for - an elevated script that deletes and restores a site's files by itself
+on a host that serves production - cannot be made safe by a contained change; done properly it is a large
+piece of operations work with real risk of its own, to save re-running a dev deploy after a failed mirror.
+No third attempt is made on the supervisor's own authority: the choice goes to the owner
+(`.agents/state.md`, "OPEN OWNER DECISIONS"), with the recommendation to leave the script as it is.

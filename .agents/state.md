@@ -2710,6 +2710,29 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   reading, QUEUED: a successful attribute undo whose log line throws is recorded failed
   (`ADAttributeEditorUndoService.cs` about 369-396); a Migration action whose write throws mails no one
   (`Migration.razor` about 3793).
+  (ef) THE DEPLOY-BACKUP PLAN'S REVIEW: NOT READY - 6 CRITICAL, 11 HIGH (verbatim
+  `.agents/review/deploy-binaries-backup-plan-codex-2026-12-02.md`). WORK ON GO-ITEM 15 IS STOPPED pending the
+  owner: one implementation reverted, one plan blocked. `deploy.ps1` is unchanged and is the script he has
+  been running.
+  OPEN OWNER DECISIONS, IN THE ORDER THEY WILL BE PUT TO HIM (one at a time; none is put before the one in
+  front of it is answered):
+  1. WHAT A TAB DOES AFTER A CHECK THAT COULD NOT BE MADE - asked 2026-12-02, entry (dk) holds it whole.
+  2. THE DEPLOY SCRIPT'S AUTOMATIC ROLLBACK (go-item 15). His one-line decision was that `deploy.ps1` backs the
+     binaries up before the mirror "so a failed dev mirror rolls back". The first build of it was taken back
+     out the same day: its review found it could delete a neighbouring folder and restore from a copy that
+     could not be trusted. The plan written to do it properly was then stopped by its own review with six
+     critical findings: on a server that also hosts production, a script that by itself deletes and puts back
+     a site's files has to be certain which database the running app really uses, that no link leads out of
+     the folder, that no second deploy and no half-dead copy is still writing, and that what it restored is
+     really the old build - and none of that can be made certain by a contained change. What it would save is
+     re-running the dev deploy after a failed copy; today that failure leaves the app stopped and the folder
+     half replaced, and running the deploy again repairs it. THE CHOICES: (A, the supervisor's recommendation)
+     leave the script as it is and withdraw the item; (B) a smaller version - the deploy keeps a checked copy
+     of the old build beside the folder before it starts and never puts it back by itself (the administrator
+     re-runs the deploy as today, and has the copy if that fails too) - still several reviewed slices; (C) the
+     full automatic rollback, as a larger piece of work with its own plan, review rounds and risk.
+  3. THE PHASE 4 PLAN - its exec summary, when its third review lets it through; entry (ee) holds its terms.
+     If the third review blocks, the obstacle is put instead, with the supervisor's recommendation.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
