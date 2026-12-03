@@ -2337,6 +2337,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the app's own stores, so no narrow directory pass) after the merge. IN FLIGHT NOW, four agents: Emergency
   Disable's repairs (`d2er`), Conference Rooms' repairs (`d2dr`), session check slice 3 (`sca3`), family H
   (`d2h`).
+  (di) FAMILY H, FIRST HAND-BACK (branch tip 97d10432, NOT merged): Exchange Online Config (3f0e4c92) and Admin
+  Settings' saves (b416ca84) brought to the rule - the first ask through the shared permission
+  (`.Requiring("AdminSettings", "Authorization check failed.")`), every write through `SendOnPoolAsync` with its
+  payload built first, the pool drain and the two Secret ID writes each with their own ask (a refusal after the
+  first write says what was saved and what was not), refusals recorded through a new overload of
+  `SettingsSaveAudit.LogSettingsSaveRefused`. Its gates green at 12815, but ITS COUNT DOES NOT RECONCILE BY 2
+  (it counted 45 added over master's 12772) - the next agent establishes exactly what was added, changed and
+  removed before anything else. A SECOND Opus agent (`brief-d2h2.md`) has Module Config's five saves, the three
+  Verify services and README. SUPERVISOR'S DECISION: one ADDITIVE member in `Services/AuthorizationRecheck.cs`,
+  `WritePermission.RequiringEither` (the policy OR an alternative - Module Config's delegated grant; any part
+  unreadable without the other granting is "could not be made"), with its own tests; no existing member
+  changed. Also found: Admin Settings' Verify Replace runs a directory lookup before any authorization check -
+  in the second agent's list.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
