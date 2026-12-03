@@ -2350,6 +2350,32 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   unreadable without the other granting is "could not be made"), with its own tests; no existing member
   changed. Also found: Admin Settings' Verify Replace runs a directory lookup before any authorization check -
   in the second agent's list.
+  (dj) SESSION CHECK ON ACTION, SLICE 3 MERGED 4555a33f (app 2.37.66 at 960c6f5e; no module version). The
+  agent's gate stands (it merged master, whose code did not move after): build 17 warnings; 12791 xUnit =
+  12772 + 19; format; diff-check; ASCII; merged tree identical outside `.agents`. Built as the plan's section
+  10 states. `CircuitRevocationGate`'s inbound handler: an ended tab drops; the switch on and a provider that
+  is not this app's drops (one warning); a tab not yet opened is held as before (untouched); the switch off, or
+  a FRESH tab with nothing waiting, passes with no wait and no allocation; otherwise one batch per tab waits on
+  one check - Confirmed runs the queue in arrival order, Refused or Unverified drops it, nothing is retried.
+  The provider: `IsFreshForActivity` (the last confirmation's answer is still the account's usable recorded
+  answer and the principal generation has not moved), `CheckForActivityAsync` (Confirmed - grants join the
+  captured set, the notice clears; Refused - the existing revoke; Unverified - the notice, and one warning and
+  one audit line, reason `Unverified`, trigger `Activity`, when it comes up and none while it stays up).
+  `Authorization/CircuitAccessNotice.cs` (one per circuit) and the non-modal notice in `SessionEndedNotice`:
+  "Access could not be verified with Active Directory just now, so what you asked for was not carried out. Try
+  again in a moment. If a run was under way, check its results before retrying." THE TIMER STILL RUNS. All of
+  the plan's tests and must-fail mutations shown. PLAN VERSUS CODE: every difference "moved only". 25 page
+  guard comments corrected (comment only). COST NOT IN THE PLAN: a sign-in holding none of the app's groups is
+  never fresh, so each thing its tab sends runs a check (an inventory read and one Information line, no
+  lookup) - such accounts reach only the home page. NOT TESTED, rests on the framework's documentation: what a
+  dropped repaint acknowledgement, a dropped navigation, the one-minute interop time-out and a failed upload
+  do. REVIEW RUNNING: Codex general pass on e0444cd3..4555a33f with the fail-open lens.
+  THE GATE TO SLICE 4 - THE OWNER'S DEV CHECK (plan section 14 item 1), which slice 4 waits for: with one test
+  account, one tab, no job running anywhere, leave the tab untouched for more than two intervals - the log must
+  show NO "Access check started for an open tab's activity (the tab was not fresh)" line and NO "Directory
+  lookup started for <account> (Activity)" line (the timer's own reads still happen); then click once - exactly
+  one gate line and at most one "Directory lookup started ... (Activity)" line. If an untouched tab that is sent
+  nothing is seen to start a check, slice 4 does not start.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2416,7 +2442,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.65). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.66). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
