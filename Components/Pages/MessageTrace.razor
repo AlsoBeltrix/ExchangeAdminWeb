@@ -1519,9 +1519,16 @@
                         || !SectionAccess.TryGetGroupsForSection("MessageTraceSearch", out var searchGroups))
                         throw new InvalidOperationException("The section access the export job's snapshot is taken from could not be read.");
 
-                    job = JobWith(ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                            ask.Operator, "MessageTrace", moduleGroups)
-                        .WithGranular(ask.Operator, "MessageTraceSearch", searchGroups).ToJson());
+                    var snapshot = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(ask.Operator, "MessageTrace", moduleGroups)
+                        .WithGranular(ask.Operator, "MessageTraceSearch", searchGroups);
+                    // A snapshot that holds none of the operator's groups for either permission - the grant removed after the
+                    // policy read it - is a refusal of the operator: the runner would refuse the job, so nothing is queued.
+                    if (snapshot.AuthorizedGroups.Count == 0)
+                        return Task.FromResult<WriteRefusal?>(new WriteRefusal("Authorization denied.", WriteRefusal.AuthorizationStep, "Authorization denied", AtRecheck: true));
+                    if (snapshot.Granular is null || !snapshot.Granular.TryGetValue("MessageTraceSearch", out var searchCaptured) || searchCaptured.Count == 0)
+                        return Task.FromResult<WriteRefusal?>(new WriteRefusal(SearchDenied, WriteRefusal.AuthorizationStep, AtRecheck: true));
+
+                    job = JobWith(snapshot.ToJson());
                     return Task.FromResult<WriteRefusal?>(null);
                 })
                 .ForTarget(TargetProtection.NotAPrincipal("a detail export job reads messages and writes no principal"));
