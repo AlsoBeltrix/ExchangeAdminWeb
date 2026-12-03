@@ -926,7 +926,14 @@ As of `ef66da3b`.
   Room Finder add's unknown outcome said as that; no sync interval named; two README corrections. Stopped, not
   done: the stored blank mail tip (owner decision 6) and the administrator mails for a part-written run
   (section 5). Its ONE blind review (general `qbb`, and the narrow write pass `qbb-writes`, range
-  `1a7abc5c..84a8c7e2`) is running. Package CC's review on its branch returned NOT CLEAN
+  `1a7abc5c..84a8c7e2`) returned NOT CLEAN, the two passes agreeing
+  (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): six
+  repairs are with the same agent on `fix/queue-bb-repairs` (worktree `qbb2`); no further pass after them.
+  NEXT PACKAGE (DD, no agent yet, after those repairs merge - same files): a part-written Conference Rooms apply
+  is mailed PARTIAL through the existing notice states; its audit row keeps the three published result values
+  and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
+  success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
+  administrator notices changes with it. Package CC's review on its branch returned NOT CLEAN
   (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): nine repairs are with
   its agent, and it merges after them. Package AA: three items done, the two report pages sent back to be done
   without the shared write permission (the page's own check hands back the account it read).
