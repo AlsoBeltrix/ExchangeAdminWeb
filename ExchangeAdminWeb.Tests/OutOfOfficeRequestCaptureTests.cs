@@ -594,6 +594,31 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
             "The first check's denial is not one found at a re-check.");
     }
 
+    // The page opened under another account and the set refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account; one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var (page, _) = BuildPage("write", authorized: readNoAccount);
+        SetField(page, "currentUser", @"CONTOSO\opened-the-page");
+        if (readNoAccount)
+        {
+            var noAccount = Substitute.For<AuthenticationStateProvider>();
+            noAccount.GetAuthenticationStateAsync().Returns(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\no-account-sid")], "test")))));
+            SetProperty(page, "AuthStateProvider", noAccount);
+        }
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
+        Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", row.GetProperty("user").GetString());
+    }
+
     // Sweep item 41. The ticket was gated only by the Set button's markup: it is now checked behind the button - presence by
     // the shared rule, then ServiceNow where enabled - before the target check, and the refusal is recorded as this page's
     // other refusals are, with the refusal fields. Nothing is read or written.

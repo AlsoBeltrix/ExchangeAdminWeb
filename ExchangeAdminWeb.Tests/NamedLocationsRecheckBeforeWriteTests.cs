@@ -87,6 +87,24 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The page opened under another account and the click refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(string write)
+    {
+        var page = PageFor();
+        RecheckBeforeWriteHarness.SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        _h.Permitted = false;
+
+        await Run(page, write);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("operator", Text(row, "user"));
+    }
+
     // The circuit's own revocation mark is set while the service gets its token, and the operator the circuit holds still
     // passes the policy: only a page and a service that read the circuit's mark refuse. Nothing is sent.
     [Theory]

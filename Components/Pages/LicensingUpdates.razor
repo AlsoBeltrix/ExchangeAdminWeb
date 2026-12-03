@@ -400,7 +400,7 @@
             if (!firstAsk.Granted)
             {
                 operationResult = (false, firstAsk.Refusal.Message);
-                RecordRefusal(preview, ticket, firstAsk.Refusal);
+                RecordRefusal(preview, ticket, firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -467,13 +467,14 @@
 
     /// <summary>
     /// The refusal of the page's own ask, before anything was looked up or written: recorded under the run's per-row
-    /// action as the ticket refusal is, by what refused, and announced to nobody.
+    /// action as the ticket refusal is, by what refused, and announced to nobody. It names
+    /// <paramref name="refusedAccount"/>, the account that ask read, not the one that opened the page.
     /// </summary>
-    private void RecordRefusal(LicensePreviewResult preview, string ticket, WriteRefusal refusal)
+    private void RecordRefusal(LicensePreviewResult preview, string ticket, WriteRefusal refusal, string refusedAccount)
     {
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, "LicensingUpdates_Update", "LicensingUpdates",
+            Audit.LogModuleAction(refusedAccount, clientIpAddress, "LicensingUpdates_Update", "LicensingUpdates",
                 $"(bulk) {preview.Rows.Count} rows", false, ticket, refusal.Recorded, refusal.Extra());
         }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the authorization refusal of a licensing apply"); }

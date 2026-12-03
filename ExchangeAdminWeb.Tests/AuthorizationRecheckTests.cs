@@ -555,6 +555,168 @@ public sealed class AuthorizationRecheckTests
         Assert.Equal(1, sends);
     }
 
+    // ---- the account an ask read, which a page records a refusal under ----------------------------------------
+
+    // Refused after the operator was read: the answer names the account read, so the refusal row names the clicker.
+    [Fact]
+    public async Task AnAskRefusedAfterItReadTheOperator_NamesTheAccountItRead()
+    {
+        var circuit = new Circuit { Principal = SignedIn(OtherAccountSid, "CONTOSO\\clicker") };
+
+        var refused = await WriteAuthorityStandIn.Permission(_ => false, operatorNow: () => circuit.Principal).AskOperatorAsync();
+
+        Assert.False(refused.Granted);
+        Assert.Null(refused.Operator);
+        Assert.Equal(WriteAuthorityStandIn.Denied, refused.Refusal.Message);
+        Assert.Equal("CONTOSO\\clicker", refused.AccountRead);
+    }
+
+    // No account read - the read threw, the circuit was marked revoked before it, the principal is not signed in: none is named.
+    [Fact]
+    public async Task AnAskThatReadNoSignedInAccount_NamesNone()
+    {
+        var authState = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns<Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>>(
+            _ => throw new InvalidOperationException("the circuit's principal could not be read"));
+        var unreadable = await new WritePermission(authState, Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>(),
+            new ExchangeAdminWeb.Authorization.CircuitRevocation(), _logger, "a test write")
+            .Requiring(WriteAuthorityStandIn.Policy, WriteAuthorityStandIn.Denied).AskOperatorAsync();
+
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+        var revoked = await WriteAuthorityStandIn.Permission(_ => true, revocation: revocation).AskOperatorAsync();
+
+        var anonymous = await WriteAuthorityStandIn.Permission(_ => true,
+            operatorNow: () => new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())).AskOperatorAsync();
+
+        var noAccountSid = await WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => SignedIn(null, "CONTOSO\\nosid")).AskOperatorAsync();
+
+        Assert.True(unreadable.Refusal!.CouldNotBeMade);
+        Assert.Null(unreadable.AccountRead);
+        Assert.False(revoked.Granted);
+        Assert.Null(revoked.AccountRead);
+        Assert.False(anonymous.Granted);
+        Assert.Null(anonymous.AccountRead);
+        Assert.True(noAccountSid.Refusal!.CouldNotBeMade);
+        Assert.Null(noAccountSid.AccountRead);
+    }
+
+    // The account was read and a policy then could not be decided: refused as a check that could not be made, and the
+    // account read is named.
+    [Fact]
+    public async Task AnAskThatReadTheAccountAndThenCouldNotDecide_NamesTheAccountItRead()
+    {
+        var circuit = new Circuit { Principal = SignedIn(OtherAccountSid, "CONTOSO\\clicker") };
+
+        var undecided = await WriteAuthorityStandIn.Permission(_ => throw new InvalidOperationException("the store could not be read"),
+            operatorNow: () => circuit.Principal).AskOperatorAsync();
+
+        Assert.True(undecided.Refusal!.CouldNotBeMade);
+        Assert.Equal("CONTOSO\\clicker", undecided.AccountRead);
+    }
+
+    // The circuit came to hold another account after the first ask: the refusal names the account read now, not the first.
+    [Fact]
+    public async Task AnAskRefusedAsTheAccountChanged_NamesTheAccountReadNow()
+    {
+        var circuit = new Circuit();
+        var permission = PermissionOn(circuit);
+        Assert.Equal("CONTOSO\\operator", (await permission.AskOperatorAsync()).AccountRead);
+        circuit.Principal = SignedIn(OtherAccountSid, "CONTOSO\\other");
+
+        var second = await permission.AskOperatorAsync();
+
+        AssertTheAccountChangedRefusal(second.Refusal);
+        Assert.Equal("CONTOSO\\other", second.AccountRead);
+    }
+
+    // A granted ask is as it was - the operator read, no refusal - and names that operator's account.
+    [Fact]
+    public async Task AGrantedAsk_IsUnchanged_AndNamesTheOperatorsAccount()
+    {
+        var circuit = new Circuit();
+
+        var granted = await PermissionOn(circuit).AskOperatorAsync();
+
+        Assert.True(granted.Granted);
+        Assert.Same(circuit.Principal, granted.Operator);
+        Assert.Null(granted.Refusal);
+        Assert.Equal("CONTOSO\\operator", granted.AccountRead);
+    }
+
+    // ---- the account a send's ask read ------------------------------------------------------------------------
+
+    // A send refused after its ask read the operator - denied, or a policy that could not be decided - names that account,
+    // and sends nothing.
+    [Fact]
+    public async Task ASendRefusedAfterItsAskReadTheOperator_NamesTheAccountItRead()
+    {
+        var circuit = new Circuit { Principal = SignedIn(OtherAccountSid, "CONTOSO\\clicker") };
+        var sends = 0;
+
+        var denied = await AuthorizationRecheck.SendAsync(
+            WriteAuthorityStandIn.Permission(_ => false, operatorNow: () => circuit.Principal).ForTarget(TargetProtection.NotProtected),
+            _logger, "a test write", () => Task.FromResult(++sends));
+        var undecided = await AuthorizationRecheck.SendAsync(
+            WriteAuthorityStandIn.Permission(_ => throw new InvalidOperationException("the store could not be read"),
+                operatorNow: () => circuit.Principal).ForTarget(TargetProtection.NotProtected),
+            _logger, "a test write", () => Task.FromResult(++sends));
+
+        Assert.Equal(0, sends);
+        Assert.Equal(WriteAuthorityStandIn.Denied, denied.Refusal!.Message);
+        Assert.Equal("CONTOSO\\clicker", denied.AccountRead);
+        Assert.True(undecided.Refusal!.CouldNotBeMade);
+        Assert.Equal("CONTOSO\\clicker", undecided.AccountRead);
+    }
+
+    // A send whose ask read no signed-in account - none handed over, the circuit marked revoked before the read, a
+    // principal not signed in, one with no account SID - names none, and sends nothing.
+    [Fact]
+    public async Task ASendWhoseAskReadNoSignedInAccount_NamesNone()
+    {
+        var sends = 0;
+        Task<int> Send() => Task.FromResult(++sends);
+
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+        var none = await AuthorizationRecheck.SendAsync(null, _logger, "a test write", Send);
+        var revoked = await AuthorizationRecheck.SendAsync(
+            WriteAuthorityStandIn.Permission(_ => true, revocation: revocation).ForTarget(TargetProtection.NotProtected), _logger, "a test write", Send);
+        var anonymous = await AuthorizationRecheck.SendAsync(
+            WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity()))
+                .ForTarget(TargetProtection.NotProtected), _logger, "a test write", Send);
+        var noAccountSid = await AuthorizationRecheck.SendAsync(
+            WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => SignedIn(null, "CONTOSO\\nosid")).ForTarget(TargetProtection.NotProtected),
+            _logger, "a test write", Send);
+
+        Assert.Equal(0, sends);
+        Assert.All(new[] { none, revoked, anonymous, noAccountSid }, sent =>
+        {
+            Assert.NotNull(sent.Refusal);
+            Assert.Null(sent.AccountRead);
+        });
+    }
+
+    // A write that was sent names the account its ask read, on either send; its refusal and result are as they were.
+    [Fact]
+    public async Task ASentWrite_NamesTheAccountItsAskRead()
+    {
+        var circuit = new Circuit();
+        var permission = PermissionOn(circuit);
+
+        var sent = await AuthorizationRecheck.SendAsync(permission.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(7));
+        var issued = await AuthorizationRecheck.SendOnPoolAsync(permission.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => 8);
+
+        Assert.Null(sent.Refusal);
+        Assert.Equal(7, sent.Result);
+        Assert.Equal("CONTOSO\\operator", sent.AccountRead);
+        Assert.Null(issued.Refusal);
+        Assert.Equal(8, issued.Result);
+        Assert.Equal("CONTOSO\\operator", issued.AccountRead);
+    }
+
     // ---- a protected target: who may service it is decided again at every ask ---------------------------------
 
     [Fact]

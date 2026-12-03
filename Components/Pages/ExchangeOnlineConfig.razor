@@ -309,7 +309,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 
@@ -469,7 +469,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 

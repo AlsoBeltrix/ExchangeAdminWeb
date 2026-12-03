@@ -1206,10 +1206,10 @@
             if (!allowed.Granted)
             {
                 undoError = allowed.Refusal.Message;
-                // aud-a28l: refused before the module is called, so the module never sees this
-                // attempt; it is recorded here, in the module's own refused-undo record. Failed, so
-                // the edit keeps its Undo button (aud-a26c); not announced, as it never was.
-                handler.LogUndoRefused(target.RawFields, userName, clientIp, ticket, allowed.Refusal.RefusedAt, undoError);
+                // Refused before the module is called, so the module never sees this attempt; it is
+                // recorded here, in the module's own refused-undo record, under the account this ask
+                // read. Failed, so the edit keeps its Undo button; not announced, as it never was.
+                handler.LogUndoRefused(target.RawFields, allowed.AccountRead ?? "unknown", clientIp, ticket, allowed.Refusal.RefusedAt, undoError);
                 return;
             }
 

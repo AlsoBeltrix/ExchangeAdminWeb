@@ -321,6 +321,35 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
         AssertRefusalRow(RefusalRow(), "Authorization", foundAtRecheck: false);
     }
 
+    // The page opened under another account and the run refused at its first ask: the refusal row and the mail name the
+    // account the ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedAndMailedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var circuit = new SwitchableCircuit(_h.CurrentOperator);
+        if (readNoAccount)
+        {
+            circuit.Now = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "CONTOSO\\no-account-sid")], "Negotiate"));
+        }
+        else
+        {
+            _h.Permitted = false;
+        }
+
+        var result = await Sweep(circuit, displayName: "CONTOSO\\opened-the-page");
+
+        Assert.Equal(0, _remote.Count);
+        Assert.False(result.Executed);
+        var expected = readNoAccount ? "Unknown" : "operator";
+        Assert.Equal(expected, Text(RefusalRow(), "user"));
+        var mail = Assert.Single(_h.Email.ReceivedCalls(),
+            call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+        Assert.Equal(readNoAccount ? "Unknown" : Operator, (string)mail.GetArguments()[0]!);
+    }
+
     private sealed class SwitchableCircuit(System.Security.Claims.ClaimsPrincipal initial)
     {
         public System.Security.Claims.ClaimsPrincipal Now { get; set; } = initial;

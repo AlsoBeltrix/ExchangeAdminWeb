@@ -137,6 +137,38 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         Assert.Equal("10.0.0.9", Text(record, "ip"));
     }
 
+    // The page loaded under one account and the save clicked under another that is refused at the first ask: the refusal
+    // row names the account the ask read, not the page-load account.
+    [Fact]
+    public async Task ALogLevelSave_RefusedAtTheFirstAskUnderAnotherAccount_IsRecordedUnderThatAccount()
+    {
+        var page = LevelChosen();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+        _h.AdminAllowed = false;
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
+    // A first ask that could not establish the account it read names none: the refusal row says Unknown, never the
+    // page-load account.
+    [Fact]
+    public async Task ALogLevelSave_WhoseFirstAskReadNoAccount_IsRecordedUnderUnknown()
+    {
+        var page = LevelChosen();
+        _h.CurrentOperator = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "EXAMPLE\\no-account-sid")], "test"));
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Unknown", Text(record, "user"));
+    }
+
     // ---- Protected principals (SaveProtectedPrincipals) ----------------------------------------
 
     [Theory]

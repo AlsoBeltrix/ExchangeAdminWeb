@@ -902,10 +902,11 @@
             // Its row says where it was refused and that nothing was attempted. A protected user's is an attempt
             // against that user and is announced to administrators; a refused grant, or one that could not be
             // checked, is announced to nobody.
-            void RefuseAs(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
             {
                 SetOutcome(userId, upn, false, refusal.Message);
-                SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "RiskyUsers", upn, false, ticket,
+                SafeAudit(() => Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, auditAction, "RiskyUsers", upn, false, ticket,
                     errorDetail: refusal.Recorded, extra: refusal.Extra()));
                 notifyAdmins = refusal.OfTheTarget;
             }
@@ -913,7 +914,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal);
+                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 

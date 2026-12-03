@@ -354,8 +354,9 @@
         var user = affectedUser.Trim();
         var ticket = ticketNumber;
         var access = accessRight;
-        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
-            () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+        // A refusal at the click's first ask passes actor, the account that ask read, instead of the one that opened the page.
+        string RefusedAt(string refusal, string step, string? actor = null) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogCalendarPermission(actor ?? currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                 isSet ? access.ToString() : null, false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
             Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the target is checked - the re-authorization, the ticket - is the change's own Failed row, nothing attempted
         // The same row for a refusal of the shared permission, with the refusal's own recorded words and fields.
@@ -387,7 +388,7 @@
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
             if (firstAsk.Refusal is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt, firstAsk.AccountRead ?? "Unknown")); return; } // recorded
             currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -691,8 +692,9 @@
         var isSet = bulkIsSet;
         var ticket = bulkTicketNumber;
         var ipAddress = clientIpAddress;
-        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
-            () => Audit.LogCalendarPermission(currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
+        // A refusal at the click's first ask passes actor, the account that ask read, instead of the one that opened the page.
+        string RefusedAt(string refusal, string step, string? actor = null) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogCalendarPermission(actor ?? currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
                 "Multiple", false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
             Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the file is read is the run's own Failed row, nothing attempted
         isLoading = true;
@@ -716,7 +718,7 @@
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
             if (firstAsk.Refusal is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt, firstAsk.AccountRead ?? "Unknown")); return; } // recorded
             currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -842,7 +844,7 @@
             {
                 var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
-                    () => Audit.LogCalendarPermission(currentUser, clientIpAddress, action, target, user, level, false, ticket,
+                    () => Audit.LogCalendarPermission(firstAsk.AccountRead ?? "Unknown", clientIpAddress, action, target, user, level, false, ticket,
                         errorDetail: refusal.Recorded),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;

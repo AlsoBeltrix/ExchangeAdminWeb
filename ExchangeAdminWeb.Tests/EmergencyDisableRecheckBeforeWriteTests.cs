@@ -189,6 +189,39 @@ public sealed partial class EmergencyDisableSecondSignOutTests
             .Replace("The run stopped among its writes: ", "Not made - ", StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
+    // The page opened under another account and the click refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account; and one that read no usable account says Unknown. For each of the three
+    // handlers that make a first ask.
+    [Theory]
+    [InlineData("ExecuteDisable", "EmergencyDisable_Refused", false)]
+    [InlineData("CheckSignOutAgain", "EmergencyDisable_SecondSignOut_Refused", false)]
+    [InlineData("SignOutAgain", "EmergencyDisable_SecondSignOut_Refused", false)]
+    [InlineData("ExecuteDisable", "EmergencyDisable_Refused", true)]
+    [InlineData("CheckSignOutAgain", "EmergencyDisable_SecondSignOut_Refused", true)]
+    [InlineData("SignOutAgain", "EmergencyDisable_SecondSignOut_Refused", true)]
+    public void ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(string handler, string action, bool readNoAccount)
+    {
+        var page = PageFor(authorized: readNoAccount);
+        if (readNoAccount)
+            _pageOperator = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"EXAMPLE\no-account-sid")], "Negotiate"));
+        SetField(page, "currentUser", @"EXAMPLE\opened-the-page");
+        if (handler == "SignOutAgain")
+        {
+            SetField(page, "signOutPlan", "what confirming will do");
+            SetField(page, "signOutShown", Field<CloudLookup>(page, "cloudShown"));
+        }
+
+        RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
+
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-", StringComparison.Ordinal) || call.StartsWith("Move-", StringComparison.Ordinal));
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        var row = Assert.Single(AuditRows(_h.Root));
+        Assert.Equal(action, Text(row, "action"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: false);
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Empty(Mails());
+    }
+
     // Withdrawn before the run goes on record: the ask before the begun row refuses. Nothing is written, no begun row is
     // left, and it is recorded and said as a disable refused before any write: its refusal row, no notice.
     [Fact]

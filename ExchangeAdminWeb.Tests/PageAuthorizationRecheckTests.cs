@@ -170,7 +170,9 @@ public class PageAuthorizationRecheckTests
         Assert.Matches(
             new Regex(@"catch \(BlockedSenderUnblockRefusedException ex\) \{ (// [^{}]*? )?scope\.Complete\(false, ex\.Refusal\.Message\); refusePermission\(ex\.Refusal\); return; \}"),
             body);
-        Assert.Contains("refusePermission = RefusePermission;", body);
+        // The service's refusal goes through the same recorder as the page's own refusals (whose first ask also names the
+        // account it read).
+        Assert.Contains("refusePermission = refusal => RefusePermission(refusal);", body);
     }
 
     [Fact]

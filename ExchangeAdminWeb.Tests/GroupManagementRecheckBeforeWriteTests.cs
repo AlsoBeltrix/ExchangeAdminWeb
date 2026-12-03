@@ -106,6 +106,35 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
 
     public static TheoryData<string> Writes() => new() { "Add", "Remove" };
 
+    // The page opened under another account and the click - one member or a batch - refused at its first ask: the
+    // refusal row names the account the ask read, not the page-load account; one that read no usable account says
+    // Unknown.
+    [Theory]
+    [InlineData("Add", false, false)]
+    [InlineData("Remove", false, false)]
+    [InlineData("Add", true, false)]
+    [InlineData("Remove", true, false)]
+    [InlineData("Add", false, true)]
+    [InlineData("Add", true, true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(string write, bool batch, bool readNoAccount)
+    {
+        var page = batch ? BatchPageFor(write) : PageFor(write);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        else
+            _h.Permitted = false;
+
+        await (batch ? RunBatch(page, write) : Run(page, write));
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal(batch ? BatchActionOf(write) : ActionOf(write), Text(row, "action"));
+        AssertRefusalRow(row, "Authorization", foundAtRecheck: false);
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // ---- one member ------------------------------------------------------------------------------------------------
 
     // The permission goes once the member and the group have been checked and the membership read - the last thing

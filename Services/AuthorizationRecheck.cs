@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using ExchangeAdminWeb.Authorization;
 using Microsoft.AspNetCore.Authorization;
@@ -90,13 +91,15 @@ public static class AuthorizationRecheck
     public static async Task<SentWrite<T>> SendAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<Task<T>> send)
     {
         if (await RefusalAsync(authority, logger, write) is { } refusal)
-            return SentWrite<T>.Refused(refusal);
+            return SentWrite<T>.Refused(refusal) with { AccountRead = authority?.AccountRead };
+
+        var accountRead = authority!.AccountRead;
 
         // From here to the request, nothing is awaited and nothing is built.
-        if (authority!.RefusalAtIssue() is { } revoked)
-            return RevokedAtIssue<T>(revoked, logger, write);
+        if (authority.RefusalAtIssue() is { } revoked)
+            return RevokedAtIssue<T>(revoked, logger, write) with { AccountRead = accountRead };
 
-        return SentWrite<T>.Sent(await send());
+        return SentWrite<T>.Sent(await send()) with { AccountRead = accountRead };
     }
 
     /// <summary>
@@ -115,15 +118,16 @@ public static class AuthorizationRecheck
     public static async Task<SentWrite<T>> SendOnPoolAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<T> issue)
     {
         if (await RefusalAsync(authority, logger, write) is { } refusal)
-            return SentWrite<T>.Refused(refusal);
+            return SentWrite<T>.Refused(refusal) with { AccountRead = authority?.AccountRead };
 
+        var accountRead = authority!.AccountRead;
         return await Task.Run(() =>
         {
             // On the worker, queued and not yet issued: the claim is made here, never before the queueing.
             WorkerQueuedBeforeTheClaim.Value?.Invoke();
-            return authority!.RefusalAtIssue() is { } revoked
-                ? RevokedAtIssue<T>(revoked, logger, write)
-                : SentWrite<T>.Sent(issue());
+            return authority.RefusalAtIssue() is { } revoked
+                ? RevokedAtIssue<T>(revoked, logger, write) with { AccountRead = accountRead }
+                : SentWrite<T>.Sent(issue()) with { AccountRead = accountRead };
         });
     }
 
@@ -207,6 +211,13 @@ public static class AuthorizationRecheck
 /// <param name="Result">What sending the write returned; the default when it was refused.</param>
 public readonly record struct SentWrite<T>(WriteRefusal? Refusal, T? Result)
 {
+    /// <summary>
+    /// The name of the signed-in account the send's ask read: given on a refusal made after the read and when the write
+    /// was sent, null when the ask read no signed-in account (none handed over, the circuit marked revoked before the read,
+    /// the read failed or did not answer, no usable account SID, not signed in) - as <see cref="OperatorRecheck.AccountRead"/>.
+    /// </summary>
+    public string? AccountRead { get; init; }
+
     internal static SentWrite<T> Refused(WriteRefusal refusal) => new(refusal, default);
 
     internal static SentWrite<T> Sent(T result) => new(null, result);
@@ -323,6 +334,17 @@ public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRe
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Operator))]
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(false, nameof(Refusal))]
     public bool Granted => Operator is not null && Refusal is null;
+
+    /// <summary>
+    /// The name of the signed-in account this ask read, granted or refused - so a refusal can be recorded under the account
+    /// that made the click. Given also when the account was read and a policy then could not be decided. Null when no
+    /// signed-in account was read: the circuit was marked revoked before the read, the read itself failed or did not
+    /// answer, the principal read carries no usable account SID, or it was not signed in.
+    /// </summary>
+    public string? AccountRead { get; init; }
+
+    internal static string? NameOf(ClaimsPrincipal? read) =>
+        read?.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name } ? name : null;
 }
 
 /// <summary>What a requirement added with <see cref="WritePermission.Also"/> is asked with: the operator as read for this ask.</summary>
@@ -494,13 +516,21 @@ public sealed class WritePermission
     public async Task<OperatorRecheck> AskOperatorAsync()
     {
         var atRecheck = _asks.NextIsARecheck();
-        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null), _logger, _write, Bound);
+        // The account is noted as soon as it is read, so an ask that then could not be decided still names it.
+        var read = new StrongBox<ClaimsPrincipal?>();
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null, read), _logger, _write, Bound);
         if (!made)
-            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)));
+        {
+            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)))
+            {
+                AccountRead = OperatorRecheck.NameOf(Volatile.Read(ref read.Value)),
+            };
+        }
 
+        var accountRead = OperatorRecheck.NameOf(answer.Read);
         return (AccountChangedRefusal(answer.Account) ?? answer.Refusal) is { } refusal
-            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck })
-            : new OperatorRecheck(answer.Operator, null);
+            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck }) { AccountRead = accountRead }
+            : new OperatorRecheck(answer.Operator, null) { AccountRead = accountRead };
     }
 
     /// <summary>
@@ -544,17 +574,20 @@ public sealed class WritePermission
         return new(this, target);
     }
 
-    internal async Task<(bool Made, Decision Answer, bool AtRecheck)> AskAsync(TargetProtection target)
+    /// <param name="noteRead">Given, it is handed the principal the ask read, as soon as it is read.</param>
+    internal async Task<(bool Made, Decision Answer, bool AtRecheck)> AskAsync(TargetProtection target, StrongBox<ClaimsPrincipal?>? noteRead = null)
     {
         var atRecheck = _asks.NextIsARecheck();
-        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(target), _logger, _write, Bound);
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(target, noteRead), _logger, _write, Bound);
         if (made && AccountChangedRefusal(answer.Account) is { } changed)
             answer = new Decision(null, null, changed);
         return (made, answer, atRecheck);
     }
 
     /// <param name="Account">The signed-in account the ask read; null when it read none.</param>
-    internal readonly record struct Decision(ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal, string? Account = null);
+    /// <param name="Read">The principal the ask read, whatever it decided; null when it read none.</param>
+    internal readonly record struct Decision(
+        ClaimsPrincipal? Operator, string? ServicedNote, WriteRefusal? Refusal, string? Account = null, ClaimsPrincipal? Read = null);
 
     // The account of a signed-in operator: its account SID, the one the session revalidation checks. Null for a principal
     // that is not signed in, which its policies refuse. A signed-in principal without one cannot be held to an account, so
@@ -582,7 +615,7 @@ public sealed class WritePermission
     }
 
     // One ask, all of it, of the operator as read here. Reads only: it may be abandoned at the bound and finish late.
-    private async Task<Decision> DecideAsync(TargetProtection? target)
+    private async Task<Decision> DecideAsync(TargetProtection? target, StrongBox<ClaimsPrincipal?>? noteRead = null)
     {
         if (_policies.IsEmpty)
             throw new InvalidOperationException("A write permission that names no policy cannot be asked.");
@@ -590,11 +623,15 @@ public sealed class WritePermission
         // A circuit marked revoked keeps its principal until the revocation has been logged and audited. The mark is
         // read first, and again last for a revocation that lands while this ask runs.
         string? account = null;
+        ClaimsPrincipal? read = null;
         if (_revocation.IsRevoked)
             return Refused(_policies[0]);
 
         var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
         account = AccountOf(operatorNow);
+        read = operatorNow;
+        if (noteRead is not null)
+            Volatile.Write(ref noteRead.Value, operatorNow);
         foreach (var policy in _policies)
         {
             if (!await HoldsAsync(operatorNow, policy))
@@ -605,7 +642,7 @@ public sealed class WritePermission
         foreach (var requirement in _also)
         {
             if (await requirement(ask) is { } refusal)
-                return new Decision(null, null, refusal, account);
+                return new Decision(null, null, refusal, account, read);
         }
 
         string? servicedNote = null;
@@ -613,13 +650,13 @@ public sealed class WritePermission
         {
             var (note, refusal) = target.Decide(operatorNow);
             if (refusal is not null)
-                return new Decision(null, null, refusal, account);
+                return new Decision(null, null, refusal, account, read);
             servicedNote = note;
         }
 
-        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null, account);
+        return _revocation.IsRevoked ? Refused(_policies[0]) : new Decision(operatorNow, servicedNote, null, account, read);
 
-        Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy), account);
+        Decision Refused(Policy policy) => new(null, null, PolicyRefusal(policy), account, read);
     }
 
     private static WriteRefusal PolicyRefusal(Policy policy) =>
@@ -747,10 +784,18 @@ public sealed class WriteAuthority
     /// </summary>
     public string? ServicedNote { get; private set; }
 
+    /// <summary>
+    /// The name of the signed-in account the last ask read, whatever it answered; null when it read none - with the same
+    /// meaning and the same null cases as <see cref="OperatorRecheck.AccountRead"/>.
+    /// </summary>
+    internal string? AccountRead { get; private set; }
+
     /// <summary>Null when the write may go, otherwise the refusal. Fail closed: an ask that could not be made refuses.</summary>
     public async Task<WriteRefusal?> AskAsync()
     {
-        var (made, answer, atRecheck) = await _permission.AskAsync(_target);
+        var read = new StrongBox<ClaimsPrincipal?>();
+        var (made, answer, atRecheck) = await _permission.AskAsync(_target, read);
+        AccountRead = OperatorRecheck.NameOf(Volatile.Read(ref read.Value));
         if (!made)
             return _permission.AfterAnyWrite(WriteRefusal.NotMade(atRecheck));
         if (answer.Refusal is { } refusal)

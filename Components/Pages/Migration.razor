@@ -2119,9 +2119,9 @@
                 {
                     var deniedTarget = singleResult?.EmailAddress ?? "(no eligibility check)";
                     singleCreateResult = PermissionResult.Fail(createFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}",
+                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, $"CreateMigrationBatch_{direction}",
                             deniedTarget, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
                             clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
                             deniedTarget, ticket, "MigrationCreate"));
                     return;
@@ -2399,9 +2399,9 @@
                 {
                     var deniedTarget = string.IsNullOrWhiteSpace(batchName) ? "(bulk batch)" : batchName.Trim();
                     createResult = PermissionResult.Fail(createFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}",
+                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, $"CreateMigrationBatch_{direction}",
                             deniedTarget, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
                             clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
                             deniedTarget, ticket, "MigrationCreate"));
                     return;
@@ -3242,7 +3242,9 @@
             batchActionResult = PermissionResult.Fail(refusal.Message);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration", described, false, "",
+                // The export's only ask is the send's: its refusal names the account that ask read, not the one that
+                // opened the page.
+                Audit.LogModuleAction(sent.AccountRead ?? "Unknown", clientIpAddress, "ExportUserReports", "Migration", described, false, "",
                     refusal.Recorded, refusal.Extra());
             }
             catch (Exception ex)
@@ -3728,8 +3730,8 @@
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(actionFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
                             clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
                     return;
                 } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
@@ -3817,8 +3819,8 @@
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(actionFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
                             clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
                     return;
                 } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
@@ -3926,6 +3928,10 @@
         if (firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked)
             currentUser = asked;
     }
+
+    // The operator a first-ask refusal's row and mail name: the account that ask read - the one that clicked - or Unknown
+    // when it read none; never the account that opened the page.
+    private static string RefusedOperator(OperatorRecheck firstAsk) => firstAsk.AccountRead ?? "Unknown";
 
     // kd-33. A write whose action throws is audited too. Each executor wrote its row once the action returned, so a sign-in
     // that failed during a write - the Stop exception the pool's borrow rethrows - or any other throw out of the action left
@@ -4105,9 +4111,9 @@
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(bulkFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction,
+                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction,
                             $"{batchNames.Count} batch(es)", ticket, firstAsk.Refusal, batchNames)
-                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
                             clientIpAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames));
                     return;
                 } // a check that could not be made is said as that; a denial goes through RecordDenial, as the single actions' and the creates' denials are - the same "_Denied" row, with mutationAttempted false - and the run named in the banner and the activity, which said "Authorization denied." Its target is what the run would have acted on, the confirm bar's "N batch(es)" with the names in targets, where it was the notification action
@@ -4319,9 +4325,9 @@
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(bulkFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction,
+                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction,
                             $"{plan.Eligible.Count} mailbox(es)", ticket, firstAsk.Refusal, plan.Eligible)
-                        : MigrationService.RecordDenial(Audit, Logger, currentUser,
+                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
                             clientIpAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)",
                             $"{plan.Eligible.Count} mailbox(es)", ticket, "MigrationManage", plan.Eligible));
                     return;
