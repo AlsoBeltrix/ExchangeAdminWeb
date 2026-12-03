@@ -275,6 +275,7 @@ internal sealed class SettingsPageHarness : IDisposable
             ["AttrEditorService"] = attributeEditor,
             ["Logger"] = NullLogger<ModuleConfigPage>.Instance,
             ["Progress"] = Progress,
+            ["Revocation"] = Revocation,
             // The grant confirmation asks the stand-in, never a directory (aud-a66), and so does the OU browser
             // (aud-a67 item 10, through IOrganizationalUnitDirectory). Nothing driven here reaches a directory.
             ["ADSearch"] = GroupDirectory,

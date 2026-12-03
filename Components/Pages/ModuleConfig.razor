@@ -13,6 +13,7 @@
 @inject AuditService Audit
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ADAttributeEditorService AttrEditorService
@@ -1577,19 +1578,25 @@
         // are worked out above the try so the catch has them.
         var section = $"ModuleConfig:{moduleId}";
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var user = authState.User;
-            var adminResult = await AuthorizationService.AuthorizeAsync(user, "AdminSettings");
-            // A module admin's grant authorises this write only where the directory agrees (ModuleAdminAccess).
-            if (!adminResult.Succeeded && await ModuleAdminAccess.DecideAsync(moduleId, user) != ExchangeAdminWeb.Authorization.AccessCheckOutcome.Confirmed)
+            // What the save is allowed on, stated once: the Admin Settings policy, or this module's admin grant where the
+            // directory confirms it (ModuleAdminAccess), tried in that order. Asked here first, so a refused operator is told
+            // that before anything about the store, and again as the last step before the write is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module configuration save")
+                .RequiringEither("AdminSettings", DelegatedGrant(moduleId, ConfigDenied), ConfigDenied);
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "You are not authorized to configure this module.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it, and its records name it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (ModuleConfigSvc.IsModuleCorrupt(moduleId))
             {
@@ -1597,7 +1604,7 @@
                 statusMessage = "Refusing to save: saving would overwrite this module's stored configuration with the rendered fallback values. Nothing was changed. "
                     + SettingsStoreText.ModuleConfig(moduleId);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1607,27 +1614,42 @@
             {
                 statusMessage = "Refusing to save: this page does not hold the module's stored configuration (it could not be read), so saving would overwrite it with the blank fields shown. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
             // aud-a66. Immediately before the write: a page that moved to another module while this save waited gets nothing.
+            // A move while the ask below waits cancels the page's token once the route change stops waiting for this save,
+            // and the store's write takes that token.
             if (!Shows(moduleId))
             {
                 statusMessage = PageMovedRefusal;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage);
                 return;
             }
 
-            var outcome = await Task.Run(() => ModuleConfigSvc.SaveChangedValues(moduleId, loadedValues, wantedValues, pageGaveUp));
+            // Everything the write needs was read, checked and built above; the permission is asked as the last step, and
+            // the write issued on the thread that claims it.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("a module's configuration is not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a module configuration save",
+                () => ModuleConfigSvc.SaveChangedValues(moduleId, loadedValues, wantedValues, pageGaveUp));
+            if (sent.Refusal is { } refused)
+            {
+                statusMessage = refused.Message;
+                statusIsError = true;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refused);
+                return;
+            }
+
+            var outcome = sent.Result!;
             if (outcome.Status == ModuleConfigSaveStatus.StoreCorrupt)
             {
                 if (Holds(started)) moduleConfigCorrupt = true;
                 statusMessage = "Refusing to save: this module's stored configuration could not be read as the save went to change it. Nothing was changed. "
                     + SettingsStoreText.ModuleConfig(moduleId);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1636,7 +1658,7 @@
                 var one = outcome.ConflictingKeys.Count == 1;
                 statusMessage = $"Refusing to save: the stored value of {string.Join(", ", outcome.ConflictingKeys.Select(k => ConfigKeyName(saved, k)))} {(one ? "was" : "were")} changed after this page loaded {(one ? "it" : "them")} - by another administrator, or on the other instance. Nothing was saved. Reload the page and re-apply your changes.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "ConcurrentChange", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "ConcurrentChange", statusMessage);
                 return;
             }
 
@@ -1659,7 +1681,7 @@
                         .ToArray();
                     if (changedSecretKeys.Length > 0)
                         extra["changedSecretKeys"] = changedSecretKeys;
-                    Audit.LogSettingsChange(currentUser, ip, section, prevKeys, newKeys, extra.Count > 0 ? extra : null);
+                    Audit.LogSettingsChange(performedBy, ip, section, prevKeys, newKeys, extra.Count > 0 ? extra : null);
                 }
                 catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for module config change"); }
             }
@@ -1687,11 +1709,11 @@
             // files for the same move before the write (aud-a66), in its words.
             statusMessage = PageMovedRefusal;
             statusIsError = true;
-            Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage);
+            Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage);
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save: {ex.Message}");
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save: {ex.Message}");
             statusIsError = true;
         }
         finally
@@ -1701,6 +1723,21 @@
             else statusMessage = OnAnotherModule(saved, statusMessage);
         }
     }
+
+    private const string ConfigDenied = "You are not authorized to configure this module.";
+
+    /// <summary>
+    /// A module admin's grant, as the alternative to the Admin Settings policy where it authorises a write
+    /// (<see cref="WritePermission.RequiringEither"/>): ModuleAdminAccess's answer for the operator as read at that ask.
+    /// Confirmed grants; Refused is the denial; Unverified - the directory's answer could not be had - could not be decided.
+    /// </summary>
+    private Func<WriteAsk, Task<WriteRefusal?>> DelegatedGrant(string moduleId, string denied) => async ask =>
+        await ModuleAdminAccess.DecideAsync(moduleId, ask.Operator) switch
+        {
+            ExchangeAdminWeb.Authorization.AccessCheckOutcome.Confirmed => null,
+            ExchangeAdminWeb.Authorization.AccessCheckOutcome.Refused => new WriteRefusal(denied, WriteRefusal.AuthorizationStep),
+            _ => new WriteRefusal(AuthorizationRecheck.UnreadableNothingWritten, WriteRefusal.AuthorizationStep),
+        };
 
     private async Task SaveModuleEnablementAsync(CancellationToken pageGaveUp = default)
     {
@@ -1725,17 +1762,24 @@
 
         var section = $"Module:{moduleId}";
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the save is allowed on, stated once. Asked here first, so a refused operator is told that before anything
+            // about the store, and again as the last step before the write is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module status save")
+                .Requiring("AdminSettings", "Only global admins can change module status.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Only global admins can change module status.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it, and its records name it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (Enablement.IsStoreCorrupt())
             {
@@ -1743,7 +1787,7 @@
                 statusMessage = "Refusing to save: saving now would overwrite the stored module enablement with the all-disabled fallback. Nothing was changed. "
                     + SettingsStoreText.Enablement(Enablement.LegacyImportFailed);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1752,7 +1796,7 @@
             {
                 statusMessage = "Refusing to save: this page's toggle is not the stored module enablement state (the store could not be read), so saving it could switch the module off. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
@@ -1761,21 +1805,33 @@
             {
                 statusMessage = PageMovedRefusal;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage);
                 return;
             }
 
             var changes = wanted == baseline
                 ? new Dictionary<string, bool>()
                 : new Dictionary<string, bool> { [moduleId] = wanted };
-            var outcome = await Task.Run(() => Enablement.SetModulesEnabled(changes, pageGaveUp));
+            // The permission is asked as the last step, and the write issued on the thread that claims it.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("module enablement is not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a module status save",
+                () => Enablement.SetModulesEnabled(changes, pageGaveUp));
+            if (sent.Refusal is { } refused)
+            {
+                statusMessage = refused.Message;
+                statusIsError = true;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refused);
+                return;
+            }
+
+            var outcome = sent.Result!;
             if (outcome.StoreCorrupt)
             {
                 if (Holds(started)) enablementStoreCorrupt = true;
                 statusMessage = "Refusing to save: saving now would overwrite the stored module enablement with the all-disabled fallback. Nothing was changed. "
                     + SettingsStoreText.Enablement(Enablement.LegacyImportFailed);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1783,7 +1839,7 @@
             {
                 try
                 {
-                    Audit.LogSettingsChange(currentUser, ip, section,
+                    Audit.LogSettingsChange(performedBy, ip, section,
                         change.Before ? new[] { "Enabled" } : Array.Empty<string>(),
                         change.After ? new[] { "Enabled" } : Array.Empty<string>());
                 }
@@ -1822,11 +1878,11 @@
             // files for the same move before the write (aud-a66), in its words.
             statusMessage = PageMovedRefusal;
             statusIsError = true;
-            Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage);
+            Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage);
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save module status: {ex.Message}");
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save module status: {ex.Message}");
             statusIsError = true;
         }
         finally
@@ -1868,17 +1924,25 @@
         await Task.Yield();
 
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the grants write and the display-name write after it are allowed on, stated once. Asked here first, so a
+            // refused operator causes no directory lookup and is told that before anything about the store; and again as the
+            // last step before each write is issued, the grants first, then the names.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a section access save")
+                .Requiring("AdminSettings", "Only global admins can change section access.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Only global admins can change section access.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal, sections: pending);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it, and its records name it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (SectionAccess.IsFragmentCorrupt())
             {
@@ -1886,7 +1950,7 @@
                 statusMessage = "Refusing to save: saving would replace section-access groups this page cannot see. Nothing was changed. "
                     + SettingsStoreText.SectionAccess(SectionAccess.LegacyImportFailed);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage, pending);
                 return;
             }
 
@@ -1896,7 +1960,7 @@
             {
                 statusMessage = "Refusing to save: this page does not hold the stored section access (it could not be read), so saving would replace the stored groups with the empty lists it has. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage, pending);
                 return;
             }
 
@@ -1908,7 +1972,7 @@
             {
                 statusMessage = refused;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "GroupGrantCheck", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "GroupGrantCheck", statusMessage, pending);
                 return;
             }
 
@@ -1918,7 +1982,7 @@
             {
                 statusMessage = PageMovedRefusal;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage, pending);
                 return;
             }
 
@@ -1933,15 +1997,27 @@
                 a => a, a => (baseline.GetValueOrDefault(a) ?? new List<string>()).ToArray(), StringComparer.OrdinalIgnoreCase);
 
             // aud-a41. Off the circuit, as every write on this page: it can wait up to the store's busy timeout for a lock held
-            // elsewhere. The snapshot above is what it writes.
-            var outcome = await Task.Run(() => SectionAccess.SaveEditedAliases(loaded, edited, pageGaveUp));
+            // elsewhere. The snapshot above is what it writes. Everything it needs was read, confirmed and built above; the
+            // permission is asked as the last step, and the write issued on the thread that claims it.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("section access grants are not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a section access save",
+                () => SectionAccess.SaveEditedAliases(loaded, edited, pageGaveUp));
+            if (sent.Refusal is { } refusedAtSend)
+            {
+                statusMessage = refusedAtSend.Message;
+                statusIsError = true;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refusedAtSend, sections: pending);
+                return;
+            }
+
+            var outcome = sent.Result!;
             if (outcome.Status == SectionAccessSaveStatus.StoreCorrupt)
             {
                 if (Holds(started)) sectionAccessCorrupt = true;
                 statusMessage = "Refusing to save: saving would replace section-access groups this page cannot see. Nothing was changed. "
                     + SettingsStoreText.SectionAccess(SectionAccess.LegacyImportFailed);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage, pending);
                 return;
             }
 
@@ -1949,7 +2025,7 @@
             {
                 statusMessage = $"Refusing to save: the groups for {string.Join(", ", outcome.ChangedAliases.Select(a => AliasNameOf(saved, a)))} were changed after this page loaded them - by another administrator, or on the other instance. Nothing was saved. Reload the page and re-apply your changes.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "ConcurrentChange", statusMessage, pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "ConcurrentChange", statusMessage, pending);
                 return;
             }
 
@@ -1960,13 +2036,28 @@
             // groups it added to an alias it wrote. Every other name the page holds is the one it loaded, and writing
             // those back reverted a name changed since - on every save not refused, a no-op included. The rows written
             // carry their stored names across (SectionAccessRepository.ReplaceAliases).
+            // The names are a second write, asked for on their own: a refusal of the operator's permission there leaves the
+            // grants saved and says so, and the names are not written. Built in full before the ask.
+            string? namesNotSaved = null;
             if (outcome.Status == SectionAccessSaveStatus.Saved)
             {
                 var writtenAliases = edited
                     .Where(kv => !outcome.AlreadyApplied.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
                 var toStore = DisplayNamesToStore(writtenAliases, baseline, picked);
-                await Task.Run(() => SectionAccess.SaveGroupDisplayNames(toStore));
+                if (toStore.Count > 0)
+                {
+                    var namesSent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a section access display-name save", () =>
+                    {
+                        SectionAccess.SaveGroupDisplayNames(toStore);
+                        return true;
+                    });
+                    if (namesSent.Refusal is { } namesRefused)
+                    {
+                        namesNotSaved = "Section access saved, but the display names of the groups added were not saved: " + namesRefused.Message;
+                        Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, namesRefused, namesNotSaved);
+                    }
+                }
             }
 
             foreach (var (alias, curr) in edited)
@@ -1978,14 +2069,14 @@
                 {
                     try
                     {
-                        Audit.LogSettingsChange(currentUser, ip, alias, prev, curr,
+                        Audit.LogSettingsChange(performedBy, ip, alias, prev, curr,
                             new Dictionary<string, object?> { ["alreadyApplied"] = new[] { alias } });
                     }
                     catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for section access change"); }
                 }
                 else if (!prev.SequenceEqual(curr, StringComparer.OrdinalIgnoreCase))
                 {
-                    try { Audit.LogSettingsChange(currentUser, ip, alias, prev, curr); }
+                    try { Audit.LogSettingsChange(performedBy, ip, alias, prev, curr); }
                     catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for section access change"); }
                 }
             }
@@ -1998,12 +2089,12 @@
                 accessBaseline = snapshot.ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
                 RecountAccess();
             }
-            statusMessage = outcome.Status != SectionAccessSaveStatus.NothingToSave
+            statusMessage = namesNotSaved ?? (outcome.Status != SectionAccessSaveStatus.NothingToSave
                 ? "Section access saved."
                 : outcome.AlreadyApplied.Count > 0
                     ? "Section access already held these changes - they were made the same way elsewhere after this page loaded - so nothing needed writing."
-                    : "Section access is unchanged; there was nothing to save.";
-            statusIsError = false;
+                    : "Section access is unchanged; there was nothing to save.");
+            statusIsError = namesNotSaved is not null;
         }
         catch (OperationCanceledException) when (pageGaveUp.IsCancellationRequested)
         {
@@ -2012,11 +2103,11 @@
             // files for the same move before the write (aud-a66), in its words.
             statusMessage = PageMovedRefusal;
             statusIsError = true;
-            Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage, pending);
+            Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage, pending);
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save: {ex.Message}", pending);
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save: {ex.Message}", pending);
             statusIsError = true;
         }
         finally
@@ -2074,24 +2165,32 @@
         await Task.Yield();
 
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the save is allowed on, stated once. Asked here first, so a refused operator causes no directory lookup and
+            // is told that before anything about the store; and again as the last step before the write is issued, after the
+            // directory confirmation.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module admins save")
+                .Requiring("AdminSettings", "Only global admins can assign module admins.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Only global admins can assign module admins.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it, and its records name it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a28j. The list is this page's load: empty, not the stored groups, when it could not be read.
             if (loadedUnreadable)
             {
                 statusMessage = "Refusing to save: the module admin groups could not be read when this page loaded, so the list shown is not the stored groups and saving would replace them with it. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
@@ -2101,7 +2200,7 @@
             {
                 statusMessage = refused;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "GroupGrantCheck", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "GroupGrantCheck", statusMessage);
                 return;
             }
 
@@ -2110,7 +2209,7 @@
             {
                 statusMessage = PageMovedRefusal;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage);
                 return;
             }
 
@@ -2121,7 +2220,7 @@
                 statusMessage = "Refusing to save: the module admin groups cannot be read, so this save cannot be checked against them. Nothing was changed. "
                     + SettingsStoreText.ModuleAdmins();
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -2130,14 +2229,32 @@
             // snapshot dropped a group added elsewhere since the load and restored one removed elsewhere.
             var added = snapshot.Except(baseline, StringComparer.OrdinalIgnoreCase).ToArray();
             var removed = baseline.Except(snapshot, StringComparer.OrdinalIgnoreCase).ToArray();
-            var outcome = added.Length + removed.Length == 0 ? null : await Task.Run(() => ModuleAdmin.ApplyAdminChanges(moduleId, added, removed, pageGaveUp));
+            // Everything the write needs was read, confirmed and built above; the permission is asked as the last step, and the
+            // write issued on the thread that claims it. No change, no write, and nothing to ask for.
+            ExchangeAdminWeb.Services.Storage.ModuleAdminChangeOutcome? outcome = null;
+            if (added.Length + removed.Length > 0)
+            {
+                var authority = permission.ForTarget(TargetProtection.NotAPrincipal("module admin groups are not a directory principal"));
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a module admins save",
+                    () => ModuleAdmin.ApplyAdminChanges(moduleId, added, removed, pageGaveUp));
+                if (sent.Refusal is { } refusedAtSend)
+                {
+                    statusMessage = refusedAtSend.Message;
+                    statusIsError = true;
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refusedAtSend);
+                    return;
+                }
+
+                outcome = sent.Result;
+            }
+
             if (outcome is { Readable: false })
             {
                 if (Holds(started)) moduleAdminsUnreadable = true;
                 statusMessage = "Refusing to save: the module admin groups cannot be read, so this save cannot be checked against them. Nothing was changed. "
                     + SettingsStoreText.ModuleAdmins();
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -2145,7 +2262,7 @@
             {
                 try
                 {
-                    Audit.LogSettingsChange(currentUser, ip, section, outcome.Before, outcome.After,
+                    Audit.LogSettingsChange(performedBy, ip, section, outcome.Before, outcome.After,
                         outcome.AlreadyApplied.Count > 0
                             ? new Dictionary<string, object?> { ["alreadyApplied"] = outcome.AlreadyApplied.ToArray() }
                             : null);
@@ -2174,11 +2291,11 @@
             // files for the same move before the write (aud-a66), in its words.
             statusMessage = PageMovedRefusal;
             statusIsError = true;
-            Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "PageMoved", statusMessage);
+            Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "PageMoved", statusMessage);
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save: {ex.Message}");
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save: {ex.Message}");
             statusIsError = true;
         }
         finally
@@ -3325,18 +3442,23 @@
         var ip = ClientInfo.GetIpForUser(currentUser);
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var user = authState.User;
-            var adminResult = await AuthorizationService.AuthorizeAsync(user, "AdminSettings");
-            // A module admin's grant authorises this write only where the directory agrees (ModuleAdminAccess).
-            if (!adminResult.Succeeded && await ModuleAdminAccess.DecideAsync(moduleId, user) != ExchangeAdminWeb.Authorization.AccessCheckOutcome.Confirmed)
+            // What the save is allowed on, stated once: the Admin Settings policy, or this module's admin grant where the
+            // directory confirms it (ModuleAdminAccess), tried in that order. Asked here first, and again as the last step
+            // before the write is issued.
+            const string unauthorized = "You are not authorized to save the attribute allowlist.";
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an attribute allowlist save")
+                .RequiringEither("AdminSettings", DelegatedGrant(moduleId, unauthorized), unauthorized);
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                const string unauthorized = "You are not authorized to save the attribute allowlist.";
-                if (Holds(started)) allowlistError = unauthorized;
-                else statusMessage = OnAnotherModule(saved, unauthorized);
-                AttrEditorService.LogAllowlistSaveRefused(currentUser, ip, "Authorization", unauthorized);
+                if (Holds(started)) allowlistError = firstAsk.Refusal.Message;
+                else statusMessage = OnAnotherModule(saved, firstAsk.Refusal.Message);
+                AttrEditorService.LogAllowlistSaveRefused(currentUser, ip, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it, and its records name it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a66. Immediately before the write, as SaveConfigAsync; recorded through the allowlist's own refusal record, the
             // only one this page writes for it, and told in the page-wide message, since this module's banner is not shown.
@@ -3344,13 +3466,25 @@
             {
                 statusMessage = OnAnotherModule(saved, PageMovedRefusal);
                 statusIsError = true;
-                AttrEditorService.LogAllowlistSaveRefused(currentUser, ip, "PageMoved", PageMovedRefusal);
+                AttrEditorService.LogAllowlistSaveRefused(performedBy, ip, "PageMoved", PageMovedRefusal);
                 return;
             }
 
             // kd-58 B3. With the page's token: a save the route change gives up on inside its write is the service's own
-            // PageMoved refusal, returned like any other outcome - the page writes nothing for it.
-            var result = await Task.Run(() => AttrEditorService.SaveAllowlistAndAudit(rows, version, performedBy, ip, pageGaveUp));
+            // PageMoved refusal, returned like any other outcome - the page writes nothing for it. Everything the write needs
+            // was taken above; the permission is asked as the last step, and the write issued on the thread that claims it.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the attribute allowlist is not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "an attribute allowlist save",
+                () => AttrEditorService.SaveAllowlistAndAudit(rows, version, performedBy, ip, pageGaveUp));
+            if (sent.Refusal is { } refused)
+            {
+                if (Holds(started)) allowlistError = refused.Message;
+                else statusMessage = OnAnotherModule(saved, refused.Message);
+                AttrEditorService.LogAllowlistSaveRefused(performedBy, ip, refused);
+                return;
+            }
+
+            var result = sent.Result!;
             // aud-a66. Finished after the page moved: the outcome is told, named for its module, and the allowlist state the
             // page holds - version, banner, count - is left alone.
             if (!Holds(started))
@@ -3384,7 +3518,7 @@
             if (Holds(started)) allowlistError = failure;
             else statusMessage = OnAnotherModule(saved, failure);
             Logger.LogError(ex, "Allowlist save failed");
-            AttrEditorService.LogAllowlistSaveFailed(currentUser, ip, failure);
+            AttrEditorService.LogAllowlistSaveFailed(performedBy, ip, failure);
         }
         finally
         {
