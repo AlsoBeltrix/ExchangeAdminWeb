@@ -2602,8 +2602,10 @@ fix it in IIS and retry.
 A stop is confirmed, not assumed: the scripts poll IIS until the pool reports Stopped. They wait
 60 seconds, and past that as long as IIS lets the worker exit - the pool's
 `processModel.shutdownTimeLimit` (90 seconds unless changed) plus 30 seconds - before refusing.
-The promotion restarts prod on every failure after it asked prod to stop, a stop that never
-confirmed included; it rolls back only once the mirror has started. The rollback restores the
+The promotion restarts prod after any failure once it asked prod to stop, a stop that never
+confirmed included, except one: when the rollback does not complete, the pool is LEFT STOPPED and
+the error names the backup to restore from by hand. It rolls back only once the mirror has
+started. The rollback restores the
 binaries and leaves prod's `appsettings*.json` as they are, so an edit made after the backup
 survives; only when the promotion's own settings step had started is `appsettings.json` put back
 from the backup's copy. `deploy.ps1` still leaves its

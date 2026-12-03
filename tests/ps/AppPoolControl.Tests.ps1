@@ -461,7 +461,8 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
         # An exception raised in finally REPLACES whatever was propagating, so a failed
         # restart used to erase the promotion and rollback verdict entirely.
         # Sweep item 38: gated on a stop having been asked for, still inside the try.
-        $script:Promote | Should -Match '(?s)\} finally \{.*?try \{\s*if \(-not \$Apply -or \$script:prodStopRequested\) \{ Start-AppPoolChecked'
+        # Package T: and not after a rollback that did not complete.
+        $script:Promote | Should -Match '(?s)\} finally \{.*?try \{\s*if \(-not \$Apply -or \(\$script:prodStopRequested -and -not \$rollbackIncomplete\)\) \{ Start-AppPoolChecked'
     }
 
     It 'records the restart failure instead of discarding it' {
@@ -2174,13 +2175,17 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         # Only 0 to 7 are robocopy's success codes; -1073741819 is what a crashed robocopy can return.
         foreach ($exit in -1073741819, 8, 16) {
             $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit $exit
-            $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+            $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because "a rollback that exited $exit left a part-restored folder, so the pool is not started over it"
             $r.Thrown | Should -Match 'automatic rollback did not complete' -Because "a rollback that exited $exit did not restore prod"
+            $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
+            $r.Thrown | Should -Match ([regex]::Escape("restore prod's files from $(Join-Path $TestDrive 'backup')"))
             $r.Thrown | Should -Not -Match 'restored from backup'
         }
         foreach ($exit in 0, 1, 3, 7) {
             $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit $exit
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because "a rollback that exited $exit completed, so prod is started"
             $r.Thrown | Should -Match 'failed and was rolled back' -Because "exit $exit is a robocopy success"
+            $r.Thrown | Should -Not -Match 'LEFT STOPPED'
         }
     }
 
@@ -2281,6 +2286,8 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             $ProdPathBase = '/Prod'; $ProdPublicBaseUrl = $null; $planIisUnavailable = $null
             $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $planIisUnavailable, $backup, $timestamp
             $script:prodStopRequested = $false
+            # As the script sets it.
+            $ErrorActionPreference = 'Stop'
             $lines = New-Object System.Collections.Generic.List[string]
             $thrown = $null
             try {
@@ -2318,5 +2325,18 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Binary | Should -BeExactly 'old build'
         $r.Settings | Should -BeExactly '{"v":"before the promotion"}' -Because 'the settings step changed the file, so its change is undone'
         $r.Output | Should -Match 'Restored prod''s appsettings.json from the backup'
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,start' -Because 'the rollback completed, so prod is started'
+    }
+
+    It 'a settings restore that fails leaves the pool stopped and says so, never "rolled back"' {
+        $r = Invoke-TPromotion -Settings 'fails' -LockSettingsAfterStep $true
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase' -Because 'the rollback did not complete, so the pool is not started over a part-restored folder'
+        $r.Binary | Should -BeExactly 'old build' -Because 'the binary mirror ran before the settings restore'
+        $r.Thrown | Should -Match 'automatic rollback did not complete'
+        $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
+        $r.Thrown | Should -Match ([regex]::Escape("restore prod's files from $($r.Backup)"))
+        $r.Thrown | Should -Not -Match 'rolled back\.|restored from backup'
+        $r.Output | Should -Match 'Rollback failed: .* - restore manually from'
+        $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 }

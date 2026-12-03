@@ -502,7 +502,7 @@ try {
     # file - whichever build starts first migrates it and the other accepts it.
     if (-not $Apply) {
         Write-Plan "Config database at $prodConfigDbPath is shared with dev and is NOT copied or replaced by promotion"
-        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json /XD logs config (the binaries are rolled back; prod's settings files are left as they are), then, only if the settings step had started, Copy-Item '$(Join-Path $backup 'appsettings.json')' '$prodAppSettings' -Force"
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json /XD logs config (the binaries are rolled back; prod's settings files are left as they are), then, only if the settings step had started, Copy-Item '$(Join-Path $backup 'appsettings.json')' '$prodAppSettings' -Force; if that rollback does not complete, app pool $ProdAppPoolName is LEFT STOPPED for a manual restore from $backup"
     }
 } catch {
     $promotionFailed = $true
@@ -536,10 +536,10 @@ try {
                     # then not reported as complete.
                     $backupAppSettings = Join-Path $backup 'appsettings.json'
                     if (Test-Path -LiteralPath $backupAppSettings -PathType Leaf) {
-                        Copy-Item -LiteralPath $backupAppSettings -Destination $prodAppSettings -Force
+                        Copy-Item -LiteralPath $backupAppSettings -Destination $prodAppSettings -Force -ErrorAction Stop
                         Write-Ok "Restored prod's appsettings.json from the backup, undoing this promotion's settings step"
                     } elseif (Test-Path -LiteralPath $prodAppSettings -PathType Leaf) {
-                        Remove-Item -LiteralPath $prodAppSettings -Force
+                        Remove-Item -LiteralPath $prodAppSettings -Force -ErrorAction Stop
                         Write-Ok "Removed the appsettings.json this promotion's settings step wrote: prod had none before it"
                     }
                 }
@@ -560,9 +560,12 @@ try {
     # to erase the promotion and rollback verdict below and surface only the pool error.
     # The operator then could not tell whether prod held old binaries or new ones.
     # Sweep item 38: a dry run plans the start as before; a real run starts prod only if it asked it
-    # to stop.
+    # to stop. And not when the mirror started and the rollback did not complete: prod's folder is
+    # then part old, part new, part restored, and the pool is deliberately LEFT STOPPED rather than
+    # serve it.
+    $rollbackIncomplete = $promotionFailed -and $mirrorStarted -and -not $rolledBack
     try {
-        if (-not $Apply -or $script:prodStopRequested) { Start-AppPoolChecked -Name $ProdAppPoolName }
+        if (-not $Apply -or ($script:prodStopRequested -and -not $rollbackIncomplete)) { Start-AppPoolChecked -Name $ProdAppPoolName }
     } catch {
         $poolStartError = $_.Exception.Message
         Write-Host "  X  Prod app pool did not start: $poolStartError" -ForegroundColor Red
@@ -575,7 +578,8 @@ if ($promotionFailed) {
     } elseif ($rolledBack) {
         "Promotion failed and was rolled back. Prod has been restored from backup."
     } else {
-        "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state - restore manually from $backup."
+        $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder: restore prod's files from $backup, then start the pool by hand." } else { '' }
+        "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state - restore manually from $backup.$leftStopped"
     }
 
     # Both facts, not whichever threw last.
