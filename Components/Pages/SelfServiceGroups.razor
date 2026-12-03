@@ -540,9 +540,7 @@
         // A Deny can be carried by any group in the token, so the DACL check needs them all.
         callerGroupSids = ExchangeAdminWeb.Authorization.GroupMembershipChecker.ExtractGroupClaims(user);
         denyOnlySids = ExchangeAdminWeb.Authorization.GroupMembershipChecker.ExtractDenyOnlyGroupClaims(user);
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 

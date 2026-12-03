@@ -705,9 +705,7 @@
         // see docs/OperatorEmailResolution-Plan.md ("Why the SID"). Read it the same way
         // OnInitializedAsync in Components/Pages/SelfServiceGroups.razor does.
         operatorSid = user.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         authChecked = true;
     }

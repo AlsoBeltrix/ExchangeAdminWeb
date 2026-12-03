@@ -591,9 +591,7 @@
         // is only reached once module access is established.
         canRemediate = (await AuthorizationService.AuthorizeAsync(user, "RiskyUsersRemediate")).Succeeded;
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 

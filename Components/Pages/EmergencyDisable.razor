@@ -409,9 +409,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         // Read once. An unconfigured lockdown OU makes the step unavailable rather than
         // failing a checked run mid-disable; the service refuses independently, so this gate

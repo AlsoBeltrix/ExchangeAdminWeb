@@ -726,9 +726,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         // Dispose can run DURING the awaits above, on a circuit that went away while
         // authentication was still resolving. Its -= would find nothing subscribed, unsubscribe

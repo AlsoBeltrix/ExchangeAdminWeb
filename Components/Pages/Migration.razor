@@ -1858,9 +1858,7 @@
         canManage = (await AuthorizationService.AuthorizeAsync(user, "MigrationManage")).Succeeded;
 
         // Try scoped instance first, then fall back to cached value
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 
