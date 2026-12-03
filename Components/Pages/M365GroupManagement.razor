@@ -352,6 +352,11 @@
 
     private string searchTerm = "";
     private bool hasSearched;
+
+    // The account and address of the click whose successful save or delete runs the last search again: set immediately
+    // before that call and taken by the search at its entry, so its row is that click's. Null for a search the
+    // administrator asks for, whose row names the page's own account.
+    private (string Actor, string Address)? searchForTheClick;
     private List<M365Group> groups = new();
     private M365Group? selectedGroup;
     private List<M365GroupMember>? members;
@@ -398,15 +403,11 @@
             await SearchGroups();
     }
 
-    /// <summary>A search the administrator asks for: its row names the account the page knows.</summary>
-    private Task SearchGroups() => SearchGroupsAs(currentUser, clientIpAddress);
-
-    /// <summary>
-    /// Searches and files the row under <paramref name="actor"/> at <paramref name="actorAddress"/>: the search a save or
-    /// a delete runs again afterwards is that click's row, so it names the account the click's check read.
-    /// </summary>
-    private async Task SearchGroupsAs(string actor, string actorAddress)
+    private async Task SearchGroups()
     {
+        var (actor, actorAddress) = searchForTheClick ?? (currentUser, clientIpAddress);
+        searchForTheClick = null;
+
         // The box binds on oninput and the browser's copy of its disabled attribute is one round
         // trip stale, so the term that is searched for and the term written into the lookup audit
         // row must both be the one that was on screen when the click - or the Enter - was taken.
@@ -658,7 +659,10 @@
                 editingGroup = null;
                 confirmDelete = null;
                 if (hasSearched)
-                    await SearchGroupsAs(actor, actorAddress);
+                {
+                    searchForTheClick = (actor, actorAddress);
+                    await SearchGroups();
+                }
             }
         }
         catch (Exception ex)
@@ -777,7 +781,10 @@
                 owners = null;
                 confirmDelete = null;
                 if (hasSearched)
-                    await SearchGroupsAs(actor, actorAddress);
+                {
+                    searchForTheClick = (actor, actorAddress);
+                    await SearchGroups();
+                }
             }
         }
         catch (Exception ex)

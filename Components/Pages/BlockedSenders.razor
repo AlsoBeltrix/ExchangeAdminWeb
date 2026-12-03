@@ -137,6 +137,11 @@
     private string currentUser = string.Empty;
     private string clientIpAddress = "Unknown";
 
+    // The account and address of the click whose successful write asks for the list refresh: set immediately before
+    // that call and taken by the refresh at its entry, so its row is that click's. Null for the page's own load and the
+    // Refresh button, whose row names the page's own account.
+    private (string Actor, string Address)? refreshForTheClick;
+
     private List<BlockedSenderInfo> blockedSenders = new();
     private string? loadError;
     private PermissionResult? result;
@@ -180,15 +185,10 @@
         await LoadBlockedSenders();
     }
 
-    /// <summary>The page's own load and the Refresh button: the list's row names the account the page knows.</summary>
-    private Task LoadBlockedSenders() => LoadBlockedSendersAs(currentUser, clientIpAddress);
-
-    /// <summary>
-    /// Reads the list and files its row under <paramref name="actor"/> at <paramref name="actorAddress"/>: a refresh
-    /// that a write's click caused is that click's row, so it names the account the click's check read.
-    /// </summary>
-    private async Task LoadBlockedSendersAs(string actor, string actorAddress)
+    private async Task LoadBlockedSenders()
     {
+        var (actor, actorAddress) = refreshForTheClick ?? (currentUser, clientIpAddress);
+        refreshForTheClick = null;
         isLoading = true;
         loadError = null;
         await Task.Yield();
@@ -670,7 +670,8 @@
             confirmAddress = null;
             ticketNumber = string.Empty;
             reason = string.Empty;
-            await LoadBlockedSendersAs(actor, actorAddress);
+            refreshForTheClick = (actor, actorAddress);
+            await LoadBlockedSenders();
         }
     }
 
