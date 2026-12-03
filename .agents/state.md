@@ -3053,7 +3053,29 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   with no prod settings file no longer fails. NOT REPAIRED, by decision: a robocopy that cannot be launched
   leaves an untouched site stopped. THE REPAIRED BRANCH GETS ONE MORE CODEX PASS BEFORE IT MERGES (the prod
   promotion; two of four items redone). If that pass is again not clean, the question goes to the owner
-  rather than a third round.
+  rather than a third round. REPAIRED ON THE BRANCH (tip 0c6d90b2, eight commits; Pester 721; ScriptAnalyzer
+  counts as master's; ASCII; the script parses under Windows PowerShell 5.1 with no errors - a parse only,
+  nothing executed); SECOND CODEX PASS RUNNING on 3ae3b5e3..0c6d90b2.
+  (ex) PACKAGE V MERGED (merge f4d237a7, version commit 3c6a7a3d, app 2.37.78; branch `fix/queue-v-row-actor`,
+  tip bf8d0363; two Opus agents). A click refused at its first permission check is recorded - and mailed or
+  alerted, where the page does - under the account that clicked, "Unknown" when no signed-in account could
+  be read, on every page that records such a refusal: the three admin settings pages, Admin Bulk Jobs, Admin
+  Event Log, AD Attribute Editor, Account Lockout Remediation, Blocked Senders, Calendar and Mailbox
+  Permissions, Cloud Password Reset (the actor only), Comms-10k, Conference Rooms, DHCP Authorization,
+  Emergency Disable, Group Management, Intune Devices, Licensing Updates, M365 Group Management, Message
+  Trace, MFA Reset, Migration (its report export through the shared send), Named Locations, Out of Office,
+  Risky Users, Self-Service Groups. SHARED PIECE, additive only: `OperatorRecheck.AccountRead` and
+  `SentWrite<T>.AccountRead`. One module patch bump per page changed. A tripwire keeps a page from taking an
+  audit address by user name alone (exceptions: none). GATE: the second agent's, on the branch with master
+  merged - build 17 warnings, xUnit 13299 (13210 + 89, none removed), format, diff-check, ASCII; master's
+  code had not moved since and the merged tree equals the gated tip. EXISTING EXPECTATIONS CHANGED: two
+  source pins follow the new call text; three module-version pins follow their bumps. LEFT, same class,
+  outside this package: Delegation Report's and Message Trace Reports' own read refusals still name the
+  page-load account; Out of Office's second ask; rows written after a refused send at the write. ONE RULE
+  BREAK REPORTED BY THE AGENT: edits made while a filtered test run was going; that run was discarded and
+  repeated. FOR THE OWNER'S DEV CHECK: a denied click made after another account signs in on the same
+  browser session names that second account. REVIEW RUNNING: Codex general pass on b25a5af6..f4d237a7 (one
+  pass: the range changes who a refusal is recorded under, not any write).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -3120,7 +3142,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.77). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.78). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
