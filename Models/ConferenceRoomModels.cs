@@ -305,6 +305,13 @@ public class RoomOperationResult
     // operation that sent nothing.
     public bool WriteSent { get; set; }
 
+    // The on-premises room-list add was not made: the group the list's address leads to at the add is not the group
+    // checked before the writes, or it can no longer be found and read as itself. The row says the room was not added.
+    public bool RoomListAddNotMade { get; set; }
+
+    // What to check before re-running a step whose outcome is not known, when it is not the room in Exchange Online.
+    public string? NotKnownCheck { get; set; }
+
     // The identity Exchange returned for a room list this operation created; null when it created none, or Exchange
     // returned none.
     public string? CreatedRoomListIdentity { get; set; }

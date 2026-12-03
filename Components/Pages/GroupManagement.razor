@@ -669,7 +669,7 @@
     /// instead, plan D1). Never throws: an exception is a Not done row, audited.
     /// </summary>
     private async Task<BulkRowOutcome> AddOneAsync(GroupInfo group, string memberLabel, string? memberDn, string ticket, bool sendAdminEmail,
-        WritePermission permission, Guid? boundGroup = null)
+        WritePermission permission, Guid? boundGroup = null, string? memberObjectGuid = null)
     {
         try
         {
@@ -677,6 +677,9 @@
             // travels in EVERY audit branch - two same-named objects from different domains
             // must produce distinguishable records.
             var addExtra = new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = memberDn };
+            // A batch row also carries the objectGUID its preview showed: the service writes that account or refuses.
+            if (memberObjectGuid is not null)
+                addExtra["memberObjectGuid"] = memberObjectGuid;
 
             // Asked here first, so an operator without the permission is refused before the member and the group are
             // looked up and put through the protection check on their behalf. The service asks all of it again - with
@@ -691,7 +694,7 @@
             // the old page gate missed. The page no longer pre-checks - that duplicated gate
             // produced unaudited failed mutation attempts (2026-06-17 review). The single
             // audited path below records every denial.
-            var result = await GroupService.AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission, boundGroup);
+            var result = await GroupService.AddMemberAsync(group.Identity, memberLabel, firstAsk.Operator, group.SamAccountName, memberDn, permission, boundGroup, memberObjectGuid);
             if (result.RecheckRefusal is { } refusal)
                 return await RefusedRowAsync("GroupManagement_AddMember", group, memberLabel, ticket, addExtra, refusal, sendAdminEmail, "Member Added", memberLabel);
             // A serviced override succeeded, so it cannot ride errorDetail - that field is
@@ -702,6 +705,9 @@
             if (result.RefusedBeforeWrite is { } refusedAt)
                 foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
                     addExtra[key] = value;
+            // The membership is confirmed as asked although this operation's write reported an error: the error is kept.
+            if (result.Success && !string.IsNullOrWhiteSpace(result.Detail))
+                addExtra["writeDiagnostic"] = result.Detail;
 
             try
             {
@@ -882,6 +888,9 @@
             if (result.RefusedBeforeWrite is { } refusedAt)
                 foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
                     removeExtra[key] = value;
+            // See AddOneAsync: a write error beside a confirmed membership is kept.
+            if (result.Success && !string.IsNullOrWhiteSpace(result.Detail))
+                removeExtra["writeDiagnostic"] = result.Detail;
 
             try
             {
@@ -1406,7 +1415,7 @@
                 return;
             }
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.Line.Text,
-                row => AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup));
+                row => AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup, row.Match.ObjectGuid ?? ""));
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)

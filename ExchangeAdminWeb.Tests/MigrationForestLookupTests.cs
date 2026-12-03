@@ -44,9 +44,7 @@ public sealed class MigrationForestLookupTests : IDisposable
     private Task<MigrationEligibilityResult> Check(string address = Address) =>
         _exchange.Service().CheckMigrationEligibilityAsync(address, MigrationDirection.ToCloud);
 
-    // The catalog search states the empty -SearchBase: with none the AD cmdlets start at the catalog's own domain partition,
-    // and the stand-in, as they do, then answers the host's domain's users only.
-    private static string Search(string address) => $"Get-ADUser -Server {Catalog} -SearchBase '' {ExchangeAdminWeb.Services.MigrationService.AddressFilter(address)}";
+    private static string Search(string address) => $"Get-ADUser -Server {Catalog} {ExchangeAdminWeb.Services.MigrationService.AddressFilter(address)}";
 
     // ---- the user: found in the forest, read in its own domain -----------------------------------
 

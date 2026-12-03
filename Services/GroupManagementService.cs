@@ -158,7 +158,7 @@ public class GroupManagementService
             // yielded the string ":3268", which Get-ADGroup ACCEPTS and then quietly serves
             // from the local domain (see ADDirectorySearchService.ResolveGlobalCatalog).
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog).AddParameter("SearchBase", WholeCatalog);
+                ps.AddParameter("Server", catalog);
             var groups = ps.Invoke();
             ps.Commands.Clear();
 
@@ -194,13 +194,6 @@ public class GroupManagementService
     // silently pinning search to local-domain-only forever. The asymmetry is load-bearing -
     // ADDirectorySearchService.ResolveGlobalCatalog documents the incident that earned it.
     private static string? _searchGlobalCatalog;
-
-    // The -SearchBase every search sent to that catalog states: empty. With no base the AD cmdlets start at the server's
-    // default naming context - on the catalog port as on any other, the catalog's own domain partition, which does not
-    // hold another tree's objects. Microsoft documents an empty base on a catalog port as the search of every partition,
-    // so the search says so rather than relying on the forest's shape. The local-domain fallback states no base: an
-    // empty one off the catalog port is refused.
-    private const string WholeCatalog = "";
 
     private string? ResolveSearchGlobalCatalog(PowerShell ps, PSCredential credential)
     {
@@ -637,8 +630,16 @@ public class GroupManagementService
     /// <param name="groupObjectGuid">The group's objectGUID a batch bound once, before its first row
     /// (<see cref="BindGroupAsync"/>): the group is resolved by it, never again by its name, so every row writes the same
     /// group. Null for a single change, which resolves the group as it always has.</param>
-    public virtual async Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
+    /// <param name="memberObjectGuid">The objectGUID a batch's preview showed for this member, beside
+    /// <paramref name="memberDn"/>, the name it had then. The member is resolved by it, and the row is refused - nothing
+    /// written - when no object has it any more or the object that has it is no longer at that name: the account
+    /// written is the account the administrator saw. Null for a single add.</param>
+    public virtual async Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null, string? memberObjectGuid = null)
     {
+        // A previewed member whose objectGUID or name was not read cannot be confirmed as the account previewed.
+        if (memberObjectGuid is not null && (string.IsNullOrWhiteSpace(memberObjectGuid) || string.IsNullOrWhiteSpace(memberDn)))
+            return RefusedBeforeWrite(PreviewedMemberUnread, ChangedSinceCheckedStep);
+
         // kd-88: the add's two protection gates - the typed identity's below, the resolved principal's after it - are one
         // protected-principal check: one directory-read credential fetch, one timing line.
         using var directoryCheck = _protectedPrincipals.BeginCheck(member);
@@ -664,13 +665,17 @@ public class GroupManagementService
         try
         {
             resolvedMember = await ThrottledAdAsync(async () => await Task.Run(
-                () => ResolveMemberForWrite(creds.Value, member, memberDn, memberObjectGuid: null)));
+                () => ResolveMemberForWrite(creds.Value, member, memberDn, memberObjectGuid)));
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not resolve member {Member} for group add - blocking as a precaution", member);
             return PermissionResult.Fail("The member could not be resolved right now. Please try again shortly.");
         }
+        // A previewed member is the object with the previewed objectGUID, still at the previewed name; anything else - no
+        // object with that objectGUID, or one that has moved or been renamed since - is not the account the administrator saw.
+        if (memberObjectGuid is not null && !IsThePreviewedMember(resolvedMember, memberObjectGuid, memberDn))
+            return RefusedBeforeWrite(ChangedSinceChecked("member", PreviewAgain), ChangedSinceCheckedStep);
         if (resolvedMember.Error is not null)
             return PermissionResult.Fail(resolvedMember.Error);
 
@@ -788,7 +793,7 @@ public class GroupManagementService
                 // module already shipped and had bypassed). TARGET = the group being edited,
                 // CANDIDATE = the group being added.
                 if (IsSelfNest(resolvedGroupDn, candidateDn))
-                    return (PermissionResult.Fail("Refused: a group cannot be nested inside itself.").WithServicedNote(combinedNote), null);
+                    return (RefusedBeforeWrite("Refused: a group cannot be nested inside itself.", SelfNestingStep).WithServicedNote(combinedNote), null);
 
                 // Cycle: refuse when TARGET already sits inside CANDIDATE (directly or
                 // transitively) - adding CANDIDATE under TARGET would then close a loop. The
@@ -864,8 +869,25 @@ public class GroupManagementService
                 : PermissionResult.Fail("The add did not take effect. Reload the member list and try again."))
                 .WithServicedNote(note);
         }
+        if (writeError is not null)
+            return ConfirmedDespiteWriteError($"{member} is confirmed a member of {groupIdentity} (on-premises)", writeError, note);
         return PermissionResult.Ok($"{member} added to {groupIdentity} (on-premises).", note);
     }
+
+    /// <summary>
+    /// A membership write that reported an error while its read-back shows the membership as asked: the state is confirmed,
+    /// but not that this operation made it - another administrator may have made the same change meanwhile, and the write
+    /// was refused for that. Said as both, with the write's error in <see cref="PermissionResult.Detail"/> for the record,
+    /// and not counted as a change (no change notice is sent for it).
+    /// </summary>
+    private static PermissionResult ConfirmedDespiteWriteError(string confirmed, Exception writeError, string? note) => new()
+    {
+        Success = true,
+        Changed = false,
+        Message = $"{confirmed}, but this operation's write reported an error: {writeError.Message}",
+        Detail = writeError.Message,
+        ServicedNote = note,
+    };
 
     private const string ChangeNotConfirmed =
         "The change could not be confirmed after writing. Reload the member list to check the current membership.";
@@ -910,6 +932,9 @@ public class GroupManagementService
     /// <summary>The step a membership operation is refused at when its group or member is not where it was checked.</summary>
     internal const string ChangedSinceCheckedStep = "ChangedSinceChecked";
 
+    /// <summary>The step a group add is refused at when the group being added is the group being edited.</summary>
+    internal const string SelfNestingStep = "SelfNesting";
+
     /// <summary>A membership operation refused before anything was sent, at <paramref name="step"/>: its record says so.</summary>
     internal static PermissionResult RefusedBeforeWrite(string message, string step) =>
         new() { Success = false, Message = message, RefusedBeforeWrite = step };
@@ -926,6 +951,24 @@ public class GroupManagementService
         then is null
             ? $"The {what} changed in the directory since it was checked; nothing was written."
             : $"The {what} changed in the directory since it was checked; nothing was written; {then}.";
+
+    /// <summary>What a batch row refused because its previewed member is no longer the same account tells the administrator to do.</summary>
+    internal const string PreviewAgain = "resolve the list again";
+
+    /// <summary>The refusal of a batch row whose preview carried no objectGUID or name for the member: it cannot be bound to one.</summary>
+    internal const string PreviewedMemberUnread =
+        "The member's objectGUID was not read when the list was resolved, so it cannot be confirmed as the account shown; nothing was written; resolve the list again.";
+
+    /// <summary>
+    /// The member resolved for a batch row is the account its preview showed: the object with that objectGUID, at the
+    /// distinguished name the preview showed.
+    /// </summary>
+    internal static bool IsThePreviewedMember(ResolvedMember resolved, string previewedGuid, string? previewedDn) =>
+        resolved.Error is null
+        && Guid.TryParse(resolved.Principal?.ObjectGuid, out var resolvedGuid)
+        && Guid.TryParse(previewedGuid, out var previewed)
+        && resolvedGuid == previewed
+        && SameName(resolved.Principal?.DistinguishedName, previewedDn);
 
     /// <summary>
     /// The refusal of a membership write whose group or member, read again by its objectGUID at the write's preparation,
@@ -1281,6 +1324,8 @@ public class GroupManagementService
                 : PermissionResult.Fail("The remove did not take effect. Reload the member list and try again."))
                 .WithServicedNote(note);
         }
+        if (writeError is not null)
+            return ConfirmedDespiteWriteError($"{member} is confirmed not a member of {groupIdentity} (on-premises)", writeError, note);
         return PermissionResult.Ok($"{member} removed from {groupIdentity} (on-premises).", note);
     }
 
@@ -1354,7 +1399,7 @@ public class GroupManagementService
             // The StartsWith guard mirrors SearchGroupsAsync: a failed host lookup once yielded
             // ":3268", which Get-ADObject accepts and quietly serves from the local domain.
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog).AddParameter("SearchBase", WholeCatalog);
+                ps.AddParameter("Server", catalog);
             var objects = ps.Invoke();
             ps.Commands.Clear();
             if (ps.HadErrors)
@@ -1916,16 +1961,21 @@ public class GroupManagementService
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog).AddParameter("SearchBase", WholeCatalog);
+                ps.AddParameter("Server", catalog);
             var groups = ps.Invoke();
             ps.Commands.Clear();
+            // Only an answer of no group at all moves on to the next identifier. A search that failed says nothing of which
+            // groups have the name, and several groups answering it are ambiguous: a later identifier could then pick a
+            // different group from the one meant, so both stop here.
             if (ps.HadErrors)
             {
                 ps.Streams.Error.Clear();
-                continue;
+                return ResolvedMember.Failed($"The directory could not be searched for the group '{candidate}', so nothing was written. Please try again shortly.");
             }
-            if (groups.Count != 1)
+            if (groups.Count == 0)
                 continue;
+            if (groups.Count > 1)
+                return ResolvedMember.Failed($"Ambiguous: '{candidate}' matches {groups.Count} groups in the directory, so nothing was written. Select the group from the search results.");
 
             var g = groups[0];
             var dn = g?.Properties["DistinguishedName"]?.Value?.ToString();

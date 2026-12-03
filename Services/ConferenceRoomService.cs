@@ -1041,7 +1041,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Success = false;
                 result.Partial = true;
                 result.Undetermined = true;
-                result.Message = $"Partial: room metadata was set{(createdList ? $" and {listCreated}" : "")}, but {listResult.Message} {CheckBeforeReRunning}";
+                result.Message = $"Partial: room metadata was set{(createdList ? $" and {listCreated}" : "")}, but {listResult.Message} {listResult.NotKnownCheck ?? CheckBeforeReRunning}";
                 return result;
             }
             if (!listResult.Success)
@@ -1055,6 +1055,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // membership failed, so the room is half-configured.
                 result.Success = false;
                 result.Partial = true;
+                // The add was not made: the list's group is not the one checked before the writes.
+                if (listResult.RoomListAddNotMade)
+                {
+                    result.Message = $"Partial: room metadata was set, but the room was not added to room list '{roomList.Name}': {Sentence(listResult.Message)}";
+                    return result;
+                }
                 result.Message = createdList
                     ? $"Partial: room metadata was set and {listCreated}, but adding the room to it failed: {listResult.Message} Re-run this row after fixing the cause."
                     : $"Partial: room metadata was set, but adding the room to its room list failed: {listResult.Message} Re-run this row after fixing the cause.";
@@ -1444,7 +1450,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             // The membership of a synced list, written on-prem exactly as City/State/Country are, and synced up.
             _operationTrace?.Step("AddToRoomListOnPrem", backend: "AD", command: "Set-ADGroup", target: room.DirectoryObjectGuid ?? roomEmail);
-            var (adError, adWritten, adConfirmed) = await AddToRoomListViaAdAsync(room, roomEmail, roomListName, list.PrimarySmtpAddress, directory, recheck);
+            var (adError, adWritten, adConfirmed, adEnd) = await AddToRoomListViaAdAsync(room, roomEmail, roomListName, list.PrimarySmtpAddress, directory, recheck);
             if (recheck?.Refusal is { } withheldOnPrem)
                 return RoomListWithheld(result, $"Add to '{roomListName}' (on-prem)", withheldOnPrem);
             if (adError == null)
@@ -1469,8 +1475,21 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 return result;
             }
 
+            // The write was sent and could not be read back: it may have landed, so it is neither done nor failed.
+            if (adEnd == OnPremListAddEnd.NotKnown)
+            {
+                result.Success = false;
+                result.Undetermined = true;
+                result.WriteSent = true;
+                result.Message = $"whether the room was added to on-prem room list '{roomListName}' is not known: {Sentence(adError)}";
+                result.NotKnownCheck = $"Check the membership of room list '{roomListName}' on-premises before re-running.";
+                result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}' (on-prem)", Success = false, NotConfirmed = true, Error = adError });
+                return result;
+            }
+
             result.Success = false;
             result.Message = adError;
+            result.RoomListAddNotMade = adEnd == OnPremListAddEnd.NotMade;
             result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}' (on-prem)", Success = false, Error = adError });
             return result;
         }
@@ -4323,7 +4342,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
                 var (memberError, _) = ReadOnPremListMembership(ps, groupGuid, groupDn, roomDn, list.Name, credential);
                 if (memberError is null)
+                {
+                    // The group checked here is the group the add writes to after the writes, or the add is not made.
+                    directory.RoomListGroupGuid = groupGuid;
                     return null;
+                }
                 // aud-a2t. Logged as the resolver's refusal above. Not inside the membership read: it is also the add's
                 // read-back, whose outcome the add logs with what the write reported (aud-a2n), so a line there would log
                 // that outcome twice.
@@ -4354,7 +4377,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // mailbox to, by objectGUID - not a userPrincipalName match of the typed string. aud-a2k. The group
     // is found by listAddress, the primary SMTP address Exchange reported for the list before any
     // write - the address the preflight found it by.
-    private async Task<(string? error, string? written, string? confirmed)> AddToRoomListViaAdAsync(ValidatedMailbox room, string roomEmail, string roomListName, string? listAddress, ConferenceRoomDirectorySession directory,
+    // How an on-premises room-list add ended beyond its error: as the error says; not made, because the group the list's
+    // address leads to is not the group the row's preflight checked; or sent, with an outcome that is not known.
+    private enum OnPremListAddEnd { AsSaid, NotMade, NotKnown }
+
+    private async Task<(string? error, string? written, string? confirmed, OnPremListAddEnd end)> AddToRoomListViaAdAsync(ValidatedMailbox room, string roomEmail, string roomListName, string? listAddress, ConferenceRoomDirectorySession directory,
         CommandRecheck? recheck = null)
     {
         if (room.DirectoryObjectGuid is not { } roomGuid)
@@ -4364,7 +4391,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // room with no object on a synced list only when Exchange shows the room on the list already, and the add's own
             // membership read then no longer does.
             _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, refusal);
-            return (refusal, null, null);
+            return (refusal, null, null, OnPremListAddEnd.AsSaid);
         }
 
         // aud-a2v. As the preflight's, in the add's words - after Set-Place, inside the row's partial. Sweep item 28: in a row
@@ -4379,10 +4406,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             var refusal = $"{DirectoryCredentialRefusal(lookup)}. The room could not be added to the on-prem room list.";
             _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: no AD credential was returned for {Purpose}: {Refusal}", roomEmail, roomListName, purpose, refusal);
-            return (refusal, null, null);
+            return (refusal, null, null, OnPremListAddEnd.AsSaid);
         }
 
-        return await Task.Run<(string? error, string? written, string? confirmed)>(() =>
+        return await Task.Run<(string? error, string? written, string? confirmed, OnPremListAddEnd end)>(() =>
         {
             // aud-a2s. The step under way, as in the preflight above. The catch at the end logged "On-prem room-list member
             // add (Set-ADGroup on the group's member attribute) failed" and told the row it had failed to add the room on
@@ -4410,7 +4437,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (roomError != null)
                 {
                     _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, roomError);
-                    return (roomError, null, null);
+                    return (roomError, null, null, OnPremListAddEnd.AsSaid);
                 }
 
                 var (groupError, groupGuid, groupDn) = ResolveAdGroupGuid(ps, roomListName, listAddress, credential, ref step);
@@ -4419,7 +4446,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // aud-a2t. Logged where the add refuses, once, as in the preflight above. This is after Set-Place,
                     // inside the row's partial, so the line says the add's write was not made, not that nothing was.
                     _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, groupError);
-                    return (groupError, null, null);
+                    // A group the preflight checked that can no longer be found by the list's address and read as itself.
+                    return (groupError, null, null, directory.RoomListGroupGuid is null ? OnPremListAddEnd.AsSaid : OnPremListAddEnd.NotMade);
+                }
+
+                // The group the list's address leads to now must be the group the row's preflight checked before any
+                // write: the address can have moved to another group since, and that group was never checked.
+                if (directory.RoomListGroupGuid is { } bound && !string.Equals(bound, groupGuid, StringComparison.OrdinalIgnoreCase))
+                {
+                    var changed = $"the list's address '{listAddress}' now leads to on-premises group {groupDn} ({groupGuid}), not to the group checked before the writes ({bound}).";
+                    _logger.LogWarning("On-prem room-list add for {Room} on {List} not made: {Changed}", roomEmail, roomListName, changed);
+                    return (changed, null, null, OnPremListAddEnd.NotMade);
                 }
 
                 // Idempotency: skip the add if the room is already a member (matches the cloud
@@ -4435,10 +4472,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // aud-a2t. As the resolver's refusal above. The same read as the read-back below, whose outcome is
                     // logged there, with the write's.
                     _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, memberError);
-                    return (memberError, null, null);
+                    return (memberError, null, null, OnPremListAddEnd.AsSaid);
                 }
                 if (alreadyMember)
-                    return (null, null, null);
+                    return (null, null, null, OnPremListAddEnd.AsSaid);
 
                 // aud-a2j. The room goes on the group's own member attribute, written on the group's
                 // domain - the form both group modules write (GroupManagementService.
@@ -4479,7 +4516,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (RefusalAtTheCommand(recheck) is not null)
                 {
                     ps.Commands.Clear();
-                    return (WithheldBecause(recheck!.Refusal!), null, null);
+                    return (WithheldBecause(recheck!.Refusal!), null, null, OnPremListAddEnd.AsSaid);
                 }
                 Exception? writeError = null;
                 try
@@ -4528,7 +4565,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return ($"Adding {roomEmail} to on-prem room list '{roomListName}' could not be confirmed: reading its group {groupDn} back from {groupServer} failed: {readError}"
                         + (writeError is null ? ""
                             : refusedAsPresent ? $" Before that, Active Directory refused the add as a value already there ({writeError.Message})."
-                            : $" Before that, Set-ADGroup reported an error ({writeError.Message})."), null, null);
+                            : $" Before that, Set-ADGroup reported an error ({writeError.Message})."), null, null, OnPremListAddEnd.NotKnown);
                 }
                 if (!present)
                 {
@@ -4536,11 +4573,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return ($"Adding {roomEmail} to on-prem room list '{roomListName}' was not confirmed: its group {groupDn}, read back from {groupServer}, does not hold the room as a member"
                         + (writeError is null ? "."
                             : refusedAsPresent ? $", though Active Directory refused the add as a value already there ({writeError.Message})."
-                            : $", and Set-ADGroup reported an error ({writeError.Message})."), null, null);
+                            : $", and Set-ADGroup reported an error ({writeError.Message})."), null, null, OnPremListAddEnd.AsSaid);
                 }
                 // The room there and the write reported nothing: this row's write put it there (aud-a2g).
                 if (writeError is null)
-                    return (null, roomGuid, null);
+                    return (null, roomGuid, null, OnPremListAddEnd.AsSaid);
 
                 // aud-a2n, folded-in item 1, by aud-a2g's rule - name only what a write produced. The room is there
                 // after a refused or failing write: the row succeeds, the membership it asked for being in place,
@@ -4552,14 +4589,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     ? $"{ConfirmedAfterRefusal} ({writeError.Message}): its group {groupDn}, read back from {groupServer}, holds the room. No directory object is recorded as written: this row's add did not put it there."
                     : $"{ConfirmedAfterWriteError} ({writeError.Message}): its group {groupDn}, read back from {groupServer}, holds the room. No directory object is recorded as written: whether this row's add put it there is not known.";
                 _logger.LogWarning("On-prem room-list add for {Room} on {List}: {Confirmed}", roomEmail, roomListName, confirmed);
-                return (null, null, confirmed);
+                return (null, null, confirmed, OnPremListAddEnd.AsSaid);
             }
             catch (Exception ex)
             {
                 // Only the steps before the write's Invoke get here (see step), so the room was not added by this row. This
                 // comes after Set-Place and the timezone, inside the row's partial, so it does not say nothing was written.
                 _logger.LogError(ex, "On-prem room-list add for {Room} on {List}: {Step} failed", roomEmail, roomListName, step);
-                return ($"Failed to add the room to the on-prem room list '{roomListName}': {step} failed: {ex.Message}", null, null);
+                return ($"Failed to add the room to the on-prem room list '{roomListName}': {step} failed: {ex.Message}", null, null, OnPremListAddEnd.AsSaid);
             }
         });
     }
@@ -4931,12 +4968,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         step = "searching the forest's global catalog for the list's group";
         var escaped = ProtectedPrincipalService.EscapeLdapFilter(address);
-        // The empty -SearchBase makes the catalog search every partition, as Microsoft documents it on a catalog port: with
-        // none the AD cmdlets start at the catalog's own domain partition, which does not hold another tree's groups.
         ps.AddCommand("Get-ADGroup")
           .AddParameter("LDAPFilter", $"(mail={escaped})")
           .AddParameter("Server", catalog)
-          .AddParameter("SearchBase", "")
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
         var found = ps.Invoke();

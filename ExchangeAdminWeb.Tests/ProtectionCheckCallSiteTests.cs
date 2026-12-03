@@ -40,7 +40,7 @@ public sealed class ProtectionCheckCallSiteTests
         { "Components/Pages/GroupManagement.razor", "private async Task RemoveSelectedAsync()",
             "DirectoryReadOperation.Begin()", "RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup)" },
         { "Components/Pages/GroupManagement.razor", "private async Task AddResolvedAsync()",
-            "DirectoryReadOperation.Begin()", "AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup)" },
+            "DirectoryReadOperation.Begin()", "AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup, row.Match.ObjectGuid" },
         // S5 Emergency Disable: the lookup's resolution and its check (the disable's own re-check is one check of its own).
         { "Components/Pages/EmergencyDisable.razor", "private async Task PerformLookup()",
             "ProtectedPrincipalService.BeginCheck(identity)", "ProtectedPrincipalService.ResolveWithExchangeFallbackAsync(identity)" },

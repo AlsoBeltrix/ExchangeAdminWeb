@@ -177,7 +177,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         public override Task<GroupMemberList> GetMembersAsync(string groupIdentity, ClaimsPrincipal? actingUser, string? samAccountName = null, Guid? groupObjectGuid = null) =>
             Task.FromResult(new GroupMemberList { GroupName = "refreshed", Members = [Jo] });
 
-        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null) =>
+        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null, string? memberObjectGuid = null) =>
             Task.FromResult(NextAnswer);
 
         public override Task<PermissionResult> RemoveMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberObjectGuid = null, string? memberDnHint = null, WritePermission? permission = null, Guid? groupObjectGuid = null) =>

@@ -89,6 +89,12 @@ internal sealed class ConferenceRoomDirectorySession : IDisposable
     /// <summary>The row's AD credential, prepared by <paramref name="create"/> once.</summary>
     public PSCredential Credential(Func<PSCredential> create) => _credential ??= create();
 
+    /// <summary>
+    /// The objectGUID of the on-premises group the row's room-list preflight found for its list, checked before any write:
+    /// the add after the writes goes to that group or is not made. Null when no preflight bound one.
+    /// </summary>
+    public string? RoomListGroupGuid { get; set; }
+
     private void DisposeRunspace()
     {
         _ps?.Dispose();

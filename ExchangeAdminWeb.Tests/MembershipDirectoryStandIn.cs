@@ -126,6 +126,12 @@ public sealed class MembershipDirectoryStandIn
             _objects[group].Members.Add(member);
     }
 
+    public void RemoveMember(Guid group, Guid member)
+    {
+        lock (_lock)
+            _objects[group].Members.Remove(member);
+    }
+
     public bool HasMember(Guid group, Guid member)
     {
         lock (_lock)

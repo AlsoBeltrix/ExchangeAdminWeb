@@ -31,12 +31,15 @@ public sealed class MigrationScheduleZoneTests : IDisposable
     /// <summary>The browser, as far as the page asks it anything: its time zone, or a failure to give one.</summary>
     private sealed class Browser(string? zone) : IJSRuntime
     {
+        // The zone the device is in now: a test moves it while the page is open.
+        public string? Zone { get; set; } = zone;
+
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
             InvokeAsync<TValue>(identifier, CancellationToken.None, args);
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
-            identifier == "getBrowserTimeZone" && zone is not null
-                ? ValueTask.FromResult((TValue)(object)zone)
+            identifier == "getBrowserTimeZone" && Zone is { } current
+                ? ValueTask.FromResult((TValue)(object)current)
                 : ValueTask.FromException<TValue>(new JSException($"{identifier} could not answer"));
     }
 
@@ -141,5 +144,54 @@ public sealed class MigrationScheduleZoneTests : IDisposable
 
         Assert.Null(ConfirmedInstant(page));
         Assert.Contains("That time has already passed.", RenderConfirmStep(page).Text, StringComparison.Ordinal);
+    }
+
+    // ---- a zone that changes while the page is open -----------------------------------------------------------------
+
+    private static Task Invoke(Migration page, string method) =>
+        (Task)typeof(Migration).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+
+    private static Browser BrowserOf(Migration page) =>
+        (Browser)typeof(Migration).GetProperty("JS", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+
+    // The device's zone changed after the page first read it: staging the schedule reads it again, and the box names the
+    // zone the device is in now.
+    [Fact]
+    public async Task StagingASchedule_ReadsTheBrowsersZoneAgain()
+    {
+        var page = StagedSchedule(Kolkata);
+        BrowserOf(page).Zone = "Asia/Tokyo";
+
+        await Invoke(page, "StageScheduleSelected");
+
+        Assert.Contains("Times are in your browser's time zone, Asia/Tokyo.", RenderConfirmStep(page).Text, StringComparison.Ordinal);
+    }
+
+    // The zone changes between the time being typed and Confirm: nothing is sent on the old conversion. The new zone and
+    // the instant the time now names are shown, and only a second Confirm sends - that instant.
+    [Fact]
+    public async Task AZoneChangedBetweenTypingAndConfirm_SendsNothing_ShowsTheNewInstant_AndAsksAgain()
+    {
+        var page = StagedSchedule(Kolkata);
+        Type(page, "2099-01-15T09:00");
+        var sent = new List<DateTime?>();
+        Field("pendingActionCallback").SetValue(page, (Func<string, Task>)(_ =>
+        {
+            sent.Add((DateTime?)Field("confirmedScheduleUtc").GetValue(page));
+            return Task.CompletedTask;
+        }));
+        BrowserOf(page).Zone = "Asia/Tokyo";
+
+        await Invoke(page, "ConfirmPendingAction");
+
+        Assert.Empty(sent);
+        var text = RenderConfirmStep(page).Text;
+        Assert.Contains("Your browser's time zone changed to Asia/Tokyo since the time was typed. Check the time below and confirm again.", text, StringComparison.Ordinal);
+        Assert.Contains("Times are in your browser's time zone, Asia/Tokyo.", text, StringComparison.Ordinal);
+        Assert.Contains("= 2099-01-15 00:00 UTC", text, StringComparison.Ordinal);
+
+        await Invoke(page, "ConfirmPendingAction");
+
+        Assert.Equal([new DateTime(2099, 1, 15, 0, 0, 0, DateTimeKind.Utc)], sent);
     }
 }
