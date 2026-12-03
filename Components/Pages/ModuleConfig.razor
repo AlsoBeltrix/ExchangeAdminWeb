@@ -2894,10 +2894,10 @@
 
             // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
             // recorded or shown.
-            var notRecorded = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
+            var press = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
             if (!Holds(started))
                 return;
-            if (notRecorded is not null)
+            if (press.Refusal is { } notRecorded)
             {
                 SetGroupVerifyMessage(store, notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded, true);
                 return;
@@ -2923,6 +2923,10 @@
                 adminsVerifyIgnoresRaw = workset.IgnoresRaw;
                 adminsVerifyLast = null;
             }
+
+            // The verification ran and its findings are shown; a summary that could not be saved is said beside them.
+            if (!press.SummarySaved)
+                SetGroupVerifyMessage(store, ProtectedPrincipalVerifyActions.SummaryNotSaved, true);
         }
         catch (Exception ex)
         {
@@ -3280,10 +3284,10 @@
 
             // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
             // recorded or shown.
-            var notRecorded = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
+            var press = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
             if (!Holds(started))
                 return;
-            if (notRecorded is not null)
+            if (press.Refusal is { } notRecorded)
             {
                 configVerifyMessage = notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded;
                 configVerifyIsError = true;
@@ -3302,6 +3306,12 @@
             configVerifyReport = report;
             configVerifyIgnoresRaw = workset.IgnoresRaw;
             configVerifyLast = null;
+            // The verification ran and its findings are shown; a summary that could not be saved is said beside them.
+            if (!press.SummarySaved)
+            {
+                configVerifyMessage = ProtectedPrincipalVerifyActions.SummaryNotSaved;
+                configVerifyIsError = true;
+            }
         }
         catch (Exception ex)
         {

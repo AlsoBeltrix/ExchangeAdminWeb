@@ -1381,7 +1381,8 @@
 
             // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
             // recorded or shown.
-            if (await actions.RecordPressAsync(VerifyAuthority(permission), performedBy, ip, report) is { } notRecorded)
+            var press = await actions.RecordPressAsync(VerifyAuthority(permission), performedBy, ip, report);
+            if (press.Refusal is { } notRecorded)
             {
                 ppVerifyMessage = notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded;
                 ppVerifyIsError = true;
@@ -1404,6 +1405,12 @@
             ppVerifyReport = report;
             ppVerifyIgnoresRaw = workset.IgnoresRaw;
             ppVerifyLast = null;
+            // The verification ran and its findings are shown; a summary that could not be saved is said beside them.
+            if (!press.SummarySaved)
+            {
+                ppVerifyMessage = ProtectedPrincipalVerifyActions.SummaryNotSaved;
+                ppVerifyIsError = true;
+            }
         }
         catch (Exception ex)
         {
