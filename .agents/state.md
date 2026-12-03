@@ -3025,6 +3025,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   when the circuit has none. That fallback is intended and stays; no page changes; one tripwire pins that a
   page never takes an audit address by name alone. Noted, low: the three admin pages take the circuit's
   address with no fallback (since 41a2b9c7), so they record "Unknown" where a module page would fall back.
+  (ew) PACKAGE T IS DONE ON ITS BRANCH AND IS BEING REVIEWED BEFORE IT MERGES (`fix/queue-t-promotion-recovery`,
+  commits 704fe1df, 5aca650f, 4fbc14c7, 597a3b05, 22fb2abc; NOT merged; only `tools/promote-dev-to-prod.ps1`,
+  its Pester tests and README's promotion paragraph). No script was run: Pester on statements lifted from the
+  script, the real robocopy between `TestDrive:` folders only; whole suite 715 passed; ScriptAnalyzer counts
+  unchanged; ASCII; diff-check. WHAT A FAILED PROMOTION NOW DOES: the rollback restores the binaries and never
+  copies a settings file from the backup; prod's `appsettings.json` is put back only if this run's own settings
+  step had started AND the file now differs from what it was immediately before that step (held in memory;
+  written through a temporary file and a replace, or removed if there was none) - so an edit made on prod
+  after the backup survives; a rollback that did not complete (the mirror back failed, or the settings file
+  could not be put back) leaves prod's pool STOPPED and says so, naming the backup; the database backup is
+  written beside the binary backup folder, not inside it, and retention removes it with that folder; the
+  recovery message names a database backup only when one was taken. The supervisor sent the first hand-back
+  back once: it restored the backup's older settings file, which could still lose an edit made during the
+  promotion. EXISTING EXPECTATIONS CHANGED: the test that pinned a pool start after a failed rollback now
+  expects none; two source patterns follow the new statements. NOT SHOWN BY TESTS: Windows PowerShell 5.1
+  (tests ran under PowerShell 7); a real promotion (file locks, permissions on the backup root, backups of
+  the older layout). REVIEW RUNNING: Codex general pass on 3ae3b5e3..22fb2abc (one pass - the range writes to
+  prod's site folder, not to AD, Exchange, Graph or the vault; the prompt asks for misreported success and
+  half-written state).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
