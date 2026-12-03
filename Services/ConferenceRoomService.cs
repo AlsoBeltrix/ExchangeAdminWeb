@@ -2110,6 +2110,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         {
                             Stage = MailTipStage,
                             Success = false,
+                            NotConfirmed = clearing.Answer == WriteAnswer.Unanswered,
                             Error = clearing.Answer == WriteAnswer.Unanswered
                                 ? "Whether the room's mail tip was cleared is not known: " + clearing.NotKnownBecause
                                 : "The room's mail tip was not cleared: " + clearing.Said

@@ -158,6 +158,34 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("x Stopped at", rendered, StringComparison.Ordinal);
     }
 
+    // ---- a mail tip clearing whose outcome is not known ----
+
+    [Fact]
+    public async Task AMailTipClearingNotAnswered_IsShownNotConfirmed_NotFailed()
+    {
+        // The room holds the mail tip of a type that has one; a type with none clears it, in a Set-Mailbox of its own
+        // after the tag's, and that second Set-Mailbox's reply is lost.
+        ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = "This is a video conference room.";
+        var setMailbox = 0;
+        _h.AtCall = command =>
+        {
+            if (command == "Set-Mailbox" && ++setMailbox == 2)
+                _h.Failures["Set-Mailbox"] = new HttpRequestException("The request was not answered.");
+        };
+
+        var banner = await ApplyTheType(synced: false, type: "Standard");
+
+        Assert.Equal(2, setMailbox);
+        Assert.True(banner.Undetermined, banner.Message);
+        var step = Assert.Single(banner.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(step.Success);
+        Assert.True(step.NotConfirmed);
+        // What the administrator sees: the "?" mark, never the failure mark, on a tree the renderer accepts.
+        var rendered = System.Text.RegularExpressions.Regex.Replace(RenderedText(), @"\s+", " ");
+        Assert.Contains($"? {ConferenceRoomService.MailTipStage}", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain($"x {ConferenceRoomService.MailTipStage}", rendered, StringComparison.Ordinal);
+    }
+
     // ---- a success that rests on what was already in place ----
 
     [Fact]
