@@ -443,23 +443,37 @@ public sealed class SettingsSaveAuditTests : IDisposable
     /// the catch. It has rethrown the store's exception since aud-a28k (ExtendedLogService.SetLevel), which is what lets
     /// a level that did not persist be reported as a failure instead of a success. Both ways in are driven now.
     /// </summary>
-    [Theory]
-    [InlineData("the authorization store")]
-    [InlineData("the settings store the level is written to")]
-    public async Task AdminSettings_ALogLevelSaveThatThrows_IsRecordedAsAFailure(string fails)
+    [Fact]
+    public async Task AdminSettings_ALogLevelSaveWhoseWriteThrows_IsRecordedAsAFailure()
     {
         var page = LevelChosen();
         var before = _h.StoredLogLevel();
-        if (fails == "the authorization store")
-            _h.AuthorizationFailure = new InvalidOperationException("the authorization store could not be read");
-        else
-            _h.LogLevelStore.WritesFail = true;
+        _h.LogLevelStore.WritesFail = true;
 
         await _h.RunAsync(page, "SaveLogLevel");
 
         _h.LogLevelStore.WritesFail = false;
         Assert.Equal(before, _h.StoredLogLevel());
         AssertOnlyAFailure("ExtendedLogLevel", Status(page));
+    }
+
+    /// <summary>
+    /// An authorization check that throws is an ask that could not be made (the shared permission, AuthorizationRecheck): the
+    /// save is refused before anything is written, said in those words, and recorded as a refusal - never a failure that may
+    /// have written, and never a denial.
+    /// </summary>
+    [Fact]
+    public async Task AdminSettings_ALogLevelSaveWhoseAuthorizationThrows_IsRefusedAsCouldNotBeRechecked()
+    {
+        var page = LevelChosen();
+        var before = _h.StoredLogLevel();
+        _h.AuthorizationFailure = new InvalidOperationException("the authorization store could not be read");
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        Assert.Equal(before, _h.StoredLogLevel());
+        Assert.Equal(ExchangeAdminWeb.Services.AuthorizationRecheck.UnreadableNothingWritten, Status(page));
+        AssertOnlyARefusal("ExtendedLogLevel", "Authorization", Status(page));
     }
 
     [Fact]

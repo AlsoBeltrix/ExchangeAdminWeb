@@ -1,6 +1,6 @@
-using System.Text.Json;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
+using static ExchangeAdminWeb.Tests.SettingsRecheck;
 using ExchangeOnlineConfigPage = ExchangeAdminWeb.Components.Pages.ExchangeOnlineConfig;
 
 namespace ExchangeAdminWeb.Tests;
@@ -8,9 +8,8 @@ namespace ExchangeAdminWeb.Tests;
 /// <summary>
 /// Exchange Online Config's writes - the module status, the connection settings, and the connection pool drain that
 /// follows a connection save - each asked through the shared permission as the last step before it is issued. The
-/// permission is withdrawn after the save's first ask and before the write, every way it is withdrawn: the policy
-/// refused, the circuit's principal replaced, the circuit's revocation mark set while the principal still passes, the
-/// store that decides the policy unreadable, another account signed in.
+/// permission is withdrawn after the save's first ask and before the write, every way it is withdrawn
+/// (<see cref="SettingsRecheck.Withdrawals"/>).
 /// </summary>
 /// <remarks>
 /// The compiled page through <see cref="SettingsPageHarness"/>: the real stores over a temp database, the real audit
@@ -20,31 +19,30 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
 {
     private const string AppId = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
-    private const string Denied = "Authorization check failed.";
 
     private readonly SettingsPageHarness _h = new();
 
     public void Dispose() => _h.Dispose();
 
-    public static TheoryData<string> Withdrawals => ["denied", "anonymous", "marked", "unreadable", "account"];
+    public static TheoryData<string> Ways => Withdrawals;
 
     // ---- Module status (SaveModuleStatus) ------------------------------------------------------
 
     [Theory]
-    [MemberData(nameof(Withdrawals))]
+    [MemberData(nameof(Ways))]
     public async Task AStatusSave_WhosePermissionIsWithdrawnBeforeTheWrite_WritesNothing_AndSaysWhy(string how)
     {
         var page = StatusToggled();
         var before = _h.StoredEnablement();
         var writes = CountWrites(_h.EnablementStore);
-        WithdrawAtTheRecheck(how);
+        WithdrawAtTheRecheck(_h, how);
 
         await _h.RunAsync(page, "SaveModuleStatus");
 
         Assert.Equal(before, _h.StoredEnablement());
         Assert.Equal(0, writes());
         var record = Assert.Single(_h.AuditEvents());
-        AssertRefusedAtTheRecheck(record, "Module:ExchangeOnline", how, Expected(how, afterAWrite: false));
+        AssertRefusedAtTheRecheck(_h, record, "Module:ExchangeOnline", how, Expected(how, afterAWrite: false));
         Assert.Contains(Expected(how, afterAWrite: false), SettingsPageHarness.RenderedText(page));
     }
 
@@ -67,27 +65,27 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
     // ---- Connection settings (SaveExoConfig) ---------------------------------------------------
 
     [Theory]
-    [MemberData(nameof(Withdrawals))]
+    [MemberData(nameof(Ways))]
     public async Task AConnectionSave_WhosePermissionIsWithdrawnBeforeTheWrite_WritesNothing_DrainsNothing_AndSaysWhy(string how)
     {
         var page = ConnectionEntered();
         var before = _h.StoredModuleConfig(ExoConnectionPool.ConfigModuleKey);
         var writes = CountWrites(_h.ModuleConfigStore);
-        WithdrawAtTheRecheck(how);
+        WithdrawAtTheRecheck(_h, how);
 
         await _h.RunAsync(page, "SaveExoConfig");
 
         Assert.Equal(before, _h.StoredModuleConfig(ExoConnectionPool.ConfigModuleKey));
         Assert.Equal(0, writes());
         var record = Assert.Single(_h.AuditEvents());
-        AssertRefusedAtTheRecheck(record, "ExchangeOnlineConfig", how, Expected(how, afterAWrite: false));
+        AssertRefusedAtTheRecheck(_h, record, "ExchangeOnlineConfig", how, Expected(how, afterAWrite: false));
         var shown = SettingsPageHarness.RenderedText(page);
         Assert.Contains(Expected(how, afterAWrite: false), shown);
         Assert.DoesNotContain("configuration saved", shown, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
-    [MemberData(nameof(Withdrawals))]
+    [MemberData(nameof(Ways))]
     public async Task AConnectionSave_WhosePermissionIsWithdrawnAfterTheSave_KeepsTheSave_SaysSo_AndDoesNotDrain(string how)
     {
         var page = ConnectionEntered();
@@ -97,7 +95,7 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         _h.ModuleConfigStore.AfterWrite = () =>
         {
             _h.ModuleConfigStore.BeforeRead = () => drainRead = true;
-            Withdraw(how);
+            Withdraw(_h, how);
         };
 
         await _h.RunAsync(page, "SaveExoConfig");
@@ -119,7 +117,7 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal(2, records.Count);
         Assert.Equal("ExchangeOnlineConfig", Text(records[0], "section"));
         Assert.Equal("Success", Text(records[0], "result"));
-        AssertRefusedAtTheRecheck(records[1], "ExchangeOnlineConfig:ConnectionPool", how,
+        AssertRefusedAtTheRecheck(_h, records[1], "ExchangeOnlineConfig:ConnectionPool", how,
             SettingsPageHarness.Field<string?>(page, typeof(ExchangeOnlineConfigPage), "statusMessage")!);
     }
 
@@ -141,8 +139,6 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal(_h.AdminSam, Text(record, "user"));
     }
 
-    // ---- helpers -------------------------------------------------------------------------------
-
     private ExchangeOnlineConfigPage StatusToggled()
     {
         var page = _h.OpenExchangeOnlineConfig();
@@ -159,72 +155,4 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         SettingsPageHarness.SetField(page, typeof(ExchangeOnlineConfigPage), "exoCertSubject", "CN=EXO-Automation");
         return page;
     }
-
-    /// <summary>
-    /// Withdraws the permission once the save's first ask has passed, before its second: the principal is replaced
-    /// as the first ask's policy is asked (it has read the operator by then), the rest as the second ask's is.
-    /// </summary>
-    private void WithdrawAtTheRecheck(string how)
-    {
-        var calls = 0;
-        _h.Asking = _ =>
-        {
-            calls++;
-            if (calls == (how is "anonymous" or "account" ? 1 : 2))
-                Withdraw(how);
-        };
-    }
-
-    private void Withdraw(string how)
-    {
-        switch (how)
-        {
-            case "denied": _h.AdminAllowed = false; break;
-            case "anonymous": _h.RevokeTheCircuit(); break;
-            case "marked": _h.MarkTheCircuitRevoked(); break;
-            case "unreadable": _h.PermissionStoreUnreadable = true; break;
-            case "account": _h.ChangeTheAccount(); break;
-            default: throw new ArgumentOutOfRangeException(nameof(how), how, null);
-        }
-    }
-
-    private static string Expected(string how, bool afterAWrite) => how switch
-    {
-        "unreadable" => afterAWrite ? AuthorizationRecheck.UnreadableAfterAWrite : AuthorizationRecheck.UnreadableNothingWritten,
-        "account" => AuthorizationRecheck.AccountChanged,
-        _ => Denied,
-    };
-
-    private void AssertRefusedAtTheRecheck(JsonElement record, string section, string how, string error)
-    {
-        Assert.Equal("Failed", Text(record, "result"));
-        Assert.Equal(section, Text(record, "section"));
-        Assert.Equal(_h.AdminSam, Text(record, "user"));
-        Assert.Equal(how == "account" ? WriteRefusal.AccountChangedStep : WriteRefusal.AuthorizationStep, Text(record, "refusedAt"));
-        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
-        Assert.True(record.GetProperty(WriteRefusal.AtRecheckKey).GetBoolean());
-        Assert.Equal(error, Text(record, "error"));
-    }
-
-    /// <summary>Counts every write <paramref name="store"/> commits from now on.</summary>
-    private static Func<int> CountWrites(AttributeEditorHarness.SwitchableStore store)
-    {
-        var writes = 0;
-        var counting = new CountingHook(() => writes++);
-        store.BeforeWrite = counting.Arm(store);
-        return () => writes;
-    }
-
-    // BeforeWrite runs once; this re-arms it on every write, so every write is counted.
-    private sealed class CountingHook(Action counted)
-    {
-        public Action Arm(AttributeEditorHarness.SwitchableStore store) => () =>
-        {
-            counted();
-            store.BeforeWrite = Arm(store);
-        };
-    }
-
-    private static string Text(JsonElement record, string property) =>
-        record.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
 }

@@ -7,6 +7,7 @@
 @inject ExtendedLogService ExtendedLog
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ILogger<AdminSettings> Logger
@@ -824,24 +825,31 @@
         // a refused or failed attempt to change who can use a module, or who is protected, left no
         // trace. Read above the try, so the catch has the ip too.
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the save is allowed on, stated once. Asked here first, so a refused operator is told that before
+            // anything about the store, and again as the last step before the write is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module enablement save")
+                .Requiring("AdminSettings", "Authorization check failed.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Authorization check failed.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, EnablementSection, "Authorization", statusMessage, EnablementSections(changes));
+                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, EnablementSection, firstAsk.Refusal, sections: EnablementSections(changes));
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (Enablement.IsStoreCorrupt())
             {
                 enablementStoreCorrupt = true;
                 statusMessage = EnablementRefusal();
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, EnablementSection, "StoreCorrupt", statusMessage, EnablementSections(changes));
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, EnablementSection, "StoreCorrupt", statusMessage, EnablementSections(changes));
                 return;
             }
 
@@ -851,7 +859,7 @@
             {
                 statusMessage = "Refusing to save: this page's toggles are not the stored module enablement state (the store could not be read), so saving them could switch modules off. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, EnablementSection, "StoreUnreadable", statusMessage, EnablementSections(changes));
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, EnablementSection, "StoreUnreadable", statusMessage, EnablementSections(changes));
                 return;
             }
 
@@ -859,13 +867,25 @@
             // writing the whole loaded map switched back every toggle changed elsewhere since the page loaded.
             // aud-a41. Off the circuit, as every write on this page: a write waits up to the store's busy timeout for a lock
             // held elsewhere - the other instance's save, or another admin's - and called on the circuit it froze the page.
-            var outcome = await Task.Run(() => Enablement.SetModulesEnabled(changes));
+            // The permission is asked as the last step, and the write issued on the thread that claims it.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("module enablement is not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a module enablement save",
+                () => Enablement.SetModulesEnabled(changes));
+            if (sent.Refusal is { } refused)
+            {
+                statusMessage = refused.Message;
+                statusIsError = true;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, EnablementSection, refused, sections: EnablementSections(changes));
+                return;
+            }
+
+            var outcome = sent.Result!;
             if (outcome.StoreCorrupt)
             {
                 enablementStoreCorrupt = true;
                 statusMessage = EnablementRefusal();
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, EnablementSection, "StoreCorrupt", statusMessage, EnablementSections(changes));
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, EnablementSection, "StoreCorrupt", statusMessage, EnablementSections(changes));
                 return;
             }
 
@@ -873,7 +893,7 @@
             {
                 try
                 {
-                    Audit.LogSettingsChange(currentUser, ip, $"Module:{change.ModuleId}",
+                    Audit.LogSettingsChange(performedBy, ip, $"Module:{change.ModuleId}",
                         change.Before ? new[] { "Enabled" } : Array.Empty<string>(),
                         change.After ? new[] { "Enabled" } : Array.Empty<string>());
                 }
@@ -902,7 +922,7 @@
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, EnablementSection, ex, $"Failed to save: {ex.Message}", EnablementSections(changes));
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, EnablementSection, ex, $"Failed to save: {ex.Message}", EnablementSections(changes));
             statusIsError = true;
         }
         finally
@@ -943,23 +963,40 @@
 
         const string section = "ExtendedLogLevel";
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the save is allowed on, stated once. Its first ask is the operation's: the account it reads is the one
+            // the save is held to and filed under. Asked again as the last step before the write is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a log level save")
+                .Requiring("AdminSettings", "Authorization check failed.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Authorization check failed.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
                 return;
             }
 
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
             var previousLevel = ExtendedLog.CurrentLevel;
             // aud-a41. Its write runs off the circuit; the level is the one read above the yield.
-            await Task.Run(() => ExtendedLog.SetLevel(level));
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the log level is not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a log level save", () =>
+            {
+                ExtendedLog.SetLevel(level);
+                return true;
+            });
+            if (sent.Refusal is { } refused)
+            {
+                statusMessage = refused.Message;
+                statusIsError = true;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refused);
+                return;
+            }
 
-            try { Audit.LogSettingsChange(currentUser, ip, section, new[] { previousLevel }, new[] { level }); }
+            try { Audit.LogSettingsChange(performedBy, ip, section, new[] { previousLevel }, new[] { level }); }
             catch { }
 
             statusMessage = $"Extended log level set to {ExtendedLog.CurrentLevel}.";
@@ -969,7 +1006,7 @@
         {
             // aud-a28k. SetLevel throws when the store refuses the level, and leaves the level in effect
             // unchanged; this used to report and record a level the store had not kept.
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex,
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex,
                 $"Failed to save log level: {ex.Message.TrimEnd('.')}. The extended log level is still {ExtendedLog.CurrentLevel}.",
                 busy: SettingsSaveAudit.StoreBusyMessage($"Nothing was written; the extended log level is still {ExtendedLog.CurrentLevel}."));
             statusIsError = true;
@@ -1624,17 +1661,26 @@
 
         const string section = "ProtectedPrincipals";
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the rules write and each Secret ID write after it are allowed on, stated once. Asked here first, so a
+            // refused operator is told that before any validation or store check, and again as the last step before each
+            // write is issued: the rules first, then each Secret ID, none carrying authority to the next.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a protected principals save")
+                .Requiring("AdminSettings", "Authorization check failed.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Authorization check failed.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the protection rules are not a directory principal"));
 
             // Refuse rather than snapshot a list an in-flight Add is about to mutate. Without
             // this, saving mid-validation persists the list WITHOUT the pending entry, reports
@@ -1646,7 +1692,7 @@
             {
                 statusMessage = ProtectedPrincipalEntryValidator.SaveBlockedMessage;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "ValidationInProgress", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "ValidationInProgress", statusMessage);
                 return;
             }
 
@@ -1656,7 +1702,7 @@
             {
                 statusMessage = "Refusing to save: the protected principals could not be read when this page loaded, so the lists shown are not the stored rules and saving would replace every rule with them. Nothing was changed. Reload the page once the problem shown on this tab is fixed.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
@@ -1678,7 +1724,7 @@
             {
                 statusMessage = "Refusing to save: the Directory Read Credential (Delinea Secret ID) must be the ID of a secret in Secret Server - a whole number greater than zero, in digits only, with no sign or leading zero - or empty to clear it. Nothing was changed.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Validation", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                 return;
             }
 
@@ -1687,7 +1733,7 @@
                 statusMessage = "Refusing to save: the directory-read credential (Delinea Secret ID) could not be read when this page loaded, so the value it holds is not the stored one and saving it would overwrite a value never shown. Nothing was changed. Reload the page once the problem is fixed. "
                     + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
@@ -1696,7 +1742,7 @@
                 statusMessage = "Refusing to save: the directory-read credential's setting cannot be read. Nothing was changed. "
                     + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1707,7 +1753,7 @@
             {
                 statusMessage = "Refusing to save: the Graph Directory Read Credential (Delinea Secret ID) must be the ID of a secret in Secret Server - a whole number greater than zero, in digits only, with no sign or leading zero - or empty to clear it. Nothing was changed.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Validation", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                 return;
             }
 
@@ -1716,7 +1762,7 @@
                 statusMessage = "Refusing to save: the Graph Directory Read Credential's setting could not be read, so the value shown is not the stored one and saving it could overwrite a value never shown. Nothing was changed. "
                     + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, ppSecretUnreadable ? "StoreUnreadable" : "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, ppSecretUnreadable ? "StoreUnreadable" : "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1758,7 +1804,7 @@
                     statusMessage = "Refusing to save: the directory-read credential's setting could not be read as the save went to check it. Nothing was saved, the protection rules included. "
                         + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                     return;
                 }
 
@@ -1766,7 +1812,7 @@
                 {
                     statusMessage = "Refusing to save: the directory-read credential (Delinea Secret ID) was changed after this page loaded it - by another administrator, or on the other instance. Nothing was saved, the protection rules included. Reload the page and re-apply your changes.";
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "ConcurrentChange", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "ConcurrentChange", statusMessage);
                     return;
                 }
             }
@@ -1784,7 +1830,7 @@
                         : "Refusing to save: the Graph Directory Read Credential's setting could not be read as the save went to check it. Nothing was saved, the protection rules included. "
                             + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, concurrent ? "ConcurrentChange" : "StoreCorrupt", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, concurrent ? "ConcurrentChange" : "StoreCorrupt", statusMessage);
                     return;
                 }
             }
@@ -1793,13 +1839,25 @@
             // no rules over rules this page never loaded, and rules changed since this page loaded them (its
             // version, aud-a28n) are refused there and write nothing. Rules already changed elsewhere to exactly
             // these come back as already applied, and nothing is written either.
-            var outcome = await Task.Run(() => ProtectedPrincipalService.ReplaceConfig(newConfig, pageLoadedRules, loadedVersion));
+            // Everything the write needs was read, compared and built above; the permission is asked as the last step, and
+            // the write issued on the thread that claims it.
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a protection rules save",
+                () => ProtectedPrincipalService.ReplaceConfig(newConfig, pageLoadedRules, loadedVersion));
+            if (sent.Refusal is { } refused)
+            {
+                statusMessage = refused.Message;
+                statusIsError = true;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refused);
+                return;
+            }
+
+            var outcome = sent.Result!;
             if (outcome.Status == ProtectedPrincipalSaveStatus.StoreCorrupt)
             {
                 statusMessage = "Refusing to save: the protection rules could not be read when this save went to replace them. Nothing was changed. "
                     + SettingsStoreText.ProtectedPrincipals(ProtectedPrincipalService.LegacyImportFailed, exclusionsUnreadable: false);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -1807,7 +1865,7 @@
             {
                 statusMessage = $"Refusing to save: this page holds no protection rules - none were read when it loaded - but the store now holds {outcome.Before?.RuleCount ?? 0}. Saving would delete every one of them, so nothing was changed. Reload the page to see the current rules.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "EmptyOverNonEmpty", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "EmptyOverNonEmpty", statusMessage);
                 return;
             }
 
@@ -1815,7 +1873,7 @@
             {
                 statusMessage = "Refusing to save: the protection rules were changed after this page loaded them - by another administrator, or on the other instance. Nothing was saved. Reload the page and re-apply your changes.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "ConcurrentChange", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "ConcurrentChange", statusMessage);
                 return;
             }
 
@@ -1830,7 +1888,7 @@
                 var extra = new Dictionary<string, object?> { ["counts"] = RuleCounts(outcome.After) };
                 if (alreadyApplied)
                     extra["alreadyApplied"] = ChangedRuleEntries(newConfig);
-                Audit.LogSettingsChange(currentUser, ip, section, RuleEntries(outcome.Before), RuleEntries(outcome.After), extra);
+                Audit.LogSettingsChange(performedBy, ip, section, RuleEntries(outcome.Before), RuleEntries(outcome.After), extra);
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for protected principals change"); }
 
@@ -1846,10 +1904,21 @@
 
             ppRulesVersion = outcome.Version ?? "";
             SetRulesBaseline(rulesNow);
-            var secretFailure = secretChanged ? await SaveDirectoryReadSecretAsync(loadedSecretId, secretId, ip) : null;
-            var graphFailure = graphSecretChanged ? await SaveGraphReadSecretAsync(loadedGraphSecretId, graphSecretId, ip) : null;
-            if (graphFailure is not null)
-                secretFailure = secretFailure is null ? graphFailure : secretFailure + " " + graphFailure;
+            // Each Secret ID is asked for on its own. A refusal of the operator's permission stops the save there: what
+            // was written stands and is said, and a Secret ID after it is not attempted, and is said as that.
+            var (secretFailure, secretRefused) = secretChanged
+                ? await SaveDirectoryReadSecretAsync(loadedSecretId, secretId, ip, performedBy, authority)
+                : (null, false);
+            if (graphSecretChanged && secretRefused)
+            {
+                secretFailure += " The Graph Directory Read Credential (Delinea Secret ID) was not saved either: it was not attempted.";
+            }
+            else if (graphSecretChanged)
+            {
+                var (graphFailure, _) = await SaveGraphReadSecretAsync(loadedGraphSecretId, graphSecretId, ip, performedBy, authority);
+                if (graphFailure is not null)
+                    secretFailure = secretFailure is null ? graphFailure : secretFailure + " " + graphFailure;
+            }
             RecountProtected();
             if (secretFailure is null)
             {
@@ -1869,7 +1938,7 @@
         {
             // aud-a40. Every store call this reaches is its own transaction, rolled back when it throws, and the secret's write -
             // the one after the rules - catches its own; so a busy store here wrote nothing, the rules included.
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save: {ex.Message}",
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save: {ex.Message}",
                 busy: SettingsSaveAudit.StoreBusyMessage("Nothing was written, the protection rules and the directory-read credential (Delinea Secret ID) included."));
             statusIsError = true;
         }
@@ -1891,7 +1960,12 @@
     /// to reach the save's catch, so the page said "Failed to save" over rules already in effect and the one
     /// record said nothing of what had landed.
     /// </remarks>
-    private async Task<string?> SaveDirectoryReadSecretAsync(string loadedSecretId, string secretId, string ip)
+    /// <returns>
+    /// What the admin is told, null when it was saved; and whether the operator's permission was refused at its ask, which
+    /// stops the save there.
+    /// </returns>
+    private async Task<(string? Failure, bool PermissionRefused)> SaveDirectoryReadSecretAsync(
+        string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
     {
         try
         {
@@ -1901,7 +1975,18 @@
             // refusal here is the secret's alone: recorded under its own section, the message saying the rules saved. Since
             // aud-a28r a change made before the save is refused, whole, by the compare ahead of the rules; one refused here
             // landed during this save.
-            var outcome = await Task.Run(() => ProtectedPrincipalService.SaveDirectoryReadSecretId(loadedSecretId, secretId));
+            // The permission is asked as the last step before this write, and the write issued on the thread that claims it.
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a directory-read Secret ID save",
+                () => ProtectedPrincipalService.SaveDirectoryReadSecretId(loadedSecretId, secretId));
+            if (sent.Refusal is { } refused)
+            {
+                var notSaved = "The protection rules were saved and are in effect, but the directory-read credential (Delinea Secret ID) was not saved: "
+                    + refused.Message;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, SecretSection, refused, notSaved);
+                return (notSaved, true);
+            }
+
+            var outcome = sent.Result!;
             if (outcome.Status is ModuleConfigSaveStatus.StoreCorrupt or ModuleConfigSaveStatus.ConcurrentChange)
             {
                 var concurrent = outcome.Status == ModuleConfigSaveStatus.ConcurrentChange;
@@ -1909,13 +1994,13 @@
                     + (concurrent
                         ? "it was changed after this page loaded it - by another administrator, or on the other instance. Reload the page and re-apply your change."
                         : "its setting could not be read as the save went to change it. " + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey));
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, SecretSection, concurrent ? "ConcurrentChange" : "StoreCorrupt", refusal);
-                return refusal;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, SecretSection, concurrent ? "ConcurrentChange" : "StoreCorrupt", refusal);
+                return (refusal, false);
             }
 
             try
             {
-                Audit.LogSettingsChange(currentUser, ip, SecretSection, SecretValue(outcome.Before), SecretValue(outcome.After),
+                Audit.LogSettingsChange(performedBy, ip, SecretSection, SecretValue(outcome.Before), SecretValue(outcome.After),
                     outcome.AlreadyApplied.Count > 0
                         ? new Dictionary<string, object?> { ["alreadyApplied"] = outcome.AlreadyApplied.ToArray() }
                         : null);
@@ -1929,16 +2014,16 @@
             if (string.Equals(ppDirectoryReadSecretId.Trim(), secretId, StringComparison.Ordinal))
                 ppDirectoryReadSecretId = stored;
             ppSecretFallbackId = ProtectedPrincipalService.DescribeDirectoryReadSecret(stored).FallbackInEffect;
-            return null;
+            return (null, false);
         }
         catch (Exception secretEx)
         {
             // aud-a40. A busy store is the secret's refusal - its write was not made - and the message says what landed.
             if (!ExchangeAdminWeb.Services.Storage.ConfigStoreBusy.IsBusy(secretEx))
                 Logger.LogError(secretEx, "The directory-read secret id was not saved; the protection rules were");
-            return Audit.LogSettingsSaveException(Logger, currentUser, ip, SecretSection, secretEx,
+            return (Audit.LogSettingsSaveException(Logger, performedBy, ip, SecretSection, secretEx,
                 $"The protection rules were saved and are in effect, but the directory-read credential (Delinea Secret ID) was not saved: {secretEx.Message} Save again to retry it.",
-                busy: $"The protection rules were saved and are in effect, but the directory-read credential (Delinea Secret ID) was not saved: {SettingsSaveAudit.StoreBusyCause}. Save again to retry it.");
+                busy: $"The protection rules were saved and are in effect, but the directory-read credential (Delinea Secret ID) was not saved: {SettingsSaveAudit.StoreBusyCause}. Save again to retry it."), false);
         }
     }
 
@@ -1959,11 +2044,23 @@
     /// section, as <see cref="SaveDirectoryReadSecretAsync"/> does for the directory-read one. Null when it was saved;
     /// otherwise what the admin is told.
     /// </summary>
-    private async Task<string?> SaveGraphReadSecretAsync(string loadedSecretId, string secretId, string ip)
+    private async Task<(string? Failure, bool PermissionRefused)> SaveGraphReadSecretAsync(
+        string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
     {
         try
         {
-            var outcome = await Task.Run(() => ProtectedPrincipalService.SaveGraphDirectoryReadSecretId(loadedSecretId, secretId));
+            // The permission is asked as the last step before this write, and the write issued on the thread that claims it.
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a Graph directory-read Secret ID save",
+                () => ProtectedPrincipalService.SaveGraphDirectoryReadSecretId(loadedSecretId, secretId));
+            if (sent.Refusal is { } refused)
+            {
+                var notSaved = "The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
+                    + refused.Message;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, GraphSecretSection, refused, notSaved);
+                return (notSaved, true);
+            }
+
+            var outcome = sent.Result!;
             if (outcome.Status is ModuleConfigSaveStatus.StoreCorrupt or ModuleConfigSaveStatus.ConcurrentChange)
             {
                 var concurrent = outcome.Status == ModuleConfigSaveStatus.ConcurrentChange;
@@ -1971,13 +2068,13 @@
                     + (concurrent
                         ? "it was changed after this page loaded it - by another administrator, or on the other instance. Reload the page and re-apply your change."
                         : "its setting could not be read as the save went to change it. " + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey));
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, GraphSecretSection, concurrent ? "ConcurrentChange" : "StoreCorrupt", refusal);
-                return refusal;
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, GraphSecretSection, concurrent ? "ConcurrentChange" : "StoreCorrupt", refusal);
+                return (refusal, false);
             }
 
             try
             {
-                Audit.LogSettingsChange(currentUser, ip, GraphSecretSection,
+                Audit.LogSettingsChange(performedBy, ip, GraphSecretSection,
                     SecretValueOf(outcome.Before, ProtectedPrincipalService.GraphDirectoryReadSecretKey),
                     SecretValueOf(outcome.After, ProtectedPrincipalService.GraphDirectoryReadSecretKey),
                     outcome.AlreadyApplied.Count > 0
@@ -1991,15 +2088,15 @@
             ppGraphReadSecretIdBaseline = stored;
             if (string.Equals(ppGraphReadSecretId.Trim(), secretId, StringComparison.Ordinal))
                 ppGraphReadSecretId = stored;
-            return null;
+            return (null, false);
         }
         catch (Exception secretEx)
         {
             if (!ExchangeAdminWeb.Services.Storage.ConfigStoreBusy.IsBusy(secretEx))
                 Logger.LogError(secretEx, "The Graph directory-read secret id was not saved; the protection rules were");
-            return Audit.LogSettingsSaveException(Logger, currentUser, ip, GraphSecretSection, secretEx,
+            return (Audit.LogSettingsSaveException(Logger, performedBy, ip, GraphSecretSection, secretEx,
                 $"The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: {secretEx.Message} Save again to retry it.",
-                busy: $"The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: {SettingsSaveAudit.StoreBusyCause}. Save again to retry it.");
+                busy: $"The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: {SettingsSaveAudit.StoreBusyCause}. Save again to retry it."), false);
         }
     }
 

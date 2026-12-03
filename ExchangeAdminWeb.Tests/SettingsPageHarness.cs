@@ -335,6 +335,7 @@ internal sealed class SettingsPageHarness : IDisposable
             ["ProtectedPrincipalService"] = ProtectedPrincipals,
             ["ModuleConfigSvc"] = ModuleConfig,
             ["Progress"] = Progress,
+            ["Revocation"] = Revocation,
             // docs/DirectoryObjectVerify-Plan.md: the Verify engine over this harness's protection service, which has no
             // directory-read credential, so a press here verifies nothing and every entry is "could not verify".
             ["Verifier"] = new DirectoryObjectVerifier(
