@@ -2445,6 +2445,28 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `Set-ADAccountPassword` and `Move-ADObject` take the objectGUID as `-Identity`; `Get-ADUser -Properties
   ObjectGUID,Enabled,info` returns the distinguished name; a disable with the lockdown move stamps; Sign out
   again on a disabled account ends Done; an account moved between Confirm and the writes is refused as changed.
+  (dn) CONFERENCE ROOMS' REVIEW REPAIRS MERGED 42bad12a (app 2.37.68 at f1710c2f - `OperationTraceService.Step`
+  made virtual for a test stand-in; Conference Rooms 2.22.5). SUPERVISOR-GATED at 48acef5a (master 2.37.67
+  merged in): build 17 warnings; 12849 xUnit = 12816 + 33; format; diff-check; ASCII; merged tree identical
+  outside `.agents`. All twelve items, one commit each: Room Type records that a command was ISSUED
+  (`AnyIssued`, the result's `WriteSent`), so the plain first-write refusal is only for a run that sent none,
+  and a removal whose folder cannot be listed again is "Outcome not known" (`Undetermined`, the apply stops);
+  a room-list add whose structure shows a lost reply is not filed failed on its wording; the membership read
+  after a failed add answers present, absent or unreadable, and a created list (`CreatedRoomListIdentity`) is
+  in every later summary; one tracker per write; `Set-Place`'s read-back needs every property sent to be
+  present and compares Capacity and Floor as whole numbers; a read-back that found the session broken tells
+  the pool; the claim is made inside the callback immediately before the invoke; Cancel and Remove go through
+  the shared send; a CSV submit whose snapshot holds none of the operator's groups is refused and queues
+  nothing; each write click carries the account its first ask read to its audit, trace and mail; a partial
+  message names only what was asked for; a finished job whose only incomplete rows are outcomes not known is
+  mailed NOT CONFIRMED; the "?" step marker has a hover tip. EXISTING TEST CHANGED BY THE BRIEF:
+  `ConferenceRoomTypeOnPremTests...OnAFolderThatCannotBeListedAgain...` now expects not-known, not
+  failed-and-continue. FOUND IN TWO OTHER MODULES, QUEUED: Message Analysis's `EmailSelectedDetails` and
+  Migration's report export queue a job without checking that its snapshot holds a group (the same gap).
+  No review pass (repair): UNREVIEWED, not clean. Conference Rooms is NO LONGER HELD from the dev deployment.
+  OWNER'S DEV CHECKS: a CSV job whose rows end outcome-unknown mails NOT CONFIRMED; a Room Type apply with
+  existing editors refused mid-run still leaves a row and a mail; the "?" hover tip; `Set-Place`'s read-back
+  against real `Get-Place` output (each property present; Floor an integer).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2511,7 +2533,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.67). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.68). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
