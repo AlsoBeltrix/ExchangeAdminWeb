@@ -3041,9 +3041,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   promotion. EXISTING EXPECTATIONS CHANGED: the test that pinned a pool start after a failed rollback now
   expects none; two source patterns follow the new statements. NOT SHOWN BY TESTS: Windows PowerShell 5.1
   (tests ran under PowerShell 7); a real promotion (file locks, permissions on the backup root, backups of
-  the older layout). REVIEW RUNNING: Codex general pass on 3ae3b5e3..22fb2abc (one pass - the range writes to
-  prod's site folder, not to AD, Exchange, Graph or the vault; the prompt asks for misreported success and
-  half-written state).
+  the older layout). REVIEWED on the branch, Codex general pass on 3ae3b5e3..22fb2abc: NOT CLEAN - 5 HIGH, 9
+  MEDIUM, 3 LOW (verbatim `.agents/review/promotion-recovery-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`). THE BRANCH STAYS UNMERGED; `tools/promote-dev-to-prod.ps1` on master is as it
+  was after package U. REPAIR IN FLIGHT with the same agent (`brief-qt-repairs.md`): the database backup goes
+  back inside the binary backup folder and retention is untouched (the review found retention deleting a file
+  by a derived name - the class that sank the deploy-backup change), the rollback mirror excluding that one
+  file instead; the settings undo is gated on a write having been attempted, runs whether or not the mirror
+  back succeeded, and writes in place with a read-back (no temporary file); a rollback is not complete
+  without the settings file that was there; messages name only what exists; the dry run of `-CopyAppSettings`
+  with no prod settings file no longer fails. NOT REPAIRED, by decision: a robocopy that cannot be launched
+  leaves an untouched site stopped. THE REPAIRED BRANCH GETS ONE MORE CODEX PASS BEFORE IT MERGES (the prod
+  promotion; two of four items redone). If that pass is again not clean, the question goes to the owner
+  rather than a third round.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
