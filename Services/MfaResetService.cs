@@ -80,7 +80,8 @@ public class MfaResetService
     /// nothing is fetched between a delete's re-check and the delete. A failure once a delete has been sent - no answer to a delete, or a sign-in
     /// that cannot be renewed between deletes - does not escape: it ends the reset as the same part-way result, with
     /// the cause, and a delete nothing answered is listed as outcome unknown. So is one Graph answered with a server
-    /// or gateway error or a timeout, after which the reset goes on to the next method; a reset with any method of
+    /// or gateway error, a timeout, or a success that does not confirm it (only 204 and 200 do), after which the reset
+    /// goes on to the next method; a reset with any method of
     /// unknown outcome is one that could not be confirmed (<see cref="MfaResetResult.OutcomeUnknown"/>).
     /// </summary>
     /// <param name="authority">
@@ -178,23 +179,24 @@ public class MfaResetService
             if (sent.Refusal is { } refusal)
                 return StoppedByTheRecheck(userPrincipalName, refusal, outcomes, deletesSent);
 
-            var (deleted, status, graphError) = sent.Result;
-            if (deleted)
+            var (answeredWithASuccess, status, graphError) = sent.Result;
+            if (answeredWithASuccess && GraphTokenClient.ConfirmsTheChange(status))
             {
                 outcomes[i] = outcomes[i] with { Fate = MfaMethodFate.Removed };
                 _logger.LogInformation("Removed {Type} for {User}", method.MethodType, userPrincipalName);
             }
             else
             {
-                // A 404 is Graph saying the method was not there to delete. A server or gateway error, or a timeout,
-                // does not say whether the delete was applied. Anything else is Graph refusing to delete it.
+                // A 404 is Graph saying the method was not there to delete. A success that does not confirm the delete
+                // (202 Accepted among them), a server or gateway error, or a timeout, does not say whether the delete was
+                // applied. Anything else is Graph refusing to delete it.
                 var answer = $"{(int)status} {status}";
                 outcomes[i] = status == System.Net.HttpStatusCode.NotFound
                     ? outcomes[i] with { Fate = MfaMethodFate.AlreadyGone }
-                    : GraphTokenClient.LeavesTheOutcomeUnknown(status)
+                    : answeredWithASuccess || GraphTokenClient.LeavesTheOutcomeUnknown(status)
                         ? outcomes[i] with { Fate = MfaMethodFate.OutcomeUnknown, Answer = answer }
                         : outcomes[i] with { Fate = MfaMethodFate.RefusedByGraph, Answer = answer };
-                _logger.LogWarning("Failed to remove {Type} ({Id}) for {User}: {Status} {GraphError}",
+                _logger.LogWarning("The delete of {Type} ({Id}) for {User} did not confirm a removal: {Status} {GraphError}",
                     method.MethodType, method.Id, userPrincipalName, (int)status, graphError);
             }
         }
@@ -316,7 +318,7 @@ public class MfaResetService
         // does not say.
         Say("Outcome unknown - no answer came back to its delete, so it may or may not have been removed",
             outcomes.Where(o => o.Fate == MfaMethodFate.OutcomeUnknown && o.Answer is null).Select(o => o.Method).ToArray());
-        Say("Outcome unknown - Graph answered its delete with an error that does not say whether it was applied, so it may or may not have been removed",
+        Say("Outcome unknown - Graph's answer to its delete does not say whether it was applied, so it may or may not have been removed",
             outcomes.Where(o => o.Fate == MfaMethodFate.OutcomeUnknown && o.Answer is not null).Select(o => $"{o.Method} ({o.Answer})").ToArray());
         Say("Never attempted", Of(MfaMethodFate.NotAttempted));
         Say("Refused by Graph", outcomes.Where(o => o.Fate == MfaMethodFate.RefusedByGraph).Select(o => $"{o.Method} ({o.Answer})").ToArray());
@@ -487,7 +489,7 @@ public enum MfaMethodFate
 
     /// <summary>
     /// The delete was sent and nothing says whether it was applied - no answer came back, or the answer was a server
-    /// or gateway error or a timeout: the method may or may not have been removed.
+    /// or gateway error, a timeout, or a success that does not confirm it: the method may or may not have been removed.
     /// </summary>
     OutcomeUnknown,
 

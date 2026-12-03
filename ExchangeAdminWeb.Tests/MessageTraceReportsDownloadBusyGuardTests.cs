@@ -142,6 +142,7 @@ public sealed class MessageTraceReportsDownloadBusyGuardTests : IDisposable
         Set(page, "Audit", _audit);
         Set(page, "Progress", _progress);
         Set(page, "JS", _browser);
+        Set(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", "INC0001");

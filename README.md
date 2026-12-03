@@ -225,7 +225,7 @@ Check migration eligibility and create move batches between Exchange Online and 
 
 Analyze message headers and search mail flow across Exchange Online and on-premises transport logs.
 
-- **Two permissions.** The module's own permission (`MessageTrace`, headed Header Analysis on the module's Access tab) opens the page and analyses headers, which reads nothing from Exchange. Trace Search (`MessageTraceSearch`), held as well, is what searches traces, reads a message's delivery detail, takes either export, queues a detail-export job and opens Downloadable Reports; held without the module's own permission it opens nothing. An operator without Trace Search is not shown the Trace Search tab or the Fill Trace Form and Run Trace Now buttons. Each of those operations asks for the permission again as it starts, so an operator whose Trace Search was removed while the page was open is refused before anything is read, as is every operator while section access cannot be read: the page says "Authorization denied. Message trace search, delivery detail and exports require the Trace Search permission." (Downloadable Reports: "Authorization denied. The trace exports require the Trace Search permission.", and its list is cleared) and the refusal is audited as a failed row with `refusedAt` `Authorization`. No grant is copied from one permission to the other: a group searches traces only once it is added to Trace Search
+- **Two permissions.** The module's own permission (`MessageTrace`, headed Header Analysis on the module's Access tab) opens the page and analyses headers, which reads nothing from Exchange. Trace Search (`MessageTraceSearch`), held as well, is what searches traces, reads a message's delivery detail, takes either export, queues a detail-export job and opens Downloadable Reports; held without the module's own permission it opens nothing. An operator without Trace Search is not shown the Trace Search tab or the Fill Trace Form and Run Trace Now buttons. Each of those operations asks for the permission again as it starts, so an operator whose Trace Search was removed while the page was open is refused before anything is read, as is every operator while section access cannot be read: the page says "Authorization denied. Message trace search, delivery detail and exports require the Trace Search permission." (Downloadable Reports: "Authorization denied. The trace exports require the Trace Search permission.", and its list is cleared; there, a section access that cannot be read is said as "Your permission to use the trace exports could not be checked, so nothing was read. Try again.", as is a check that fails) and the refusal is audited as a failed row with `refusedAt` `Authorization`. No grant is copied from one permission to the other: a group searches traces only once it is added to Trace Search
 - Trace queries both Exchange Online message trace and on-premises message tracking logs. On-premises, every transport server's log is searched. If the list of transport servers cannot be read or names none, the search still runs against the connected server alone, the result carries the warning "On-prem message tracking searched one server only", and the application log has the reason. Like any warning on a trace, it files that search's audit row as Failed with the warning as its detail
 - **Any range up to 90 days is searched in the app and rendered on the page.** Exchange Online accepts a maximum span of 10 days per call, so a wider range is split into contiguous windows and queried in sequence; on-premises is queried once for the whole range. The operator never sees the limit. 90 days is the hard ceiling because that is Exchange Online's retention
 - If one window fails, the whole Exchange Online result is reported as failed rather than returned with an invisible hole in the middle of the range
@@ -340,7 +340,8 @@ a failed lookup with the reason.
 
 - **Permission at every Check.** Each Check asks the report's permission afresh before anything is read, so a page left
   open after the module is disabled or the operator's section access is removed reads nothing. A refusal is shown and
-  recorded as a refused lookup; a permission that could not be checked refuses too, and says so.
+  recorded as a refused lookup; a permission that could not be checked refuses too, and says so. The report's row,
+  refused or run, names the account that Check's permission ask read (see Audit Logging).
 
 - **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
   directory-synced, then this module's on-premises configuration is read; only when it is configured is a synced
@@ -1064,8 +1065,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
   deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
-  error or a timeout (500, 502, 503, 504, 408) is not a refusal - the answer does not say whether the delete was
-  applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
+  error or a timeout (500, 502, 503, 504, 408), or with a success other than 204 or 200 (202 Accepted among them), is
+  neither a refusal nor a removal - the answer does not say whether the delete was applied - and the reset goes on to
+  the next method. A reset with any method whose delete was sent and whose outcome
   is not known could not be confirmed, and is not a failed one: the page says so, with the advice to list the methods
   again, its audit record is filed Undetermined, and the administrators' mail is sent NOT CONFIRMED - subject and
   Status row - with an Outcome row saying so. The count is of confirmed removals. The confirmation step gives the
