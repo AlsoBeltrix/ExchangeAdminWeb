@@ -2513,7 +2513,9 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.SettingsPresent | Should -BeFalse
         $r.Binary | Should -BeExactly 'old build'
         $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because 'prod would start with no settings file'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there")
+        $missing = "Prod's appsettings.json, $($r.ProdSettings), is missing and must be put back before the pool is started: use the latest known-good production file. The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), which is there, is from before this promotion and may be older than the last edit to it."
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsNote $missing)
+        $r.Thrown | Should -Not -Match 'Leave out its appsettings' -Because 'leaving the settings files out would leave the file the pool needs missing'
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 

@@ -497,8 +497,9 @@ $mirrorStarted = $false
 # dev's, so a rollback after it restores the settings files from the backup; in every other case the
 # rollback leaves them as they are (without -CopyAppSettings the step's only write is its last).
 $settingsStepReached = $false
-# Why the rollback did not complete.
+# Why the rollback did not complete, and whether that was prod's appsettings.json gone missing.
 $rollbackError = $null
+$settingsMissingAtEnd = $false
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -571,6 +572,7 @@ try {
                 }
                 # The app reads this file at start; without it prod would start on other settings.
                 if ($settingsFileAtStart -and -not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
+                    $settingsMissingAtEnd = $true
                     throw "prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now"
                 }
                 $rolledBack = $true
@@ -650,7 +652,10 @@ if ($promotionFailed) {
                 $dbState = Get-RecoveryPathState -Path $prodDbBackup -PathType Leaf
                 ", and the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
             }
-            $settingsNote = if ($settingsReplaced) {
+            $settingsNote = if ($settingsMissingAtEnd) {
+                $backupSettings = "$backup\appsettings.json"
+                "Prod's appsettings.json, $prodAppSettings, is missing and must be put back before the pool is started: use the latest known-good production file. The backup's copy, $backupSettings, which $(Get-RecoveryPathState -Path $backupSettings -PathType Leaf), is from before this promotion and may be older than the last edit to it."
+            } elseif ($settingsReplaced) {
                 "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's.$(if (-not $settingsFileAtStart) { " Prod had no appsettings.json when this promotion started: remove the one this run created, $prodAppSettings." })"
             } else {
                 "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer."
