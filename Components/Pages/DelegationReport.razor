@@ -172,23 +172,13 @@
     private string emailAddress = "";
     private bool isLoading = false;
     private DelegationReportResult? result;
-    private string currentUser = "";
-    private string clientIpAddress = "Unknown";
 
     protected override async Task OnInitializedAsync()
     {
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var user = authState.User;
-        currentUser = user.Identity?.Name ?? "Unknown";
-
-        var authResult = await AuthorizationService.AuthorizeAsync(user, "DelegationReport");
+        var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "DelegationReport");
         if (!authResult.Succeeded)
-        {
             Navigation.NavigateTo("access-denied", forceLoad: true);
-            return;
-        }
-
-        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
     }
 
     private async Task HandleKeyDown(KeyboardEventArgs e)
@@ -216,7 +206,7 @@
         // The page being open is not the permission: the module may since have been disabled, or the operator's
         // section access removed. Asked afresh here, before anything is read and before an activity is opened for a
         // read; an answer that could not be had refuses. The ask never throws. Every row of this click names the account
-        // the ask read, at that account's address; when the ask read no account, the account the page was opened under.
+        // the ask read, at that account's address; Unknown when the ask read none.
         var (refusal, actor, actorAddress) = await ReportRefusalAsync();
         if (refusal is not null)
         {
@@ -281,7 +271,7 @@
     // address. A store that could not be read, and an ask that throws, refuse: an answer that could not be had is not a
     // yes. The account is the one the ask decided on, its name read only once the decision is made and best-effort (a
     // name that cannot be read is Unknown), so the read can change no decision; an ask that threw before it read an
-    // account names the account the page was opened under.
+    // account names Unknown, at the address kept for no account.
     private async Task<(string? Refusal, string Actor, string ActorAddress)> ReportRefusalAsync()
     {
         System.Security.Claims.ClaimsPrincipal? read = null;
@@ -298,9 +288,6 @@
         {
             refusal = PermissionUnreadable;
         }
-
-        if (read is null)
-            return (refusal, currentUser, clientIpAddress);
 
         var name = OperatorRecheck.NameOf(read);
         return (refusal, name ?? "Unknown", ClientInfo.AuditAddressFor(name));

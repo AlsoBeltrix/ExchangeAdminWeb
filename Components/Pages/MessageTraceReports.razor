@@ -144,7 +144,7 @@
     /// what - is taken off the page. The account is the one the check decided on, its name read only once the decision
     /// is made and best-effort (a name that cannot be read is Unknown), so the read can change no decision. A check that
     /// throws refuses as one that could not be made, and never throws itself; one that threw before it read an account
-    /// names the account the page was opened under.
+    /// names Unknown, at the address kept for no account.
     /// </summary>
     private async Task<(bool Allowed, string Actor, string ActorAddress)> MaySearchAsync(string action, string target, string ticket)
     {
@@ -165,8 +165,8 @@
         }
 
         var name = OperatorRecheck.NameOf(read);
-        var actor = read is null ? currentUser : name ?? "Unknown";
-        var actorAddress = read is null ? clientIpAddress : ClientInfo.AuditAddressFor(name);
+        var actor = name ?? "Unknown";
+        var actorAddress = ClientInfo.AuditAddressFor(name);
         if (refusal is null)
             return (true, actor, actorAddress);
 

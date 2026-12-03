@@ -517,7 +517,8 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
     // The check throws - the circuit's state cannot be read, the policy throws, or the real policy throws reading a name
     // that cannot be read: the list or the download is refused as a check that could not be made, nothing is read or
     // shown, the refusal is recorded, and nothing escapes the handler. A throw before any account was read is recorded
-    // under the account the page was opened under; one after, under the account read (Unknown when its name throws).
+    // under Unknown, never the account that opened the page; one after, under the account read (Unknown when its name
+    // throws).
     [Theory]
     [InlineData("Download", "the state")]
     [InlineData("Refresh", "the state")]
@@ -562,7 +563,7 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("Authorization", Text(row, "refusedAt"));
         var (user, ip) = throws switch
         {
-            "the state" => (ClickActorCases.RowUser(ClickActorCases.Opener), ClickActorCases.OpenerAddress),
+            "the state" => ("Unknown", "Unknown"),
             "the policy" => (ClickActorCases.RowUser(ClickActorCases.Clicker), ClickActorCases.ClickerAddress),
             _ => ("Unknown", "Unknown"),
         };
