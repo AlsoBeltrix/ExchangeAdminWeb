@@ -2927,3 +2927,45 @@ product behaviour changed. Supervisor's triage:
   semantic model, which is not worth building for tripwires. Each is better than before the range.
 Repairs by a fresh agent (the author's context was full); verified by gates and guard proofs; no further pass
 (UNREVIEWED).
+
+PACKAGE DD (2026-12-03), merged `53ffa245`, range `8bd82179..53ffa245` (cross-family: codex-commercial,
+gpt-6.2-astra, xhigh; general pass `qdd` and narrow write pass `qdd-writes`; both verbatim in
+`.agents/review/queue-dd-codex-2026-12-03.md`). One Opus agent. Both passes NOT CLEAN and they agree; neither
+found a change to what is written or when. Supervisor's triage against the code:
+- A job's room that was part-written AND has an unknown outcome is stored as one status, so the completion
+  mail loses its written and refused parts (both, HIGH): CONFIRMED. REPAIR: each room's facts are kept apart in
+  its stored row and added up at completion.
+- An interrupted job counts every unrecorded room as "not attempted", the one in progress when the run stopped
+  included (both, HIGH): CONFIRMED. REPAIR: for an interrupted job the first unrecorded room is "not
+  confirmed"; "not attempted" is for rooms known never to have started.
+- Rows that cannot be read (or do not add up to the job's counts) are turned into a claim that something was
+  written (both, HIGH): CONFIRMED; a changed test pinned it. REPAIR: no positive claim from rows that were not
+  read.
+- A step satisfied only by a read-back after a lost reply sets `partiallyWritten` and counts as "Written", and
+  elsewhere the same evidence is called "already in place" (both; general 4 and 6, write 6 and 7): CONFIRMED as
+  inconsistent. The app's rule for the APPLY's outcome (a matching read-back reconciles a lost reply) stays;
+  but the two NEW published fields and the mail's rows must say only what is known. REPAIR: a kind of its own
+  for "in place after a lost reply"; `partiallyWritten` is true only for a write this apply's own answer
+  confirmed; `alreadyInPlace` only for what was seen in place before this apply sent anything for it.
+- A stop at an unknown write keeps the subject at NOT CONFIRMED though later steps were never attempted, and a
+  mail tip that could not be checked is dropped from the breakdown on that path (both, MEDIUM): CONFIRMED.
+  REPAIR: the subject comes from every recorded outcome.
+- Room-list membership: a pre-existing membership found on the on-premises path is not recorded; the appended
+  sentence says "nothing was written" after a metadata write (general 6, write 8): CONFIRMED. REPAIR.
+- A refusal of the very first write returns the raw error without the "Not written / Not attempted" detail in
+  the row and banner (both, MEDIUM): CONFIRMED. REPAIR.
+- A queued job cancelled before it starts reports zero rooms (both, MEDIUM): CONFIRMED (the total is set at
+  start). REPAIR within Conference Rooms.
+- The job mail drops "already in place" findings of successful rooms (both, MEDIUM): REPAIR with the same
+  per-room facts.
+- An on-premises command that was never sent is counted "failed or refused" (write 10): CONFIRMED. REPAIR.
+- The shared test harness counts a stated notice whatever its recipient (both, MEDIUM): CONFIRMED. REPAIR.
+- LOW: the page's job summary omits rooms not attempted; README's rule for side rows; a test that would accept
+  SUCCESS; the on-premises mail tip clearing still shows a failure mark when not answered: REPAIR.
+- Older, surfaced by both: a job that could not start (its payload could not be read) ends Completed with no
+  rows and is mailed SUCCESS. REPAIR in Conference Rooms' completion; other job kinds reported only.
+- Older, noted: the Conference Rooms audit record already has a FOURTH `result` value, `Cancelled` (a Room
+  Finder apply cancelled before its first write). The supervisor's brief said three; the package preserved the
+  fourth. Recorded; nothing changed.
+Repairs by the same agent on `fix/queue-dd-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).
