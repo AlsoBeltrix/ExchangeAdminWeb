@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text.Json;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
@@ -24,10 +23,23 @@ public sealed class ModuleConfigVerifyStoreTests : IDisposable
 
     public void Dispose() => _h.Dispose();
 
-    private ModuleConfigVerifyActions Actions() => new(_h.ModuleConfig, _h.ModuleAdminAccess, _h.Authorization, _h.Audit, NullLogger.Instance);
+    private ModuleConfigVerifyActions Actions() => new(_h.ModuleConfig, _h.Audit, NullLogger.Instance);
 
-    private ClaimsPrincipal Admin => new(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, _h.AdminName), new Claim(ClaimTypes.GroupSid, SettingsPageHarness.AdminSid)], "test"));
+    // What the page hands the service for the clicking admin: the Admin Settings policy, asked as each write's last step.
+    private WriteAuthority Admin => SettingsRecheck.Authority(_h);
+
+    private static DirectoryObjectVerifier NoDirectoryVerifier() => SettingsRecheck.NoDirectoryVerifier();
+
+    // The config pane holding a press's report of the one entry, as read in workset.
+    private static void ShowReport(ModuleConfigPage page, ModuleConfigVerifyWorkset workset, VerifyItemResult acted)
+    {
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), "configVerifyReport", new VerifyReport(DateTimeOffset.UtcNow, [acted], []));
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), "configVerifyValues", workset.Snapshot.Values);
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), "configVerifyIgnoresRaw", workset.IgnoresRaw);
+    }
+
+    private static string? ConfigVerifyMessage(ModuleConfigPage page) =>
+        SettingsPageHarness.Field<string?>(page, typeof(ModuleConfigPage), "configVerifyMessage");
 
     private SqliteConfigStore Fresh() => TestConfigStore.Create(_h.Root);
 
@@ -231,24 +243,33 @@ public sealed class ModuleConfigVerifyStoreTests : IDisposable
         Seed(module, key, key == "DefaultSearchBase" ? $"{value};{Valid}" : value);
         _h.ModuleAdmins.SetModuleAdmins(module, [SettingsPageHarness.AdminSid]);
         _h.AdminAllowed = false;
+        // Section access configured, so the Access tab's press is one the page makes.
+        _h.SectionAccess.SaveSectionAccess(new Dictionary<string, string[]> { [_h.Catalog.GetById(module)!.MainPermission.PolicyAlias] = [SettingsPageHarness.AdminSid] });
+        _h.ModuleConfigVerifier = NoDirectoryVerifier();
+        var page = _h.OpenModuleConfig(module, module == "ADAttributeEditor" ? _h.CreateAttributeEditor() : null);
         var workset = Workset(module);
-        var item = ItemOf(workset, key, value);
-        var actions = Actions();
+        var item = new VerifyItemResult(ItemOf(workset, key, value), VerifyFinding.Missing());
 
-        Assert.True(await actions.AuthorizePressAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope));
-        Assert.True((await actions.AuthorizeEditAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, item, VerifyFinding.Missing())).Succeeded);
-        var ignored = await actions.IgnoreAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, item, VerifyFinding.Missing(), workset.IgnoresRaw);
-        Assert.True(ignored.Succeeded, ignored.Message);
+        // Who may act is the page's to say (the click's ask, before the service is called): driven through it.
+        await _h.RunAsync(page, "VerifyConfigAsync");
+        Assert.Equal(("Success", "Verify"), (Text(Assert.Single(VerifyRecords()), "result"), Text(VerifyRecords()[0], "action")));
+        ShowReport(page, workset, item);
+        await _h.RunAsync(page, "OnConfigVerifyActionAsync", VerifyAction.Replace, item);
+        Assert.StartsWith("Edit '", ConfigVerifyMessage(page), StringComparison.Ordinal);
+        await _h.RunAsync(page, "OnConfigVerifyActionAsync", VerifyAction.Ignore, item);
+        Assert.StartsWith("Ignored ", ConfigVerifyMessage(page), StringComparison.Ordinal);
+        Assert.Single(StoredIgnoreEntries());
         var fresh = Workset(module);
-        var removed = await RemoveAsync(fresh, key, value);
-        Assert.True(removed.Succeeded, removed.Message);
+        var again = new VerifyItemResult(ItemOf(fresh, key, value), VerifyFinding.Missing());
+        ShowReport(page, fresh, again);
+        await _h.RunAsync(page, "OnConfigVerifyActionAsync", VerifyAction.Remove, again);
+        Assert.StartsWith("Removed ", ConfigVerifyMessage(page), StringComparison.Ordinal);
         Assert.DoesNotContain(value, Stored(module, key) ?? "", StringComparison.Ordinal);
 
         // The same principal on the Access and Module Admins tabs (A3, A4): global admins only, refused and audited (V3's rule).
-        var groups = new ModuleGroupVerifyActions(_h.SectionAccess, _h.ModuleAdmins, _h.Authorization, _h.Audit, NullLogger.Instance);
         foreach (var store in new[] { VerifyIgnoreList.SectionAccessStore, VerifyIgnoreList.ModuleAdminsStore })
         {
-            Assert.False(await groups.AuthorizePressAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, new ModuleGroupVerifyScope(store, module, [module])));
+            await _h.RunAsync(page, "VerifyGroupsAsync", store);
             var refusal = Assert.Single(VerifyRecords(store));
             Assert.Equal(("Failed", "Authorization"), (Text(refusal, "result"), Text(refusal, "refusedAt")));
         }
@@ -259,15 +280,24 @@ public sealed class ModuleConfigVerifyStoreTests : IDisposable
     {
         Seed("EmergencyDisable", "LockdownOuDn", Gone);
         _h.ModuleAdmins.SetModuleAdmins("Migration", [SettingsPageHarness.AdminSid]); // another module's admin
+        _h.ModuleConfigVerifier = NoDirectoryVerifier();
+        // The page as loaded for a global admin, whose access is then withdrawn: a page this operator could not load would not
+        // offer the pane at all.
+        var page = _h.OpenModuleConfig("EmergencyDisable");
         _h.AdminAllowed = false;
         var workset = Workset("EmergencyDisable");
-        var item = ItemOf(workset, "LockdownOuDn", Gone);
-        var actions = Actions();
+        var item = new VerifyItemResult(ItemOf(workset, "LockdownOuDn", Gone), VerifyFinding.Missing());
 
-        Assert.False(await actions.AuthorizePressAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope));
-        Assert.False((await actions.AuthorizeEditAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, item, VerifyFinding.Missing())).Succeeded);
-        Assert.False((await actions.IgnoreAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, item, VerifyFinding.Missing(), workset.IgnoresRaw)).Succeeded);
-        Assert.False((await RemoveAsync(workset, "LockdownOuDn", Gone)).Succeeded);
+        // Through the page, whose click asks who may act before the service is called.
+        await _h.RunAsync(page, "VerifyConfigAsync");
+        Assert.Equal("Only global admins and this module's admins can verify these settings. Nothing was verified.", ConfigVerifyMessage(page));
+        Assert.Null(SettingsPageHarness.Field<VerifyReport?>(page, typeof(ModuleConfigPage), "configVerifyReport"));
+        foreach (var action in new[] { VerifyAction.Replace, VerifyAction.Ignore, VerifyAction.Remove })
+        {
+            ShowReport(page, workset, item);
+            await _h.RunAsync(page, "OnConfigVerifyActionAsync", action, item);
+            Assert.Equal("Only global admins and this module's admins can act on Verify results here. Nothing was changed.", ConfigVerifyMessage(page));
+        }
 
         Assert.Equal(Gone, Stored("EmergencyDisable", "LockdownOuDn"));
         Assert.Null(StoredIgnores());

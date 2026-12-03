@@ -420,6 +420,75 @@ public sealed class WritePermission
         new(_authState, _authorization, _revocation, _logger, _write, _policies, _also.Add(requirement), _asks, Bound);
 
     /// <summary>
+    /// The write also needs <paramref name="policy"/> or, for an operator who does not hold it, what
+    /// <paramref name="otherwise"/> decides of the operator as read at that ask: null when it grants, otherwise its refusal.
+    /// For a write allowed on a policy or a grant of another kind - a module admin's - where <see cref="Requiring"/> and
+    /// <see cref="Also"/> need every part to hold. The policy is asked first, and the alternative only when it is not held.
+    /// Held by either, the write may go; the policy refused and the alternative refusing, it is refused in
+    /// <paramref name="denied"/>; a part that could not be read - the policy (its store unreadable, or its check throwing), an alternative that throws or answers
+    /// that it could not be decided (<see cref="WriteRefusal.CouldNotBeMade"/>) - with the other not granting, the ask is one
+    /// that could not be made, never a denial and never a grant. The alternative runs on the thread pool and must only read.
+    /// </summary>
+    /// <param name="policy">The policy that allows the write on its own; wherever this permission asks it, it is asked as this either-or.</param>
+    /// <param name="otherwise">Asked only of an operator who does not hold <paramref name="policy"/>.</param>
+    /// <param name="denied">What an operator who holds neither is shown.</param>
+    /// <param name="auditDetail">What that refusal's row records; <paramref name="denied"/> when not given.</param>
+    public WritePermission RequiringEither(string policy, Func<WriteAsk, Task<WriteRefusal?>> otherwise, string denied, string? auditDetail = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(policy);
+        ArgumentNullException.ThrowIfNull(otherwise);
+        var either = new EitherPolicy(_authorization, policy, operatorNow => otherwise(new WriteAsk(operatorNow, held => HoldsAsync(operatorNow, held))));
+        return new(_authState, either, _revocation, _logger, _write, _policies.Add(new Policy(policy, denied, auditDetail)), _also, _asks, Bound);
+    }
+
+    // The authorization a RequiringEither permission asks: the one it was built on, with its policy answered as the
+    // either-or. Granted when the policy is held or the alternative grants; the policy's own failure, which the ask reads
+    // as the denial, when the policy is refused and the alternative refuses; and a throw - the ask could not be made -
+    // when a part could not be read and the other does not grant.
+    private sealed class EitherPolicy(IAuthorizationService inner, string policy, Func<ClaimsPrincipal, Task<WriteRefusal?>> otherwise)
+        : IAuthorizationService
+    {
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements) =>
+            inner.AuthorizeAsync(user, resource, requirements);
+
+        public async Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
+        {
+            if (!string.Equals(policyName, policy, StringComparison.Ordinal))
+                return await inner.AuthorizeAsync(user, resource, policyName);
+
+            // A policy that throws could not be read, as one whose store could not be: the alternative may still grant.
+            AuthorizationResult? held;
+            try
+            {
+                held = await inner.AuthorizeAsync(user, resource, policyName);
+            }
+            catch (Exception)
+            {
+                held = null;
+            }
+
+            if (held is { Succeeded: true })
+                return held;
+
+            WriteRefusal? alternative;
+            try
+            {
+                alternative = await otherwise(user);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"The alternative to the {policy} permission could not be decided.", ex);
+            }
+
+            if (alternative is null)
+                return AuthorizationResult.Success();
+            if (held is null || alternative.CouldNotBeMade || AuthorizationStoreUnreadable.IsWhy(held))
+                throw new InvalidOperationException($"Neither the {policy} permission nor its alternative could be decided.");
+            return held;
+        }
+    }
+
+    /// <summary>
     /// A page's own ask, made before the write's target is known or before the service is called: the operator when
     /// everything stated here holds, otherwise the refusal. It does not authorize a write - only a
     /// <see cref="WriteAuthority"/> does - so no service asks it.

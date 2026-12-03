@@ -824,7 +824,36 @@ to the grant on either side: on-premises `Add-MailboxPermission` takes the same 
 
 ### Admin Settings Page (`/admin-settings`)
 
-Module enablement controls, gated by `Security:AdminGroups`.
+Module enablement, the extended log level, the protected principals with their two directory-read Secret IDs, and their
+Verify, gated by `Security:AdminGroups`.
+
+**Every write on the administration pages asks the operator's permission again immediately before it is written.**
+This covers Admin Settings, each module's config page (below) and Exchange Online Config (`/exchange-online-config`).
+Each save, each Verify action and each Verify press's record is checked once at the click, so a refused operator
+causes no read, directory lookup or vault read. Everything the write needs is then read, compared, confirmed and
+built. The permission is asked again as the last step, and the write goes only if it still holds. What that ask reads
+afresh is the app's own permission stores (module enablement, section access, the module's admin groups) and the tab's
+revocation mark. It does not re-read the operator's directory group membership: a removal from a directory group is
+detected by the next successful session re-check (Session Revalidation). The ask is also held to the signed-in account
+the click's first check read. A refusal writes nothing, is shown on the page, and is recorded as a refusal (`refusedAt`,
+`mutationAttempted` false, `foundAtRecheck` for one found at that last ask). A check that could not be made is said as
+"Authorization could not be re-checked", never as a denial. That includes a module admin's grant the directory cannot
+confirm: before, such a grant was refused as if denied.
+
+A save of several parts asks before each part, and says what was saved and what was not when the permission goes in
+between:
+
+- On the protection rules, each Secret ID after them: "The protection rules were saved and are in effect, but the
+  directory-read credential (Delinea Secret ID) was not saved: ...".
+- On a module's Section Access, the group display names after the grants: "Section access saved, but the display names
+  of the groups added were not saved: ...".
+- On Exchange Online Config, the connection pool's drain after the connection save. The save stands, and the pool was not
+  drained: connections opened before the save may still use the previous settings until the application pool is
+  recycled.
+
+A Verify action whose ignore list changed since Verify read it is tried once more against the list as it now stands. The
+first attempt wrote nothing, and the retry asks again. A Verify press refused at its record shows none of its findings
+and records nothing.
 
 ### Per-Module Config Pages (`/module-config/{ModuleId}`)
 
@@ -855,7 +884,8 @@ domain, a bare name in this server's own domain), on Module Admins as `db conver
 domain, a bare name across the forest). The summary line reads "Verified N entries at <time>: M findings, K ignored, J
 could not be verified", and the last press of each tab is shown to the next admin. Beside each finding are its actions,
 each checked against the groups as Verify read them (a change since refuses: "run Verify again"), re-authorized at the
-click as a global admin - a module admin who is not one is refused, and the refusal is audited - and audited under
+click as a global admin and again before each write (Admin Settings Page above) - a module admin who is not one is
+refused, and the refusal is audited - and audited under
 `Verify:SectionAccess` or `Verify:ModuleAdmins`: **Rename** (store the group's current name as the display name of that SID,
 written at once), **Convert** (one grant, as the startup migration or `db convert-identifiers` would, written at once),
 **Replace...** (takes the grant out of the list; pick the replacement in the search below it and Save, which checks it as any
@@ -869,7 +899,8 @@ Remove and Save also deletes a removed grant's ignores.
 The **Configuration** pane of Migration, Emergency Disable, AD Attribute Editor, BitLocker Recovery and Conference Rooms has
 its own **Verify** (slice V4) for the settings that hold a directory object as text - each entry of a list on its own, each
 checked by the rule its module applies when it uses it (see each module's section). It is offered to global admins and to
-that module's module admins - the page's own gate, re-checked at every click - and audited under `Verify:Config`. Its
+that module's module admins - the page's own gate, re-checked at every click and again before each write - and audited
+under `Verify:Config`. Its
 actions: **Edit...** (opens the field, with the OU browser for a DN; change it and Save), **Remove now** (that one entry,
 by the module's own parsing, keeping the others), and **Ignore** (changes only what Verify reports). Fields of the new
 types `SearchBase` (any container) and `RecipientGroup` (an Exchange group) and the list `AdGroup` field are text boxes;

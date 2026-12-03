@@ -107,16 +107,69 @@ internal sealed class SettingsPageHarness : IDisposable
         ClientInfo = new ClientInfoService();
         ClientInfo.StoreForUser(AdminName, Ip, "settings harness");
 
+        // The circuit's operator as it stands at each read, and an authorization service that answers for the principal it
+        // is handed: a check made on a principal captured before the circuit was revoked would still pass here.
+        CurrentOperator = SignedIn(AdminName, AdminAccountSid);
         AuthState = Substitute.For<AuthenticationStateProvider>();
-        AuthState.GetAuthenticationStateAsync().Returns(_ => new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, AdminName), new Claim(ClaimTypes.GroupSid, AdminSid)], "test"))));
+        AuthState.GetAuthenticationStateAsync().Returns(_ => new AuthenticationState(CurrentOperator));
 
         Authorization = Substitute.For<IAuthorizationService>();
         Authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(_ => AuthorizationFailure is { } failure
-                ? Task.FromException<AuthorizationResult>(failure)
-                : Task.FromResult(AdminAllowed ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+            .Returns(call =>
+            {
+                Asking?.Invoke(call.ArgAt<string>(2));
+                if (AuthorizationFailure is { } failure)
+                    return Task.FromException<AuthorizationResult>(failure);
+                if (PermissionStoreUnreadable)
+                {
+                    return Task.FromResult(AuthorizationResult.Failed(Microsoft.AspNetCore.Authorization.AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<IAuthorizationHandler>(), "The groups allowed for the policy could not be read.")])));
+                }
+
+                var holds = AdminAllowed && call.ArgAt<ClaimsPrincipal>(0).Identity?.IsAuthenticated == true;
+                return Task.FromResult(holds ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+            });
     }
+
+    /// <summary>The account SID of <see cref="AdminName"/>, the one every ask of an operation is held to.</summary>
+    public const string AdminAccountSid = "S-1-5-21-1000-2000-3000-1001";
+
+    /// <summary>A signed-in principal of <paramref name="account"/>, a member of <see cref="AdminSid"/>, as a fresh object.</summary>
+    public static ClaimsPrincipal SignedIn(string account, string accountSid) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, account), new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.GroupSid, AdminSid)],
+        "test"));
+
+    /// <summary>The operator the circuit holds now: the signed-in administrator, until a test replaces it.</summary>
+    public ClaimsPrincipal CurrentOperator { get; set; }
+
+    /// <summary>
+    /// The circuit is revoked, as the membership revalidation does it: the authentication state is replaced with an
+    /// anonymous principal. The policy's answer is untouched, so only a check that reads the operator afresh refuses.
+    /// </summary>
+    public void RevokeTheCircuit() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity());
+
+    /// <summary>The circuit now holds another signed-in account, which holds every policy the first one did.</summary>
+    public void ChangeTheAccount() => CurrentOperator = SignedIn("EXAMPLE\\someone-else", "S-1-5-21-1000-2000-3000-1002");
+
+    /// <summary>The circuit's revocation mark, as each page is handed it.</summary>
+    public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
+
+    /// <summary>
+    /// The revalidation has marked the circuit revoked and has not yet replaced its principal: the operator the circuit
+    /// holds is still the one who signed in, and still passes every policy.
+    /// </summary>
+    public void MarkTheCircuitRevoked() =>
+        Revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+
+    /// <summary>Run with the policy's name as each authorization call begins: where a test withdraws the permission.</summary>
+    public Action<string>? Asking { get; set; }
+
+    /// <summary>
+    /// When set, the store that decides the policy cannot be read, and the authorization service answers as the application's
+    /// handler does then: a failure whose reason is that, not a refusal of the operator.
+    /// </summary>
+    public bool PermissionStoreUnreadable { get; set; }
 
     public string AdminName { get; }
 
@@ -222,6 +275,7 @@ internal sealed class SettingsPageHarness : IDisposable
             ["AttrEditorService"] = attributeEditor,
             ["Logger"] = NullLogger<ModuleConfigPage>.Instance,
             ["Progress"] = Progress,
+            ["Revocation"] = Revocation,
             // The grant confirmation asks the stand-in, never a directory (aud-a66), and so does the OU browser
             // (aud-a67 item 10, through IOrganizationalUnitDirectory). Nothing driven here reaches a directory.
             ["ADSearch"] = GroupDirectory,
@@ -282,6 +336,7 @@ internal sealed class SettingsPageHarness : IDisposable
             ["ProtectedPrincipalService"] = ProtectedPrincipals,
             ["ModuleConfigSvc"] = ModuleConfig,
             ["Progress"] = Progress,
+            ["Revocation"] = Revocation,
             // docs/DirectoryObjectVerify-Plan.md: the Verify engine over this harness's protection service, which has no
             // directory-read credential, so a press here verifies nothing and every entry is "could not verify".
             ["Verifier"] = new DirectoryObjectVerifier(
@@ -309,6 +364,7 @@ internal sealed class SettingsPageHarness : IDisposable
             ["ExoPool"] = ExoPool,
             ["Progress"] = Progress,
             ["Config"] = Config,
+            ["Revocation"] = Revocation,
         });
         Attach(page);
         Setup(page, typeof(ExchangeOnlineConfigPage), "OnInitializedAsync");
@@ -453,6 +509,11 @@ internal sealed class SettingsPageHarness : IDisposable
         {
             var builder = new RenderTreeBuilder();
             typeof(ComponentBase).GetMethod("BuildRenderTree", PrivateInstance)!.Invoke(page, [builder]);
+            // The renderer's own check: a tree left unbalanced - a return inside an open element - is rejected here, as
+            // the circuit's renderer rejects it, and fails the read.
+            (typeof(RenderTreeBuilder).GetMethod("AssertTreeIsValid", PrivateInstance)
+                ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this harness is stale"))
+                .Invoke(builder, [page]);
             var frames = builder.GetFrames();
             return frames.Array.Take(frames.Count).ToList();
         }

@@ -1,8 +1,6 @@
 using System.Globalization;
-using System.Security.Claims;
 using System.Text.Json;
 using ExchangeAdminWeb.Services.Storage;
-using Microsoft.AspNetCore.Authorization;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -14,9 +12,13 @@ internal sealed record VerifyActionResult(bool Succeeded, string Message, Verify
 /// pane's Verify results (A1/A2), each a direct primitive - none goes through the pane's whole-store save.
 /// </summary>
 /// <remarks>
-/// <para><b>Authorization, fresh at every click (R3).</b> The primitives inherit nothing from the pane's save, so each action
-/// asks the <c>AdminSettings</c> policy for the clicking admin's current principal before it writes. A failed authorization is
-/// a refusal: nothing written, audited as one.</para>
+/// <para><b>Authorization, fresh at every click (R3), and asked again as the last step before each write.</b> The page states
+/// what a click is allowed on - the <c>AdminSettings</c> policy - as a <see cref="WritePermission"/>, asks it first, and hands
+/// this service the <see cref="WriteAuthority"/> made from it; the service asks nothing on its own. Every write - each
+/// attempt of an action, the retry after the ignore list changed included, and a press's record - is issued through
+/// <see cref="AuthorizationRecheck.SendOnPoolAsync{T}"/>, which asks that authority immediately before it. A refusal there is
+/// recorded as one (<see cref="SettingsSaveAudit.LogSettingsSaveRefused(AuditService, ILogger, string, string, string, WriteRefusal, string?, IReadOnlyCollection{string}?)"/>),
+/// and nothing is written.</para>
 /// <para><b>The action must be one the finding offers</b> (<see cref="IVerifyStoreAdapter.ActionsFor"/>): an Ignore of a
 /// not-converted or unreadable row is refused here as well as never offered.</para>
 /// <para><b>Snapshot version.</b> Every write checks, under the write lock, that the rules are still the version the item was
@@ -36,38 +38,58 @@ internal sealed class ProtectedPrincipalVerifyActions
     /// <summary>What a refused write whose item is stale says.</summary>
     public const string ChangedSinceVerify = "The entry has changed since Verify ran; run Verify again. Nothing was changed.";
 
+    /// <summary>What a refused Verify press adds to the refusal when nothing was read: nothing was verified.</summary>
+    public const string NothingVerified = " Nothing was verified.";
+
+    /// <summary>What a press refused at its record says after the refusal: what it read is not shown, and it is not recorded.</summary>
+    public const string PressNotRecorded = " Verify's findings are not shown, and this press was not recorded.";
+
     private readonly ProtectedPrincipalService _service;
-    private readonly IAuthorizationService _authorization;
     private readonly AuditService _audit;
     private readonly ILogger _logger;
     private readonly IVerifyStoreAdapter _adapter = new ProtectedPrincipalVerifyAdapter();
 
-    public ProtectedPrincipalVerifyActions(ProtectedPrincipalService service, IAuthorizationService authorization, AuditService audit, ILogger logger)
+    public ProtectedPrincipalVerifyActions(ProtectedPrincipalService service, AuditService audit, ILogger logger)
     {
         _service = service;
-        _authorization = authorization;
         _audit = audit;
         _logger = logger;
     }
 
+    /// <summary>
+    /// What a Verify press refused at its first ask, before anything was read, says: the refusal, and that nothing was
+    /// verified - except a check that could not be made, whose shared words already say nothing was written.
+    /// </summary>
+    public static string PressRefused(WriteRefusal refusal) =>
+        refusal.CouldNotBeMade ? refusal.Message : refusal.Message + NothingVerified;
+
+    /// <summary>
+    /// A refusal at the ask of an action's second attempt, made after the first came back <see cref="VerifyWriteStatus.IgnoresChanged"/>:
+    /// that status is thrown inside the first attempt's own write transaction, which is rolled back whole, so the first
+    /// attempt wrote nothing and the refusal says nothing was written - also where the shared words for a check that could
+    /// not be made, once a write had been claimed, would not say it.
+    /// </summary>
+    internal static WriteRefusal AtTheRetry(WriteRefusal refusal) =>
+        refusal.Message == AuthorizationRecheck.UnreadableAfterAWrite ? refusal with { Message = AuthorizationRecheck.UnreadableNothingWritten } : refusal;
+
     /// <summary>Rename (LabelDrift): the row's label and its companion become the object's current name (B.5).</summary>
-    public Task<VerifyActionResult> RenameAsync(ClaimsPrincipal user, string performedBy, string ip, VerifyItem item, VerifyFinding finding) =>
-        RunAsync(user, performedBy, ip, item, finding, VerifyAction.Rename, ignoresRaw: null, (repository, _) =>
+    public Task<VerifyActionResult> RenameAsync(WriteAuthority authority, string performedBy, string ip, VerifyItem item, VerifyFinding finding) =>
+        RunAsync(authority, performedBy, ip, item, finding, VerifyAction.Rename, ignoresRaw: null, (repository, _) =>
             item.Identifier is { } identifier && !string.IsNullOrWhiteSpace(finding.Detail)
                 ? repository.RewriteLabel(item.RowKey, identifier, finding.Detail, item.SnapshotVersion)
                 : new VerifyWriteOutcome(VerifyWriteStatus.RowChanged, null, null, null, null));
 
     /// <summary>Convert (NotConverted, convertible): the row stored by name gets the identifier row its resolution found.</summary>
-    public Task<VerifyActionResult> ConvertAsync(ClaimsPrincipal user, string performedBy, string ip, VerifyItem item, VerifyFinding finding) =>
-        RunAsync(user, performedBy, ip, item, finding, VerifyAction.Convert, ignoresRaw: null, (repository, _) =>
+    public Task<VerifyActionResult> ConvertAsync(WriteAuthority authority, string performedBy, string ip, VerifyItem item, VerifyFinding finding) =>
+        RunAsync(authority, performedBy, ip, item, finding, VerifyAction.Convert, ignoresRaw: null, (repository, _) =>
             finding.Resolution is { Kind: VerifyResolutionKind.Convertible, IdKind: { } idKind, Identifier: { } identifier }
                 ? repository.ConvertRow(new ProtectedPrincipalIdConversion(item.RowKey, item.StoredValue, idKind, identifier), item.SnapshotVersion)
                 : new VerifyWriteOutcome(VerifyWriteStatus.RowChanged, null, null, null, null));
 
     /// <summary>Remove: the row, its companion and its ignore entries, in one transaction.</summary>
     public Task<VerifyActionResult> RemoveAsync(
-        ClaimsPrincipal user, string performedBy, string ip, VerifyItem item, VerifyFinding finding, string? ignoresRaw) =>
-        RunAsync(user, performedBy, ip, item, finding, VerifyAction.Remove, ignoresRaw, (repository, ignores) =>
+        WriteAuthority authority, string performedBy, string ip, VerifyItem item, VerifyFinding finding, string? ignoresRaw) =>
+        RunAsync(authority, performedBy, ip, item, finding, VerifyAction.Remove, ignoresRaw, (repository, ignores) =>
             repository.RemoveWithCompanionAndIgnores(new VerifyRowRef(item.RowKey, item.StoredValue), item.SnapshotVersion, ignores));
 
     /// <summary>
@@ -75,34 +97,43 @@ internal sealed class ProtectedPrincipalVerifyActions
     /// Add is - with <paramref name="newCompanion"/>; the old row's ignore entries go in the same transaction.
     /// </summary>
     public Task<VerifyActionResult> ReplaceAsync(
-        ClaimsPrincipal user, string performedBy, string ip, VerifyItem item, VerifyFinding finding,
+        WriteAuthority authority, string performedBy, string ip, VerifyItem item, VerifyFinding finding,
         string newRow, string? newCompanion, string? ignoresRaw) =>
-        RunAsync(user, performedBy, ip, item, finding, VerifyAction.Replace, ignoresRaw, (repository, ignores) =>
+        RunAsync(authority, performedBy, ip, item, finding, VerifyAction.Replace, ignoresRaw, (repository, ignores) =>
             repository.ReplaceWithCompanionAndIgnores(new VerifyRowRef(item.RowKey, item.StoredValue), newRow, newCompanion, item.SnapshotVersion, ignores),
             replacement: newRow);
 
     /// <summary>Ignore: records the finding in the ignore list after checking the row under the write lock; changes no rule.</summary>
     public Task<VerifyActionResult> IgnoreAsync(
-        ClaimsPrincipal user, string performedBy, string ip, VerifyItem item, VerifyFinding finding, string? ignoresRaw)
+        WriteAuthority authority, string performedBy, string ip, VerifyItem item, VerifyFinding finding, string? ignoresRaw)
     {
         var entry = new VerifyIgnoreEntry(item.Store, item.RowKey, item.IdentifierOrText, finding.Kind.ToString(), finding.Observed,
             performedBy, DateTime.UtcNow.ToString("O"));
-        return RunAsync(user, performedBy, ip, item, finding, VerifyAction.Ignore, ignoresRaw, (repository, ignores) =>
+        return RunAsync(authority, performedBy, ip, item, finding, VerifyAction.Ignore, ignoresRaw, (repository, ignores) =>
             repository.AddVerifyIgnore(new VerifyRowRef(item.RowKey, item.StoredValue), entry, item.SnapshotVersion, ignores));
     }
 
     /// <summary>
-    /// A Verify press: re-authorized, then one audit row with its counts and the store's <c>verify_last</c> (plain set,
-    /// display-only). False - nothing recorded but the refusal - when the admin is no longer authorized.
+    /// Records a completed press - one success audit row with the counts, and the store's <c>verify_last</c> (plain set,
+    /// display-only) - once <paramref name="authority"/> allows it, asked as the last step before the record is written. Null
+    /// when it was written; otherwise the refusal, recorded as one, and nothing else written.
     /// </summary>
-    public async Task<bool> AuthorizePressAsync(ClaimsPrincipal user, string performedBy, string ip)
+    public async Task<WriteRefusal?> RecordPressAsync(WriteAuthority authority, string performedBy, string ip, VerifyReport report)
     {
-        var refusal = await RefuseUnlessAuthorizedAsync(user, performedBy, ip, "Verify");
-        return refusal is null;
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record", () =>
+        {
+            RecordPress(performedBy, ip, report);
+            return true;
+        });
+        if (sent.Refusal is not { } refused)
+            return null;
+
+        _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, refused);
+        return refused;
     }
 
-    /// <summary>Records a completed press: one success audit row with the counts, and the store's last-verified line.</summary>
-    public void RecordPress(string performedBy, string ip, VerifyReport report)
+    // One success audit row with the counts, and the store's last-verified line. Never throws.
+    private void RecordPress(string performedBy, string ip, VerifyReport report)
     {
         try
         {
@@ -130,35 +161,11 @@ internal sealed class ProtectedPrincipalVerifyActions
         }
     }
 
-    private async Task<string?> RefuseUnlessAuthorizedAsync(ClaimsPrincipal user, string performedBy, string ip, string action)
-    {
-        AuthorizationResult result;
-        try
-        {
-            result = await _authorization.AuthorizeAsync(user, "AdminSettings");
-        }
-        catch (Exception ex)
-        {
-            return _audit.LogSettingsSaveException(_logger, performedBy, ip, Section, ex,
-                $"Not done: the authorization check for {action} failed ({ex.Message}). Nothing was changed.");
-        }
-
-        if (result.Succeeded)
-            return null;
-
-        const string message = "Authorization check failed. Nothing was changed.";
-        _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, "Authorization", message);
-        return message;
-    }
-
+    // The page asked the click's permission first; this is its write. Each attempt is asked again as its last step.
     private async Task<VerifyActionResult> RunAsync(
-        ClaimsPrincipal user, string performedBy, string ip, VerifyItem item, VerifyFinding finding, VerifyAction action,
+        WriteAuthority authority, string performedBy, string ip, VerifyItem item, VerifyFinding finding, VerifyAction action,
         string? ignoresRaw, Func<ProtectedPrincipalRepository, string?, VerifyWriteOutcome> write, string? replacement = null)
     {
-        var refusal = await RefuseUnlessAuthorizedAsync(user, performedBy, ip, action.ToString());
-        if (refusal is not null)
-            return new VerifyActionResult(false, refusal);
-
         if (!string.Equals(item.Store, _adapter.Store, StringComparison.Ordinal) || !_adapter.ActionsFor(item, finding).Contains(action))
         {
             var message = $"Not done: {action} is not offered for an entry that is {finding.Kind}. Nothing was changed.";
@@ -166,16 +173,22 @@ internal sealed class ProtectedPrincipalVerifyActions
             return new VerifyActionResult(false, message);
         }
 
-        VerifyWriteOutcome outcome;
+        var described = $"a protected principals Verify {action}";
+        SentWrite<VerifyWriteOutcome> sent;
         try
         {
-            outcome = await Task.Run(() => _service.ApplyVerifyWrite(repository => write(repository, ignoresRaw)));
-            if (outcome.Status == VerifyWriteStatus.IgnoresChanged)
+            sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, described,
+                () => _service.ApplyVerifyWrite(repository => write(repository, ignoresRaw)));
+            if (sent.Result is { Status: VerifyWriteStatus.IgnoresChanged })
             {
-                // B.3: the list changed since it was read beside the item - by another admin, or the other instance. Read it
-                // again and try once more; the write re-checks the rules' version and the row itself.
+                // B.3: the list changed since it was read beside the item - by another admin, or the other instance - and the
+                // first attempt wrote nothing. The list is read again and the write rebuilt with it first; then the permission
+                // is asked again, as the retry's last step; the write re-checks the rules' version and the row itself.
                 var fresh = _service.ReadForVerify()?.IgnoresRaw;
-                outcome = await Task.Run(() => _service.ApplyVerifyWrite(repository => write(repository, fresh)));
+                sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, described,
+                    () => _service.ApplyVerifyWrite(repository => write(repository, fresh)));
+                if (sent.Refusal is { } atTheRetry)
+                    sent = new SentWrite<VerifyWriteOutcome>(AtTheRetry(atTheRetry), null);
             }
         }
         catch (Exception ex)
@@ -184,6 +197,13 @@ internal sealed class ProtectedPrincipalVerifyActions
             return new VerifyActionResult(false, failure);
         }
 
+        if (sent.Refusal is { } refused)
+        {
+            _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, refused);
+            return new VerifyActionResult(false, refused.Message);
+        }
+
+        var outcome = sent.Result!;
         if (outcome.Status != VerifyWriteStatus.Written)
         {
             var message = outcome.Status switch

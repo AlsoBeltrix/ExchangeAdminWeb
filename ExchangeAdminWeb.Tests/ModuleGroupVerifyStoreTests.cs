@@ -38,9 +38,13 @@ public sealed class ModuleGroupVerifyStoreTests : IDisposable
 
     private ModuleGroupVerifyScope Scope(string store) => new(store, Module, store == Access ? Aliases : []);
 
-    private ModuleGroupVerifyActions Actions() => new(_h.SectionAccess, _h.ModuleAdmins, _h.Authorization, _h.Audit, NullLogger.Instance);
+    private ModuleGroupVerifyActions Actions() => new(_h.SectionAccess, _h.ModuleAdmins, _h.Audit, NullLogger.Instance);
 
-    private ClaimsPrincipal Admin => new(new ClaimsIdentity(
+    // What the page hands the service for the clicking admin: the Admin Settings policy, asked as each write's last step.
+    private WriteAuthority Admin => SettingsRecheck.Authority(_h);
+
+    // The clicking admin as the module admin grant reads them: signed in with the group the tests make this module's admins.
+    private ClaimsPrincipal Operator => new(new ClaimsIdentity(
         [new Claim(ClaimTypes.Name, _h.AdminName), new Claim(ClaimTypes.GroupSid, SettingsPageHarness.AdminSid)], "test"));
 
     private SqliteConfigStore Fresh() => TestConfigStore.Create(_h.Root);
@@ -288,25 +292,35 @@ public sealed class ModuleGroupVerifyStoreTests : IDisposable
         SeedAccess(new() { [MainAlias] = [Sid(1), "Ops"], [Servicer] = [Sid(1)] }, new() { [Sid(1)] = "Old" });
         // The clicking admin is this module's module admin - and not a global admin.
         _h.ModuleAdmins.SetModuleAdmins(Module, [SettingsPageHarness.AdminSid, Sid(1), "Ops"]);
-        Assert.True(_h.ModuleAdmins.IsModuleAdmin(Module, Admin));
+        Assert.True(_h.ModuleAdmins.IsModuleAdmin(Module, Operator));
         var workset = Workset(store);
         _h.AdminAllowed = false;
         var before = (AccessRows(), AdminRows(), JsonSerializer.Serialize(Names()));
-        var actions = Actions();
         var sid = ItemOf(workset, rowKey, Sid(1));
         var convertible = VerifyFinding.NotConverted(new VerifyResolution(VerifyResolutionKind.Convertible, "c", "group_sid", Sid(5), "Ops"));
-
-        var succeeded = action switch
+        // Who may act is the page's to say (the click's ask, before the service is called): driven through it.
+        var acted = action switch
         {
-            "Press" => await actions.AuthorizePressAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope),
-            "Rename" => (await actions.RenameAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, sid, VerifyFinding.LabelDrift("New"))).Succeeded,
-            "Convert" => (await actions.ConvertAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, ItemOf(workset, rowKey, "Ops"), convertible)).Succeeded,
-            "Replace" => (await actions.AuthorizeReplaceAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, sid, VerifyFinding.Missing())).Succeeded,
-            "Remove" => (await actions.RemoveAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, sid, VerifyFinding.Missing(), workset.IgnoresRaw)).Succeeded,
-            _ => (await actions.IgnoreAsync(Admin, _h.AdminName, SettingsPageHarness.Ip, workset.Scope, sid, VerifyFinding.Missing(), workset.IgnoresRaw)).Succeeded,
+            "Rename" => new VerifyItemResult(sid, VerifyFinding.LabelDrift("New")),
+            "Convert" => new VerifyItemResult(ItemOf(workset, rowKey, "Ops"), convertible),
+            _ => new VerifyItemResult(sid, VerifyFinding.Missing()),
         };
+        var page = _h.OpenModuleConfig(Module);
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), store == Access ? "accessVerifyReport" : "adminsVerifyReport",
+            new VerifyReport(DateTimeOffset.UtcNow, [acted], []));
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), store == Access ? "accessVerifyIgnoresRaw" : "adminsVerifyIgnoresRaw", workset.IgnoresRaw);
 
-        Assert.False(succeeded);
+        if (action == "Press")
+            await _h.RunAsync(page, "VerifyGroupsAsync", store);
+        else
+            await _h.RunAsync(page, "OnGroupVerifyActionAsync", Enum.Parse<VerifyAction>(action), acted);
+
+        Assert.Equal(action == "Press" ? "Only global admins can verify these groups. Nothing was verified." : "Only global admins can act on Verify results here. Nothing was changed.",
+            SettingsPageHarness.Field<string?>(page, typeof(ModuleConfigPage), store == Access ? "accessVerifyMessage" : "adminsVerifyMessage"));
+        if (action == "Replace")
+            Assert.Contains(sid.StoredValue, store == Access
+                ? SettingsPageHarness.Field<Dictionary<string, List<string>>>(page, typeof(ModuleConfigPage), "accessState")[MainAlias]
+                : SettingsPageHarness.Field<List<string>>(page, typeof(ModuleConfigPage), "moduleAdminGroups"));
         Assert.Equal(before, (AccessRows(), AdminRows(), JsonSerializer.Serialize(Names())));
         Assert.Null(StoredIgnores());
         var record = Assert.Single(VerifyRecords(store));

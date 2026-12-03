@@ -370,14 +370,18 @@ public sealed class AllowlistSaveAuditTests : IDisposable
     {
         var code = PageSaveCode();
 
-        var check = code.IndexOf("ModuleAdminAccess.DecideAsync(", StringComparison.Ordinal);
-        Assert.True(check >= 0, "the authorisation re-check is gone from SaveAllowlistAsync - this guard is stale");
-        var refusalReturn = code.IndexOf("return;", check, StringComparison.Ordinal);
-        Assert.True(refusalReturn > check, "the authorisation refusal no longer returns - this guard is stale");
+        // Both asks: the save's first, and the one the write is sent through (the shared permission, AuthorizationRecheck).
+        foreach (var ask in new[] { "await permission.AskOperatorAsync()", "await AuthorizationRecheck.SendOnPoolAsync(authority," })
+        {
+            var check = code.IndexOf(ask, StringComparison.Ordinal);
+            Assert.True(check >= 0, $"the authorisation check '{ask}' is gone from SaveAllowlistAsync - this guard is stale");
+            var refusalReturn = code.IndexOf("return;", check, StringComparison.Ordinal);
+            Assert.True(refusalReturn > check, "the authorisation refusal no longer returns - this guard is stale");
 
-        var audited = code.IndexOf("AttrEditorService.LogAllowlistSaveRefused(", check, StringComparison.Ordinal);
-        Assert.True(audited > check && audited < refusalReturn,
-            "SaveAllowlistAsync's authorisation refusal returns without writing its refusal record");
+            var audited = code.IndexOf("AttrEditorService.LogAllowlistSaveRefused(", check, StringComparison.Ordinal);
+            Assert.True(audited > check && audited < refusalReturn,
+                "SaveAllowlistAsync's authorisation refusal returns without writing its refusal record");
+        }
     }
 
     [Fact]

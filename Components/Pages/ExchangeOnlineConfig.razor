@@ -6,6 +6,7 @@
 @inject AuditService Audit
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject NavigationManager Navigation
 @inject ClientInfoService ClientInfo
 @inject ILogger<ExchangeOnlineConfig> Logger
@@ -296,17 +297,24 @@
         // their success files under, not only a success. Read above the try, so the catch has the ip.
         const string section = "Module:ExchangeOnline";
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the save is allowed on, stated once. Asked here first, so a refused operator is told that before
+            // anything about the store, and again as the last step before the write is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module enablement save")
+                .Requiring("AdminSettings", "Authorization check failed.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Authorization check failed.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a28j. This save had no corrupt-store refusal: over a store that read as corrupt it wrote the
             // all-disabled fallback back for every module. The second check says the toggle came from the store.
@@ -315,7 +323,7 @@
                 enablementStoreCorrupt = true;
                 statusMessage = EnablementRefusal();
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -323,7 +331,7 @@
             {
                 statusMessage = "Refusing to save: this page's status is not the stored module enablement state (the store could not be read), so saving it could switch Exchange Online off. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
@@ -338,14 +346,27 @@
             {
                 // aud-a41. The toggle written, and the baseline after it, are the one this save began with (read above its
                 // yield, kd-72): the write runs off the circuit, since it can wait up to the store's busy timeout for a lock
-                // held elsewhere.
-                var outcome = await Task.Run(() => Enablement.SetModulesEnabled(new Dictionary<string, bool> { ["ExchangeOnline"] = wanted }));
+                // held elsewhere. It is built in full first; the permission is then asked as the last step, and the write
+                // issued on the thread that claims it.
+                var changes = new Dictionary<string, bool> { ["ExchangeOnline"] = wanted };
+                var authority = permission.ForTarget(TargetProtection.NotAPrincipal("module enablement is not a directory principal"));
+                var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a module enablement save",
+                    () => Enablement.SetModulesEnabled(changes));
+                if (sent.Refusal is { } refused)
+                {
+                    statusMessage = refused.Message;
+                    statusIsError = true;
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refused);
+                    return;
+                }
+
+                var outcome = sent.Result!;
                 if (outcome.StoreCorrupt)
                 {
                     enablementStoreCorrupt = true;
                     statusMessage = EnablementRefusal();
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                     return;
                 }
 
@@ -353,7 +374,7 @@
                 {
                     try
                     {
-                        Audit.LogSettingsChange(currentUser, ip, section,
+                        Audit.LogSettingsChange(performedBy, ip, section,
                             change.Before ? new[] { "Enabled" } : Array.Empty<string>(),
                             change.After ? new[] { "Enabled" } : Array.Empty<string>());
                     }
@@ -369,7 +390,7 @@
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save: {ex.Message}");
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save: {ex.Message}");
             statusIsError = true;
         }
         finally { saving = false; }
@@ -436,17 +457,24 @@
 
         const string section = "ExchangeOnlineConfig";
         var ip = ClientInfo.GetIpForUser(currentUser);
+        var performedBy = currentUser;
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminSettings");
-            if (!authResult.Succeeded)
+            // What the save and the drain after it are allowed on, stated once. Asked here first, so a refused operator is
+            // told that before anything about the fields or the store, and again as the last step before each is issued.
+            var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a connection settings save")
+                .Requiring("AdminSettings", "Authorization check failed.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                statusMessage = "Authorization check failed.";
+                statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Authorization", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
                 return;
             }
+
+            // The account that ask read: every later ask of this save is held to it.
+            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a28j. The fields are this page's load: blank when it could not read the connection, and three
             // blank fields pass validation as "clear the configuration". The disabled button was the only guard.
@@ -454,7 +482,7 @@
             {
                 statusMessage = "Refusing to save: the Exchange Online connection settings could not be read when this page loaded, so the fields shown are not the stored values. Nothing was changed. Reload the page.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreUnreadable", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreUnreadable", statusMessage);
                 return;
             }
 
@@ -471,7 +499,7 @@
                 {
                     statusMessage = "All three fields (App ID, Organization, Certificate Subject) must be filled, or all three must be empty to disable EXO.";
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Validation", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                     return;
                 }
 
@@ -479,7 +507,7 @@
                 {
                     statusMessage = "App Registration ID must be a valid GUID (e.g. 00000000-0000-0000-0000-000000000000) or empty to clear.";
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Validation", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                     return;
                 }
 
@@ -487,7 +515,7 @@
                 {
                     statusMessage = "Organization must contain a dot (e.g. contoso.onmicrosoft.com) or be empty to clear.";
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Validation", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                     return;
                 }
 
@@ -495,7 +523,7 @@
                 {
                     statusMessage = "Certificate Subject must start with \"CN=\" (e.g. CN=EXO-Automation) or be empty to clear.";
                     statusIsError = true;
-                    Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "Validation", statusMessage);
+                    Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "Validation", statusMessage);
                     return;
                 }
             }
@@ -508,7 +536,7 @@
                 statusMessage = "Refusing to save: the Exchange Online connection settings cannot be read, and saving would overwrite them. Nothing was changed. "
                     + SettingsStoreText.ModuleConfig(ExoConnectionPool.ConfigModuleKey);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -526,7 +554,20 @@
             // to the store's busy timeout for a lock held elsewhere. What it saved is the locals, so a field typed meanwhile stays.
             var loadedValues = changed.ToDictionary(k => k, k => exoStored.GetValueOrDefault(k) ?? "", StringComparer.OrdinalIgnoreCase);
             var wantedValues = changed.ToDictionary(k => k, k => wanted[k], StringComparer.OrdinalIgnoreCase);
-            var outcome = await Task.Run(() => ModuleConfigSvc.SaveChangedValues(ExoConnectionPool.ConfigModuleKey, loadedValues, wantedValues));
+            // The permission is asked as the last step, and the write issued on the thread that claims it.
+            var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the connection settings are not a directory principal"));
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a connection settings save",
+                () => ModuleConfigSvc.SaveChangedValues(ExoConnectionPool.ConfigModuleKey, loadedValues, wantedValues));
+            if (sent.Refusal is { } refused)
+            {
+                statusMessage = refused.Message;
+                statusIsError = true;
+                completed = (false, statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, refused);
+                return;
+            }
+
+            var outcome = sent.Result!;
             if (outcome.Status == ModuleConfigSaveStatus.StoreCorrupt)
             {
                 configCorrupt = true;
@@ -534,7 +575,7 @@
                 statusMessage = "Refusing to save: the Exchange Online connection settings could not be read as the save went to change them. Nothing was changed. "
                     + SettingsStoreText.ModuleConfig(ExoConnectionPool.ConfigModuleKey);
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "StoreCorrupt", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "StoreCorrupt", statusMessage);
                 return;
             }
 
@@ -543,7 +584,7 @@
                 var one = outcome.ConflictingKeys.Count == 1;
                 statusMessage = $"Refusing to save: the stored {string.Join(", ", outcome.ConflictingKeys.Select(ConnectionFieldName))} {(one ? "was" : "were")} changed after this page loaded {(one ? "it" : "them")} - by another administrator, or on the other instance. Nothing was saved. Reload the page and re-apply your changes.";
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, "ConcurrentChange", statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, "ConcurrentChange", statusMessage);
                 return;
             }
 
@@ -552,7 +593,7 @@
             {
                 try
                 {
-                    Audit.LogSettingsChange(currentUser, ip, section, ConnectionEntries(outcome.Before), ConnectionEntries(outcome.After),
+                    Audit.LogSettingsChange(performedBy, ip, section, ConnectionEntries(outcome.Before), ConnectionEntries(outcome.After),
                         outcome.AlreadyApplied.Count > 0
                             ? new Dictionary<string, object?> { ["alreadyApplied"] = outcome.AlreadyApplied.ToArray() }
                             : null);
@@ -586,21 +627,20 @@
             // aud-a26n. Every save that passes the refusals drains, one that wrote nothing too, as before: the drain
             // writes nothing, and it is what makes the stored settings live on this instance, whose pool may still
             // hold connections opened before a change saved on the other instance.
+            SentWrite<bool>? drained = null;
             try
             {
                 // aud-a67. Off the circuit, as every write on this page already is (aud-a41): DrainPool empties the bag one
                 // runspace at a time and DestroyRunspace runs a synchronous Disconnect-ExchangeOnline against the service for
                 // each - up to five Exchange Online round trips - and then re-reads the three connection values from the
                 // shared config database. On the circuit that held the whole page, this operator's and every other render on
-                // it, for as long as the service took to answer five disconnects.
-                await Task.Run(() => ExoPool.DrainPool());
-                if (!allEmpty)
+                // it, for as long as the service took to answer five disconnects. The drain is asked for on its own, as the
+                // last step before it is issued: the save before it carries no authority to it.
+                drained = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a connection pool drain", () =>
                 {
-                    statusMessage = written.Count > 0
-                        ? "Exchange Online configuration saved. Existing pooled connections have been drained; new connections will use the updated config."
-                        : $"{saved} Existing pooled connections have been drained; new connections will use the stored config.";
-                    completed = (true, statusMessage);
-                }
+                    ExoPool.DrainPool();
+                    return true;
+                });
             }
             catch (Exception drainEx)
             {
@@ -609,13 +649,31 @@
                 statusIsWarning = true;
                 completed = (false, statusMessage);
                 // aud-a26k. Its own audit action: under the settings-change action a failed drain read as a failed save.
-                try { Audit.LogConnectionPoolDrainFailed(currentUser, ip, PoolSection, statusMessage); }
+                try { Audit.LogConnectionPoolDrainFailed(performedBy, ip, PoolSection, statusMessage); }
                 catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the connection pool drain"); }
+            }
+
+            // A drain that failed is said above; one that was refused or done, here.
+            if (drained is { Refusal: { } notDrained })
+            {
+                // The save stands and is said; the drain was not issued, so connections already open keep the settings
+                // they were opened with.
+                statusMessage = $"{saved} The Exchange Online connection pool was not drained: {notDrained.Message} Connections opened before the save may still use the previous settings - recycle the application pool to close them.";
+                statusIsWarning = true;
+                completed = (false, statusMessage);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, PoolSection, notDrained, statusMessage);
+            }
+            else if (drained is not null && !allEmpty)
+            {
+                statusMessage = written.Count > 0
+                    ? "Exchange Online configuration saved. Existing pooled connections have been drained; new connections will use the updated config."
+                    : $"{saved} Existing pooled connections have been drained; new connections will use the stored config.";
+                completed = (true, statusMessage);
             }
         }
         catch (Exception ex)
         {
-            statusMessage = Audit.LogSettingsSaveException(Logger, currentUser, ip, section, ex, $"Failed to save: {ex.Message}");
+            statusMessage = Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex, $"Failed to save: {ex.Message}");
             statusIsError = true;
             completed = (false, statusMessage);
         }

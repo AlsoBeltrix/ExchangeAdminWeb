@@ -1,7 +1,4 @@
-using System.Security.Claims;
-using ExchangeAdminWeb.Authorization;
 using ExchangeAdminWeb.Services.Storage;
-using Microsoft.AspNetCore.Authorization;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -42,10 +39,15 @@ internal sealed record ModuleConfigVerifyActionResult(
 /// shape of <see cref="ModuleGroupVerifyActions"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>The page's own gate, fresh at every click (R3).</b> A config pane may be configured by a global admin or by that
-/// module's module admin (<c>ModuleConfig.razor</c>'s load and its config save), so every action - and the press, and Edit -
-/// asks the <c>AdminSettings</c> policy, or else whether the clicking admin is a module admin of this module, for their
-/// current principal. Anyone else is refused, nothing is written, and the refusal is audited.</para>
+/// <para><b>The page's own gate, fresh at every click (R3), and asked again as the last step before each write.</b> A config
+/// pane may be configured by a global admin or by that module's module admin (<c>ModuleConfig.razor</c>'s load and its config
+/// save), so the page states what every action - and the press, and Edit - is allowed on as its saves do: the
+/// <c>AdminSettings</c> policy or, failing it, this module's admin grant where the directory confirms it
+/// (<see cref="WritePermission.RequiringEither"/>), asked before the click does anything. Anyone else is refused, nothing is
+/// read or written, and the refusal is audited. This service is handed the <see cref="WriteAuthority"/> made from it and asks
+/// nothing on its own: every write - each attempt of an action, the retry after the ignore list changed included, and a
+/// press's record - is issued through <see cref="AuthorizationRecheck.SendOnPoolAsync{T}"/>, which asks it immediately
+/// before.</para>
 /// <para><b>Remove takes one entry out by the module's own parsing</b> (R3-1): one comma entry of Migration's excluded groups,
 /// one semicolon entry of AD Attribute Editor's search bases with the others kept; Emergency Disable's OU, BitLocker's search
 /// base and a Conference Rooms address are cleared. The last AD Attribute Editor search base goes only once confirmed, because
@@ -65,18 +67,13 @@ internal sealed class ModuleConfigVerifyActions
     public static string Section => ModuleGroupVerifyActions.SectionOf(VerifyIgnoreList.ConfigStore);
 
     private readonly ModuleConfigService _moduleConfig;
-    private readonly ModuleAdminAccess _moduleAdmins;
-    private readonly IAuthorizationService _authorization;
     private readonly AuditService _audit;
     private readonly ILogger _logger;
     private static readonly ModuleConfigVerifyAdapter Adapter = new();
 
-    public ModuleConfigVerifyActions(
-        ModuleConfigService moduleConfig, ModuleAdminAccess moduleAdmins, IAuthorizationService authorization, AuditService audit, ILogger logger)
+    public ModuleConfigVerifyActions(ModuleConfigService moduleConfig, AuditService audit, ILogger logger)
     {
         _moduleConfig = moduleConfig;
-        _moduleAdmins = moduleAdmins;
-        _authorization = authorization;
         _audit = audit;
         _logger = logger;
     }
@@ -88,12 +85,28 @@ internal sealed class ModuleConfigVerifyActions
         return snapshot.Readable ? new ModuleConfigVerifyWorkset(scope, snapshot) : null;
     }
 
-    /// <summary>A Verify press: re-authorized as the page's gate. False - nothing recorded but the refusal - otherwise.</summary>
-    public async Task<bool> AuthorizePressAsync(ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope) =>
-        await RefuseUnlessAuthorizedAsync(user, performedBy, ip, scope, "Verify") is null;
+    /// <summary>
+    /// Records a completed press - one success audit row with the counts, and the pane's last-verified line - once
+    /// <paramref name="authority"/> allows it, asked as the last step before the record is written. Null when it was written;
+    /// otherwise the refusal, recorded as one, and nothing else written.
+    /// </summary>
+    public async Task<WriteRefusal?> RecordPressAsync(
+        WriteAuthority authority, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyReport report)
+    {
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record", () =>
+        {
+            RecordPress(performedBy, ip, scope, report);
+            return true;
+        });
+        if (sent.Refusal is not { } refused)
+            return null;
 
-    /// <summary>Records a completed press: one success audit row with the counts, and the pane's last-verified line.</summary>
-    public void RecordPress(string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyReport report)
+        _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, refused);
+        return refused;
+    }
+
+    // One success audit row with the counts, and the pane's last-verified line. Never throws.
+    private void RecordPress(string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyReport report)
     {
         try
         {
@@ -135,13 +148,12 @@ internal sealed class ModuleConfigVerifyActions
         && setting.EntriesOf(setting.WithoutEntry(readValue, item.StoredValue)).Count == 0;
 
     /// <summary>
-    /// Edit (the Replace action; plan C.2 "edit the text"): authorized at the click and checked as offered; nothing is written
-    /// here - the page opens the field for editing and the admin saves through the pane's ordinary Save.
+    /// Edit (the Replace action; plan C.2 "edit the text"): checked as offered, once the page's ask at the click has allowed it;
+    /// nothing is written here - the page opens the field for editing and the admin saves through the pane's ordinary Save.
     /// </summary>
-    public async Task<ModuleConfigVerifyActionResult> AuthorizeEditAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding)
+    public ModuleConfigVerifyActionResult OfferEdit(string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding)
     {
-        if (await RefuseUnlessReadyAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Replace) is { } refusal)
+        if (RefuseUnlessOffered(performedBy, ip, scope, item, finding, VerifyAction.Replace) is { } refusal)
             return refusal;
         return new ModuleConfigVerifyActionResult(true,
             $"Edit '{item.StoredValue}' in the field above and press Save. Until you save, nothing has changed.");
@@ -151,10 +163,10 @@ internal sealed class ModuleConfigVerifyActions
     /// <param name="readValue">The setting's value as Verify read it - what decides whether this is its last guarded entry.</param>
     /// <param name="confirmed">The admin confirmed <see cref="LastEntryWarning"/> (only asked for the last guarded entry).</param>
     public async Task<ModuleConfigVerifyActionResult> RemoveAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding,
+        WriteAuthority authority, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding,
         string? ignoresRaw, string? readValue, bool confirmed)
     {
-        if (await RefuseUnlessReadyAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Remove) is { } refusal)
+        if (RefuseUnlessOffered(performedBy, ip, scope, item, finding, VerifyAction.Remove) is { } refusal)
             return refusal;
 
         if (!confirmed && RemovesLastGuardedEntry(item, readValue))
@@ -162,56 +174,29 @@ internal sealed class ModuleConfigVerifyActions
                 $"'{item.StoredValue}' is the last search base: {LastEntryWarning}. Confirm to remove it, or Edit it instead.",
                 NeedsConfirmation: true);
 
-        return await RunAsync(performedBy, ip, scope, item, finding, VerifyAction.Remove, ignoresRaw, ignores =>
+        return await RunAsync(authority, performedBy, ip, scope, item, finding, VerifyAction.Remove, ignoresRaw, ignores =>
             _moduleConfig.ApplyVerifyWrite(scope.ModuleId, r => r.RemoveVerifyEntry(
                 scope.ModuleId, item.RowKey, item.StoredValue, confirmed, item.SnapshotVersion, ignores)));
     }
 
     /// <summary>Ignore: records the finding after checking the entry under the write lock; changes no setting. Display-only.</summary>
     public async Task<ModuleConfigVerifyActionResult> IgnoreAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding, string? ignoresRaw)
+        WriteAuthority authority, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding, string? ignoresRaw)
     {
-        if (await RefuseUnlessReadyAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Ignore) is { } refusal)
+        if (RefuseUnlessOffered(performedBy, ip, scope, item, finding, VerifyAction.Ignore) is { } refusal)
             return refusal;
 
         var entry = new VerifyIgnoreEntry(item.Store, item.RowKey, item.IdentifierOrText, finding.Kind.ToString(), finding.Observed,
             performedBy, DateTime.UtcNow.ToString("O"));
-        return await RunAsync(performedBy, ip, scope, item, finding, VerifyAction.Ignore, ignoresRaw, ignores =>
+        return await RunAsync(authority, performedBy, ip, scope, item, finding, VerifyAction.Ignore, ignoresRaw, ignores =>
             _moduleConfig.ApplyVerifyWrite(scope.ModuleId, r => r.AddVerifyIgnore(
                 scope.ModuleId, item.RowKey, item.StoredValue, entry, item.SnapshotVersion, ignores)));
     }
 
-    // The page's own gate (SaveConfigAsync): a global admin, or a module admin of this module whose grant the directory
-    // confirms (ModuleAdminAccess).
-    private async Task<string?> RefuseUnlessAuthorizedAsync(ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope, string action)
+    // An item of this pane, and an action its finding offers - or the refusal, audited.
+    private ModuleConfigVerifyActionResult? RefuseUnlessOffered(
+        string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding, VerifyAction action)
     {
-        bool allowed;
-        try
-        {
-            allowed = (await _authorization.AuthorizeAsync(user, "AdminSettings")).Succeeded
-                || await _moduleAdmins.DecideAsync(scope.ModuleId, user) == AccessCheckOutcome.Confirmed;
-        }
-        catch (Exception ex)
-        {
-            return _audit.LogSettingsSaveException(_logger, performedBy, ip, Section, ex,
-                $"Not done: the authorization check for {action} failed ({ex.Message}). Nothing was changed.");
-        }
-
-        if (allowed)
-            return null;
-
-        const string message = "Only global admins and this module's admins can act on Verify results here. Nothing was changed.";
-        _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, "Authorization", message);
-        return message;
-    }
-
-    // Authorized, an item of this pane, and an action its finding offers - or the refusal, audited.
-    private async Task<ModuleConfigVerifyActionResult?> RefuseUnlessReadyAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding, VerifyAction action)
-    {
-        if (await RefuseUnlessAuthorizedAsync(user, performedBy, ip, scope, action.ToString()) is { } refusal)
-            return new ModuleConfigVerifyActionResult(false, refusal);
-
         var inScope = string.Equals(item.Store, scope.Store, StringComparison.Ordinal)
             && ModuleConfigVerifyAdapter.SettingsOf(scope.ModuleId).Any(s => string.Equals(s.Key, item.RowKey, StringComparison.OrdinalIgnoreCase));
         if (!inScope || !Adapter.ActionsFor(item, finding).Contains(action))
@@ -224,20 +209,25 @@ internal sealed class ModuleConfigVerifyActions
         return null;
     }
 
+    // The page asked the click's permission first; this is its write. Each attempt is asked again as its last step.
     private async Task<ModuleConfigVerifyActionResult> RunAsync(
-        string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding,
+        WriteAuthority authority, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyItem item, VerifyFinding finding,
         VerifyAction action, string? ignoresRaw, Func<string?, ModuleGroupVerifyWriteOutcome> write)
     {
-        ModuleGroupVerifyWriteOutcome outcome;
+        var described = $"a module configuration Verify {action}";
+        SentWrite<ModuleGroupVerifyWriteOutcome> sent;
         try
         {
-            outcome = await Task.Run(() => write(ignoresRaw));
-            if (outcome.Status == VerifyWriteStatus.IgnoresChanged)
+            sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, described, () => write(ignoresRaw));
+            if (sent.Result is { Status: VerifyWriteStatus.IgnoresChanged })
             {
-                // B.3: the list changed since it was read beside the item. Read it again and try once more; the write re-checks
-                // the values' version and the entry itself.
+                // B.3: the list changed since it was read beside the item, and the first attempt wrote nothing. The list is read
+                // again and the write rebuilt with it first; then the permission is asked again, as the retry's last step; the
+                // write re-checks the values' version and the entry itself.
                 var fresh = ReadForVerify(scope)?.IgnoresRaw;
-                outcome = await Task.Run(() => write(fresh));
+                sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, described, () => write(fresh));
+                if (sent.Refusal is { } atTheRetry)
+                    sent = new SentWrite<ModuleGroupVerifyWriteOutcome>(ProtectedPrincipalVerifyActions.AtTheRetry(atTheRetry), null);
             }
         }
         catch (Exception ex)
@@ -246,6 +236,13 @@ internal sealed class ModuleConfigVerifyActions
             return new ModuleConfigVerifyActionResult(false, failure);
         }
 
+        if (sent.Refusal is { } refused)
+        {
+            _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, refused);
+            return new ModuleConfigVerifyActionResult(false, refused.Message);
+        }
+
+        var outcome = sent.Result!;
         if (outcome.Status != VerifyWriteStatus.Written)
         {
             var message = outcome.Status switch

@@ -1,0 +1,364 @@
+using ExchangeAdminWeb.Authorization;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Components;
+using static ExchangeAdminWeb.Tests.SettingsRecheck;
+using ModuleConfigPage = ExchangeAdminWeb.Components.Pages.ModuleConfig;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Module Configuration's five saves - the configuration values, the module's status, section access with the group display
+/// names written after it, the module admins, and the attribute allowlist - each write asked through the shared permission
+/// as the last step before it is issued. The permission is withdrawn after the save's first ask and before a write, every
+/// way it is withdrawn (<see cref="SettingsRecheck.Withdrawals"/>); for section access also between the grants and the
+/// names; and for the two saves a module admin may make, the Admin Settings policy is withdrawn at the write's ask with the
+/// module admin grant decided on the directory's answer.
+/// </summary>
+/// <remarks>
+/// The compiled page through <see cref="SettingsPageHarness"/>: the real stores over a temp database, the real audit writer,
+/// the group lookups and the module admin grant's directory answered by stand-ins. What the administrator sees is read from
+/// the page's render tree, held to the renderer's own validity check.
+/// </remarks>
+public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
+{
+    private const string Module = "MailboxPermissions";
+    private const string ConfigKey = "DelineaSecretId";
+    private const string NewGroup = "S-1-5-21-1000-2000-3000-4001";
+    private const string ConfigDenied = "You are not authorized to configure this module.";
+    private const string StatusDenied = "Only global admins can change module status.";
+    private const string AccessDenied = "Only global admins can change section access.";
+    private const string AdminsDenied = "Only global admins can assign module admins.";
+    private const string AllowlistDenied = "You are not authorized to save the attribute allowlist.";
+
+    private readonly SettingsPageHarness _h = new();
+
+    public ModuleConfigRecheckBeforeWriteTests() => _h.GroupDirectory.Answer = SettingsPageHarness.StandInDirectory.Group;
+
+    public void Dispose() => _h.Dispose();
+
+    public static TheoryData<string> Ways => Withdrawals;
+
+    public static TheoryData<string> DirectoryAnswers => ["confirmed", "disabled", "unavailable"];
+
+    // ---- Configuration values (SaveConfigAsync) ------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public async Task AConfigSave_WhosePermissionIsWithdrawnBeforeTheWrite_WritesNothing_AndSaysWhy(string how)
+    {
+        var page = ConfigEntered();
+        var before = _h.StoredModuleConfig(Module);
+        var writes = CountWrites(_h.ModuleConfigStore);
+        WithdrawAtTheRecheck(_h, how);
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        Assert.Equal(before, _h.StoredModuleConfig(Module));
+        Assert.Equal(0, writes());
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleConfig:{Module}", how, Expected(how, afterAWrite: false, ConfigDenied));
+        Assert.Contains(Expected(how, afterAWrite: false, ConfigDenied), SettingsPageHarness.RenderedText(page));
+    }
+
+    [Fact]
+    public async Task AConfigSave_WhosePermissionHolds_IsWrittenOnce()
+    {
+        var page = ConfigEntered();
+        var writes = CountWrites(_h.ModuleConfigStore);
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        Assert.Contains("4242", _h.StoredModuleConfig(Module), StringComparison.Ordinal);
+        Assert.Equal(1, writes());
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal(_h.AdminSam, Text(record, "user"));
+    }
+
+    // The Admin Settings policy withdrawn at the write's ask; the module admin grant decided there, on the directory's
+    // answer: confirmed - saved; refused - not, said as the denial; not had - not, said as a check that could not be made.
+    [Theory]
+    [MemberData(nameof(DirectoryAnswers))]
+    public async Task AConfigSave_WhosePolicyIsWithdrawnAtTheRecheck_IsDecidedOnTheModuleAdminGrant(string directory)
+    {
+        GrantTheModuleAdminDecidedBy(directory);
+        var page = ConfigEntered();
+        var before = _h.StoredModuleConfig(Module);
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        if (directory == "confirmed")
+        {
+            Assert.Contains("4242", _h.StoredModuleConfig(Module), StringComparison.Ordinal);
+            Assert.Equal("Success", Text(record, "result"));
+            return;
+        }
+
+        Assert.Equal(before, _h.StoredModuleConfig(Module));
+        var expected = directory == "disabled" ? ConfigDenied : AuthorizationRecheck.UnreadableNothingWritten;
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleConfig:{Module}", "denied", expected);
+        Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
+    }
+
+    // ---- Module status (SaveModuleEnablementAsync) ---------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public async Task AStatusSave_WhosePermissionIsWithdrawnBeforeTheWrite_WritesNothing_AndSaysWhy(string how)
+    {
+        var page = StatusToggled();
+        var before = _h.StoredEnablement();
+        var writes = CountWrites(_h.EnablementStore);
+        WithdrawAtTheRecheck(_h, how);
+
+        await _h.RunAsync(page, "SaveModuleEnablementAsync");
+
+        Assert.Equal(before, _h.StoredEnablement());
+        Assert.Equal(0, writes());
+        Assert.Empty(_h.Navigation.Navigations);
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, $"Module:{Module}", how, Expected(how, afterAWrite: false, StatusDenied));
+        Assert.Contains(Expected(how, afterAWrite: false, StatusDenied), SettingsPageHarness.RenderedText(page));
+    }
+
+    [Fact]
+    public async Task AStatusSave_WhosePermissionHolds_IsWrittenOnce()
+    {
+        var page = StatusToggled(withMarkup: false);
+        var before = _h.StoredEnablement();
+        var writes = CountWrites(_h.EnablementStore);
+
+        await _h.RunAsync(page, "SaveModuleEnablementAsync");
+
+        Assert.NotEqual(before, _h.StoredEnablement());
+        Assert.Equal(1, writes());
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+    }
+
+    // ---- Section access and the group display names (SaveSectionAccessAsync) ------------------
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public async Task AnAccessSave_WhosePermissionIsWithdrawnAfterTheGroupLookup_WritesNothing_AndSaysWhy(string how)
+    {
+        var page = GroupGranted();
+        var before = _h.StoredSectionAccess();
+        var writes = CountWrites(_h.SectionStore);
+        WithdrawAtTheRecheck(_h, how);
+
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Equal([NewGroup], _h.GroupDirectory.Asked);
+        Assert.Equal(before, _h.StoredSectionAccess());
+        Assert.Equal(0, writes());
+        Assert.False(StoredDisplayNames().ContainsKey(NewGroup));
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, Module, how, Expected(how, afterAWrite: false, AccessDenied));
+        Assert.Contains(Expected(how, afterAWrite: false, AccessDenied), SettingsPageHarness.RenderedText(page));
+    }
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public async Task AnAccessSave_WhosePermissionIsWithdrawnAfterTheGrants_KeepsThem_SaysSo_AndWritesNoDisplayName(string how)
+    {
+        var page = GroupGranted();
+        _h.SectionStore.AfterWrite = () => Withdraw(_h, how);
+
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Contains(NewGroup, _h.StoredSectionAccess(), StringComparison.Ordinal);
+        Assert.False(StoredDisplayNames().ContainsKey(NewGroup), "a display name was written after its permission was withdrawn");
+
+        var expected = "Section access saved, but the display names of the groups added were not saved: "
+            + Expected(how, afterAWrite: true, AccessDenied);
+        var shown = SettingsPageHarness.RenderedText(page);
+        Assert.Contains(expected, shown);
+        Assert.DoesNotContain("Nothing was written", shown);
+
+        var records = _h.AuditEvents();
+        Assert.Equal(2, records.Count);
+        AssertRefusedAtTheRecheck(_h, Assert.Single(records, r => Text(r, "result") == "Failed"), Module, how, expected);
+        Assert.Single(records, r => Text(r, "result") == "Success" && Text(r, "section") == Module);
+    }
+
+    [Fact]
+    public async Task AnAccessSave_WhosePermissionHolds_WritesTheGrantsAndTheDisplayNameOnce()
+    {
+        var page = GroupGranted();
+        var writes = CountWrites(_h.SectionStore);
+
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Contains(NewGroup, _h.StoredSectionAccess(), StringComparison.Ordinal);
+        Assert.Equal("Picked Group", StoredDisplayNames().GetValueOrDefault(NewGroup));
+        Assert.Equal(2, writes());
+        Assert.Contains("Section access saved.", SettingsPageHarness.RenderedText(page));
+        Assert.All(_h.AuditEvents(), record => Assert.Equal("Success", Text(record, "result")));
+    }
+
+    // ---- Module admins (SaveModuleAdminsAsync) -------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public async Task AnAdminsSave_WhosePermissionIsWithdrawnAfterTheGroupLookup_WritesNothing_AndSaysWhy(string how)
+    {
+        var page = AdminGroupAdded();
+        var before = _h.StoredModuleAdmins(Module);
+        var writes = CountWrites(_h.AdminsStore);
+        WithdrawAtTheRecheck(_h, how);
+
+        await _h.RunAsync(page, "SaveModuleAdminsAsync");
+
+        Assert.Equal([NewGroup], _h.GroupDirectory.Asked);
+        Assert.Equal(before, _h.StoredModuleAdmins(Module));
+        Assert.Equal(0, writes());
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleAdmins:{Module}", how, Expected(how, afterAWrite: false, AdminsDenied));
+        Assert.Contains(Expected(how, afterAWrite: false, AdminsDenied), SettingsPageHarness.RenderedText(page));
+    }
+
+    // The early ask: an operator refused at the save's first ask causes no directory lookup.
+    [Fact]
+    public async Task AnAdminsSave_RefusedAtItsFirstAsk_LooksUpNoGroup()
+    {
+        var page = AdminGroupAdded();
+        _h.AdminAllowed = false;
+
+        await _h.RunAsync(page, "SaveModuleAdminsAsync");
+
+        Assert.Empty(_h.GroupDirectory.Asked);
+        Assert.Equal("[]", _h.StoredModuleAdmins(Module));
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal(AdminsDenied, Text(record, "error"));
+        Assert.False(record.TryGetProperty(WriteRefusal.AtRecheckKey, out _));
+    }
+
+    [Fact]
+    public async Task AnAdminsSave_WhosePermissionHolds_IsWrittenOnce()
+    {
+        var page = AdminGroupAdded();
+        var writes = CountWrites(_h.AdminsStore);
+
+        await _h.RunAsync(page, "SaveModuleAdminsAsync");
+
+        Assert.Contains(NewGroup, _h.StoredModuleAdmins(Module), StringComparison.Ordinal);
+        Assert.Equal(1, writes());
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+    }
+
+    // ---- Attribute allowlist (SaveAllowlistAsync) ----------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public async Task AnAllowlistSave_WhosePermissionIsWithdrawnBeforeTheWrite_WritesNothing_AndSaysWhy(string how)
+    {
+        var page = await AttributeAdded();
+        var writes = CountWrites(_h.AllowlistStore);
+        WithdrawAtTheRecheck(_h, how);
+
+        await _h.RunAsync(page, "SaveAllowlistAsync");
+
+        Assert.DoesNotContain("department", StoredAllowlistNames());
+        Assert.Equal(0, writes());
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, ADAttributeEditorService.AllowlistAuditSection, how,
+            Expected(how, afterAWrite: false, AllowlistDenied));
+        Assert.Contains(Expected(how, afterAWrite: false, AllowlistDenied), SettingsPageHarness.RenderedText(page));
+    }
+
+    [Fact]
+    public async Task AnAllowlistSave_WhosePermissionHolds_IsWritten()
+    {
+        var page = await AttributeAdded();
+
+        await _h.RunAsync(page, "SaveAllowlistAsync");
+
+        Assert.Contains("department", StoredAllowlistNames());
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+    }
+
+    [Theory]
+    [MemberData(nameof(DirectoryAnswers))]
+    public async Task AnAllowlistSave_WhosePolicyIsWithdrawnAtTheRecheck_IsDecidedOnTheModuleAdminGrant(string directory)
+    {
+        GrantTheModuleAdminDecidedBy(directory, "ADAttributeEditor");
+        var page = await AttributeAdded();
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await _h.RunAsync(page, "SaveAllowlistAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        if (directory == "confirmed")
+        {
+            Assert.Contains("department", StoredAllowlistNames());
+            Assert.Equal("Success", Text(record, "result"));
+            return;
+        }
+
+        Assert.DoesNotContain("department", StoredAllowlistNames());
+        var expected = directory == "disabled" ? AllowlistDenied : AuthorizationRecheck.UnreadableNothingWritten;
+        AssertRefusedAtTheRecheck(_h, record, ADAttributeEditorService.AllowlistAuditSection, "denied", expected);
+        Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------
+
+    // With its markup, for reading what it renders; handlers only for a save that renders through the circuit (the status
+    // save's reload), whose child components need services this harness does not have.
+    private ModuleConfigPage Open(string moduleId = Module, bool withMarkup = true) =>
+        _h.OpenModuleConfig(moduleId, moduleId == "ADAttributeEditor" ? _h.CreateAttributeEditor() : null, handlersOnly: !withMarkup);
+
+    private ModuleConfigPage ConfigEntered()
+    {
+        var page = Open();
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, typeof(ModuleConfigPage), "currentConfigState")[ConfigKey] = "4242";
+        return page;
+    }
+
+    private ModuleConfigPage StatusToggled(bool withMarkup = true)
+    {
+        var page = Open(withMarkup: withMarkup);
+        var enabled = SettingsPageHarness.Field<bool>(page, typeof(ModuleConfigPage), "moduleEnabled");
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), "moduleEnabled", !enabled);
+        return page;
+    }
+
+    private ModuleConfigPage GroupGranted()
+    {
+        var page = Open();
+        SettingsPageHarness.Field<Dictionary<string, List<string>>>(page, typeof(ModuleConfigPage), "accessState")[Module].Add(NewGroup);
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, typeof(ModuleConfigPage), "pickedDisplayNames")[NewGroup] = "Picked Group";
+        return page;
+    }
+
+    private ModuleConfigPage AdminGroupAdded()
+    {
+        var page = Open();
+        SettingsPageHarness.Field<List<string>>(page, typeof(ModuleConfigPage), "moduleAdminGroups").Add(NewGroup);
+        return page;
+    }
+
+    private async Task<ModuleConfigPage> AttributeAdded()
+    {
+        var page = Open("ADAttributeEditor");
+        SettingsPageHarness.SetField(page, typeof(ModuleConfigPage), "tab", "Editable Attributes");
+        await _h.RunAsync(page, "AddAttribute");
+        await _h.RunAsync(page, "UpdateAttrName", 0, new ChangeEventArgs { Value = "department" });
+        await _h.RunAsync(page, "UpdateAttrLabel", 0, new ChangeEventArgs { Value = "Department" });
+        return page;
+    }
+
+    private Dictionary<string, string> StoredDisplayNames() =>
+        new SectionAccessRepository(TestConfigStore.Create(_h.Root)).GetDisplayNames();
+
+    private List<string> StoredAllowlistNames() =>
+        new AttributeEditorRepository(TestConfigStore.Create(_h.Root)).ReadAllowlistSnapshot().Rows.Select(row => row.Name).ToList();
+
+    // The operator a module admin of moduleId, through the module admin grant as the app decides it: the sign-in holds the
+    // module's admin group, and the directory's answer for the account is read through the real access check.
+    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module) =>
+        SettingsRecheck.GrantTheModuleAdminDecidedBy(_h, directory, moduleId);
+}
