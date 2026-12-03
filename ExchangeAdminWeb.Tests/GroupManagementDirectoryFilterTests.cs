@@ -53,7 +53,10 @@ public sealed class GroupManagementDirectoryFilterTests
     /// parameters it was given in <paramref name="calls"/>. A read by -Identity answers nothing; a search
     /// answers with the groups its -LDAPFilter matches.
     /// </summary>
-    private static Runspace DirectorySession(List<Hashtable> calls)
+    /// <param name="namesake">A further group the directory holds, given with its own distinguished name.</param>
+    /// <param name="failingSearch">A search whose filter contains this text fails: an error, and no answer.</param>
+    private static Runspace DirectorySession(List<Hashtable> calls,
+        (string Name, string Sam, string Mail, string Dn)? namesake = null, string? failingSearch = null)
     {
         var groups = Directory.Select(g => new Hashtable(StringComparer.OrdinalIgnoreCase)
         {
@@ -61,12 +64,23 @@ public sealed class GroupManagementDirectoryFilterTests
             ["sAMAccountName"] = g.Sam,
             ["mail"] = g.Mail,
             ["distinguishedName"] = Dn(g.Name),
-        }).ToArray();
+        }).ToList();
+        if (namesake is { } other)
+        {
+            groups.Add(new Hashtable(StringComparer.OrdinalIgnoreCase)
+            {
+                ["name"] = other.Name,
+                ["sAMAccountName"] = other.Sam,
+                ["mail"] = other.Mail,
+                ["distinguishedName"] = other.Dn,
+            });
+        }
 
         var state = InitialSessionState.CreateDefault();
         state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "no autoloading"));
         state.Variables.Add(new SessionStateVariableEntry("GroupCalls", calls, "the Get-ADGroup calls the session took"));
-        state.Variables.Add(new SessionStateVariableEntry("Groups", groups, "the groups the directory holds"));
+        state.Variables.Add(new SessionStateVariableEntry("Groups", groups.ToArray(), "the groups the directory holds"));
+        state.Variables.Add(new SessionStateVariableEntry("FailingSearch", failingSearch ?? "", "the text a failing search's filter contains"));
         state.Commands.Add(new SessionStateFunctionEntry("Import-Module", "[CmdletBinding()] param([Parameter(Position = 0)] $Name)"));
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADForest",
             "[CmdletBinding()] param($Credential) [pscustomobject]@{ GlobalCatalogs = @('gc.contoso.test') }"));
@@ -77,6 +91,8 @@ public sealed class GroupManagementDirectoryFilterTests
             $global:GroupCalls.Add($call)
             if ($PSBoundParameters.ContainsKey('Identity')) { return }
             if ($PSBoundParameters.ContainsKey('Filter')) { Write-Error "stand-in: a group search by -Filter ('$Filter') is not evaluated."; return }
+            # A search that fails reports its error without stopping the pipeline, as a directory that answers in part does.
+            if ($global:FailingSearch -and "$LDAPFilter".Contains($global:FailingSearch)) { Write-Error "stand-in: the directory could not be searched." -ErrorAction Continue; return }
             $clauses = [ExchangeAdminWeb.Tests.StandInLdapFilter]::Read("$LDAPFilter")
             if ($null -eq $clauses) { Write-Error "stand-in: cannot read the filter '$LDAPFilter'."; return }
             foreach ($group in $global:Groups) {
@@ -187,5 +203,68 @@ public sealed class GroupManagementDirectoryFilterTests
 
         Assert.Equal(name is null ? null : Dn(name), resolvedDn);
         Assert.Equal([filter], filters);
+    }
+
+    // ---- a group resolved by name for a write ------------------------------------------------------------------------
+    // The write's group is tried by its logon name, then by the identity it was given. Only an answer of no group moves
+    // on to the next; several groups, or a search that failed, stop the resolution there.
+
+    private static readonly (string Name, string Sam, string Mail, string Dn) FinanceNamesake =
+        ("Finance Team", "fin-team-east", "finance.east@contoso.test", "CN=Finance Team,OU=East,DC=contoso,DC=test");
+
+    private static (GroupManagementService.ResolvedMember Result, List<string?> Searches) ResolveForWrite(
+        string? logonName, string identity, (string Name, string Sam, string Mail, string Dn)? namesake = null, string? failingSearch = null)
+    {
+        var calls = new List<Hashtable>();
+        var groups = new StandInGroups(() => DirectorySession(calls, namesake, failingSearch));
+
+        var result = groups.ResolveGroupForWrite(("svc-groups", "not-a-secret", "CONTOSO"), logonName, identity);
+
+        return (result, calls.Where(c => !c.ContainsKey("Identity")).Select(SearchFilter).ToList());
+    }
+
+    [Fact]
+    public void AGroupForAWrite_WhoseFirstIdentifierMatchesSeveralGroups_IsRefusedAsAmbiguous_AndTheNextIsNotTried()
+    {
+        // "Finance Team" is the name of two groups; "fin-team", tried next, would name one of them.
+        var (result, searches) = ResolveForWrite("Finance Team", "fin-team", FinanceNamesake);
+
+        Assert.Equal("Ambiguous: 'Finance Team' matches 2 groups in the directory, so nothing was written. Select the group from the search results.",
+            result.Error);
+        Assert.Null(result.Principal);
+        Assert.Equal(["(|(sAMAccountName=Finance Team)(name=Finance Team)(mail=Finance Team))"], searches);
+    }
+
+    [Fact]
+    public void AGroupForAWrite_WhoseOnlyIdentifierMatchesSeveralGroups_IsRefusedAsAmbiguous_NotAsNotFound()
+    {
+        var (result, _) = ResolveForWrite(null, "Finance Team", FinanceNamesake);
+
+        Assert.Equal("Ambiguous: 'Finance Team' matches 2 groups in the directory, so nothing was written. Select the group from the search results.",
+            result.Error);
+        Assert.Null(result.Principal);
+    }
+
+    [Fact]
+    public void AGroupForAWrite_WhoseFirstSearchFails_IsRefusedAsUnread_AndTheNextIsNotTried()
+    {
+        // The search for "Finance Team" fails; "Payroll", tried next, would name a group.
+        var (result, searches) = ResolveForWrite("Finance Team", "Payroll", failingSearch: "Finance Team");
+
+        Assert.Equal("The directory could not be searched for the group 'Finance Team', so nothing was written. Please try again shortly.",
+            result.Error);
+        Assert.Null(result.Principal);
+        Assert.Single(searches);
+    }
+
+    [Fact]
+    public void AGroupForAWrite_WhoseFirstIdentifierMatchesNoGroup_IsTriedByTheNext()
+    {
+        // "fin" names no group: the identity is searched for next. The stand-in answers the read in the group's own domain
+        // with nothing, which ends the resolution there - after both searches.
+        var (result, searches) = ResolveForWrite("fin", "Payroll");
+
+        Assert.Equal(["(|(sAMAccountName=fin)(name=fin)(mail=fin))", "(|(sAMAccountName=Payroll)(name=Payroll)(mail=Payroll))"], searches);
+        Assert.StartsWith("AD group 'Payroll' was found in the forest but could not be read in its own domain", result.Error, StringComparison.Ordinal);
     }
 }

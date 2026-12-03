@@ -1961,13 +1961,18 @@ public class GroupManagementService
                 ps.AddParameter("Server", catalog);
             var groups = ps.Invoke();
             ps.Commands.Clear();
+            // Only an answer of no group at all moves on to the next identifier. A search that failed says nothing of which
+            // groups have the name, and several groups answering it are ambiguous: a later identifier could then pick a
+            // different group from the one meant, so both stop here.
             if (ps.HadErrors)
             {
                 ps.Streams.Error.Clear();
-                continue;
+                return ResolvedMember.Failed($"The directory could not be searched for the group '{candidate}', so nothing was written. Please try again shortly.");
             }
-            if (groups.Count != 1)
+            if (groups.Count == 0)
                 continue;
+            if (groups.Count > 1)
+                return ResolvedMember.Failed($"Ambiguous: '{candidate}' matches {groups.Count} groups in the directory, so nothing was written. Select the group from the search results.");
 
             var g = groups[0];
             var dn = g?.Properties["DistinguishedName"]?.Value?.ToString();
