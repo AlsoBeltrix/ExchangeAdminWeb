@@ -290,23 +290,4 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         }));
     }
 #pragma warning restore BL0006
-
-    /// <summary>
-    /// The application's policies, with something done once the page's first ask has wholly answered: as the next policy
-    /// ask - the submission's - begins.
-    /// </summary>
-    private sealed class AfterTheFirstAsk(IAuthorizationService inner, Action then) : IAuthorizationService
-    {
-        private int _asks;
-
-        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements) =>
-            inner.AuthorizeAsync(user, resource, requirements);
-
-        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
-        {
-            if (Interlocked.Increment(ref _asks) == 2)
-                then();
-            return inner.AuthorizeAsync(user, resource, policyName);
-        }
-    }
 }

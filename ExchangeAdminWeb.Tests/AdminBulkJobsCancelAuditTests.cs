@@ -552,6 +552,7 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         SetProperty(page, "Audit", _h.Audit);
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization(authorized));
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", logger ?? NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);
@@ -565,7 +566,9 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
 
     private static AuthenticationStateProvider Authentication()
     {
-        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "test")));
+        // A signed-in account with its account SID, which the shared permission holds each ask of a click to.
+        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test")));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

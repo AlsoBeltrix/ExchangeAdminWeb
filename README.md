@@ -2711,6 +2711,14 @@ over no export and no link. The outcome mail a Comms-10k or Conference Rooms job
 administrators is not a result and is still sent. This re-reads the app's settings, not the
 operator's Windows group membership.
 
+Cancelling or removing a job - on the Bulk Jobs page, or on Conference Rooms' own job list - asks
+the page's permission when the click starts and again immediately before the job store is written,
+reading the circuit's revocation mark once more. Refused, the job is untouched, the page says so -
+"Authorization could not be re-checked. Nothing was written." when the access settings cannot be
+read - and the refusal is audited with `refusedAt` and `foundAtRecheck`. These asks read the app's
+own access settings and the session's revocation; a removal from a directory group is detected by
+the next successful session re-check (Session Revalidation).
+
 ### Session Revalidation
 
 An open tab keeps its Windows sign-in for as long as it stays connected, so the app re-checks

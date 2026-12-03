@@ -55,19 +55,28 @@ public class AdminBulkJobsRevocationTests
         var bail = body.IndexOf("return;", check, StringComparison.Ordinal);
         Assert.True(bail > check && bail < acts,
             "The re-check must return out of the handler, not merely be evaluated.");
+
+        // And the store's write is made inside the shared send, which asks again and claims the write on the continuation
+        // that issues it: nothing is awaited between that send and the store call.
+        var send = body.IndexOf("AuthorizationRecheck.SendAsync(JobControlAuthority(", StringComparison.Ordinal);
+        Assert.True(send > check && send < acts, $"{mutation} is not made through the shared send.");
+        Assert.DoesNotContain("await ", body[(send + 1)..acts], StringComparison.Ordinal);
     }
 
     [Fact]
-    public void TheRecheckAsksThePagesOwnPolicyAndFailsClosed()
+    public void TheRecheckAsksThePagesOwnPolicyThroughTheSharedPermissionAndFailsClosed()
     {
-        var helper = Handler("private async Task<bool> StillAuthorized(");
+        var helper = Handler("private async Task<JobControlAsk?> StillAuthorized(");
 
-        Assert.Contains("AuthorizeAsync(authState.User, \"AdminBulkJobs\")", helper, StringComparison.Ordinal);
-        Assert.Contains("return true;", helper, StringComparison.Ordinal);
-        Assert.Contains("return false;", helper, StringComparison.Ordinal);
+        Assert.Contains("new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger,", helper, StringComparison.Ordinal);
+        Assert.Contains(".Requiring(\"AdminBulkJobs\", AuthorizationDenied)", helper, StringComparison.Ordinal);
+        Assert.Contains("await permission.AskOperatorAsync()", helper, StringComparison.Ordinal);
+        Assert.Contains("return null;", helper, StringComparison.Ordinal);
 
         // A refusal that leaves no record looks exactly like a bug to whoever investigates it. kd-26: and one that names no
         // reason reads like a cancel that found the job finished, which is Failed too.
-        Assert.Contains("WriteAudit(action, job, success: false, \"Authorization denied.\", refusedAt: \"Authorization\");", helper, StringComparison.Ordinal);
+        Assert.Contains("Refused(action, job, ask.Refusal);", helper, StringComparison.Ordinal);
+        Assert.Contains("WriteAudit(action, job, success: false, refusal.Recorded, refusal: refusal, actor: actor);",
+            Handler("private void Refused("), StringComparison.Ordinal);
     }
 }

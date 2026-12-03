@@ -7,6 +7,7 @@
 @inject AuditService Audit
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject ClientInfoService ClientInfo
 @inject ILogger<AdminBulkJobs> Logger
 @inject IActivityProgress Progress
@@ -321,24 +322,49 @@
     /// policy is fail-closed in the first place.
     /// </summary>
     /// <remarks>
-    /// Returns false and audits the refusal. Audited rather than silently ignored: an operator
+    /// Answers null and audits the refusal. Audited rather than silently ignored: an operator
     /// still clicking after their access was removed is worth a record, and a mutating action
     /// that refuses without one looks identical to a bug.
     /// </remarks>
     // Sweep item 42: a cancel or a removal is running; both row buttons are disabled meanwhile.
     private bool isActing;
 
-    private async Task<bool> StillAuthorized(string action, BulkJob job)
+    private async Task<JobControlAsk?> StillAuthorized(string action, BulkJob job)
     {
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        if ((await AuthorizationService.AuthorizeAsync(authState.User, "AdminBulkJobs")).Succeeded)
-            return true;
+        // The click's first ask, through the shared permission: the operator read afresh, the circuit's revocation mark
+        // read, and a store that cannot be read told apart from a denial. The store's write asks it again (JobControlAuthority).
+        var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a bulk job control")
+            .Requiring("AdminBulkJobs", AuthorizationDenied);
+        var ask = await permission.AskOperatorAsync();
+        if (!ask.Granted)
+        {
+            // kd-26. The refusal's row says it was one - the reason and the refusal fields - so it reads apart from a
+            // cancel that found the job already finished, which is Failed too.
+            Refused(action, job, ask.Refusal);
+            return null;
+        }
 
-        // kd-26. The refusal's row says it was one - the reason and the aud-a28 refusal fields - so it reads apart from a
-        // cancel that found the job already finished, which is Failed too.
-        WriteAudit(action, job, success: false, "Authorization denied.", refusedAt: "Authorization");
-        actionMessage = AccessRemoved;
-        return false;
+        // The row of this click names the account its own ask read, not the one the page was opened with.
+        var actor = ask.Operator.Identity?.Name is { Length: > 0 } asked ? asked : currentUser;
+        currentUser = actor;
+        return new JobControlAsk(permission, actor);
+    }
+
+    private const string AuthorizationDenied = "Authorization denied.";
+
+    /// <summary>A click's granted first ask: the permission the store's write asks again, and the account that ask read.</summary>
+    private sealed record JobControlAsk(WritePermission Permission, string Actor);
+
+    // What a job's cancel or removal is allowed on: the page's permission, asked again by the shared send at the store's write.
+    private static WriteAuthority JobControlAuthority(WritePermission permission) =>
+        permission.ForTarget(TargetProtection.NotAPrincipal("a bulk job's cancel or removal writes the job store, not a directory principal"));
+
+    // A refusal of the operator's permission, with the job untouched: recorded by what refused, and shown - a denial in the
+    // page's own words, a check that could not be made in the shared piece's.
+    private void Refused(string action, BulkJob job, WriteRefusal refusal, string? actor = null)
+    {
+        WriteAudit(action, job, success: false, refusal.Recorded, refusal: refusal, actor: actor);
+        actionMessage = refusal.Message == AuthorizationDenied ? AccessRemoved : refusal.Message;
     }
 
     // Sweep item 42 (kd-72's shape). A second click while a cancel or a removal runs is ignored, not run beside it: both
@@ -361,20 +387,29 @@
 
     private async Task CancelJobCore(BulkJob job)
     {
-        if (!await StillAuthorized("AdminBulkJobs_CancelJob", job))
+        if (await StillAuthorized("AdminBulkJobs_CancelJob", job) is not { } first)
             return;
 
         // kd-26. Audited with what the cancel did. The row said Success after any cancel, so a job that had finished a
         // moment before was recorded as cancelled: BulkJobService.CancelJob says whether it took effect (kd-5) - a queued job
         // finished as Cancelled, or a running job's cancellation requested. A throw from the store is audited as failed, in
-        // the finally, and still thrown. kd-32: a cancel that took no effect is a refusal by the job's state - its row says
+        // the catch, and still thrown. kd-32: a cancel that took no effect is a refusal by the job's state - its row says
         // so, and that nothing was changed; a throw keeps no such field, the store having perhaps been reached.
         var cancelled = false;
         string? error = "The job was not cancelled: it had already finished, or it no longer exists.";
         string? refusedAt = null;
         try
         {
-            cancelled = BulkJobs.CancelJob(job.Id);
+            // The store's write goes through the shared send: asked again, and claimed on the continuation that issues it.
+            var sent = await AuthorizationRecheck.SendAsync(JobControlAuthority(first.Permission), Logger, "a bulk job cancel",
+                () => Task.FromResult(BulkJobs.CancelJob(job.Id)));
+            if (sent.Refusal is { } refusal)
+            {
+                Refused("AdminBulkJobs_CancelJob", job, refusal, first.Actor);
+                return;
+            }
+
+            cancelled = sent.Result;
             if (cancelled)
                 error = null;
             else
@@ -383,12 +418,11 @@
         catch (Exception ex)
         {
             error = ex.Message;
+            WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, actor: first.Actor);
             throw;
         }
-        finally
-        {
-            WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, refusedAt);
-        }
+
+        WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, refusedAt, actor: first.Actor);
 
         var message = cancelled
             ? $"Cancellation requested for {job.ModuleId} job {job.JobType}."
@@ -433,7 +467,7 @@
 
     private async Task RemoveJobCore(BulkJob job)
     {
-        if (!await StillAuthorized("AdminBulkJobs_RemoveJob", job))
+        if (await StillAuthorized("AdminBulkJobs_RemoveJob", job) is not { } first)
             return;
 
         // DeleteJob keeps its module argument; this page passes the job's own module, which it
@@ -450,7 +484,20 @@
         string? because = null;
         try
         {
-            removed = BulkJobs.DeleteJob(job.ModuleId, job.Id, out outcome);
+            // The store's write goes through the shared send: asked again, and claimed on the continuation that issues it.
+            var sent = await AuthorizationRecheck.SendAsync(JobControlAuthority(first.Permission), Logger, "a bulk job removal",
+                () =>
+                {
+                    var deleted = BulkJobs.DeleteJob(job.ModuleId, job.Id, out var said);
+                    return Task.FromResult((deleted, said));
+                });
+            if (sent.Refusal is { } refusal)
+            {
+                Refused("AdminBulkJobs_RemoveJob", job, refusal, first.Actor);
+                return;
+            }
+
+            (removed, outcome) = sent.Result;
             if (!removed)
             {
                 because = outcome switch
@@ -465,12 +512,11 @@
         catch (Exception ex)
         {
             error = ex.Message;
+            WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, actor: first.Actor);
             throw;
         }
-        finally
-        {
-            WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, because is null ? null : "JobState");
-        }
+
+        WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, because is null ? null : "JobState", actor: first.Actor);
 
         var message = removed
             ? $"Removed {job.ModuleId} job {job.JobType}."
@@ -506,7 +552,8 @@
     // earlier misfiling fix moved three modules to, takes the category; it has no oldValues parameter, so the job's six
     // fields keep their old_ names here and the row is otherwise the one this page always wrote. A job carrying no module
     // files under this page's own category rather than a blank one.
-    private void WriteAudit(string action, BulkJob job, bool success, string? error = null, string? refusedAt = null)
+    private void WriteAudit(string action, BulkJob job, bool success, string? error = null, string? refusedAt = null,
+        WriteRefusal? refusal = null, string? actor = null)
     {
         try
         {
@@ -521,9 +568,12 @@
             };
             if (refusedAt is not null)
                 SelfGrantRefusalRecord.WithRefusalFields(fields, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
+            // A refusal of the operator's permission is recorded by what refused, foundAtRecheck with it when it was the re-check.
+            if (refusal is not null)
+                SelfGrantRefusalRecord.WithRefusalFields(fields, refusal.Extra());
 
             Audit.LogModuleAction(
-                currentUser, clientIpAddress, action,
+                actor ?? currentUser, clientIpAddress, action,
                 category: string.IsNullOrWhiteSpace(job.ModuleId) ? FallbackCategory : job.ModuleId,
                 target: $"{job.ModuleId}/{job.Id}", success: success, ticketNumber: job.Ticket ?? "",
                 errorDetail: error,
