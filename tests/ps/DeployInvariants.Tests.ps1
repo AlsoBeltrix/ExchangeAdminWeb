@@ -3169,25 +3169,49 @@ Describe 'tools/promote-dev-to-prod.ps1' {
 
     It 'never writes any database backup, or anything else, onto the live config database' {
         # The live database is shared with dev: nothing in the promotion may copy, move or write a file
-        # onto it. Every command and method call that names $prodConfigDbPath as an argument (not in
-        # a message) is one of the read-only uses below, and nothing names a database backup as a
-        # source of a copy or move.
+        # onto it. Each use of $prodConfigDbPath, bare or inside a string, is judged by the command or
+        # method call that encloses it: an argument of a read-only command (the backup only as its
+        # -DbPath source), text printed by one of the script's message commands, or text in a message
+        # assigned to a variable. Anything else - a method argument, a copy or write of any kind, a
+        # string holding nothing but the path - fails. Nothing names a database backup as a source of
+        # a copy or move either.
         $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb')
+        $messages = @('Write-Host', 'Write-Warn', 'Write-Ok', 'Write-Plan', 'Write-Fail', 'Write-Step')
         $uses = @($s.Ast.FindAll({
                     param($n)
                     $n -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                    $n.VariablePath.UserPath -eq 'prodConfigDbPath' -and
-                    -not ($n.Parent -is [System.Management.Automation.Language.ExpandableStringExpressionAst])
+                    $n.VariablePath.UserPath -eq 'prodConfigDbPath'
                 }, $true))
         $uses.Count | Should -BeGreaterThan 0
         foreach ($use in $uses) {
-            $parent = $use.Parent
-            if ($parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $parent.Left -eq $use) { continue }
-            $parent | Should -BeOfType ([System.Management.Automation.Language.CommandAst]) -Because "only a command may name the live database: $($parent.Extent.Text)"
-            $parent.GetCommandName() | Should -BeIn $readOnly -Because "only a read-only command may name the live database: $($parent.Extent.Text)"
-            if ($parent.GetCommandName() -eq 'Backup-SqliteConfigDb') {
-                $i = [array]::IndexOf(@($parent.CommandElements), $use)
-                @($parent.CommandElements)[$i - 1].Extent.Text | Should -BeExactly '-DbPath' -Because 'the live database is the backup''s source, never its destination'
+            if ($use.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $use.Parent.Left -eq $use) { continue }
+            # The argument the use sits in: itself, or the string that holds it.
+            $argument = $use
+            $inText = $false
+            if ($use.Parent -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+                $argument = $use.Parent
+                $inText = $argument.Value -ne '$prodConfigDbPath'
+            }
+            $encloser = $argument.Parent
+            while ($encloser -and -not ($encloser -is [System.Management.Automation.Language.CommandAst] -or
+                    $encloser -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -or
+                    $encloser -is [System.Management.Automation.Language.StatementBlockAst])) {
+                $encloser = $encloser.Parent
+            }
+            $where = $use.Parent.Extent.Text
+            $encloser | Should -Not -BeOfType ([System.Management.Automation.Language.InvokeMemberExpressionAst]) -Because "no method call may be given the live database: $where"
+            if ($encloser -is [System.Management.Automation.Language.CommandAst]) {
+                $name = $encloser.GetCommandName()
+                if ($inText -and $name -in $messages) { continue }
+                $name | Should -BeIn $readOnly -Because "only a read-only command may name the live database: $($encloser.Extent.Text)"
+                $elements = @($encloser.CommandElements)
+                $i = [array]::IndexOf($elements, $argument)
+                $i | Should -BeGreaterThan 0 -Because "the live database is a direct argument: $($encloser.Extent.Text)"
+                if ($name -eq 'Backup-SqliteConfigDb') {
+                    $elements[$i - 1].Extent.Text | Should -BeExactly '-DbPath' -Because 'the live database is the backup''s source, never its destination'
+                }
+            } else {
+                $inText | Should -BeTrue -Because "outside a command the live database may appear only in message text: $where"
             }
         }
         $copies = @($s.Ast.FindAll({
