@@ -3010,6 +3010,50 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   fail a robocopy exit code outside 0 to 7. LEFT: the plan-mode line of `deploy.ps1` still prints "(exit 8 or
   more fails the deploy)". PACKAGE T STARTED (one Opus agent, branch `fix/queue-t-promotion-recovery`,
   `brief-qt.md`): the four promotion-recovery defects; NOT to merge before its Codex review on the branch.
+  (ev) PACKAGE V IS PART DONE ON ITS BRANCH (`fix/queue-v-row-actor`, tip 8938d973, NOT merged; the first Opus
+  agent handed back at a commit boundary, gates green on the branch with master merged: xUnit 13234 = 13210 +
+  24). DONE: the shared ask says which account it read, also on a refusal (`OperatorRecheck.AccountRead`,
+  additive; null when no signed-in account was read); a click refused at its first permission check is
+  recorded - and mailed, where a page mails - under the account that clicked ("Unknown" when none could be
+  read) on Admin Settings, Module Config, Exchange Online Config, Comms-10k, Migration (not its report
+  export), M365 Group Management and Named Locations. LEFT, with a SECOND Opus agent (`brief-qv2.md`): the
+  same on nineteen more pages and a check of the rest; Migration's report export; README. TWO SUPERVISOR
+  DECISIONS: (1) the report export has no first ask (its only ask is inside the shared send), so the shared
+  send's result gains one additive member naming the account that ask read - no ask is added and what is
+  asked does not change; (2) THE ADDRESS: the brief was wrong that pages look the row's address up by the
+  page-load name - every module page already takes the circuit's own address and uses the by-name lookup only
+  when the circuit has none. That fallback is intended and stays; no page changes; one tripwire pins that a
+  page never takes an audit address by name alone. Noted, low: the three admin pages take the circuit's
+  address with no fallback (since 41a2b9c7), so they record "Unknown" where a module page would fall back.
+  (ew) PACKAGE T IS DONE ON ITS BRANCH AND IS BEING REVIEWED BEFORE IT MERGES (`fix/queue-t-promotion-recovery`,
+  commits 704fe1df, 5aca650f, 4fbc14c7, 597a3b05, 22fb2abc; NOT merged; only `tools/promote-dev-to-prod.ps1`,
+  its Pester tests and README's promotion paragraph). No script was run: Pester on statements lifted from the
+  script, the real robocopy between `TestDrive:` folders only; whole suite 715 passed; ScriptAnalyzer counts
+  unchanged; ASCII; diff-check. WHAT A FAILED PROMOTION NOW DOES: the rollback restores the binaries and never
+  copies a settings file from the backup; prod's `appsettings.json` is put back only if this run's own settings
+  step had started AND the file now differs from what it was immediately before that step (held in memory;
+  written through a temporary file and a replace, or removed if there was none) - so an edit made on prod
+  after the backup survives; a rollback that did not complete (the mirror back failed, or the settings file
+  could not be put back) leaves prod's pool STOPPED and says so, naming the backup; the database backup is
+  written beside the binary backup folder, not inside it, and retention removes it with that folder; the
+  recovery message names a database backup only when one was taken. The supervisor sent the first hand-back
+  back once: it restored the backup's older settings file, which could still lose an edit made during the
+  promotion. EXISTING EXPECTATIONS CHANGED: the test that pinned a pool start after a failed rollback now
+  expects none; two source patterns follow the new statements. NOT SHOWN BY TESTS: Windows PowerShell 5.1
+  (tests ran under PowerShell 7); a real promotion (file locks, permissions on the backup root, backups of
+  the older layout). REVIEWED on the branch, Codex general pass on 3ae3b5e3..22fb2abc: NOT CLEAN - 5 HIGH, 9
+  MEDIUM, 3 LOW (verbatim `.agents/review/promotion-recovery-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`). THE BRANCH STAYS UNMERGED; `tools/promote-dev-to-prod.ps1` on master is as it
+  was after package U. REPAIR IN FLIGHT with the same agent (`brief-qt-repairs.md`): the database backup goes
+  back inside the binary backup folder and retention is untouched (the review found retention deleting a file
+  by a derived name - the class that sank the deploy-backup change), the rollback mirror excluding that one
+  file instead; the settings undo is gated on a write having been attempted, runs whether or not the mirror
+  back succeeded, and writes in place with a read-back (no temporary file); a rollback is not complete
+  without the settings file that was there; messages name only what exists; the dry run of `-CopyAppSettings`
+  with no prod settings file no longer fails. NOT REPAIRED, by decision: a robocopy that cannot be launched
+  leaves an untouched site stopped. THE REPAIRED BRANCH GETS ONE MORE CODEX PASS BEFORE IT MERGES (the prod
+  promotion; two of four items redone). If that pass is again not clean, the question goes to the owner
+  rather than a third round.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
