@@ -71,7 +71,7 @@ public sealed class GroupManagementDirectoryFilterTests
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADForest",
             "[CmdletBinding()] param($Credential) [pscustomobject]@{ GlobalCatalogs = @('gc.contoso.test') }"));
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADGroup", """
-            [CmdletBinding()] param($Filter, $LDAPFilter, $Identity, $Properties, $Credential, $Server, $ResultSetSize)
+            [CmdletBinding()] param($Filter, $LDAPFilter, $Identity, $Properties, $Credential, $Server, $ResultSetSize, $SearchBase)
             $call = @{}
             foreach ($key in $PSBoundParameters.Keys) { $call[$key] = $PSBoundParameters[$key] }
             $global:GroupCalls.Add($call)
@@ -90,6 +90,13 @@ public sealed class GroupManagementDirectoryFilterTests
                     }
                 }
             }
+            """));
+        // The batch's class-agnostic search notes its parameters in the same list and answers nothing.
+        state.Commands.Add(new SessionStateFunctionEntry("Get-ADObject", """
+            [CmdletBinding()] param($LDAPFilter, $Properties, $Credential, $Server, $SearchBase)
+            $call = @{ '__Command' = 'Get-ADObject' }
+            foreach ($key in $PSBoundParameters.Keys) { $call[$key] = $PSBoundParameters[$key] }
+            $global:GroupCalls.Add($call)
             """));
         return RunspaceFactory.CreateRunspace(state);
     }
@@ -187,5 +194,59 @@ public sealed class GroupManagementDirectoryFilterTests
 
         Assert.Equal(name is null ? null : Dn(name), resolvedDn);
         Assert.Equal([filter], filters);
+    }
+
+    // ---- the search base at the global catalog ---------------------------------------------------------
+    // A search sent to the forest's catalog states an empty -SearchBase: with none the AD cmdlets start at the catalog's own
+    // domain partition, which does not hold another tree's groups. A read sent to a domain states none.
+
+    private static void AssertAtTheCatalogWithTheEmptyBase(Hashtable call)
+    {
+        // The catalog is cached for the process, so whichever stand-in forest resolved it first names the host.
+        Assert.EndsWith(":3268", call["Server"]?.ToString(), StringComparison.Ordinal);
+        Assert.True(call.ContainsKey("SearchBase"), "A search at the catalog must state its search base.");
+        Assert.Equal("", call["SearchBase"]?.ToString());
+    }
+
+    [Fact]
+    public async Task TheGroupSearch_IsSentToTheCatalog_WithTheEmptyBase()
+    {
+        var calls = new List<Hashtable>();
+        var groups = new StandInGroups(() => DirectorySession(calls));
+
+        await groups.SearchGroupsAsync("fin");
+
+        AssertAtTheCatalogWithTheEmptyBase(Assert.Single(calls));
+    }
+
+    [Fact]
+    public void AGroupResolvedForAWriteByName_IsSearchedForAtTheCatalogWithTheEmptyBase_AndReadInItsDomainWithNone()
+    {
+        var calls = new List<Hashtable>();
+        var groups = new StandInGroups(() => DirectorySession(calls));
+
+        // The stand-in answers the re-read in the group's own domain with nothing, which ends the resolution there.
+        groups.ResolveGroupForWrite(("svc-groups", "not-a-secret", "CONTOSO"), "fin-team", "fin-team");
+
+        var search = Assert.Single(calls, c => !c.ContainsKey("Identity"));
+        Assert.Equal("(|(sAMAccountName=fin-team)(name=fin-team)(mail=fin-team))", SearchFilter(search));
+        AssertAtTheCatalogWithTheEmptyBase(search);
+        var reread = Assert.Single(calls, c => c.ContainsKey("Identity"));
+        Assert.Equal(Dn("Finance Team"), reread["Identity"]?.ToString());
+        Assert.Equal("contoso.test", reread["Server"]?.ToString());
+        Assert.False(reread.ContainsKey("SearchBase"));
+    }
+
+    [Fact]
+    public void ABatchsLines_AreSearchedForAtTheCatalog_WithTheEmptyBase()
+    {
+        var calls = new List<Hashtable>();
+        var groups = new StandInGroups(() => DirectorySession(calls));
+
+        groups.QueryBatchCandidates(("svc-groups", "not-a-secret", "CONTOSO"), [new BulkIdentityList.Line(1, "fin-team")]);
+
+        var search = Assert.Single(calls);
+        Assert.Equal("Get-ADObject", search["__Command"]);
+        AssertAtTheCatalogWithTheEmptyBase(search);
     }
 }
