@@ -825,13 +825,23 @@
     // kd-5: Cancel audited as Remove is, from the RENDERED row; kd-27: both re-check access first, the denial audited.
     private async Task CancelJob(ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        if (!await JobControlAllowedAsync("ConferenceRooms_CancelBulkJob", job)) return;
+        if (await JobControlAllowedAsync("ConferenceRooms_CancelBulkJob", job) is not { } permission) return;
         var cancelled = false;
         string? error = "The job was not cancelled: it had already finished, or it no longer exists.";
         string? refusedAt = null;
         try
         {
-            cancelled = BulkJobs.CancelJob(job.Id);
+            // The store's write goes through the shared send: asked again, and claimed on the continuation that issues it.
+            var sent = await AuthorizationRecheck.SendAsync(JobControlAuthority(permission), Logger, "a conference room job cancel",
+                () => Task.FromResult(BulkJobs.CancelJob(job.Id)));
+            if (sent.Refusal is { } refusal)
+            {
+                result = new RoomOperationResult { Success = false, Message = refusal.Message };
+                error = refusal.Recorded;
+                refusedAt = refusal.RefusedAt;
+                return;
+            }
+            cancelled = sent.Result;
             if (cancelled) error = null;
             else refusedAt = "JobState";
         }
@@ -845,10 +855,14 @@
             AuditJobControl("ConferenceRooms_CancelBulkJob", job, cancelled, error, refusedAt);
         }
     }
-    private async Task<bool> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
+    private async Task<WritePermission?> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        return await FirstAskAsync(refusal => AuditJobControl(action, job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt)) is not null;
+        return await FirstAskAsync(refusal => AuditJobControl(action, job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt));
     }
+
+    // What a job's cancel or removal is allowed on: the module's permission, asked again by the shared send at the store's write.
+    private static WriteAuthority JobControlAuthority(WritePermission permission) =>
+        permission.ForTarget(TargetProtection.NotAPrincipal("a conference room job's cancel or removal writes no principal; Conference Rooms runs no protected-principal check (owner rulings 2026-10-26, 2026-11-03)"));
     // One expanded row at a time; clicking the open one closes it.
     private string? detailsJobId;
     private IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow> detailsRows =
@@ -930,7 +944,7 @@
     // async Task so it can await the reporting reload; the markup lambda at :575 is unchanged.
     private async Task RemoveJob(ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        if (!await JobControlAllowedAsync("ConferenceRooms_RemoveBulkJob", job)) return;
+        if (await JobControlAllowedAsync("ConferenceRooms_RemoveBulkJob", job) is not { } permission) return;
 
         // kd-78. A removal that did not happen says why, in the banner and in the row, and the row carries kd-32's refusal
         // fields - the job's state refused it, nothing was changed - in Admin Bulk Jobs' words (kd-54). The reason is the
@@ -945,7 +959,20 @@
         ExchangeAdminWeb.Services.Jobs.BulkJobRemoval outcome;
         try
         {
-            removed = BulkJobs.DeleteJob(ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.ModuleName, job.Id, out outcome);
+            // The store's write goes through the shared send: asked again, and claimed on the continuation that issues it.
+            var sent = await AuthorizationRecheck.SendAsync(JobControlAuthority(permission), Logger, "a conference room job removal",
+                () =>
+                {
+                    var deleted = BulkJobs.DeleteJob(ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.ModuleName, job.Id, out var said);
+                    return Task.FromResult((deleted, said));
+                });
+            if (sent.Refusal is { } refusal)
+            {
+                AuditJobControl("ConferenceRooms_RemoveBulkJob", job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt);
+                result = new RoomOperationResult { Success = false, Message = refusal.Message };
+                return;
+            }
+            (removed, outcome) = sent.Result;
         }
         catch (Exception ex)
         {

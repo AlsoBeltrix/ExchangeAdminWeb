@@ -122,6 +122,85 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         Assert.Empty(_r.AuditRows());
     }
 
+    // ---- a job's cancel and removal ----
+    // Each is a write of the job store: asked again at the write and claimed on the continuation that issues it, so a
+    // circuit marked revoked once the click's first ask has answered stops nothing and removes nothing.
+
+    public static TheoryData<string> JobControls() => new() { "CancelJob", "RemoveJob" };
+
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task ACircuitMarkedRevokedAfterTheJobControlsAsk_ChangesNothing(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job, afterTheFirstAsk: () => _revocation.TryRevoke(CircuitRevocationReason.MembershipChanged));
+
+        var stored = Assert.IsType<BulkJob>(_repository.Get(job.Id));
+        Assert.Equal(control == "RemoveJob" ? BulkJobStatus.Completed : BulkJobStatus.Queued, stored.Status);
+        Assert.False(Banner().Success);
+        Assert.Equal("Authorization denied.", Banner().Message);
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal(control == "RemoveJob" ? "ConferenceRooms_RemoveBulkJob" : "ConferenceRooms_CancelBulkJob", RecheckBeforeWriteHarness.Text(row, "action"));
+        Assert.Equal(WriteRefusal.AuthorizationStep, RecheckBeforeWriteHarness.Text(row, "refusedAt"));
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(row, "result"));
+    }
+
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task APermissionWithdrawnAfterTheJobControlsAsk_ChangesNothing(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job, afterTheFirstAsk: _stores.RemoveAccess);
+
+        Assert.Equal(control == "RemoveJob" ? BulkJobStatus.Completed : BulkJobStatus.Queued, _repository.Get(job.Id)!.Status);
+        Assert.Equal("Authorization denied.", Banner().Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AJobControlWhosePermissionHolds_IsDone(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job);
+
+        if (control == "RemoveJob")
+            Assert.Null(_repository.Get(job.Id));
+        else
+            Assert.Equal(BulkJobStatus.Cancelled, _repository.Get(job.Id)!.Status);
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows()), "result"));
+    }
+
+    private BulkJob AJob(bool finished)
+    {
+        var job = new BulkJob
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            ModuleId = ConferenceRoomBulkProcessor.ModuleName,
+            JobType = ConferenceRoomJobPayload.FinderJobType,
+            Status = BulkJobStatus.Queued,
+            SubmittedBy = Name,
+            SubmittedByDisplay = Name,
+            SubmittedIp = "10.0.0.5",
+            Ticket = RecheckBeforeWriteHarness.Ticket,
+            AuthSnapshotJson = "{}",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
+        };
+        _repository.Insert(job);
+        if (finished)
+            Assert.True(_repository.TryFinish(job.Id, BulkJobStatus.Completed, null, DateTime.UtcNow, BulkJobStatus.Queued));
+        return _repository.Get(job.Id)!;
+    }
+
+    private async Task ControlTheJob(string control, BulkJob job, Action? afterTheFirstAsk = null)
+    {
+        BuildPage(afterTheFirstAsk, null, Name);
+        await RecheckBeforeWriteHarness.Call(_page!, control, job).WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
     // ---- the harness ----
 
     private void AssertRefused(string apply, string said)
@@ -139,6 +218,25 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
 
     private async Task Submit(string apply, Action? afterTheFirstAsk = null, SectionAccessService? sections = null, string pageLoadName = Name)
     {
+        BuildPage(afterTheFirstAsk, sections, pageLoadName);
+        if (apply == "ApplyFinderCsv")
+        {
+            RecheckBeforeWriteHarness.SetField(_page!, "csvFinderTicket", RecheckBeforeWriteHarness.Ticket);
+            RecheckBeforeWriteHarness.SetField(_page!, "finderCsvData", new List<FinderCsvRow> { new() { Email = Room, Building = "Building 1", Capacity = 8 } });
+            RecheckBeforeWriteHarness.SetField(_page!, "finderPreview", new List<RoomFinderPreviewRow> { new() { RowIndex = 0, Email = Room, RoomResolved = true } });
+        }
+        else
+        {
+            RecheckBeforeWriteHarness.SetField(_page!, "csvTypeTicket", RecheckBeforeWriteHarness.Ticket);
+            RecheckBeforeWriteHarness.SetField(_page!, "typeCsvData", new List<TypeCsvRow> { new() { Email = Room, Type = "Standard" } });
+            RecheckBeforeWriteHarness.SetField(_page!, "typePreview", new List<RoomTypePreviewRow> { new() { RowIndex = 0, Email = Room, RoomResolved = true } });
+        }
+
+        await RecheckBeforeWriteHarness.Call(_page!, apply).WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    private void BuildPage(Action? afterTheFirstAsk, SectionAccessService? sections, string pageLoadName)
+    {
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Name, Name), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
         var authState = Substitute.For<AuthenticationStateProvider>();
@@ -153,20 +251,6 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         RecheckBeforeWriteHarness.SetProperty(_page, "SectionAccess", sections ?? _stores.Sections);
         RecheckBeforeWriteHarness.SetField(_page, "currentUser", pageLoadName);
         RecheckBeforeWriteHarness.SetField(_page, "authChecked", true);
-        if (apply == "ApplyFinderCsv")
-        {
-            RecheckBeforeWriteHarness.SetField(_page, "csvFinderTicket", RecheckBeforeWriteHarness.Ticket);
-            RecheckBeforeWriteHarness.SetField(_page, "finderCsvData", new List<FinderCsvRow> { new() { Email = Room, Building = "Building 1", Capacity = 8 } });
-            RecheckBeforeWriteHarness.SetField(_page, "finderPreview", new List<RoomFinderPreviewRow> { new() { RowIndex = 0, Email = Room, RoomResolved = true } });
-        }
-        else
-        {
-            RecheckBeforeWriteHarness.SetField(_page, "csvTypeTicket", RecheckBeforeWriteHarness.Ticket);
-            RecheckBeforeWriteHarness.SetField(_page, "typeCsvData", new List<TypeCsvRow> { new() { Email = Room, Type = "Standard" } });
-            RecheckBeforeWriteHarness.SetField(_page, "typePreview", new List<RoomTypePreviewRow> { new() { RowIndex = 0, Email = Room, RoomResolved = true } });
-        }
-
-        await RecheckBeforeWriteHarness.Call(_page, apply).WaitAsync(TimeSpan.FromSeconds(60));
     }
 
     private RoomOperationResult Banner() =>
