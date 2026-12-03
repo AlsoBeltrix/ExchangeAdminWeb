@@ -736,8 +736,11 @@ Shared pieces and the audit trail:
   sentence will not find those rows; LOW, the owner may ask; (en), (eo)).
 - `RefusalAuditTests.EveryRefusalReturnHasItsLogImmediatelyAbove` matches a refusal return on one line only
   (Emergency Disable, AD Attribute Editor) - queued ((dq)).
-- The servicer grant decided on the directory's answer (session-check slice 2 review; queued, (cx), (de)). A
-  FAILED lookup's waiters still get its failure, not a newer stored answer ((de)).
+- The protected-principal servicer grant is decided on the sign-in's groups, not on the directory's answer
+  (session-check slice 2 review; (cx), (de)). NOT TAKEN, 2026-12-03: the approved plan
+  (`docs/SessionCheckOnAction-Plan.md`, "Decisions that are not policies ... read the sign-in directly and are
+  not changed. The tab they are made on has been compared within the interval.") says so; changing it is a
+  plan change, the owner's. A FAILED lookup's waiters still get its failure, not a newer stored answer ((de)).
 - Session-check slice 3, not tested (rests on the framework's documentation): what a dropped repaint
   acknowledgement, a dropped navigation, the one-minute interop time-out and a failed upload do; a sign-in
   holding none of the app's groups is never fresh, so each thing its tab sends runs a check (an inventory read
@@ -989,8 +992,9 @@ As of `ef66da3b`.
   stopped-pool paths (owner decision 2). Each is a new change: AA and BB get one blind review after merging (BB
   the narrow write pass too); CC is reviewed on its branch before it merges. NEXT, no agent yet: Out of Office
   (shared time-zone read; its second ask's rows), Named Locations, Defender's sentence, the Verify separator
-  (go-item 13), Comms-10k's CSV banner and sync sentence; the test-and-document items; the servicer grant on
-  the directory's answer; one shared domain-controller locator.
+  (go-item 13), Comms-10k's CSV banner and sync sentence (all dispatched as package EE, below); the
+  test-and-document items; one shared domain-controller locator (after package DD - same file). The servicer
+  grant on the directory's answer is NOT TAKEN (section 5: the approved plan leaves it as it is).
 - DONE 2026-12-03, NOTHING IN FLIGHT: the repairs below merged as `8ebdbc07`, app 2.37.81 (`ef66da3b`); both
   branches and worktrees removed after the content check. What was in flight, kept for the reader: package V2
   merged `1252bbb8` (app 2.37.80); its ONE review
@@ -1012,7 +1016,7 @@ As of `ef66da3b`.
   in `docs/SharedPiecesAndSlop-Plan.md` brought up to date (supervisor, records; (ek)); the Conference Rooms
   LOWs and its use of the "existing permission entry" recogniser; one shared domain-controller locator; Out of
   Office onto the shared time-zone read; the Message Analysis split's LOW slice; the held-await test shape;
-  `RefusalAuditTests` one-line matching; the servicer grant on the directory's answer; the remaining LOW items of
+  `RefusalAuditTests` one-line matching; the remaining LOW items of
   section 5. Records left by row 5.3: 552 comment references in code and tests still name old plan paths (prose
   only); about 100 rows of `.agents/review/index.md` carry stale status text; `.agents/decisions.md` (about
   224 KB) is uncut.
