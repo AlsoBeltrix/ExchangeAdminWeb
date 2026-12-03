@@ -351,29 +351,42 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
     }
 
-    // The display-name box binds on change, which the browser sends as the box loses focus - before the click on Save that
-    // took the focus away - so the value on screen when the click is taken is the value the handler reads at its entry.
-    // From there the handler holds its own copy: a change to the box landing while the click is under way (here, at each
-    // ask of the operator's permission) renames nothing - not what is sent, what the page says, the row or the mail.
+    // The display-name box answers each keystroke, so the name on screen when Save is clicked is the name the click
+    // takes: typed into the rendered box and saved with the rendered button - no blur between them - it is the request
+    // body's displayName, the row's target, the banner's and the mail's. The handler holds its own copy from its entry,
+    // so a keystroke landing while the click is under way (here, at each ask of the operator's permission) renames none.
     [Theory]
     [InlineData("Create")]
     [InlineData("Update")]
-    public async Task AChangeToTheNameBoxDuringTheWrite_ChangesNeitherWhatIsShownNorRecordedNorMailed(string write)
+    public async Task TheNameTypedBeforeSave_IsSentRecordedShownAndMailed_AndAKeystrokeDuringTheClickChangesNone(string write)
     {
+        const string Typed = "Branch office";
         var page = PageFor();
-        _h.OnEachAsk = () => SetField(page, "formDisplayName", "Branch office");
+        SetField(page, "authChecked", true);
+        SetField(page, "showForm", true);
+        SetField(page, "editingLocation", write == "Create" ? null : Office);
+        SetField(page, "formType", "ip");
+        SetField(page, "formDisplayName", write == "Create" ? "" : Office.DisplayName);
+        SetField(page, "formIpRanges", "10.0.0.0/8");
+        using var rendered = new RenderedPage(page, "named-locations");
+        static bool NameBox(string name, IReadOnlyDictionary<string, object?> attributes, string _) =>
+            name == "input" && attributes.TryGetValue("type", out var type) && (string?)type == "text";
 
-        await Run(page, write);
+        await rendered.Dispatch(NameBox, "oninput", new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = Typed });
+        _h.OnEachAsk = () => rendered.Dispatch(NameBox, "oninput", new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = "Late name" });
+        await rendered.Dispatch((name, _, text) => name == "button" && text == write, "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
-        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var (_, body) = Assert.Single(_h.Graph.Bodies, sent => sent.Request == RequestOf(write));
+        using (var json = System.Text.Json.JsonDocument.Parse(body))
+            Assert.Equal(Typed, json.RootElement.GetProperty("displayName").GetString());
         var shown = Shown(page);
         Assert.True(shown.Success, shown.Message);
-        Assert.Equal(write == "Create" ? "Created IP location 'Head office'." : "Updated 'Head office'.", shown.Message);
+        Assert.Equal(write == "Create" ? $"Created IP location '{Typed}'." : $"Updated '{Typed}'.", shown.Message);
         var row = Assert.Single(_h.AuditRows());
-        Assert.Equal(write == "Create" ? "Head office" : $"Head office ({LocationId})", Text(row, "target"));
+        Assert.Equal(write == "Create" ? Typed : $"{Typed} ({LocationId})", Text(row, "target"));
         var mail = Assert.Single(_h.AdminMails());
-        Assert.Contains("Head office", mail.Body, StringComparison.Ordinal);
-        Assert.DoesNotContain("Branch office", mail.Subject + mail.Body, StringComparison.Ordinal);
+        Assert.Contains(Typed, mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Late name", mail.Subject + mail.Body + shown.Message + body + Text(row, "target"), StringComparison.Ordinal);
     }
 
     private sealed class ThrowingLogger : Microsoft.Extensions.Logging.ILogger<NamedLocationsService>
