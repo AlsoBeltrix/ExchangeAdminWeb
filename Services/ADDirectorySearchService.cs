@@ -356,12 +356,10 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
         ps.Runspace = runspace;
 
         // Get-ADObject, not Get-ADGroup: a user's SID must come back as a user, so the caller can
-        // say "that is not a group" instead of "no such object". The empty -SearchBase is what makes
-        // the catalog search the whole forest (see AtGlobalCatalog).
+        // say "that is not a group" instead of "no such object".
         ps.AddCommand("Get-ADObject")
           .AddParameter("LDAPFilter", BuildSidFilter(sid))
           .AddParameter("Server", catalog)
-          .AddParameter("SearchBase", AtGlobalCatalog)
           .AddParameter("Properties", new[] { "objectClass", "objectSid", "sAMAccountName", "DistinguishedName", "Name" })
           .AddParameter("ResultSetSize", 2)
           .AddParameter("ErrorAction", "Stop");
@@ -473,7 +471,6 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
         //   NotFound for the rest. NormalizeIdentity already distinguishes a DN's escape-backslash from a DOMAIN\name
         //   separator.
         string? server = null;
-        var atCatalog = false;
         var normalized = NormalizeIdentity(identity);
         if (objectKind is "Group" or "OU")
         {
@@ -499,7 +496,6 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
                 _logger.LogWarning("No global catalog could be resolved, so a user cannot be confirmed forest-wide");
                 return new DirectoryValidationResult(ClassifyOutcome(ValidationStep.DirectoryUnavailable), null);
             }
-            atCatalog = true;
         }
 
         using var ps = PowerShell.Create();
@@ -519,10 +515,6 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
           .AddParameter("ErrorAction", "Stop");
         if (server is not null)
             ps.AddParameter("Server", server);
-        // A user is looked up at the catalog, which searches the whole forest only with the empty base; a group or OU
-        // routed to its own domain keeps that domain's base, where an empty one is refused.
-        if (atCatalog)
-            ps.AddParameter("SearchBase", AtGlobalCatalog);
 
         var found = ps.Invoke();
         ps.Commands.Clear();
@@ -739,15 +731,6 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
     private const string NoGlobalCatalog = "";
 
     /// <summary>
-    /// The <c>-SearchBase</c> every search sent to the global catalog states: empty. With no base the AD cmdlets start at
-    /// the server's default naming context - on the catalog port as on any other, the catalog's own domain partition,
-    /// which does not hold another tree's objects. Microsoft documents an empty base on a catalog port as the search of
-    /// every partition, so a forest-wide search says so rather than relying on the forest's shape. A search sent to a
-    /// domain keeps that domain's own base: an empty base off the catalog port is refused.
-    /// </summary>
-    private const string AtGlobalCatalog = "";
-
-    /// <summary>
     /// The forest global catalog to search, or null to search only the local domain.
     /// </summary>
     /// <remarks>
@@ -895,11 +878,9 @@ public sealed partial class ADDirectorySearchService : IOperatorDirectory, IGrou
             // string ":3268", which Get-ADGroup ACCEPTS and then quietly serves from the local
             // domain - the exact bug being fixed, reintroduced silently. Never pass a
             // server string that is only a port.
-            //
-            // At the catalog the base is stated empty (AtGlobalCatalog); the local-domain fallback keeps its domain's base.
             var catalog = ResolveGlobalCatalog(runspace);
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog).AddParameter("SearchBase", AtGlobalCatalog);
+                ps.AddParameter("Server", catalog);
 
             var groups = ps.Invoke();
             ps.Commands.Clear();
