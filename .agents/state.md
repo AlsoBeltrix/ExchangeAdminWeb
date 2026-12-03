@@ -2498,6 +2498,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   D1, B2, B5 rows as the packages land. THEN: the Stryker trial (go-item 3); the owner's answer on what a tab
   does after a check that could not be made, and its repair; the final sweep of worktrees and branches; the ONE
   reminder; the owner's dev deployment; slice 4 and Delinea slice 3 after it.
+  (dp) SESSION CHECK SLICE 3's REVIEW REPAIRS MERGED 82ed5c05 (app 2.37.69 at 61c809ac; no module version).
+  The agent's gate stands (it merged master 2.37.68; only records and one plan header changed on master
+  after): build 17 warnings; 12864 xUnit = 12849 + 15; format; diff-check; ASCII; the merged tree differs from
+  the gated one only in `docs/MessageTracePermissionSplit-Plan.md`'s header. Six items, one commit each: (1)
+  the host's hand-over publishes the principal and its hand-over as ONE reference (`_handed`, replacing the
+  generation counter); a check's outcome - confirmation, refusal, the notice - is applied only if that
+  reference is still the tab's, otherwise the tab's current principal is checked; (2) one arrival-order queue,
+  a batch is what was queued when its verdict arrived, later arrivals wait behind the drain and are then
+  decided afresh, each release bound to the tab being open and under the checked hand-over; (3) an
+  unauthenticated principal, or one `AccountSidOf` cannot name, is never Confirmed at the gate, and `Prepare`
+  reads the account through `AccountSidOf`; (4) one deadline (`LookupTimeout` from the batch's first activity)
+  for the state read, the check and any re-decision - at its end Unverified, "The access check did not finish
+  within N seconds."; (5) the timer's genuine confirmation of the tab's current principal clears the notice,
+  its fallback does not; (6) the test harness disposes every provider it made. SUPERVISOR'S DECISION on item
+  3's side effect: because `Prepare` is shared, a principal of two identities is now refused by the OPEN check
+  (revoked), a page request (403) and the timer too - accepted: it is the closed direction, it is the
+  one-account rule slice 2's repairs already apply in the handler and the re-check, and no production path
+  gives a principal a second identity. An unauthenticated principal is still opened as "nothing to confirm"
+  by the open check (unchanged) and passes nothing at the gate. Two existing tests re-pointed their injected
+  throw at the account read (subject and assertions unchanged). No review pass (repair): UNREVIEWED, not
+  clean. STILL OPEN from this review: 4, 5, 6, 8 - the owner's decision (entry (dk)).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2564,7 +2585,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.68). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.69). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
