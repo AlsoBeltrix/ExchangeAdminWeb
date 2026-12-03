@@ -398,6 +398,42 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
+    // Exchange Online's words for an add of a recipient that is not a room mailbox, which the row answers with advice on
+    // the room's AD attributes.
+    private const string NotARoomMailbox = "NonRoomMailboxAddToRoomList: the recipient isn't a room mailbox.";
+
+    [Fact]
+    public async Task AnAddWhoseReplyIsLost_WithTheNotARoomMailboxWords_IsNotConfirmed_AndGivesNoAttributeAdvice()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException($"{LostReply} {NotARoomMailbox}");
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Undetermined);
+        Assert.False(banner.AdAttributeFixRequired);
+        Assert.DoesNotContain(banner.Steps, s => s.Stage == "AD attribute check");
+        Assert.StartsWith($"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: ", banner.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("msExchRemoteRecipientType", RenderedText(), StringComparison.Ordinal);
+        Assert.Equal("Undetermined", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+    }
+
+    [Fact]
+    public async Task AnAddExchangeRefusesAsNotARoomMailbox_StillGivesTheAttributeAdvice()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(NotARoomMailbox);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.False(banner.Undetermined);
+        Assert.True(banner.AdAttributeFixRequired);
+        Assert.Contains(banner.Steps, s => s.Stage == "AD attribute check");
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+    }
+
     [Theory]
     [InlineData("Set-Place")]
     [InlineData("Set-MailboxRegionalConfiguration")]

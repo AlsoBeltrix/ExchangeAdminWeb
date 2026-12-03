@@ -1396,7 +1396,9 @@ Room mailbox metadata configuration and booking policy management.
     reads the list again, as it does after any failed add, and a list that holds the room is "Already in '<list>'". A
     lost create is not read back - a list is never found by its name - so the add is not attempted. Exchange Online's own
     "already a member" names the room and the list otherwise than the add (which sends their GUIDs), so on a list that
-    read again does not hold the room it is "Not confirmed" too; a refusal the rule recognises stays failed.
+    read again does not hold the room it is "Not confirmed" too; a refusal the rule recognises stays failed. A lost
+    reply is "Not confirmed" whatever its text says: the advice on the room's AD attributes (not a room mailbox) and the
+    on-prem-mastered sentence are given only for a failure that is not a lost reply.
   - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
     synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind

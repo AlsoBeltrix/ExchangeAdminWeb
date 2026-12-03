@@ -1256,7 +1256,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // own attributes, a list mastered on-premises), leave as they did.
                     if (!RoomIsOnTheListNow(ps, listGuid, roomPrimary))
                     {
-                        if (ClassifyRoomListAddFailure(ResolveFailure(addFailure).primary) != RoomListAddAction.Surface
+                        // The failure's structure is read first: a reply that was lost is not confirmed whatever its
+                        // words, and the two wordings are read only of a failure that is not one.
+                        var replyLost = ReadFailure(addFailure, tracker) == FailureReading.AnswerLost;
+                        if ((!replyLost && ClassifyRoomListAddFailure(ResolveFailure(addFailure).primary) != RoomListAddAction.Surface)
                             || NotAnswered(addFailure, tracker) is not { } lost)
                             throw;
                         notConfirmed = $"{lost.NotKnownBecause} Read again, the list did not show the room.";
