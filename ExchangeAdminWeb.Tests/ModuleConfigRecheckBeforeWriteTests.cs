@@ -103,6 +103,41 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
         Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
     }
 
+    // The module admin grant decided at the write's ask waits for the directory, and the module's admin groups change
+    // during that wait: the answer is held against the groups as they are after it. The only grant removed - not saved, the
+    // denial; the store unreadable then - not saved, a check that could not be made; another group added - saved.
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("unreadable")]
+    [InlineData("added")]
+    public async Task AConfigSave_WhoseModuleAdminGroupsChangeDuringTheDirectoryLookup_IsDecidedOnTheGroupsAfterIt(string change)
+    {
+        GrantTheModuleAdminDecidedBy("confirmed", Module, change switch
+        {
+            "removed" => () => _h.ModuleAdmins.SetModuleAdmins(Module, []),
+            "unreadable" => () => _h.AdminsStore.ReadsFail = true,
+            _ => () => _h.ModuleAdmins.SetModuleAdmins(Module, [SettingsPageHarness.AdminSid, NewGroup]),
+        });
+        var page = ConfigEntered();
+        var before = _h.StoredModuleConfig(Module);
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        if (change == "added")
+        {
+            Assert.Contains("4242", _h.StoredModuleConfig(Module), StringComparison.Ordinal);
+            Assert.Equal("Success", Text(record, "result"));
+            return;
+        }
+
+        Assert.Equal(before, _h.StoredModuleConfig(Module));
+        var expected = change == "removed" ? ConfigDenied : AuthorizationRecheck.UnreadableNothingWritten;
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleConfig:{Module}", "denied", expected);
+        Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
+    }
+
     // ---- Module status (SaveModuleEnablementAsync) ---------------------------------------------
 
     [Theory]
@@ -359,6 +394,6 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
 
     // The operator a module admin of moduleId, through the module admin grant as the app decides it: the sign-in holds the
     // module's admin group, and the directory's answer for the account is read through the real access check.
-    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module) =>
-        SettingsRecheck.GrantTheModuleAdminDecidedBy(_h, directory, moduleId);
+    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module, Action? duringTheLookup = null) =>
+        SettingsRecheck.GrantTheModuleAdminDecidedBy(_h, directory, moduleId, duringTheLookup);
 }

@@ -46,10 +46,33 @@ public sealed class ModuleAdminAccess
             return AccessCheckOutcome.Confirmed;
 
         var grants = GroupMembershipChecker.UsableSidsOnly(_moduleAdmins.GetModuleAdmins(moduleId));
+        var askedBy = $"ModuleAdmin {moduleId}";
         try
         {
-            return await _accessCheck.ConfirmsOneOfAsync(user, grants, $"ModuleAdmin {moduleId}", CancellationToken.None)
-                .ConfigureAwait(false);
+            // An answer given at once - the account's recorded answer - was decided on the module's admin groups as they
+            // are now: nothing was awaited between the read of the groups and the answer.
+            var confirming = _accessCheck.ConfirmsOneOfAsync(user, grants, askedBy, CancellationToken.None);
+            if (confirming.IsCompleted)
+                return await confirming.ConfigureAwait(false);
+
+            // The confirmation waited for a directory lookup, and the module's admin groups read before the wait may have
+            // changed during it - a grant removed meanwhile must not confirm. They are read again, and the account's answer
+            // the wait recorded is held against them as they are now.
+            var waited = await confirming.ConfigureAwait(false);
+            if (waited != AccessCheckOutcome.Confirmed)
+                return waited;
+
+            if (!_moduleAdmins.TryGetAllGrants(out var stored))
+                return AccessCheckOutcome.Unverified;
+
+            var now = GroupMembershipChecker.UsableSidsOnly(stored.TryGetValue(moduleId, out var groups) ? groups : []);
+            if (now.Count == 0)
+                return AccessCheckOutcome.Refused;
+
+            // Asked of the answer just recorded, which the rule allows, so it is given at once. One that is not - the answer
+            // was already too old to use when it arrived - cannot be held against the groups as they are now.
+            var held = _accessCheck.ConfirmsOneOfAsync(user, now, askedBy, CancellationToken.None);
+            return held.IsCompleted ? await held.ConfigureAwait(false) : AccessCheckOutcome.Unverified;
         }
         catch (Exception)
         {

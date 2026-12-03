@@ -97,13 +97,26 @@ internal static class SettingsRecheck
     /// sign-in holds the module's admin group, and the directory's answer for the account - in the group and enabled
     /// ("confirmed"), disabled ("disabled"), or none to be had (anything else) - is read through the real access check.
     /// </summary>
-    public static void GrantTheModuleAdminDecidedBy(SettingsPageHarness h, string directory, string moduleId)
+    /// <param name="duringTheLookup">
+    /// Run once, on the directory lookup's worker before it reads: what changes while the grant's confirmation waits for
+    /// the directory. Unset, the lookup only reads.
+    /// </param>
+    public static void GrantTheModuleAdminDecidedBy(SettingsPageHarness h, string directory, string moduleId, Action? duringTheLookup = null)
     {
         h.ModuleAdmins.SetModuleAdmins(moduleId, [SettingsPageHarness.AdminSid]);
         var options = new ExchangeAdminWeb.Authorization.CircuitRevalidationOptions(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(60));
         var membership = new MembershipDirectory(directory);
+        var pending = duringTheLookup;
         var check = new ExchangeAdminWeb.Authorization.OperatorAccessCheck(
-            membership, new ExchangeAdminWeb.Authorization.AuthorizationGroupInventory(h.SectionAccess, h.ModuleAdmins, membership), options);
+            membership, new ExchangeAdminWeb.Authorization.AuthorizationGroupInventory(h.SectionAccess, h.ModuleAdmins, membership), options)
+        {
+            // Held a moment first, so the confirmation's caller is certainly waiting on the lookup when the change lands.
+            BeforeRead = async () =>
+            {
+                await Task.Delay(50);
+                Interlocked.Exchange(ref pending, null)?.Invoke();
+            },
+        };
         h.ModuleAdminAccess = new ExchangeAdminWeb.Authorization.ModuleAdminAccess(h.ModuleAdmins, check, options);
     }
 
