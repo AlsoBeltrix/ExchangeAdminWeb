@@ -99,6 +99,7 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         Set(page, "BulkJobs", _queue);
         Set(page, "SectionAccess", stores.Sections);
         Set(page, "Audit", _audit);
+        Set(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "Unknown" });
         Set(page, "Logger", NullLogger<MigrationPage>.Instance);
         SetField(page, "operatorPrincipal", principal);
         SetField(page, "currentUser", "EXAMPLE\\jdoe");

@@ -31,6 +31,7 @@ public sealed class MigrationDenialTests : IDisposable
     private RenderableMigration Page(string? deny)
     {
         var page = _exchange.Page(_exchange.Service(), deny);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", _progress);
         return page;
     }

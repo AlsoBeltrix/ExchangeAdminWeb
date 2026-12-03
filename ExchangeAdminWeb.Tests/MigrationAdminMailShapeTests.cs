@@ -173,6 +173,7 @@ public sealed class MigrationAdminMailShapeTests : IDisposable
     private RenderableMigration Page()
     {
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Email", _email);
         Set(page, "Progress", new RecordingProgress());
         return page;

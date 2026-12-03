@@ -2106,6 +2106,10 @@
         using var activity = Progress.Begin(
             "Exchange Migration", "Creating the migration batch", ActivitySize.Unknown);
         string? createFailure = "Nothing was created."; // the create's outcome for its activity
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
 
         try
         {
@@ -2113,14 +2117,15 @@
             // again by the service immediately before each of the create's writes.
             var permission = MigrationService.CreatePermission(AuthStateProvider, AuthorizationService, Revocation, Logger);
             var firstAsk = await permission.AskOperatorAsync();
+            (actor, actorAddress) = ClickActor(firstAsk);
             if (!firstAsk.Granted)
                 {
                     var deniedTarget = singleResult?.EmailAddress ?? "(no eligibility check)";
                     singleCreateResult = PermissionResult.Fail(createFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, $"CreateMigrationBatch_{direction}",
+                        ? MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, $"CreateMigrationBatch_{direction}",
                             deniedTarget, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
-                            clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
+                        : MigrationService.RecordDenial(Audit, Logger, actor,
+                            actorAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
                             deniedTarget, ticket, "MigrationCreate"));
                     return;
                 } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
@@ -2138,19 +2143,19 @@
             var checkedAddress = singleResult.EmailAddress;
             singleCreateResult = await CreateRecordedIfItThrows(() => MigrationSvc.CreateMigrationBatchAsync(
                 direction, new List<string> { checkedAddress }, finalBatchName, autoStart, autoComplete, firstAsk.Operator, permission),
-                direction, finalBatchName, "Mailbox", checkedAddress, 1, autoStart, autoComplete, ticket); // a throw is recorded and mailed too
+                direction, finalBatchName, "Mailbox", checkedAddress, 1, autoStart, autoComplete, ticket, actor, actorAddress); // a throw is recorded and mailed too
 
             // The service's own ask refused, immediately before New-MigrationBatch: nothing was sent. Recorded as the refusal it
             // is and mailed to no one. One after the batch was made is the partial create it is, recorded below.
             if (singleCreateResult.RecheckRefusal is { } refusedAtTheWrite)
             {
-                singleCreateResult = PermissionResult.Fail(createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
-                    clientIpAddress, $"CreateMigrationBatch_{direction}", checkedAddress, ticket, refusedAtTheWrite));
+                singleCreateResult = PermissionResult.Fail(createFailure = MigrationService.RecordRefusal(Audit, Logger, actor,
+                    actorAddress, $"CreateMigrationBatch_{direction}", checkedAddress, ticket, refusedAtTheWrite));
                 return;
             }
 
             createFailure = singleCreateResult.Success ? null : singleCreateResult.Message; // set where the outcome is known, so no later await can change it
-            var ipAddress = clientIpAddress;
+            var ipAddress = actorAddress;
             var singleExcluded = singleCreateResult.ExcludedTargets ?? Array.Empty<string>();
             var singleCreatedCount = 1 - singleExcluded.Count;
 
@@ -2160,12 +2165,12 @@
                 // written as null on success and the record of who permitted it would vanish.
                 // A batch left behind by a failed later write is recorded as partial, and a write whose answer never
                 // came back is filed Undetermined (CreateAuditExtra): neither is the plain failure of a create that made nothing.
-                Audit.LogMigrationBatch(currentUser, ipAddress, finalBatchName, direction.ToString(),
+                Audit.LogMigrationBatch(actor, ipAddress, finalBatchName, direction.ToString(),
                     singleCreatedCount, autoStart, autoComplete, ticket, singleCreateResult.Success, singleCreateResult.Message,
                     MigrationService.CreateAuditExtra(singleCreateResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
-                RecordProtectedExclusions(direction, ipAddress, singleExcluded, singleCreateResult.UnverifiedTargets, ticket);
+                RecordProtectedExclusions(direction, actor, ipAddress, singleExcluded, singleCreateResult.UnverifiedTargets, ticket);
             }
             catch (Exception ex)
             {
@@ -2176,7 +2181,7 @@
                 ? $" | EXCLUDED (not migrated): {MigrationService.ExclusionSummary(singleExcluded, singleCreateResult.UnverifiedTargets)} {string.Join("; ", singleExcluded)}" // each kind of exclusion counted apart
                 : "";
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, MigrationService.CreateMailAction(direction, singleCreateResult), singleCreateResult.Success, ticket,
+                actor, ipAddress, MigrationService.CreateMailAction(direction, singleCreateResult), singleCreateResult.Success, ticket,
                 CreateMailRows(finalBatchName, "Mailbox", singleResult.EmailAddress, singleCreateResult, autoStart, autoComplete, singleExclusionNote),
                 singleCreateResult.Success ? null : singleCreateResult.Message); }
             catch (Exception notifyEx)
@@ -2213,7 +2218,7 @@
     // it is (MigrationService.CreateThrewOnceSent), so the handler shows, records and mails it as it does any other
     // undetermined create - the page says what the record says.
     private async Task<PermissionResult> CreateRecordedIfItThrows(Func<Task<PermissionResult>> create, MigrationDirection direction, string batchName,
-        string holdsRow, string holds, int mailboxes, bool autoStart, bool autoComplete, string ticket)
+        string holdsRow, string holds, int mailboxes, bool autoStart, bool autoComplete, string ticket, string actor, string actorAddress)
     {
         try
         {
@@ -2229,7 +2234,7 @@
             var error = MigrationService.CreateNeverSentRecord(ex);
             try
             {
-                Audit.LogMigrationBatch(currentUser, clientIpAddress, batchName, direction.ToString(), mailboxes, autoStart, autoComplete, ticket,
+                Audit.LogMigrationBatch(actor, actorAddress, batchName, direction.ToString(), mailboxes, autoStart, autoComplete, ticket,
                     false, error, new Dictionary<string, object?> { ["mutationAttempted"] = false });
             }
             catch (Exception auditEx)
@@ -2240,7 +2245,7 @@
             try
             {
                 await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, $"CreateMigrationBatch_{direction}", false, ticket,
+                    actor, actorAddress, $"CreateMigrationBatch_{direction}", false, ticket,
                     new Dictionary<string, string>
                     {
                         ["Batch"] = batchName,
@@ -2386,6 +2391,9 @@
         using var activity = Progress.Begin(
             "Exchange Migration", "Creating the migration batch", ActivitySize.Unknown);
         string? createFailure = "Nothing was created."; // the create's outcome for its activity
+        // As in CreateSingleMigrationBatch: the account every row and mail of this click names, and its address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
 
         try
         {
@@ -2393,14 +2401,15 @@
             // immediately before each of the create's writes. The file's mailboxes go in one New-MigrationBatch.
             var permission = MigrationService.CreatePermission(AuthStateProvider, AuthorizationService, Revocation, Logger);
             var firstAsk = await permission.AskOperatorAsync();
+            (actor, actorAddress) = ClickActor(firstAsk);
             if (!firstAsk.Granted)
                 {
                     var deniedTarget = string.IsNullOrWhiteSpace(batchName) ? "(bulk batch)" : batchName.Trim();
                     createResult = PermissionResult.Fail(createFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, $"CreateMigrationBatch_{direction}",
+                        ? MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, $"CreateMigrationBatch_{direction}",
                             deniedTarget, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
-                            clientIpAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
+                        : MigrationService.RecordDenial(Audit, Logger, actor,
+                            actorAddress, $"CreateMigrationBatch_{direction}", "create a migration batch",
                             deniedTarget, ticket, "MigrationCreate"));
                     return;
                 } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
@@ -2422,7 +2431,8 @@
 
             createResult = await CreateRecordedIfItThrows(() => MigrationSvc.CreateMigrationBatchAsync(
                 direction, eligibleEmails, finalBatchName, autoStart, autoComplete, firstAsk.Operator, permission),
-                direction, finalBatchName, "Mailboxes", $"{eligibleEmails.Count} users", eligibleEmails.Count, autoStart, autoComplete, ticket); // a throw is recorded and mailed too
+                direction, finalBatchName, "Mailboxes", $"{eligibleEmails.Count} users", eligibleEmails.Count, autoStart, autoComplete, ticket,
+                actor, actorAddress); // a throw is recorded and mailed too
 
             // As in CreateSingleMigrationBatch: refused immediately before New-MigrationBatch, nothing was sent.
             // The exclusions the partition had already decided are kept on what is shown and recorded beside the refusal.
@@ -2433,14 +2443,14 @@
                 createResult = new PermissionResult
                 {
                     Success = false,
-                    Message = createFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
-                        clientIpAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails),
+                    Message = createFailure = MigrationService.RecordRefusal(Audit, Logger, actor,
+                        actorAddress, $"CreateMigrationBatch_{direction}", finalBatchName, ticket, refusedAtTheWrite, eligibleEmails),
                     ExcludedTargets = excludedBefore.Count > 0 ? excludedBefore : null,
                     UnverifiedTargets = unverifiedBefore,
                 };
                 try
                 {
-                    RecordProtectedExclusions(direction, clientIpAddress, excludedBefore, unverifiedBefore, ticket);
+                    RecordProtectedExclusions(direction, actor, actorAddress, excludedBefore, unverifiedBefore, ticket);
                 }
                 catch (Exception ex)
                 {
@@ -2450,7 +2460,7 @@
             }
 
             createFailure = createResult.Success ? null : createResult.Message; // the same
-            var ipAddress = clientIpAddress;
+            var ipAddress = actorAddress;
             var bulkExcluded = createResult.ExcludedTargets ?? Array.Empty<string>();
             var createdCount = eligibleEmails.Count - bulkExcluded.Count;
 
@@ -2459,12 +2469,12 @@
                 // A serviced override succeeded, so it cannot ride errorDetail - that field is
                 // written as null on success and the record of who permitted it would vanish.
                 // Partial and Undetermined recorded as in CreateSingleMigrationBatch.
-                Audit.LogMigrationBatch(currentUser, ipAddress, finalBatchName, direction.ToString(),
+                Audit.LogMigrationBatch(actor, ipAddress, finalBatchName, direction.ToString(),
                     createdCount, autoStart, autoComplete, ticket, createResult.Success, createResult.Message,
                     MigrationService.CreateAuditExtra(createResult, autoStart, autoComplete));
 
                 // Audit every protected-principal exclusion as its own denial row, never silent.
-                RecordProtectedExclusions(direction, ipAddress, bulkExcluded, createResult.UnverifiedTargets, ticket);
+                RecordProtectedExclusions(direction, actor, ipAddress, bulkExcluded, createResult.UnverifiedTargets, ticket);
             }
             catch (Exception ex)
             {
@@ -2475,7 +2485,7 @@
                 ? $" | EXCLUDED (not migrated): {MigrationService.ExclusionSummary(bulkExcluded, createResult.UnverifiedTargets)} {string.Join("; ", bulkExcluded)}" // each kind of exclusion counted apart
                 : "";
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, MigrationService.CreateMailAction(direction, createResult), createResult.Success, ticket,
+                actor, ipAddress, MigrationService.CreateMailAction(direction, createResult), createResult.Success, ticket,
                 CreateMailRows(finalBatchName, "Mailboxes", MigrationService.CreateMailboxesText(createResult, createdCount), createResult, autoStart, autoComplete, bulkExclusionNote),
                 createResult.Success ? null : createResult.Message); }
             catch (Exception notifyEx)
@@ -3235,14 +3245,16 @@
             actionInProgress = null;
         }
 
+        // The export's only ask is the send's: every row of this click names the account that ask read (Unknown when it read
+        // none), with that account's address, not the one that opened the page.
+        var actor = sent.AccountRead ?? "Unknown";
+        var actorAddress = ClientInfo.AuditAddressFor(sent.AccountRead);
         if (sent.Refusal is { } refusal)
         {
             batchActionResult = PermissionResult.Fail(refusal.Message);
             try
             {
-                // The export's only ask is the send's: its refusal names the account that ask read, not the one that
-                // opened the page.
-                Audit.LogModuleAction(sent.AccountRead ?? "Unknown", clientIpAddress, "ExportUserReports", "Migration", described, false, "",
+                Audit.LogModuleAction(actor, actorAddress, "ExportUserReports", "Migration", described, false, "",
                     refusal.Recorded, refusal.Extra());
             }
             catch (Exception ex)
@@ -3259,7 +3271,7 @@
 
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration",
+            Audit.LogModuleAction(actor, actorAddress, "ExportUserReports", "Migration",
                 $"{described}; job {job.Id}", true);
         }
         catch (Exception ex)
@@ -3719,31 +3731,35 @@
         using var activity = Progress.Begin(
             "Exchange Migration", $"{auditAction} on {target}", ActivitySize.Unknown);
         string? actionFailure = "Nothing was done."; // the write's outcome for its activity
+        // As in CreateSingleMigrationBatch: the account every row and mail of this click names, and its address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             if (await TicketRefusalAsync(auditAction, target, ticket) is { } ticketRefused) { batchActionResult = PermissionResult.Fail(actionFailure = ticketRefused); return; }
 
             var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, $"{auditAction} on {target}");
             var firstAsk = await permission.AskOperatorAsync();
+            (actor, actorAddress) = ClickActor(firstAsk);
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(actionFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
-                            clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
+                        ? MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, auditAction, target, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, actor,
+                            actorAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
                     return;
                 } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
 
             AdoptTheAskedOperator(firstAsk);
             var authority = permission.ForTarget(MigrationService.ActionTarget);
-            var result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket); // a throw is audited too
+            var result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket, actor, actorAddress); // a throw is audited too
 
             // The service's own ask refused, immediately before the command: nothing was sent. Recorded as the refusal it is,
             // mailed to no one, and nothing more is read.
             if (result.RecheckRefusal is { } refusedAtTheWrite)
             {
-                batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
-                    clientIpAddress, auditAction, target, ticket, refusedAtTheWrite));
+                batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordRefusal(Audit, Logger, actor,
+                    actorAddress, auditAction, target, ticket, refusedAtTheWrite));
                 return;
             }
 
@@ -3751,7 +3767,7 @@
             actionFailure = result.Success ? null : result.Message;
             try
             {
-                Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, target, result.Success, ticket, result.Success ? null : result.Message);
+                Audit.LogMigrationAction(actor, actorAddress, auditAction, target, result.Success, ticket, result.Success ? null : result.Message);
             }
             catch (Exception ex)
             {
@@ -3761,7 +3777,7 @@
             try
             {
                 await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, $"Migration_{auditAction}", result.Success, ticket,
+                    actor, actorAddress, $"Migration_{auditAction}", result.Success, ticket,
                     new Dictionary<string, string> { ["Batch"] = target }, result.Success ? null : result.Message);
             }
             catch (Exception ex)
@@ -3808,18 +3824,22 @@
         using var activity = Progress.Begin(
             "Exchange Migration", $"{auditAction} on {target}", ActivitySize.Unknown);
         string? actionFailure = "Nothing was done."; // the write's outcome for its activity
+        // As in CreateSingleMigrationBatch: the account every row and mail of this click names, and its address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             if (await TicketRefusalAsync(auditAction, target, ticket) is { } ticketRefused) { batchActionResult = PermissionResult.Fail(actionFailure = ticketRefused); return; }
 
             var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, $"{auditAction} on {target}");
             var firstAsk = await permission.AskOperatorAsync();
+            (actor, actorAddress) = ClickActor(firstAsk);
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(actionFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction, target, ticket, firstAsk.Refusal)
-                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
-                            clientIpAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
+                        ? MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, auditAction, target, ticket, firstAsk.Refusal)
+                        : MigrationService.RecordDenial(Audit, Logger, actor,
+                            actorAddress, auditAction, $"{auditAction} on {target}", target, ticket, "MigrationManage"));
                     return;
                 } // a denial is shown, audited as the bulk executors' "_Denied" row (RecordDenial), and ends the activity with its text; a check that could not be made is said as that
 
@@ -3828,7 +3848,7 @@
             PermissionResult result;
             try
             {
-                result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket); // a throw is audited too
+                result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket, actor, actorAddress); // a throw is audited too
             }
             catch (Exception writeEx)
             {
@@ -3840,7 +3860,7 @@
                 try
                 {
                     await Email.SendAdminNotificationAsync(
-                        currentUser, clientIpAddress, $"Migration_{auditAction}", false, ticket,
+                        actor, actorAddress, $"Migration_{auditAction}", false, ticket,
                         new Dictionary<string, string> { ["Mailbox"] = target }, shown, outcomeUnknown: !neverSent);
                 }
                 catch (Exception ex)
@@ -3856,8 +3876,8 @@
             // and mailed to no one.
             if (result.RecheckRefusal is { } refusedAtTheWrite)
             {
-                batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordRefusal(Audit, Logger, currentUser,
-                    clientIpAddress, auditAction, target, ticket, refusedAtTheWrite));
+                batchActionResult = PermissionResult.Fail(actionFailure = MigrationService.RecordRefusal(Audit, Logger, actor,
+                    actorAddress, auditAction, target, ticket, refusedAtTheWrite));
                 return;
             }
 
@@ -3865,7 +3885,7 @@
             actionFailure = result.Success ? null : result.Message;
             try
             {
-                Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, target, result.Success, ticket, result.Success ? null : result.Message);
+                Audit.LogMigrationAction(actor, actorAddress, auditAction, target, result.Success, ticket, result.Success ? null : result.Message);
             }
             catch (Exception ex)
             {
@@ -3875,7 +3895,7 @@
             try
             {
                 await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress, $"Migration_{auditAction}", result.Success, ticket,
+                    actor, actorAddress, $"Migration_{auditAction}", result.Success, ticket,
                     new Dictionary<string, string> { ["Mailbox"] = target }, result.Success ? null : result.Message);
             }
             catch (Exception ex)
@@ -3908,28 +3928,31 @@
     // refused before it was sent alike. An entry whose protection check did not answer is filed as such, not as a protected
     // principal; a protected one whose servicer entry could not be read, as that. Throws what the audit write throws; the
     // caller decides what that means for its result.
-    private void RecordProtectedExclusions(MigrationDirection direction, string ipAddress, IReadOnlyList<string> excluded,
+    private void RecordProtectedExclusions(MigrationDirection direction, string actor, string ipAddress, IReadOnlyList<string> excluded,
         IReadOnlyList<string>? unverified, string ticket)
     {
         foreach (var entry in excluded)
         {
-            Audit.LogMigrationAction(currentUser, ipAddress,
+            Audit.LogMigrationAction(actor, ipAddress,
                 $"CreateMigrationBatch_{direction}_ProtectedExclusion", entry,
                 false, ticket, MigrationService.ExclusionAuditReason(entry, unverified)); // each kind of exclusion by its own reason
         }
     }
 
-    // The operator a write's rows and mails name: the account its first ask read, not the one the page read when it opened.
-    // Every later ask of the same operation is held to that account (WritePermission).
+    // The page's own account from now on, for a row written without a click's ask (an eligibility check, a ticket refusal,
+    // a download): the account a granted first ask read, never a name read from the signed-in identity after the ask.
     private void AdoptTheAskedOperator(OperatorRecheck firstAsk)
     {
-        if (firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked)
-            currentUser = asked;
+        if (firstAsk.AccountRead is { Length: > 0 } read)
+            currentUser = read;
     }
 
-    // The operator a first-ask refusal's row and mail name: the account that ask read - the one that clicked - or Unknown
-    // when it read none; never the account that opened the page.
-    private static string RefusedOperator(OperatorRecheck firstAsk) => firstAsk.AccountRead ?? "Unknown";
+    // The account every row and mail of a click names, and the address beside it: the account the click's first ask read -
+    // the one that clicked - or Unknown when it read none, never the account that opened the page; and that account's
+    // address, looked up for the account read itself so that Unknown is never looked up as an account name. Every later
+    // ask of the same click is held to that account (WritePermission).
+    private (string Actor, string Address) ClickActor(OperatorRecheck firstAsk) =>
+        (firstAsk.AccountRead ?? "Unknown", ClientInfo.AuditAddressFor(firstAsk.AccountRead));
 
     // kd-33. A write whose action throws is audited too. Each executor wrote its row once the action returned, so a sign-in
     // that failed during a write - the Stop exception the pool's borrow rethrows - or any other throw out of the action left
@@ -3937,7 +3960,8 @@
     // files a permission write that threw: Failed when the service says the command was never sent (aud-a76's
     // PermissionWriteNotSubmittedException), Undetermined otherwise, since it may have been. The cause in its own words
     // (aud-a23i's helper), looked for inside the not-sent wrapper. The throw then goes on to the executor's catch, as before.
-    private async Task<PermissionResult> AuditedIfItThrows(Func<Task<PermissionResult>> write, string auditAction, string target, string ticket)
+    private async Task<PermissionResult> AuditedIfItThrows(Func<Task<PermissionResult>> write, string auditAction, string target, string ticket,
+        string actor, string actorAddress)
     {
         try
         {
@@ -3948,7 +3972,7 @@
             var (neverSent, said) = ThrownWrite(ex);
             try
             {
-                Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, target, false, ticket, said,
+                Audit.LogMigrationAction(actor, actorAddress, auditAction, target, false, ticket, said,
                     filedAs: neverSent ? AuditResult.Failed : AuditResult.Undetermined);
             }
             catch (Exception auditEx)
@@ -4093,6 +4117,10 @@
         using var activity = Progress.Begin(
             "Exchange Migration", running, ActivitySize.Unknown);
         string? bulkFailure = "Nothing was done."; // the run's outcome for its activity - "Nothing to do" is a success (D2(a)), any refused row a failure
+        // As in CreateSingleMigrationBatch: the account every row and mail of this run names, and its address - a later
+        // ask's refusal included.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
 
         try
         {
@@ -4106,13 +4134,14 @@
             // before its command (MigrationService.RunRecheckedAsync).
             var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, running);
             var firstAsk = await permission.AskOperatorAsync();
+            (actor, actorAddress) = ClickActor(firstAsk);
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(bulkFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction,
+                        ? MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, auditAction,
                             $"{batchNames.Count} batch(es)", ticket, firstAsk.Refusal, batchNames)
-                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
-                            clientIpAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames));
+                        : MigrationService.RecordDenial(Audit, Logger, actor,
+                            actorAddress, auditAction, running, $"{batchNames.Count} batch(es)", ticket, "MigrationManage", batchNames));
                     return;
                 } // a check that could not be made is said as that; a denial goes through RecordDenial, as the single actions' and the creates' denials are - the same "_Denied" row, with mutationAttempted false - and the run named in the banner and the activity, which said "Authorization denied." Its target is what the run would have acted on, the confirm bar's "N batch(es)" with the names in targets, where it was the notification action
 
@@ -4156,10 +4185,10 @@
             var authority = permission.ForTarget(MigrationService.ActionTarget);
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(batchNames, name => name, async batchName =>
             {
-                var result = await AuditedIfItThrows(() => action(batchName, authority), auditAction, batchName, ticket); // the same, for the batch in flight
+                var result = await AuditedIfItThrows(() => action(batchName, authority), auditAction, batchName, ticket, actor, actorAddress); // the same, for the batch in flight
                 if (result.RecheckRefusal is { } refused)
                 {
-                    MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, batchName, ticket, refused);
+                    MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, auditAction, batchName, ticket, refused);
                     actionOutcomes[batchName] = MigrationService.RowRefusal(refused, auditAction, batchName); // of this batch, not the selection
                     actionFailures.Add(batchName);
                     return new BulkRowOutcome(batchName, false, refused.Message) { Refusal = refused };
@@ -4170,7 +4199,7 @@
                     written.Add(batchName);
                 try
                 {
-                    Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, batchName,
+                    Audit.LogMigrationAction(actor, actorAddress, auditAction, batchName,
                         result.Success, ticket, errorDetail: result.Success ? null : result.Message,
                         extra: MigrationService.RunRowExtra(result), filedAs: MigrationService.RunRowFiledAs(result));
                 }
@@ -4251,7 +4280,7 @@
                 try
                 {
                     await Email.SendAdminNotificationAsync(
-                        currentUser, clientIpAddress, notificationAction, allDone, ticket,
+                        actor, actorAddress, notificationAction, allDone, ticket,
                         MigrationService.RunMailRows("batch(es)", rowOutcomes, notAttempted),
                         stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)),
                         outcomeUnknown: rowOutcomes.Contains(MigrationService.RunRowOutcome.NotConfirmed));
@@ -4306,6 +4335,10 @@
         using var activity = Progress.Begin(
             "Exchange Migration", "Applying the bulk mailbox action", ActivitySize.Unknown);
         string? bulkFailure = "Nothing was done."; // the run's outcome for its activity - "Nothing to do" is a success (D2(a)), any refused row a failure
+        // As in CreateSingleMigrationBatch: the account every row and mail of this run names, and its address - a later
+        // ask's refusal included.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
 
         try
         {
@@ -4320,13 +4353,14 @@
             var permission = MigrationService.ManagePermission(AuthStateProvider, AuthorizationService, Revocation, Logger,
                 $"{auditAction} on {plan.Eligible.Count} mailbox(es)");
             var firstAsk = await permission.AskOperatorAsync();
+            (actor, actorAddress) = ClickActor(firstAsk);
             if (!firstAsk.Granted)
                 {
                     batchActionResult = PermissionResult.Fail(bulkFailure = firstAsk.Refusal.CouldNotBeMade
-                        ? MigrationService.RecordRefusal(Audit, Logger, RefusedOperator(firstAsk), clientIpAddress, auditAction,
+                        ? MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, auditAction,
                             $"{plan.Eligible.Count} mailbox(es)", ticket, firstAsk.Refusal, plan.Eligible)
-                        : MigrationService.RecordDenial(Audit, Logger, RefusedOperator(firstAsk),
-                            clientIpAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)",
+                        : MigrationService.RecordDenial(Audit, Logger, actor,
+                            actorAddress, auditAction, $"{auditAction} on {plan.Eligible.Count} mailbox(es)",
                             $"{plan.Eligible.Count} mailbox(es)", ticket, "MigrationManage", plan.Eligible));
                     return;
                 } // the same, for the mailbox run; and the same target, "N mailbox(es)" with the addresses in targets
@@ -4366,10 +4400,10 @@
             var stoppedAfterWriting = false;
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(plan.Eligible, email => email, async email =>
             {
-                var result = await AuditedIfItThrows(() => action(email, authority), auditAction, email, ticket); // the same, for the mailbox in flight
+                var result = await AuditedIfItThrows(() => action(email, authority), auditAction, email, ticket, actor, actorAddress); // the same, for the mailbox in flight
                 if (result.RecheckRefusal is { } refused)
                 {
-                    MigrationService.RecordRefusal(Audit, Logger, currentUser, clientIpAddress, auditAction, email, ticket, refused);
+                    MigrationService.RecordRefusal(Audit, Logger, actor, actorAddress, auditAction, email, ticket, refused);
                     actionOutcomes[email] = MigrationService.RowRefusal(refused, auditAction, email); // of this mailbox, not the selection
                     actionFailures.Add(email);
                     return new BulkRowOutcome(email, false, refused.Message) { Refusal = refused };
@@ -4379,7 +4413,7 @@
                 wroteAny |= MigrationService.MayHaveWritten(result);
                 try
                 {
-                    Audit.LogMigrationAction(currentUser, clientIpAddress, auditAction, email,
+                    Audit.LogMigrationAction(actor, actorAddress, auditAction, email,
                         result.Success, ticket, errorDetail: result.Success ? null : result.Message,
                         extra: MigrationService.RunRowExtra(result), filedAs: MigrationService.RunRowFiledAs(result));
                 }
@@ -4455,7 +4489,7 @@
                 try
                 {
                     await Email.SendAdminNotificationAsync(
-                        currentUser, clientIpAddress, notificationAction, allDone, ticket,
+                        actor, actorAddress, notificationAction, allDone, ticket,
                         MigrationService.RunMailRows("mailbox(es)", rowOutcomes, notAttempted),
                         stoppedBy is null ? (errors.Any() ? string.Join("; ", errors) : null) : string.Join("; ", errors.Prepend(summary)),
                         outcomeUnknown: rowOutcomes.Contains(MigrationService.RunRowOutcome.NotConfirmed));

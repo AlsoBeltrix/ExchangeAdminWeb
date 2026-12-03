@@ -283,6 +283,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         _exchange.Mailboxes[Address] = CloudMailbox(Address);
         Fail("Get-MigrationUser", "error", Refusal);
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Field("singleEmail").SetValue(page, Address);
         Field("singleTicketNumber").SetValue(page, "INC0001");
         Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
@@ -309,6 +310,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
     public async Task CreatingABatchFromTheAnswer_GoesThroughOnlyWhenEligible(MigrationStatus status, bool goesThrough)
     {
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Field("singleResult").SetValue(page, new MigrationEligibilityResult { EmailAddress = Address, Status = status });
         Field("singleTicketNumber").SetValue(page, "INC0001");
 
@@ -328,6 +330,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
     public async Task ACheckThatFailsBeforeTheServiceReturns_CouldNotBeDetermined()
     {
         var page = _exchange.Page(_exchange.Service(connects: false));
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Field("singleEmail").SetValue(page, Address);
         Field("singleMigrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
 
@@ -355,6 +358,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         Assert.Equal(MigrationStatus.Undetermined, bulk.EligibilityResults.Single(r => r.EmailAddress == Address).Status);
 
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Field("tabIndex").SetValue(page, 1);
         Field("migrationDirection").SetValue(page, MigrationDirection.ToOnPrem);
         Field("bulkResult").SetValue(page, bulk);
@@ -398,6 +402,7 @@ public sealed class MigrationEligibilityAndApproveTests : IDisposable
         Fail("Complete-MigrationBatch", how, message);
         var service = _exchange.Service();
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Func<WriteAuthority, Task<PermissionResult>> approve = authority => service.ApproveMigrationUserAsync(Address, authority);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");

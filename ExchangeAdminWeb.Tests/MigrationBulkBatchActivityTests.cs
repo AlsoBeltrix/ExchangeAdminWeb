@@ -26,6 +26,7 @@ public sealed class MigrationBulkBatchActivityTests : IDisposable
     private RenderableMigration Page()
     {
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", _progress);
         Field("migrationBatches").SetValue(page, new List<MigrationBatchInfo>());
         return page;

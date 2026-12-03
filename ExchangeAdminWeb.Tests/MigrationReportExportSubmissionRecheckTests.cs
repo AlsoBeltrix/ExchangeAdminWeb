@@ -37,6 +37,9 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
     private readonly CircuitRevocation _revocation = new();
     private ClaimsPrincipal _current = Operator("EXAMPLE\\jdoe", JobAuthorizationStores.GroupSid);
 
+    // The circuit's client info, as the page is handed it: its own address is the one the page read when it opened.
+    private readonly ClientInfoService _clientInfo = new() { IpAddress = "10.0.0.5" };
+
     public MigrationReportExportSubmissionRecheckTests()
     {
         var config = new ConfigurationBuilder().Build();
@@ -72,6 +75,7 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         MigrationStubExchange.Set(page, "BulkJobs", _queue);
         MigrationStubExchange.Set(page, "SectionAccess", _stores.Sections);
         MigrationStubExchange.Set(page, "Audit", _exchange.Audit);
+        MigrationStubExchange.Set(page, "ClientInfo", _clientInfo);
         MigrationStubExchange.Set(page, "Logger", NullLogger<ExchangeAdminWeb.Components.Pages.Migration>.Instance);
         MigrationStubExchange.Set(page, "Progress", new ActivityProgressService());
         MigrationStubExchange.Field("operatorPrincipal").SetValue(page, pageLoad ?? _current);
@@ -247,5 +251,86 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         var row = Assert.Single(_exchange.AuditEvents());
         Assert.Equal("Success", Text(row, "result"));
         Assert.Equal("jdoe", Text(row, "user"));
+    }
+
+    // ---- every row of the export's click names the account the send's ask read, with that account's address ----
+
+    private const string JdoeAddress = "10.0.0.42";
+    private const string OpenerAddress = "10.0.0.47";
+
+    // The circuit has no address of its own; each account has the address last seen for it.
+    private void NoCircuitAddress()
+    {
+        _clientInfo.IpAddress = "Unknown";
+        _clientInfo.StoreForUser("EXAMPLE\\jdoe", JdoeAddress, "agent");
+        _clientInfo.StoreForUser("EXAMPLE\\opened-the-page", OpenerAddress, "agent");
+    }
+
+    // The page opened under another account, which also gave the page its address; the export is clicked under jdoe, allowed
+    // or refused: the row names jdoe and carries the circuit's address, or, with none, the address last seen for jdoe.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AnExportClickedUnderAnotherAccount_IsRecordedUnderTheAccountThatClicked_WithItsAddress(bool allowed, bool noCircuitAddress)
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        if (noCircuitAddress)
+        {
+            NoCircuitAddress();
+            MigrationStubExchange.Field("clientIpAddress").SetValue(page, OpenerAddress);
+        }
+
+        if (!allowed)
+            _stores.RemoveAccess();
+
+        await Submit(page);
+
+        Assert.Equal(allowed ? 1 : 0, _repository.GetActive().Count());
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal(allowed ? "Success" : "Failed", Text(row, "result"));
+        Assert.Equal("jdoe", Text(row, "user"));
+        Assert.Equal(noCircuitAddress ? JdoeAddress : "10.0.0.5", Text(row, "ip"));
+    }
+
+    // With no circuit address, an export whose ask read no account is recorded as Unknown with no address - never the
+    // page-opener's.
+    [Fact]
+    public async Task AnExportWhoseAskReadNoAccount_WithNoCircuitAddress_CarriesNoAccountsAddress()
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        NoCircuitAddress();
+        MigrationStubExchange.Field("clientIpAddress").SetValue(page, OpenerAddress);
+        _current = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "EXAMPLE\\jdoe"), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("Unknown", Text(row, "user"));
+        Assert.Equal("Unknown", Text(row, "ip"));
+    }
+
+    // A signed-in account whose name throws when read: the job's owner is read inside the send's ask, where that is a check
+    // that could not be made - nothing is queued, nothing escapes the handler, and the row names no account. Every policy
+    // is granted by a stand-in that reads nothing of the principal.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_QueuesNothing_AndNamesNoAccount()
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        _current = RecheckBeforeWriteHarness.SignedInWithANameThatThrows(OperatorSid);
+        var granting = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        granting.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()));
+        MigrationStubExchange.Set(page, "AuthorizationService", granting);
+
+        await Submit(page);
+
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("Unknown", Text(row, "user"));
+        Assert.Equal("10.0.0.5", Text(row, "ip"));
     }
 }

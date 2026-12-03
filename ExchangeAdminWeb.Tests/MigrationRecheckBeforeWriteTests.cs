@@ -41,6 +41,7 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
     private RenderableMigration Page(MigrationService service)
     {
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(_ => Task.FromResult(Interlocked.Increment(ref _asks) <= _granted

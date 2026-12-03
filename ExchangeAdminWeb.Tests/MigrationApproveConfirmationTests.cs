@@ -246,6 +246,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         _exchange.Batches[Address] = Batch(Address, status: "Stopped");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Func<WriteAuthority, Task<PermissionResult>> approve = authority => service.ApproveMigrationUserAsync(Address, authority);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
@@ -425,6 +426,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         AMigrationUser("Synced");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Func<WriteAuthority, Task<PermissionResult>> approve = authority => service.ApproveMigrationUserAsync(Address, authority);
 
         await Call(page, "ExecuteUserAction", approve, "ApproveMigrationUser", Address, "INC0001");
@@ -444,6 +446,7 @@ public sealed class MigrationApproveConfirmationTests : IDisposable
         AMigrationUser("Synced");
         var service = _exchange.Service();
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         var loaded = new List<MigrationUserInfo> { new() { EmailAddress = Address, Status = "NeedsApproval" } };
         Field("batchUsers").SetValue(page, loaded);
         var plan = MigrationUserActionPlanner.Plan(loaded, [Address], MigrationUserAction.Approve);

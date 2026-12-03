@@ -60,6 +60,7 @@ public sealed class MigrationCreateRecheckBeforeWriteTests : IDisposable
     private RenderableMigration Page(MigrationService service, string handler, bool autoStart, bool autoComplete, params string[] mailboxes)
     {
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(_ => Task.FromResult(Asked(Interlocked.Increment(ref _asks)) <= _granted
