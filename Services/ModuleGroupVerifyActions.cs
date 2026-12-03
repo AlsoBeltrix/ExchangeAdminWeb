@@ -1,6 +1,4 @@
-using System.Security.Claims;
 using ExchangeAdminWeb.Services.Storage;
-using Microsoft.AspNetCore.Authorization;
 
 namespace ExchangeAdminWeb.Services;
 
@@ -13,9 +11,13 @@ internal sealed record ModuleGroupVerifyActionResult(bool Succeeded, string Mess
 /// shape as <see cref="ProtectedPrincipalVerifyActions"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>Global admin, fresh at every click (R3).</b> Both tabs are global-admin only, so every action - and the press, and the
-/// staged Replace - asks the <c>AdminSettings</c> policy for the clicking admin's current principal before it does anything. A
-/// module admin who is not a global admin is refused, nothing is written, and the refusal is audited.</para>
+/// <para><b>Global admin, fresh at every click (R3), and asked again as the last step before each write.</b> Both tabs are
+/// global-admin only: the page states that - the <c>AdminSettings</c> policy - as a <see cref="WritePermission"/> and asks it
+/// before every action, the press and the staged Replace do anything, so a module admin who is not a global admin is refused,
+/// nothing is read or written, and the refusal is audited. This service is handed the <see cref="WriteAuthority"/> made from
+/// it and asks nothing on its own: every write - each attempt of an action, the retry after the ignore list changed included,
+/// and a press's record - is issued through <see cref="AuthorizationRecheck.SendOnPoolAsync{T}"/>, which asks it immediately
+/// before.</para>
 /// <para><b>The action must be one the finding offers</b> (<see cref="ModuleGroupVerifyAdapter.ActionsFor"/>): an Ignore of a grant
 /// stored by name, or of a value that is not a usable SID, is refused here as well as never offered.</para>
 /// <para><b>Direct primitives</b> - Rename (the display name, <see cref="SectionAccessRepository.SaveDisplayNames(IReadOnlyDictionary{string, string})"/>'s
@@ -24,7 +26,7 @@ internal sealed record ModuleGroupVerifyActionResult(bool Succeeded, string Mess
 /// and Ignore - each check, under the write lock, that the pane's rows are still the version the item was read with, and refuse
 /// otherwise. Remove and Ignore compare-and-swap the ignore list; a list changed since is read again and the write tried once
 /// more (B.3). <b>Replace</b> goes through the pane's picker and its ordinary save (plan C.2), whose confirmation, compare under
-/// the lock, audit rows and ignore cleanup fire as for any edit; here it is only authorized and checked as offered.</para>
+/// the lock, audit rows and ignore cleanup fire as for any edit; here it is only checked as offered.</para>
 /// <para><b>Audit, success and refusal separately</b>, under <c>Verify:SectionAccess</c> or <c>Verify:ModuleAdmins</c>, as
 /// <see cref="ProtectedPrincipalVerifyActions"/> does.</para>
 /// </remarks>
@@ -35,16 +37,13 @@ internal sealed class ModuleGroupVerifyActions
 
     private readonly SectionAccessService _sectionAccess;
     private readonly ModuleAdminService _moduleAdmins;
-    private readonly IAuthorizationService _authorization;
     private readonly AuditService _audit;
     private readonly ILogger _logger;
 
-    public ModuleGroupVerifyActions(
-        SectionAccessService sectionAccess, ModuleAdminService moduleAdmins, IAuthorizationService authorization, AuditService audit, ILogger logger)
+    public ModuleGroupVerifyActions(SectionAccessService sectionAccess, ModuleAdminService moduleAdmins, AuditService audit, ILogger logger)
     {
         _sectionAccess = sectionAccess;
         _moduleAdmins = moduleAdmins;
-        _authorization = authorization;
         _audit = audit;
         _logger = logger;
     }
@@ -61,12 +60,28 @@ internal sealed class ModuleGroupVerifyActions
         return snapshot.Readable ? new ModuleGroupVerifyWorkset(scope, snapshot) : null;
     }
 
-    /// <summary>A Verify press: re-authorized as a global admin. False - nothing recorded but the refusal - otherwise.</summary>
-    public async Task<bool> AuthorizePressAsync(ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope) =>
-        await RefuseUnlessAuthorizedAsync(user, performedBy, ip, scope.Store, "Verify") is null;
+    /// <summary>
+    /// Records a completed press - one success audit row with the counts, and the pane's last-verified line - once
+    /// <paramref name="authority"/> allows it, asked as the last step before the record is written. Null when it was written;
+    /// otherwise the refusal, recorded as one, and nothing else written.
+    /// </summary>
+    public async Task<WriteRefusal?> RecordPressAsync(
+        WriteAuthority authority, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyReport report)
+    {
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record", () =>
+        {
+            RecordPress(performedBy, ip, scope, report);
+            return true;
+        });
+        if (sent.Refusal is not { } refused)
+            return null;
 
-    /// <summary>Records a completed press: one success audit row with the counts, and the pane's last-verified line.</summary>
-    public void RecordPress(string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyReport report)
+        _audit.LogSettingsSaveRefused(_logger, performedBy, ip, SectionOf(scope.Store), refused);
+        return refused;
+    }
+
+    // One success audit row with the counts, and the pane's last-verified line. Never throws.
+    private void RecordPress(string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyReport report)
     {
         try
         {
@@ -100,14 +115,13 @@ internal sealed class ModuleGroupVerifyActions
         _sectionAccess.ReadVerifyLast().GetValueOrDefault(scope.LastVerifiedKey);
 
     /// <summary>
-    /// Replace (plan C.2: the pane's picker and save path): authorized at the click and checked as offered; nothing is written
-    /// here - the page takes the grant out of its list and the admin picks the replacement and saves, through the save's own
-    /// checks, audit and ignore cleanup.
+    /// Replace (plan C.2: the pane's picker and save path): checked as offered, once the page's ask at the click has allowed
+    /// it; nothing is written here - the page takes the grant out of its list and the admin picks the replacement and saves,
+    /// through the save's own checks, audit and ignore cleanup.
     /// </summary>
-    public async Task<ModuleGroupVerifyActionResult> AuthorizeReplaceAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding)
+    public ModuleGroupVerifyActionResult OfferReplace(string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding)
     {
-        if (await RefuseUnlessReadyAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Replace) is { } refusal)
+        if (RefuseUnlessOffered(performedBy, ip, scope, item, finding, VerifyAction.Replace) is { } refusal)
             return refusal;
         return new ModuleGroupVerifyActionResult(true,
             "Pick the replacement in the search under this list and press Save. Until you save, nothing has changed.");
@@ -115,8 +129,8 @@ internal sealed class ModuleGroupVerifyActions
 
     /// <summary>Rename (LabelDrift): the display name stored for the grant's SID becomes the group's current name. Cosmetic.</summary>
     public Task<ModuleGroupVerifyActionResult> RenameAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding) =>
-        RunAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Rename, ignoresRaw: null, _ =>
+        WriteAuthority authority, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding) =>
+        RunAsync(authority, performedBy, ip, scope, item, finding, VerifyAction.Rename, ignoresRaw: null, _ =>
             string.IsNullOrWhiteSpace(finding.Detail)
                 ? ModuleGroupVerifyWriteOutcome.Refused(VerifyWriteStatus.RowChanged)
                 : scope.Store == VerifyIgnoreList.SectionAccessStore
@@ -128,8 +142,8 @@ internal sealed class ModuleGroupVerifyActions
 
     /// <summary>Convert (NotConverted, convertible): the grant stored by name becomes the SID its store's resolver found.</summary>
     public Task<ModuleGroupVerifyActionResult> ConvertAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding) =>
-        RunAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Convert, ignoresRaw: null, _ =>
+        WriteAuthority authority, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding) =>
+        RunAsync(authority, performedBy, ip, scope, item, finding, VerifyAction.Convert, ignoresRaw: null, _ =>
             finding.Resolution is not { Kind: VerifyResolutionKind.Convertible, Identifier: { } sid } resolution
                 ? ModuleGroupVerifyWriteOutcome.Refused(VerifyWriteStatus.RowChanged)
                 : scope.Store == VerifyIgnoreList.SectionAccessStore
@@ -140,8 +154,8 @@ internal sealed class ModuleGroupVerifyActions
 
     /// <summary>Remove: the grant and every ignore that names it, in one transaction.</summary>
     public Task<ModuleGroupVerifyActionResult> RemoveAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding, string? ignoresRaw) =>
-        RunAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Remove, ignoresRaw, ignores =>
+        WriteAuthority authority, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding, string? ignoresRaw) =>
+        RunAsync(authority, performedBy, ip, scope, item, finding, VerifyAction.Remove, ignoresRaw, ignores =>
             scope.Store == VerifyIgnoreList.SectionAccessStore
                 ? _sectionAccess.ApplyVerifyWrite(r => r.RemoveWithIgnores(
                     scope.Aliases, new GroupGrantRow(item.RowKey, item.StoredValue), item.SnapshotVersion, ignores))
@@ -149,46 +163,21 @@ internal sealed class ModuleGroupVerifyActions
 
     /// <summary>Ignore: records the finding after checking the grant under the write lock; changes no grant and no authorization.</summary>
     public Task<ModuleGroupVerifyActionResult> IgnoreAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding, string? ignoresRaw)
+        WriteAuthority authority, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding, string? ignoresRaw)
     {
         var entry = new VerifyIgnoreEntry(item.Store, item.RowKey, item.IdentifierOrText, finding.Kind.ToString(), finding.Observed,
             performedBy, DateTime.UtcNow.ToString("O"));
-        return RunAsync(user, performedBy, ip, scope, item, finding, VerifyAction.Ignore, ignoresRaw, ignores =>
+        return RunAsync(authority, performedBy, ip, scope, item, finding, VerifyAction.Ignore, ignoresRaw, ignores =>
             scope.Store == VerifyIgnoreList.SectionAccessStore
                 ? _sectionAccess.ApplyVerifyWrite(r => r.AddVerifyIgnore(
                     scope.Aliases, new GroupGrantRow(item.RowKey, item.StoredValue), entry, item.SnapshotVersion, ignores))
                 : _moduleAdmins.ApplyVerifyWrite(r => r.AddVerifyIgnore(scope.ModuleId, item.StoredValue, entry, item.SnapshotVersion, ignores)));
     }
 
-    private async Task<string?> RefuseUnlessAuthorizedAsync(ClaimsPrincipal user, string performedBy, string ip, string store, string action)
+    // An item of this pane, and an action its finding offers - or the refusal, audited.
+    private ModuleGroupVerifyActionResult? RefuseUnlessOffered(
+        string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding, VerifyAction action)
     {
-        var section = SectionOf(store);
-        AuthorizationResult result;
-        try
-        {
-            result = await _authorization.AuthorizeAsync(user, "AdminSettings");
-        }
-        catch (Exception ex)
-        {
-            return _audit.LogSettingsSaveException(_logger, performedBy, ip, section, ex,
-                $"Not done: the authorization check for {action} failed ({ex.Message}). Nothing was changed.");
-        }
-
-        if (result.Succeeded)
-            return null;
-
-        const string message = "Only global admins can act on Verify results here. Nothing was changed.";
-        _audit.LogSettingsSaveRefused(_logger, performedBy, ip, section, "Authorization", message);
-        return message;
-    }
-
-    // Authorized as a global admin, an item of this pane, and an action its finding offers - or the refusal, audited.
-    private async Task<ModuleGroupVerifyActionResult?> RefuseUnlessReadyAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding, VerifyAction action)
-    {
-        if (await RefuseUnlessAuthorizedAsync(user, performedBy, ip, scope.Store, action.ToString()) is { } refusal)
-            return new ModuleGroupVerifyActionResult(false, refusal);
-
         var inScope = string.Equals(item.Store, scope.Store, StringComparison.Ordinal)
             && (scope.Store == VerifyIgnoreList.SectionAccessStore
                 ? scope.Aliases.Contains(item.RowKey, StringComparer.OrdinalIgnoreCase)
@@ -203,25 +192,30 @@ internal sealed class ModuleGroupVerifyActions
         return null;
     }
 
+    // The page asked the click's permission first; this is its write. Each attempt is asked again as its last step.
     private async Task<ModuleGroupVerifyActionResult> RunAsync(
-        ClaimsPrincipal user, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding,
+        WriteAuthority authority, string performedBy, string ip, ModuleGroupVerifyScope scope, VerifyItem item, VerifyFinding finding,
         VerifyAction action, string? ignoresRaw, Func<string?, ModuleGroupVerifyWriteOutcome> write,
         string[]? before = null, string[]? after = null)
     {
-        if (await RefuseUnlessReadyAsync(user, performedBy, ip, scope, item, finding, action) is { } refusal)
+        if (RefuseUnlessOffered(performedBy, ip, scope, item, finding, action) is { } refusal)
             return refusal;
 
         var section = SectionOf(scope.Store);
-        ModuleGroupVerifyWriteOutcome outcome;
+        var described = $"a {scope.Store} Verify {action}";
+        SentWrite<ModuleGroupVerifyWriteOutcome> sent;
         try
         {
-            outcome = await Task.Run(() => write(ignoresRaw));
-            if (outcome.Status == VerifyWriteStatus.IgnoresChanged)
+            sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, described, () => write(ignoresRaw));
+            if (sent.Result is { Status: VerifyWriteStatus.IgnoresChanged })
             {
-                // B.3: the list changed since it was read beside the item. Read it again and try once more; the write re-checks
-                // the rows' version and the grant itself.
+                // B.3: the list changed since it was read beside the item, and the first attempt wrote nothing. The list is read
+                // again and the write rebuilt with it first; then the permission is asked again, as the retry's last step; the
+                // write re-checks the rows' version and the grant itself.
                 var fresh = ReadForVerify(scope)?.IgnoresRaw;
-                outcome = await Task.Run(() => write(fresh));
+                sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, described, () => write(fresh));
+                if (sent.Refusal is { } atTheRetry)
+                    sent = new SentWrite<ModuleGroupVerifyWriteOutcome>(ProtectedPrincipalVerifyActions.AtTheRetry(atTheRetry), null);
             }
         }
         catch (Exception ex)
@@ -230,6 +224,13 @@ internal sealed class ModuleGroupVerifyActions
             return new ModuleGroupVerifyActionResult(false, failure);
         }
 
+        if (sent.Refusal is { } refused)
+        {
+            _audit.LogSettingsSaveRefused(_logger, performedBy, ip, section, refused);
+            return new ModuleGroupVerifyActionResult(false, refused.Message);
+        }
+
+        var outcome = sent.Result!;
         if (outcome.Status != VerifyWriteStatus.Written)
         {
             var message = outcome.Status switch

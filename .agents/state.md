@@ -2519,6 +2519,108 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   by the open check (unchanged) and passes nothing at the gate. Two existing tests re-pointed their injected
   throw at the account read (subject and assertions unchanged). No review pass (repair): UNREVIEWED, not
   clean. STILL OPEN from this review: 4, 5, 6, 8 - the owner's decision (entry (dk)).
+  (dq) FAMILY H COMPLETE ON ITS BRANCH (`fix/recheck-before-write-2h`, three Opus agents; the third's tip
+  949e8abe; the supervisor merged master 2.37.69 in at d889a346 and its gate is running): the three Verify
+  services are handed a `WriteAuthority` by the page and ask nothing themselves; every `ApplyVerifyWrite`
+  attempt (the retry after `IgnoresChanged` included - the first attempt is rolled back whole inside the
+  store's transaction, so a refusal at the retry says nothing was written) and every `RecordPress` goes
+  through `SendOnPoolAsync`; Module Config's config pane uses the either-or; Replace's directory lookup runs
+  after the first ask; the settings-save tripwire finds a wrapped declaration and fails below a stated floor
+  (14); README's Admin Settings section rewritten for all three pages. FOUND, NOT REPAIRED:
+  `RefusalAuditTests.EveryRefusalReturnHasItsLogImmediatelyAbove` matches a refusal return on one line only
+  (Emergency Disable, AD Attribute Editor) - QUEUED.
+  (dr) PACKAGE W HANDED BACK (branch `fix/queue-w-deploy-backup`, dedf5a2d, NOT merged): `deploy.ps1`'s
+  upgrade path copies the binaries beside the site folder (`<site folder>.binaries.<timestamp>`, the mirror's
+  exclusions, so no runtime configuration) BEFORE the pool is stopped - a backup that fails stops the deploy
+  with nothing changed and the app still running; a mirror that started and did not complete is rolled back
+  from it and the deploy FAILS saying whether the restore succeeded, the pool left stopped either way; after a
+  successful deploy the newest backup is kept and older ones removed (a failed removal warns); `-PlanOnly`
+  describes all three and copies nothing. The script was never run: 12 new Pester tests over functions lifted
+  by AST, `TestDrive:` only; the whole Pester suite 715 passed; no new ScriptAnalyzer finding. The supervisor
+  read the diff: the flow is as stated; the agent is removing record references from its new comments. NOT
+  COVERED, on record: Ctrl+C during the mirror (no rollback); the fresh-install / `-Force` path (no backup);
+  the pool is not restarted after a successful rollback (start it by hand or re-run); pre-existing: a
+  `-PublishPath` ending in a separator puts the STAGING folder inside the site folder. Merge after family H,
+  then its one review. WHAT THE OWNER SEES AT HIS NEXT DEV DEPLOY: a new step "Backing up the binaries" before
+  "Stopping app pool", a sibling folder `<dev folder>.binaries.<timestamp>` (room for one extra copy of the
+  build is needed), and from the second deploy on "Older binaries backup removed".
+  (ds) THE PHASE 4 PLAN IS DRAFTED (`docs/OperationRunner-Plan.md` on branch `plan/operation-runner`, 03e26e24,
+  Fable planner, 557K tokens; NOT merged, NOT approved). Read against today's code it finds 49 write actions,
+  of which 9 fit one runner as they are; it proposes three fixes everywhere first (one trace scope properly
+  ended; one record for a check that throws before the write; one order - permission, then ticket) and then
+  the runner for the nine, and puts ONE choice to the owner: A, all four steps, or B, stop after the three
+  fixes. Its Codex plan review is running; its exec summary goes to the owner after that review and after his
+  open answer on the tab question - one question at a time. No code follows before his answer.
+  (dt) RE-CHECK BATCH 2, FAMILY H, THE ADMIN PAGES MERGED 87bdab26 (app 2.37.70 at ff1a98b8; no module version).
+  SUPERVISOR-GATED at d889a346 (master 2.37.69 merged in): build 17 warnings; 13029 xUnit = 12864 + 165;
+  format; diff-check; ASCII; merged tree identical outside `.agents`. What it holds is in entries (di), (dl)
+  and (dq). WITH THIS EVERY MUTATING PAGE THE SURVEY LISTED IS ON THE SHARED RE-CHECK except Admin Bulk Jobs'
+  and Comms-10k's job controls (package X, in flight). REVIEW RUNNING: Codex general pass on
+  3a0bf5ea..87bdab26 with the fail-open lens (these are writes to the app's own stores; no narrow directory
+  pass). OWNER'S DEV CHECKS for the admin pages: an Exchange Online Config connection save followed by Exchange
+  Online use works with the pool drained; an Admin Settings protected save with both Secret IDs changed stores
+  all three; enablement and log-level saves as before; as a module admin who is not a global admin - a config
+  save, an allowlist save and Verify with its actions work when the directory confirms the group and say
+  "Authorization could not be re-checked" when it cannot; section access adding a picked group stores the grant
+  and the display name; each Verify press writes its last-verified line and audit row; Replace on Admin
+  Settings still looks the entry up and replaces it; two administrators at once so one meets the ignore-list
+  retry - the action lands once.
+  (du) THE ADMIN PAGES' REVIEW RETURNED AND TRIAGED (no CRITICAL; 1 HIGH, 6 MEDIUM, 5 LOW; verbatim
+  `.agents/review/recheck-2h-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER 2.37.70 CARRIES
+  THESE UNTIL THE REPAIR MERGES. The HIGH: a module admin's grant removed while the directory lookup of the
+  final check is under way still confirms, so a config or allowlist save can go out on a withdrawn grant. Also
+  admitted: `RequiringEither` answers a second requirement of the same policy name too (no page composes them
+  today); an unreadable module-admin store shown as a denial; a Verify press audited before its summary's
+  write, whose failure is only logged; section access's display names failing silently and not retryable; a
+  refused pool drain audited under the wrong action; a row's address taken by the page-load account's name;
+  three LOW wording and audit points; two tests that could not fail. DECLINED (sixth time): the hop between
+  the ask's answer and the queued worker. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2h-repairs`,
+  worktree `d2hr`, `brief-d2h-repairs.md`, eleven items. No further Codex pass (spend rule): UNREVIEWED.
+  (dv) THE PHASE 4 PLAN'S REVIEW: DO NOT APPROVE (14 HIGH; verbatim
+  `.agents/review/operation-runner-plan-codex-2026-12-02.md`). The draft was NOT put to the owner; the planner
+  is writing revision 2, each finding checked against the code; one more plan review follows it. PACKAGE X:
+  the first agent finished the refusal-row convention (the builder gained `WithRefusalFields`; two rows changed
+  field ORDER only - the Event Log undo's and Migration's ticket refusal) and Admin Bulk Jobs' Cancel and
+  Remove through the shared send (Admin Bulk Jobs 1.2.6); a second agent (`brief-qx2.md`) has Comms-10k's job
+  controls, the two job submissions, the catalog searches and Migration's typed time.
+  (dw) PACKAGE W MERGED 74361f57 - `deploy.ps1` keeps and restores the binaries around an upgrade's mirror
+  (entry (dr) says what it does and what the owner sees). No app version (the script is not the app).
+  SUPERVISOR-GATED at c6133950 (master 2.37.70 merged in): build 17 warnings; 13029 xUnit (unchanged); format;
+  diff-check; ASCII; merged tree identical outside `.agents`; the agent's own PowerShell gates on its tip (the
+  whole Pester suite 715 passed, no new ScriptAnalyzer finding) stand - master changed no PowerShell file
+  after. REVIEW RUNNING: Codex general pass on 69d543ce..74361f57. UNTIL IT IS TRIAGED AND REPAIRED the owner
+  should not rely on the new rollback: the dev deployment waits for it.
+  (dx) PACKAGE W REVERTED ON MASTER (b86272e7, a revert of merge 74361f57). Its review (verbatim
+  `.agents/review/deploy-binaries-backup-codex-2026-12-02.md`) found 1 CRITICAL and 7 HIGH: the retention step
+  deletes any sibling folder whose name merely matches the backup's pattern; a site path with a dot segment
+  puts the backup inside the mirrored folder; the copies follow junctions; two deploys can prune each other's
+  rollback copy; a retry after a failed restore can later restore a mixed folder as good; a restore from an
+  incomplete copy deletes live files and says restored; a config database kept in the site folder outside
+  `config\` can be written back over the live one; a crashed robocopy's negative exit code passes as success.
+  `deploy.ps1`, its tests and README are again exactly as at 69d543ce - THE SCRIPT THE OWNER HAS BEEN RUNNING;
+  the dev deployment does not wait on this item. Go-item 15 STAYS OWED: it is redone on a written plan that
+  answers the thirteen findings, with a plan review and a code review before it merges (branch
+  `fix/queue-w-deploy-backup` kept as the starting point; not started yet). PROCESS DEVIATION, the
+  supervisor's: the revert commit's message was set with `git commit --amend` on the commit just made (not
+  pushed, message only) - an amend needs the owner's authority under AGENTS.md; do not do it again (use
+  `git revert --no-commit` and commit with the message).
+  (dy) TWO PLANS IN WORK, NEITHER MERGED NOR APPROVED. (1) THE PHASE 4 PLAN, REVISION 2
+  (`docs/OperationRunner-Plan.md` on branch `plan/operation-runner`, c5cd8a3a; the planner accepted all 15
+  findings of the first review, each checked at its lines): one order - permission, then ticket, with the
+  permission asked again immediately before any page looks a target up; ONE new audit action name,
+  `CheckFailedBeforeWrite`, for a check that fails unexpectedly before the click's first hand-over (a fixed
+  message, no error text; nothing existing renamed; where a page already handles a particular check failing,
+  that stays); a lifecycle rule for trace scopes (the "completed" line after the audit line); then a small
+  runner for five handlers behind six actions that are the same code today (DHCP authorise and remove; M365
+  group create, edit and delete; Named Locations delete) - no protected-target step, no trace scope of its
+  own; eight slices; slices 2 to 5 start only after packages X and Y merge. Two defects it will fix in scope:
+  Comms-10k records and mails "RefusedBeforeAnyChange" after its job was queued; Cloud Password Reset files
+  "NotAttempted" after the password was changed. ITS ONE QUESTION FOR THE OWNER: does any alert, dashboard or
+  mailbox rule outside the app depend on today's failure-mail subject, an audit action name, or where a
+  trace's "completed" line falls? The planner's own read: five handlers is above the threshold of three, and
+  marginal. Its SECOND Codex plan review is running; the exec summary goes to the owner after it, one question
+  at a time. (2) THE DEPLOY-BACKUP PLAN (`docs/DeployBinariesBackup-Plan.md`, branch
+  `plan/deploy-binaries-backup`, a Fable planner, `brief-pw.md`): in work.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2585,7 +2687,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.69). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.70). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

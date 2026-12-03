@@ -2149,3 +2149,110 @@ OUTCOME, session check slice 3 review, findings 1, 2, 3, 7, 9, 10 (2026-12-02): 
 disputed. Gates on the merged tree at 88a028f3 (12864 xUnit), MERGED 82ed5c05, app 2.37.69. No further Codex
 pass (spend rule): recorded UNREVIEWED, not clean. Findings 4, 5, 6 and 8 wait on the owner's decision about
 what a tab does after a check that could not be made (`.agents/state.md`, "OPEN OWNER DECISION").
+
+## Re-check batch 2, family H, the admin pages, merge 87bdab26 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 3a0bf5ea .. head
+87bdab26; 2026-12-02; one general pass with the fail-open lens; capability proof passed. Verbatim:
+`.agents/review/recheck-2h-codex-2026-12-02.md`.
+
+Result: no CRITICAL; 1 HIGH, 6 MEDIUM, 5 LOW. Found sound: the global-only saves use the plain policy; for the
+three stand-alone either-or uses a genuine alternative grant is enough, two definite denials refuse, an
+unverified alternative cannot grant; no page path gives a delegated module admin the global-only status,
+section-access or module-admin saves; each Verify retry asks afresh after the first transaction rolled back; a
+refusal before the first Secret ID skips the second; a refused pool drain keeps the saved connection settings
+and warns; the tripwire's new matcher finds the wrapped declaration and all 14 saves.
+Triage by the supervisor (2026-12-02):
+
+- 1 (HIGH, ADMITTED in part): the delegated grant is confirmed against the list of the module's admin groups
+  captured BEFORE the directory wait; a grant removed during the wait still confirms. The list is read again
+  after a wait and the confirmation held against it. DECLINED (the sixth time): the hop between the ask's
+  answer and the queued worker, and a check inside the write's transaction.
+- 2 (MEDIUM, ADMITTED): `RequiringEither` installs its either-or as the authorization service of the WHOLE
+  derived permission, so a second, plain requirement of the same policy name (or an `Also` that asks it) is
+  answered by the either-or too. No page composes them today. The alternative is held on its own requirement.
+- 3 (MEDIUM, ADMITTED): a module-admin store that cannot be read is answered "refused" and shown as a denial.
+  It is "could not be re-checked".
+- 4 (MEDIUM, ADMITTED): a Verify press writes its audit row and then its last-verified line, and a failure of
+  that write is only logged. The line is written first and the row and the page say whether it was saved.
+- 5 (MEDIUM, ADMITTED): section access's display-name write swallows a store failure (the page says "Section
+  access saved.") and after a partial save the baseline moves, so Save cannot retry the names. The real outcome
+  is returned and the names stay pending.
+- 6 (MEDIUM, ADMITTED): a pool drain refused at its ask is audited by the general settings-refusal helper
+  under another action name, as a failed settings change. It is recorded under the drain's own action.
+- 7 (MEDIUM, ADMITTED): the audit row's IP is looked up by the page-load account's name while the row names
+  the account the ask read. The circuit's own address is used.
+- 8 (LOW, ADMITTED): the log-level save's "previous value" is read before the ask.
+- 9 (LOW, ADMITTED): the Graph Secret ID refusal does not say the first Secret ID was saved.
+- 10 (LOW, ADMITTED): README says an ask does not re-read directory membership (it may, since the session
+  check's slice 2); the Verify tips say "Reads only" though a press saves its summary.
+- 11, 12 (LOW, ADMITTED): the audit tripwire skips refusal returns that carry a value; a test takes an
+  unreadable store for "nothing written".
+
+Repairs: one Opus agent (`brief-d2h-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
+
+## The phase 4 plan (docs/OperationRunner-Plan.md, draft 03e26e24) - cross-family (Codex) plan review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base def601fa .. head
+03e26e24; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/operation-runner-plan-codex-2026-12-02.md`.
+
+Verdict: DO NOT APPROVE THIS DRAFT. 14 HIGH, 1 MEDIUM, against the plan's claims and its exec summary: the
+inventory count (49 / 9 / 40) does not add up and mixes units; "permission, then ticket" opens a window on
+pages that asked the permission after the awaited ticket check (a protection verdict disclosed, a mail sent,
+on a permission since withdrawn) and loses the plain missing-ticket message during a directory outage; the
+"refuse what needs no lookup first" step would drop audit rows some pages write today; the runner's ticket
+switch could weaken a gate, and Cloud Password Reset's own validator is not the ordinary gate; the owner's
+recorded words are "one action name for a check that throws before the write" and the draft standardises a
+field instead; a raw exception message in the banner and audit discloses what some modules withhold; "nothing
+was changed" is untrue after a job was queued, after a first of two writes, or after a password was changed
+and its delivery failed; the runner can turn a known outcome into "not confirmed" (a throw while building the
+mail) or invent uncertainty before a request was sent; none of the nine "fits as it is" without changing a
+row, a mail or a timing (Risky Users and Out of Office least of all); the summary's "you stop getting failed
+mails" is untrue of several paths and one gains a mail; the trace change can record success for a failed
+Account Lockout sweep and let steps follow the completion; the trace and the audit can name different
+operators; the runner under `Services/` fails the existing tripwire that no service asks a permission on its
+own. Found sound: permission before an external ticket lookup as an opening; keeping the service's own last
+ask; keeping multi-write, staged and job-owned work out of a simple runner; the three protection exemptions
+exactly as ruled. The reviewer adds that the owner's November ruling and the approved outline's limit ("a
+module is not moved if its flow does not fit") already decide the question the draft puts to him as A or B.
+
+Supervisor (2026-12-02): the draft is NOT put to the owner. It goes back to the planner for revision 2: each
+finding checked against the code by the planner (accepted, or disputed with the lines), the supervisor then
+checks the disputed ones; the corrected plan gets one more plan review before its exec summary goes to him.
+
+## Package W, deploy.ps1's binaries backup and rollback, merge 74361f57 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 69d543ce .. head
+74361f57; 2026-12-02; one general pass; capability proof passed. Verbatim:
+`.agents/review/deploy-binaries-backup-codex-2026-12-02.md`.
+
+Result: 1 CRITICAL, 7 HIGH, 4 MEDIUM, 1 LOW. Found sound: for ordinary disjoint folders the copy directions
+and the exclusions are right; the backup is taken before the pool stops and its ordinary failure throws before
+a stop is asked; an ordinary failed mirror reaches the rollback, leaves the pool stopped and fails the deploy;
+a failure after a complete mirror is not rolled back; the fresh-install branch is untouched; `-PlanOnly`
+copies nothing; ASCII; no environment literal added.
+Triage by the supervisor (2026-12-02): every finding is ADMITTED in substance - none depends on this
+environment's shape, and the script runs on a host that serves production.
+- 1 (CRITICAL): retention deletes, recursively and with no exclusions, any sibling folder whose NAME matches
+  `<site leaf>.binaries.<14 digits>` - one an administrator made, or one another site is served from.
+- 2 (HIGH): a site path spelled with a dot segment puts the backup inside the folder being mirrored.
+- 3 (HIGH): the copies follow junctions out of the site folder.
+- 4 (HIGH): two deploys of one site can prune each other's rollback copy; a name collision within a second.
+- 5 (HIGH): after a failed restore, a retry backs up the mixed folder and can later "restore" it as good.
+- 6 (HIGH): a restore from a backup that lost a file deletes the live copy and still says restored.
+- 7 (HIGH): a config database kept inside the site folder outside `config\` is copied and can be written
+  back over the live one.
+- 8 (HIGH): a negative native exit code (a crashed robocopy) passes the "8 or more" test as success.
+- 9 to 13 (MEDIUM, LOW): restored files lose explicit permissions; a mirror that never launched triggers the
+  rollback; the failure message can name a backup that is not there and prints an unquoted command; retention
+  runs before the last checks that can still fail the deploy; the plan and README overstate "nothing changed".
+
+OUTCOME: NOT repaired in place. The merge was REVERTED on master (b86272e7): the tree outside `.agents` is
+again what it was at 69d543ce, and `deploy.ps1` is the script the owner has been running. The item (the
+owner's go-item 15) stays owed and is redone on a written plan that answers these thirteen findings (a record
+of the backups the script itself made, bound to the site; resolved paths and refusal of overlap; a
+reparse-point policy; one deploy of a site at a time; an inventory checked before a destructive restore; the
+database's resolved path; exit codes 0 to 7 only), with a plan review and a code review before it merges.
+The branch `fix/queue-w-deploy-backup` is kept as the starting point.

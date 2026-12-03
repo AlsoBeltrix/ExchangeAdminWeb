@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text.Json;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
@@ -64,9 +63,10 @@ public sealed class DirectoryObjectVerifyStoreTests : IDisposable
         Assert.Single(workset.Items, i => i.RowKey == kind && i.StoredValue == value);
 
     private ProtectedPrincipalVerifyActions Actions(ProtectedPrincipalService? service = null) =>
-        new(service ?? _h.ProtectedPrincipals, _h.Authorization, _h.Audit, NullLogger.Instance);
+        new(service ?? _h.ProtectedPrincipals, _h.Audit, NullLogger.Instance);
 
-    private ClaimsPrincipal Admin => new(new ClaimsIdentity([new Claim(ClaimTypes.Name, _h.AdminName)], "test"));
+    // What the page hands the service for the clicking admin: the Admin Settings policy, asked as each write's last step.
+    private WriteAuthority Admin => SettingsRecheck.Authority(_h);
 
     private IReadOnlyList<JsonElement> VerifyRecords() =>
         _h.AuditEvents().Where(e => e.TryGetProperty("section", out var s) && s.GetString() == Section).ToList();

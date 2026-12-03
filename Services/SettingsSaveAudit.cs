@@ -45,6 +45,23 @@ public static class SettingsSaveAudit
     }
 
     /// <summary>
+    /// Records a settings save refused at an authorization ask, as every write's refusal is recorded: what refused
+    /// (<see cref="WriteRefusal.Extra"/> - its step, <c>mutationAttempted</c> false, and <c>foundAtRecheck</c> for one
+    /// found at a re-check) and the refusal's own words, or <paramref name="reason"/> where a write of the same save was
+    /// made before it and the record says what was and was not done. Never throws.
+    /// </summary>
+    public static void LogSettingsSaveRefused(
+        this AuditService audit,
+        ILogger logger,
+        string performedBy,
+        string ip,
+        string section,
+        WriteRefusal refusal,
+        string? reason = null,
+        IReadOnlyCollection<string>? sections = null) =>
+        Write(audit, logger, performedBy, ip, section, reason ?? refusal.Recorded, sections, refusal.Extra());
+
+    /// <summary>
     /// Records a settings save that failed with an exception. Neither refusal field. Never throws.
     /// </summary>
     public static void LogSettingsSaveFailed(

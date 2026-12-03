@@ -121,6 +121,148 @@ public sealed class AuthorizationRecheckTests
         Assert.Equal("LevelCheck", refusal.RefusedAt);
     }
 
+    // ---- either a policy or an alternative (RequiringEither) -------------------------------------------------
+
+    private const string EitherPolicy = "AdminSettings";
+    private const string NeitherHeld = "You are not authorized to configure this module.";
+    private const string NeitherRecorded = "Authorization denied - neither the policy nor the module admin grant";
+
+    // A permission that needs EitherPolicy or the alternative, over an authorization service that answers each policy by
+    // the state stateOf gives it: held, denied, unreadable (failed on a store that could not be read) or throws.
+    private static WritePermission Either(
+        Func<string, string> stateOf, Func<WriteAsk, Task<WriteRefusal?>> otherwise,
+        ExchangeAdminWeb.Authorization.CircuitRevocation? revocation = null)
+    {
+        var authState = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(
+            new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(WriteAuthorityStandIn.Operator())));
+        var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(call => stateOf(call.ArgAt<string>(2)) switch
+            {
+                "held" => Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()),
+                "denied" => Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed()),
+                "unreadable" => Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Failed(
+                    Microsoft.AspNetCore.Authorization.AuthorizationFailure.Failed(
+                        [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(
+                            Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationHandler>(), "The policy's groups could not be read.")]))),
+                "throws" => Task.FromException<Microsoft.AspNetCore.Authorization.AuthorizationResult>(
+                    new InvalidOperationException("the authorization store could not be read")),
+                var other => throw new ArgumentOutOfRangeException(nameof(stateOf), other, null),
+            });
+        return new WritePermission(authState, authorization, revocation ?? new ExchangeAdminWeb.Authorization.CircuitRevocation(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "an either-or write")
+            .RequiringEither(EitherPolicy, otherwise, NeitherHeld, NeitherRecorded);
+    }
+
+    // The alternative's answer: confirmed (it grants), refused, unverified (it could not be decided), or it throws.
+    private static Func<WriteAsk, Task<WriteRefusal?>> Alternative(string answer, List<string?> asked) => async ask =>
+    {
+        asked.Add(ask.Operator.Identity?.Name);
+        await Task.Yield();
+        return answer switch
+        {
+            "confirmed" => null,
+            "refused" => new WriteRefusal("Not a module admin.", WriteRefusal.AuthorizationStep),
+            "unverified" => new WriteRefusal(AuthorizationRecheck.UnreadableNothingWritten, WriteRefusal.AuthorizationStep),
+            "throws" => throw new InvalidOperationException("the directory could not be asked"),
+            _ => throw new ArgumentOutOfRangeException(nameof(answer), answer, null),
+        };
+    };
+
+    // Every combination of the policy's answer and the alternative's, at the page's own ask and at the write's: held by
+    // either - granted; the policy denied and the alternative refused - the denial, in the permission's words; a part that
+    // could not be read without the other granting - the ask could not be made, never a denial, never a grant. The
+    // alternative is asked only of an operator who does not hold the policy.
+    [Theory]
+    [InlineData("held", "confirmed", "granted")]
+    [InlineData("held", "refused", "granted")]
+    [InlineData("held", "unverified", "granted")]
+    [InlineData("held", "throws", "granted")]
+    [InlineData("denied", "confirmed", "granted")]
+    [InlineData("denied", "refused", "denied")]
+    [InlineData("denied", "unverified", "not made")]
+    [InlineData("denied", "throws", "not made")]
+    [InlineData("unreadable", "confirmed", "granted")]
+    [InlineData("unreadable", "refused", "not made")]
+    [InlineData("unreadable", "unverified", "not made")]
+    [InlineData("unreadable", "throws", "not made")]
+    [InlineData("throws", "confirmed", "granted")]
+    [InlineData("throws", "refused", "not made")]
+    public async Task RequiringEither_IsHeldByEither_DeniedOnlyWhenBothRefuse_AndOtherwiseCouldNotBeMade(
+        string policy, string alternative, string expected)
+    {
+        var asked = new List<string?>();
+        var permission = Either(_ => policy, Alternative(alternative, asked));
+
+        var first = await permission.AskOperatorAsync();
+        var atTheWrite = await permission.ForTarget(TargetProtection.NotAPrincipal("a test store")).AskAsync();
+
+        Assert.Equal(policy == "held" ? Array.Empty<string?>() : ["CONTOSO\\operator", "CONTOSO\\operator"], asked);
+        switch (expected)
+        {
+            case "granted":
+                Assert.True(first.Granted);
+                Assert.Null(atTheWrite);
+                break;
+            case "denied":
+                Assert.False(first.Granted);
+                Assert.Equal(NeitherHeld, first.Refusal.Message);
+                Assert.Equal(NeitherRecorded, first.Refusal.Recorded);
+                Assert.False(first.Refusal.CouldNotBeMade);
+                Assert.NotNull(atTheWrite);
+                Assert.Equal(NeitherHeld, atTheWrite.Message);
+                Assert.Equal(WriteRefusal.AuthorizationStep, atTheWrite.RefusedAt);
+                Assert.False(atTheWrite.CouldNotBeMade);
+                Assert.True(atTheWrite.AtRecheck);
+                break;
+            default:
+                Assert.False(first.Granted);
+                Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, first.Refusal.Message);
+                Assert.True(first.Refusal.CouldNotBeMade);
+                Assert.NotNull(atTheWrite);
+                Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, atTheWrite.Message);
+                Assert.True(atTheWrite.CouldNotBeMade);
+                Assert.True(atTheWrite.AtRecheck);
+                break;
+        }
+    }
+
+    // Only the policy named is the either-or: another policy the permission requires must still hold, whatever the
+    // alternative answers.
+    [Fact]
+    public async Task RequiringEither_LeavesEveryOtherPolicyRequired()
+    {
+        var asked = new List<string?>();
+        var authority = Either(_ => "denied", Alternative("confirmed", asked))
+            .Requiring("Another", "The other permission is not held.")
+            .ForTarget(TargetProtection.NotAPrincipal("a test store"));
+
+        var refusal = await authority.AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal("The other permission is not held.", refusal.Message);
+        Assert.Single(asked);
+    }
+
+    // A circuit marked revoked refuses before either is asked, in the permission's words: the alternative does not grant
+    // what the mark has withdrawn.
+    [Fact]
+    public async Task RequiringEither_OnACircuitMarkedRevoked_Refuses_AndAsksNeither()
+    {
+        var revocation = new ExchangeAdminWeb.Authorization.CircuitRevocation();
+        revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+        var asked = new List<string?>();
+        var permission = Either(_ => "denied", Alternative("confirmed", asked), revocation);
+
+        var first = await permission.AskOperatorAsync();
+
+        Assert.False(first.Granted);
+        Assert.Equal(NeitherHeld, first.Refusal.Message);
+        Assert.False(first.Refusal.CouldNotBeMade);
+        Assert.Empty(asked);
+    }
+
     // The first ask of a permission is the write's check; every later one, of it or of its authority, is a re-check,
     // and a refusal says which it was.
     [Fact]

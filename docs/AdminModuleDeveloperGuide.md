@@ -1036,7 +1036,19 @@ its target `TargetProtection.NotAPrincipal`; and both CSV applies' job submissio
 ask read) and Comms-10k (its replace's job submission, asked through `AuthorizationRecheck.SendAsync` as the last
 step before the enqueue, the job's owner and snapshot from the account that ask read; and a job's cancel and removal,
 each asked again at the job store's write through `SendAsync`; no protected-principal check of either kind,
-`TargetProtection.NotAPrincipal`). Every other
+`TargetProtection.NotAPrincipal`) and the three administration pages, whose writes go to the app's own configuration store, each through
+`AuthorizationRecheck.SendOnPoolAsync` with `TargetProtection.NotAPrincipal` after everything it needs was read,
+confirmed and built, the page's first ask kept so a refused operator causes no read, directory lookup or vault read:
+Exchange Online Config (the status save, the connection save, and the connection pool's drain after it as a write of
+its own), Admin Settings (module enablement, the log level, the protection rules and each Secret ID after them, the
+Secret ID's vault comparisons made before its ask) and Module Configuration (the configuration values and the
+attribute allowlist on the `AdminSettings` policy or the module's admin grant - `WritePermission.RequiringEither`
+over `ModuleAdminAccess`, a grant the directory cannot confirm being a check that could not be made - and module
+status, section access with its group display names asked again as a second write, and module admins after the
+directory confirmation, on the policy), and the Verify actions of Admin Settings and Module Configuration (the page
+asks the click's permission, Replace before its directory lookup, and hands the service a `WriteAuthority`; each
+attempt of an action - the retry after the ignore list changed included, whose first attempt the store rolled back
+whole - and each press's record is asked through `SendOnPoolAsync`). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete
