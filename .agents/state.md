@@ -20,10 +20,10 @@ at the tip.
 
 - Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13756 passed and Pester 752 passed, 0 failed (from a fresh shell),
-  both SUPERVISOR-RUN on `38c098a7` (package CC with master merged in; merged as `57883a68`, merged tree equal
-  to that tip); Release build 0 errors; format, diff-check and ASCII clean (same tip). The build's warning
-  count was last read as 17 on `82c88014`.
+- Last gates, as of the commits named: xUnit 13764 passed and Pester 752 passed, 0 failed (from a fresh shell),
+  both SUPERVISOR-RUN on `166b3730` (package BB's review repairs with master merged in; merged as `13452261`,
+  merged tree equal to that tip); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean
+  (same tip).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
   No entry records a deployment since; the entries of 2026-12-01 say nothing was deployed by the session.
@@ -805,7 +805,8 @@ Migration:
 Conference Rooms:
 - A stored blank mail tip setting reads as blank though the field help says blank uses the built-in text; README
   and a test say a stored blank means no tip - help and README disagree, so it is OWNER DECISION 6 (section 3).
-- Administrator mails for a run that wrote part (package BB stopped on it, `84a8c7e2`): a single apply's mail
+- IN FLIGHT as package DD (section 8). Administrator mails for a run that wrote part (package BB stopped on it,
+  `84a8c7e2`; its reviews rate it HIGH): a single apply's mail
   says FAILED or NOT CONFIRMED even when it wrote part; a job with some rows written and some failed is mailed
   FAILED; the job summary does not count rows not attempted. The banner is already right. Repairing it changes
   the shared test harness's reading of administrator notices and about 30 expectations - queued as its own
@@ -947,9 +948,11 @@ As of `ef66da3b`.
   done: the stored blank mail tip (owner decision 6) and the administrator mails for a part-written run
   (section 5). Its ONE blind review (general `qbb`, and the narrow write pass `qbb-writes`, range
   `1a7abc5c..84a8c7e2`) returned NOT CLEAN, the two passes agreeing
-  (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): six
-  repairs are with the same agent on `fix/queue-bb-repairs` (worktree `qbb2`); no further pass after them.
-  NEXT PACKAGE (DD, no agent yet, after those repairs merge - same files): a part-written Conference Rooms apply
+  (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): its six
+  repairs MERGED as `13452261` (Conference Rooms 2.22.12; UNREVIEWED - gates and guard proofs only).
+  IN FLIGHT, package DD (one Opus agent, `fix/queue-dd-cr-partial`, worktree `qdd`, `brief-qdd.md`, dispatched
+  from `13452261`; a new change - one blind review and the write pass after it merges): a part-written
+  Conference Rooms apply
   is mailed PARTIAL through the existing notice states; its audit row keeps the three published result values
   and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
   success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
@@ -1234,9 +1237,9 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `82c88014` (merged as `80638b4c`): 13756 xUnit passed (SUPERVISOR-RUN); Release build 0
+- Full suite as of `166b3730` (merged as `13452261`): 13764 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
-- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `38c098a7` (merged as `57883a68`).
+- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
