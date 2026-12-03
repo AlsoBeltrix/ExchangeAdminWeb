@@ -669,6 +669,47 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     }
 #pragma warning restore BL0006
 
+    // ---- the actor of an operation ----
+
+    // An apply held at its first write while the circuit, reconnected under another account, uses a job control: that
+    // click's ask reads the other account, and the apply's row, trace and mail still name the account that started it.
+    [Fact]
+    public async Task AJobControlClickedByAnotherAccountMidApply_DoesNotRenameTheApplysActor()
+    {
+        const string Intruder = @"CONTOSO\intruder";
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim();
+        _h.AtCall = command =>
+        {
+            if (command != "Set-Place")
+                return;
+            reached.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        var apply = RecheckBeforeWriteHarness.Call(_page.Value, "SetupSingleRoom");
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        typeof(RecheckBeforeWriteHarness).GetProperty(nameof(RecheckBeforeWriteHarness.CurrentOperator))!
+            .SetValue(_r, RecheckBeforeWriteHarness.SignedIn(Intruder, "S-1-5-21-1000-2000-3000-1009"));
+        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+        {
+            Id = "j1", ModuleId = "ConferenceRooms", JobType = "SetMetadata_Bulk", Ticket = RecheckBeforeWriteHarness.Ticket,
+            SubmittedBy = RecheckBeforeWriteHarness.Operator, SubmittedIp = "10.0.0.5", PayloadJson = "{}", SubmittedAtUtc = DateTime.UtcNow,
+        };
+        // No job store is handed to this page: the control's ask is what matters here, and its store call then fails.
+        await Assert.ThrowsAnyAsync<Exception>(() => RecheckBeforeWriteHarness.Call(_page.Value, "CancelJob", job));
+        release.Set();
+        await apply.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Contains("Set-Place", Sent());
+        var row = Assert.Single(FinderRows());
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+        var mail = Assert.Single(_r.Email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+        Assert.Equal(RecheckBeforeWriteHarness.Operator, mail.GetArguments()[0]);
+        // The job control's own row is the other account's.
+        Assert.Equal("intruder", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows(), r => RecheckBeforeWriteHarness.Text(r, "action") == "ConferenceRooms_CancelBulkJob"), "user"));
+    }
+
     // ---- the claim after the trace ----
 
     // The trace step a write writes before it is sent is a file write under a lock, and may wait: a circuit revoked while

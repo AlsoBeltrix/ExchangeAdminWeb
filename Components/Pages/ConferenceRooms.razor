@@ -825,7 +825,8 @@
     // kd-5: Cancel audited as Remove is, from the RENDERED row; kd-27: both re-check access first, the denial audited.
     private async Task CancelJob(ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        if (await JobControlAllowedAsync("ConferenceRooms_CancelBulkJob", job) is not { } permission) return;
+        if (await JobControlAllowedAsync("ConferenceRooms_CancelBulkJob", job) is not { } first) return;
+        var (permission, actor) = (first.Permission, first.Actor);
         var cancelled = false;
         string? error = "The job was not cancelled: it had already finished, or it no longer exists.";
         string? refusedAt = null;
@@ -852,10 +853,10 @@
         }
         finally
         {
-            AuditJobControl("ConferenceRooms_CancelBulkJob", job, cancelled, error, refusedAt);
+            AuditJobControl("ConferenceRooms_CancelBulkJob", job, cancelled, error, refusedAt, actor);
         }
     }
-    private async Task<WritePermission?> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
+    private async Task<OperationAsk?> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
         return await FirstAskAsync(refusal => AuditJobControl(action, job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt));
     }
@@ -944,7 +945,8 @@
     // async Task so it can await the reporting reload; the markup lambda at :575 is unchanged.
     private async Task RemoveJob(ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        if (await JobControlAllowedAsync("ConferenceRooms_RemoveBulkJob", job) is not { } permission) return;
+        if (await JobControlAllowedAsync("ConferenceRooms_RemoveBulkJob", job) is not { } first) return;
+        var (permission, actor) = (first.Permission, first.Actor);
 
         // kd-78. A removal that did not happen says why, in the banner and in the row, and the row carries kd-32's refusal
         // fields - the job's state refused it, nothing was changed - in Admin Bulk Jobs' words (kd-54). The reason is the
@@ -968,7 +970,7 @@
                 });
             if (sent.Refusal is { } refusal)
             {
-                AuditJobControl("ConferenceRooms_RemoveBulkJob", job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt);
+                AuditJobControl("ConferenceRooms_RemoveBulkJob", job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt, actor: actor);
                 result = new RoomOperationResult { Success = false, Message = refusal.Message };
                 return;
             }
@@ -977,7 +979,7 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Bulk job {JobId} could not be removed", job.Id);
-            AuditJobControl("ConferenceRooms_RemoveBulkJob", job, success: false, $"The removal could not be completed: {ex.GetType().Name}: {ex.Message}");
+            AuditJobControl("ConferenceRooms_RemoveBulkJob", job, success: false, $"The removal could not be completed: {ex.GetType().Name}: {ex.Message}", actor: actor);
             result = new RoomOperationResult { Success = false, Message = $"The removal of the {JobKindLabel(job)} job could not be completed." };
             return;
         }
@@ -989,7 +991,7 @@
         };
 
         AuditJobControl("ConferenceRooms_RemoveBulkJob", job, removed,
-            because is null ? null : $"The job was not removed: {because}", because is null ? null : "JobState");
+            because is null ? null : $"The job was not removed: {because}", because is null ? null : "JobState", actor);
         if (because is not null)
             result = new RoomOperationResult { Success = false, Message = $"Could not remove the {JobKindLabel(job)} job - {because}" };
 
@@ -1015,11 +1017,11 @@
         }
     }
     private void AuditJobControl(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job, bool success, string? error,
-        string? refusedAt = null)
+        string? refusedAt = null, string? actor = null)
     {
         try
         {
-            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target: job.Id, success: success,
+            Audit.LogConferenceRoomAction(actor ?? currentUser, clientIpAddress, action, target: job.Id, success: success,
                 ticketNumber: job.Ticket ?? "", errorDetail: error,
                 oldValues: new Dictionary<string, object?> { ["JobType"] = job.JobType, ["Status"] = job.Status.ToString(),
                     ["SubmittedBy"] = job.SubmittedBy, ["SubmittedAtUtc"] = job.SubmittedAtUtc, ["TotalRows"] = job.TotalRows },
@@ -1121,6 +1123,8 @@
         RoomOperationResult? completed = null;
         using var activity = Progress.Begin(
             "Conference Rooms", $"Updating {email}", ActivitySize.Unknown.TakingTheCancel()); // kd-58 3.8a: the setup takes the cancel before Set-Place (kd-59, kd-73, kd-75, kd-58 A8)
+        // The account the operation's first ask reads, for its rows, its trace and its mail: another click's ask cannot change it.
+        var actor = currentUser;
 
         try
         {
@@ -1133,8 +1137,9 @@
 
             // The operation's first ask, before the room is bound: refused, nothing is read or written for this operator.
             // The service asks the same permission again immediately before each write it sends.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusal)) is not { } permission) return;
-            var authority = RoomAuthority(permission);
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusal)) is not { } first) return;
+            actor = first.Actor;
+            var authority = RoomAuthority(first.Permission);
 
             // Room binding: the metadata write runs only inside onBound, so a target with no room to
             // bind never reaches old-value capture, the trace scope, or Set-Place. A refusal is
@@ -1144,7 +1149,7 @@
             result = completed = await RoomBinder.BindThenRunAsync(email,
                 onRefused: refusal =>
                 {
-                    AuditFinderAction(email, false, ticket, refusal.AuditDetail);
+                    AuditFinderAction(email, false, ticket, refusal.AuditDetail, actor: actor);
                     return new RoomOperationResult { Email = email, Success = false, Message = refusal.Message };
                 },
                 onBound: async room =>
@@ -1164,7 +1169,7 @@
                     // separate - one is for reading afterwards, the other for watching now - and
                     // treating the trace as if it were the second is how a live Set-Place shipped
                     // with the bar reading Idle on the Type handler.
-                    using var op = OpTrace.BeginOperation("ConferenceRooms", "SetMetadata", currentUser, clientIpAddress, email, ticket);
+                    using var op = OpTrace.BeginOperation("ConferenceRooms", "SetMetadata", actor, clientIpAddress, email, ticket);
 
                     var r = await RoomService.SetRoomMetadataAndListAsync(
                         email, room, cityName, buildingName, seats,
@@ -1177,15 +1182,15 @@
                     // refusal it is, mailed to no one. One refused after a write is the partial the row records below.
                     if (r.RecheckRefusal is { } refusedFirst && !r.Partial)
                     {
-                        AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusedFirst);
+                        AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusedFirst, actor);
                         return r;
                     }
 
                     AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
-                        undetermined: r.Undetermined); // a City/State/Country write whose read-back could not be made is filed Undetermined
+                        undetermined: r.Undetermined, actor: actor); // a City/State/Country write whose read-back could not be made is filed Undetermined
                     // A row whose outcome is not known is mailed as that, not as a failure.
                     await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed,
-                        outcomeUnknown: r.Undetermined);
+                        outcomeUnknown: r.Undetermined, actor: actor);
                     return r;
                 });
         }
@@ -1196,14 +1201,14 @@
             // in the app's phrase for a cancel (kd-57), and the administrators told as for a failed row. Any other cancellation fails, below.
             var cancelled = $"{AuditService.CancelledByTheOperator}. Nothing was written.";
             result = completed = new RoomOperationResult { Email = email, Success = false, Message = cancelled };
-            AuditFinderAction(email, false, ticket, cancelled, cancelled: true);
-            await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, false, ticket, cancelled);
+            AuditFinderAction(email, false, ticket, cancelled, cancelled: true, actor: actor);
+            await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, false, ticket, cancelled, actor: actor);
         }
         catch (Exception ex)
         {
             result = completed = new RoomOperationResult { Email = email, Success = false, Message = ex.Message };
-            AuditFinderAction(email, false, ticket, ex.Message);
-            await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, false, ticket, ex.Message);
+            AuditFinderAction(email, false, ticket, ex.Message, actor: actor);
+            await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, false, ticket, ex.Message, actor: actor);
         }
         finally
         {
@@ -1402,6 +1407,8 @@
         // one: kd-80's note that the job list could not be refreshed is the banner's alone, as the bar is the submit's.
         RoomOperationResult? completed = null;
 
+        // The account the operation's first ask reads, for its rows: another click's ask cannot change it.
+        var actor = currentUser;
         try
         {
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -1413,12 +1420,14 @@
             WriteRefusal? refused = null;
             // The operation's first ask, kept before the rows are counted so a refused operator is refused first, as before.
             // The submission asks the same permission again as its last step, immediately before the enqueue.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal)) is not { } permission)
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal)) is not { } first)
             {
                 // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
                 completed = new RoomOperationResult { Success = false, Message = refused!.Message };
                 return;
             }
+            var permission = first.Permission;
+            actor = first.Actor;
 
             // Submit only rows that resolved in the preview (same guard the old inline loop applied).
             var rows = csvRows
@@ -1444,7 +1453,7 @@
             {
                 // Refused at the submission's ask: nothing was queued.
                 result = completed = new RoomOperationResult { Success = false, Message = submitRefused.Message };
-                AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, submitRefused);
+                AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, submitRefused, actor);
                 return;
             }
 
@@ -1478,7 +1487,7 @@
         catch (Exception ex)
         {
             result = completed = new RoomOperationResult { Success = false, Message = ex.Message };
-            AuditFinderAction("(bulk)", false, ticket, ex.Message);
+            AuditFinderAction("(bulk)", false, ticket, ex.Message, actor: actor);
         }
         finally
         {
@@ -1538,6 +1547,8 @@
         RoomOperationResult? completed = null;
         using var activity = Progress.Begin(
             "Conference Rooms", $"Setting the type for {email}", ActivitySize.Steps(3));
+        // The account the operation's first ask reads, for its rows, its trace and its mail: another click's ask cannot change it.
+        var actor = currentUser;
 
         try
         {
@@ -1555,13 +1566,14 @@
             // trap the local exists to avoid. The activity ends as a non-success with no message;
             // the banner carries the reason.
             // The service asks the same permission again immediately before each write it sends.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal)) is not { } permission) return;
-            var authority = RoomAuthority(permission);
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal)) is not { } first) return;
+            actor = first.Actor;
+            var authority = RoomAuthority(first.Permission);
 
             if (!RoomTypeNames.TryParse(typeName, ignoreCase: false, out var roomType))
             {
                 result = completed = new RoomOperationResult { Email = email, Success = false, Message = $"Invalid room type: {typeName}. Nothing was written." };
-                AuditRefusal("ConferenceRooms_SetType", email, ticket, completed.Message, "Validation"); return; // kd-29: the refusal row
+                AuditRefusal("ConferenceRooms_SetType", email, ticket, completed.Message, "Validation", actor); return; // kd-29: the refusal row
             }
 
             // Room binding: the write runs only inside onBound, so a target with no room to bind
@@ -1570,12 +1582,12 @@
             result = completed = await RoomBinder.BindThenRunAsync(email,
                 onRefused: refusal =>
                 {
-                    AuditTypeAction(email, false, ticket, refusal.AuditDetail);
+                    AuditTypeAction(email, false, ticket, refusal.AuditDetail, actor: actor);
                     return new RoomOperationResult { Email = email, Success = false, Message = refusal.Message };
                 },
                 onBound: async room =>
                 {
-                    using var op = OpTrace.BeginOperation("ConferenceRooms", "SetType", currentUser, clientIpAddress, email, ticket);
+                    using var op = OpTrace.BeginOperation("ConferenceRooms", "SetType", actor, clientIpAddress, email, ticket);
 
                     activity.Step("setting the room type");
                     var r = await RoomService.SetRoomTypeAsync(email, room, roomType, tz,
@@ -1589,7 +1601,7 @@
                     // recorded and mailed below as what it is.
                     if (r.RecheckRefusal is { } refusedFirst && !r.Partial && !r.WriteSent)
                     {
-                        AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusedFirst);
+                        AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusedFirst, actor);
                         return r;
                     }
 
@@ -1602,9 +1614,9 @@
                     var (tipOld, withTip) = ConferenceRoomService.WithMailTipChange(r, onPremises: false, newValues);
                     AuditTypeAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues: tipOld, newValues: withTip, room: room,
                         refusedAt: r.RefusedBeforeWrite, writtenDirectoryObject: r.WrittenDirectoryObject,
-                        attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined, applied: r);
+                        attributesConfirmed: r.DirectoryAttributesConfirmed, undetermined: r.Undetermined, applied: r, actor: actor);
                     // A synced room's on-premises side has a row of its own; a room that is not synced has no such side.
-                    try { ConferenceRoomService.LogOnPremRoomType(Audit, currentUser, clientIpAddress, "ConferenceRooms_SetType", email, ticket, room, r, newValues); }
+                    try { ConferenceRoomService.LogOnPremRoomType(Audit, actor, clientIpAddress, "ConferenceRooms_SetType", email, ticket, room, r, newValues); }
                     catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
 
                     activity.Step("notifying the administrators");
@@ -1613,15 +1625,15 @@
                     await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow,
                         mailTipConfirmed: r.OnPremMailTip is { State: RoomTypeOnPremState.ConfirmedInPlace } tipInPlace ? tipInPlace.Reason : null,
-                        outcomeUnknown: r.Undetermined);
+                        outcomeUnknown: r.Undetermined, actor: actor);
                     return r;
                 });
         }
         catch (Exception ex)
         {
             result = completed = new RoomOperationResult { Email = email, Success = false, Message = ex.Message };
-            AuditTypeAction(email, false, ticket, ex.Message);
-            await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, false, ticket, ex.Message);
+            AuditTypeAction(email, false, ticket, ex.Message, actor: actor);
+            await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, false, ticket, ex.Message, actor: actor);
         }
         finally
         {
@@ -1778,6 +1790,8 @@
         // kd-80's note, as in ApplyFinderCsv.
         RoomOperationResult? completed = null;
 
+        // The account the operation's first ask reads, for its rows: another click's ask cannot change it.
+        var actor = currentUser;
         try
         {
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -1789,12 +1803,14 @@
             WriteRefusal? refused = null;
             // The operation's first ask, kept before the rows are counted so a refused operator is refused first, as before.
             // The submission asks the same permission again as its last step, immediately before the enqueue.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal)) is not { } permission)
+            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal)) is not { } first)
             {
                 // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
                 completed = new RoomOperationResult { Success = false, Message = refused!.Message };
                 return;
             }
+            var permission = first.Permission;
+            actor = first.Actor;
 
             var rows = csvRows
                 .Where((_, i) => i < previewRows.Count && previewRows[i].RoomResolved)
@@ -1819,7 +1835,7 @@
             {
                 // Refused at the submission's ask: nothing was queued.
                 result = completed = new RoomOperationResult { Success = false, Message = submitRefused.Message };
-                AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, submitRefused);
+                AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, submitRefused, actor);
                 return;
             }
 
@@ -1850,7 +1866,7 @@
         catch (Exception ex)
         {
             result = completed = new RoomOperationResult { Success = false, Message = ex.Message };
-            AuditTypeAction("(bulk)", false, ticket, ex.Message);
+            AuditTypeAction("(bulk)", false, ticket, ex.Message, actor: actor);
         }
         finally
         {
@@ -1919,11 +1935,12 @@
     // Fail-safe: a send failure logs but never changes the operation result. Single-room
     // paths call this per apply; bulk paths call it once with a summary after the loop.
     private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null,
-        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null, bool outcomeUnknown = false)
+        string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null, bool outcomeUnknown = false,
+        string? actor = null)
     {
         try
         {
-            await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action,
+            await Email.SendAdminNotificationAsync(actor ?? currentUser, clientIpAddress, action,
                 success, ticket,
                 ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow, mailTipConfirmed),
                 success ? null : errorDetail, outcomeUnknown: outcomeUnknown);
@@ -1942,7 +1959,7 @@
     /// <paramref name="refused"/> to record, and answers null. Asked before the room is bound or anything is read on the
     /// operator's behalf, so an operator who no longer holds the permission gets no lookup's result.
     /// </summary>
-    private async Task<WritePermission?> FirstAskAsync(Action<WriteRefusal> refused)
+    private async Task<OperationAsk?> FirstAskAsync(Action<WriteRefusal> refused)
     {
         var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, ConferenceRoomService.RoomWrite)
             .Requiring("ConferenceRooms", "Authorization denied.");
@@ -1954,9 +1971,14 @@
             return null;
         }
 
-        currentUser = ask.Operator.Identity?.Name is { Length: > 0 } asked ? asked : currentUser;
-        return permission;
+        // The field is for display; the operation keeps the account its own ask read, which another click's ask cannot change.
+        var actor = ask.Operator.Identity?.Name is { Length: > 0 } asked ? asked : currentUser;
+        currentUser = actor;
+        return new OperationAsk(permission, actor);
     }
+
+    /// <summary>An operation's granted first ask: the permission its later asks are made of, and the account that ask read.</summary>
+    private sealed record OperationAsk(WritePermission Permission, string Actor);
 
     /// <summary>
     /// What a room write is allowed on: the module's permission, asked again by the service immediately before each write.
@@ -1966,11 +1988,11 @@
         permission.ForTarget(TargetProtection.NotAPrincipal("Conference Rooms runs no protected-principal check (owner rulings 2026-10-26, 2026-11-03)"));
 
     // A refusal of the operator's permission with nothing written: recorded by what refused, as every such refusal is.
-    private void AuditPermissionRefusal(string action, string target, string ticket, WriteRefusal refusal)
+    private void AuditPermissionRefusal(string action, string target, string ticket, WriteRefusal refusal, string? actor = null)
     {
         try
         {
-            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal.Recorded,
+            Audit.LogConferenceRoomAction(actor ?? currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal.Recorded,
                 extra: refusal.Extra());
         }
         catch (Exception ex)
@@ -1978,11 +2000,11 @@
             Logger.LogError(ex, "Audit failed");
         }
     }
-    private void AuditRefusal(string action, string target, string ticket, string refusal, string refusedAt)
+    private void AuditRefusal(string action, string target, string ticket, string refusal, string refusedAt, string? actor = null)
     {
         try
         {
-            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal,
+            Audit.LogConferenceRoomAction(actor ?? currentUser, clientIpAddress, action, target, false, ticket, errorDetail: refusal,
                 extra: SelfGrantRefusalRecord.RefusalExtra(refusedAt));
         }
         catch (Exception ex)
@@ -1993,7 +2015,7 @@
     private void AuditFinderAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false,
-        bool undetermined = false)
+        bool undetermined = false, string? actor = null)
     {
         try
         {
@@ -2005,7 +2027,7 @@
                         attributesConfirmed),
                     refusedAt),
                 undetermined);
-            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
+            Audit.LogConferenceRoomAction(actor ?? currentUser, clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: cancelled ? AuditService.FiledCancelled(extra) : extra);
         } // kd-59: an operator's cancel is filed Cancelled (kd-57)
@@ -2015,7 +2037,7 @@
     private void AuditTypeAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? refusedAt = null, string? writtenDirectoryObject = null,
-        string? attributesConfirmed = null, bool undetermined = false, RoomOperationResult? applied = null)
+        string? attributesConfirmed = null, bool undetermined = false, RoomOperationResult? applied = null, string? actor = null)
     {
         try
         {
@@ -2028,7 +2050,7 @@
             // object a synced room's mail tip was written on, named as the mail tip's.
             if (applied is not null)
                 extra = ConferenceRoomService.WithMailTipOutcome(extra, applied, onPremises: false);
-            Audit.LogConferenceRoomAction(currentUser, clientIpAddress, "ConferenceRooms_SetType", target, success, ticket,
+            Audit.LogConferenceRoomAction(actor ?? currentUser, clientIpAddress, "ConferenceRooms_SetType", target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Audit failed"); }
