@@ -2221,3 +2221,8 @@ module is not moved if its flow does not fit") already decide the question the d
 Supervisor (2026-12-02): the draft is NOT put to the owner. It goes back to the planner for revision 2: each
 finding checked against the code by the planner (accepted, or disputed with the lines), the supervisor then
 checks the disputed ones; the corrected plan gets one more plan review before its exec summary goes to him.
+
+## Package W, deploy.ps1's binaries backup and rollback, merge 74361f57 - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 69d543ce .. head 74361f57;
+2026-12-02; one general pass. Until it returns and is triaged here the range is UNREVIEWED, not clean.

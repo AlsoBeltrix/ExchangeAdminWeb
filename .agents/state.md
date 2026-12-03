@@ -2583,6 +2583,13 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   field ORDER only - the Event Log undo's and Migration's ticket refusal) and Admin Bulk Jobs' Cancel and
   Remove through the shared send (Admin Bulk Jobs 1.2.6); a second agent (`brief-qx2.md`) has Comms-10k's job
   controls, the two job submissions, the catalog searches and Migration's typed time.
+  (dw) PACKAGE W MERGED 74361f57 - `deploy.ps1` keeps and restores the binaries around an upgrade's mirror
+  (entry (dr) says what it does and what the owner sees). No app version (the script is not the app).
+  SUPERVISOR-GATED at c6133950 (master 2.37.70 merged in): build 17 warnings; 13029 xUnit (unchanged); format;
+  diff-check; ASCII; merged tree identical outside `.agents`; the agent's own PowerShell gates on its tip (the
+  whole Pester suite 715 passed, no new ScriptAnalyzer finding) stand - master changed no PowerShell file
+  after. REVIEW RUNNING: Codex general pass on 69d543ce..74361f57. UNTIL IT IS TRIAGED AND REPAIRED the owner
+  should not rely on the new rollback: the dev deployment waits for it.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
