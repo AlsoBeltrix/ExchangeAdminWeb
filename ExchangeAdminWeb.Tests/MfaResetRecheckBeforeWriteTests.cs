@@ -612,7 +612,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         var finished =
             $"MFA reset could not be confirmed. {MfaResetService.CouldNotBeConfirmed} "
             + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
-            + "Outcome unknown - Graph answered its delete with an error that does not say whether it was applied, "
+            + "Outcome unknown - Graph's answer to its delete does not say whether it was applied, "
             + $"so it may or may not have been removed: {Authenticator} ({answer}).";
         AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], outcomeUnknown: [$"{Authenticator} ({answer})"]);
 
@@ -631,6 +631,29 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal($"[Admin] MfaReset_Execute - NOT CONFIRMED - Ticket #{mail[4]}", subject);
         Assert.Contains("<tr><td>Status</td><td>NOT CONFIRMED</td></tr>", body, StringComparison.Ordinal);
         Assert.DoesNotContain("FAILED", body, StringComparison.Ordinal);
+    }
+
+    // A success that does not confirm the delete - Graph took the request and did not say it was applied - may or may
+    // not have removed the method: it is an outcome unknown, never a confirmed removal, and the reset could not be
+    // confirmed. Only 204 No Content and 200 OK confirm a delete.
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted, "202 Accepted")]
+    [InlineData(HttpStatusCode.NonAuthoritativeInformation, "203 NonAuthoritativeInformation")]
+    public async Task ADeleteAnsweredWithASuccessThatDoesNotConfirmIt_IsOutcomeUnknown_NeverARemoval(HttpStatusCode status, string answer)
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph[DeleteTheAuthenticator] = (status, "");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        var finished =
+            $"MFA reset could not be confirmed. {MfaResetService.CouldNotBeConfirmed} "
+            + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
+            + "Outcome unknown - Graph's answer to its delete does not say whether it was applied, "
+            + $"so it may or may not have been removed: {Authenticator} ({answer}).";
+        AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], outcomeUnknown: [$"{Authenticator} ({answer})"]);
+        Assert.Equal(MfaResetOutcome.CouldNotBeConfirmed, Shown(page).Outcome);
     }
 
     // An answer that does say - Graph refusing, for whatever reason, throttling included - is still a refusal, and the

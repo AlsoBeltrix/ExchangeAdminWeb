@@ -1064,8 +1064,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
 - A reset that does not remove every method - stopped part-way, or with a delete Graph refused - is reported as a
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
   deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
-  error or a timeout (500, 502, 503, 504, 408) is not a refusal - the answer does not say whether the delete was
-  applied - and the reset goes on to the next method. A reset with any method whose delete was sent and whose outcome
+  error or a timeout (500, 502, 503, 504, 408), or with a success other than 204 or 200 (202 Accepted among them), is
+  neither a refusal nor a removal - the answer does not say whether the delete was applied - and the reset goes on to
+  the next method. A reset with any method whose delete was sent and whose outcome
   is not known could not be confirmed, and is not a failed one: the page says so, with the advice to list the methods
   again, its audit record is filed Undetermined, and the administrators' mail is sent NOT CONFIRMED - subject and
   Status row - with an Outcome row saying so. The count is of confirmed removals. The confirmation step gives the
