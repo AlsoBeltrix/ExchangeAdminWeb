@@ -2653,6 +2653,26 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   mail for a single permission change and for a CSV run (subject, heading, the several-line Error row); Send
   As alone against real on-premises Exchange; each Graph module's sentence with a missing or wrong Secret ID;
   the leave prompt in the browser; Account Lockout's confirmation on dev (the module is disabled in production).
+  (eb) PACKAGE Y's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 1 HIGH / 1 MEDIUM / 5 LOW, write pass 1
+  MEDIUM / 1 LOW; verbatim `.agents/review/queue-y-codex-2026-12-02.md`). MASTER 2.37.71 CARRIES THESE UNTIL THE
+  REPAIR MERGES. The HIGH: Mailbox Permissions' new Send As helper honours a cancellation that arrives AFTER
+  Full Access was written, so a combined removal (or grant) on a synced on-premises mailbox can be left half
+  done where the code before carried on - README's rule is that a single change can be cancelled up to its
+  first write. Also admitted: an outcome not known is mailed FAILED in the shared shape (it becomes NOT
+  CONFIRMED); an unreadable module configuration is named "no Secret ID is set"; the vault sentence names the
+  wrong client on the Platform; an unguarded log line in MFA Reset; a secret-disclosure test with no secret in
+  it; README's "every administrator mail begins [Admin]" (the Send As follow-up keeps `[Exchange Admin]
+  FOLLOW-UP`); a removal that changed nothing mailed as a plain success. REPAIR DISPATCHED: one Opus agent,
+  branch `fix/queue-y-repairs`, worktree `qyr`, `brief-qy-repairs.md`, eight items. No further Codex pass.
+  (ec) PACKAGE X, SECOND HAND-BACK (branch `fix/queue-x`, tip 082dc5df, NOT merged; its gates green at 13060 =
+  13029 + 31): Comms-10k's replace enqueue and its Cancel and Remove go through the shared permission and
+  send (Comms-10k 1.4.31; the exemption unchanged; every Comms-10k test principal now carries the account SID
+  a real sign-in has; "Authorization could not be verified." and a broken section store's "Authorization
+  denied." became the shared "could not be re-checked" wording; a different account between the two asks is
+  refused as `AccountChanged` and queues nothing); Message Analysis's detail export (1.9.4) and Migration's
+  report export refuse an empty snapshot and queue nothing (three tests that expected the job queued and then
+  refused by the runner now expect nothing queued). A THIRD Opus agent (`brief-qx3.md`) has the catalog
+  searches' search base and Migration's typed time (with Migration's one version bump).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
