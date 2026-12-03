@@ -318,7 +318,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         });
         SetProperty(page, "AuthStateProvider", authState);
 
-        await ExecuteUndo(page).WaitAsync(TimeSpan.FromSeconds(10));
+        await ExecuteUndo(page).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.False(Field<bool>(page, "undoExecuting"));
         var record = Assert.Single(_h.AuditEvents());
