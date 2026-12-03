@@ -59,6 +59,9 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
     /// <summary>The store that decides the level permissions cannot be read; the module permission still answers.</summary>
     private bool _levelsUnreadable;
 
+    /// <summary>The circuit's client info, as the page is handed it: its own address is the one the page read when it opened.</summary>
+    private readonly ExchangeAdminWeb.Services.ClientInfoService _clientInfo = new() { IpAddress = Ip };
+
     public void Dispose()
     {
         _progress.Dispose();
@@ -81,6 +84,7 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Email", _h.Email);
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        SetProperty(page, "ClientInfo", _clientInfo);
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", Ip);
         SetField(page, "ticketNumber", Ticket);
@@ -168,6 +172,120 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
         Assert.Equal(WriteRefusal.AuthorizationStep, Text(record, "refusedAt"));
         Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(record, "user"));
+    }
+
+    // ---- every row and notice of a save names the account its first ask read, with that account's address ----------
+
+    /// <summary>A signed-in principal of <paramref name="account"/> holding the module's access group.</summary>
+    private static ClaimsPrincipal SignedIn(string account, string accountSid) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, account), new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.Role, AttributeEditorHarness.OperatorSid)],
+        "TestAuth"));
+
+    /// <summary>The page opened under one account, the circuit holding another now, as <see cref="ClickActorCases"/> sets them.</summary>
+    private void OpenedByAnotherAccount(Page page, bool noCircuitAddress = false) =>
+        ClickActorCases.OpenedByAnotherAccount(_clientInfo, page, noCircuitAddress,
+            () => _operator = SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid));
+
+    /// <summary>There is a row, and every row and notice of the save names the account (Unknown when null) and carries the address.</summary>
+    private void AssertEveryRecordNames(string? account, string address)
+    {
+        var rows = _h.AuditEvents();
+        Assert.NotEmpty(rows);
+        foreach (var row in rows)
+        {
+            Assert.Equal(account is null ? "Unknown" : ClickActorCases.RowUser(account), Text(row, "user"));
+            Assert.Equal(address, Text(row, "ip"));
+        }
+
+        foreach (var notice in _h.Notices)
+        {
+            Assert.Equal(account ?? "Unknown", notice.PerformedBy);
+            Assert.Equal(address, notice.Ip);
+        }
+    }
+
+    // The page opened under one account and the save clicked under another, who is allowed: its row and its notice name
+    // the account that clicked.
+    [Fact]
+    public async Task AnAllowedSave_ClickedUnderAnotherAccount_IsRecordedAndAnnouncedUnderTheAccountThatClicked()
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        OpenedByAnotherAccount(page);
+
+        await ConfirmSave(page);
+
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        Assert.Single(_h.Ad.Sets);
+        Assert.Single(_h.Notices);
+        AssertEveryRecordNames(ClickActorCases.Clicker, Ip);
+    }
+
+    // With no circuit address, each account with an address of its own: the save's row, allowed or refused at the
+    // page's level check, carries the address of the account that clicked; with no account read, Unknown, never the
+    // page-opener's.
+    [Theory]
+    [InlineData("allowed")]
+    [InlineData("level unreadable")]
+    [InlineData("no account")]
+    public async Task ASaveWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string how)
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        OpenedByAnotherAccount(page, noCircuitAddress: true);
+        if (how == "level unreadable")
+            _levelsUnreadable = true;
+        if (how == "no account")
+            _operator = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, ClickActorCases.Clicker)], "TestAuth"));
+
+        await ConfirmSave(page);
+
+        Assert.Equal(how == "allowed", _h.Ad.Sets.Count == 1);
+        AssertEveryRecordNames(how == "no account" ? null : ClickActorCases.Clicker,
+            how == "no account" ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The save's own ask before the write refuses after the circuit came to hold yet another account, or was revoked:
+    // the refusal is recorded under the account that clicked, with its address.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheSavesAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(bool byRevokingTheCircuit)
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        OpenedByAnotherAccount(page, noCircuitAddress: true);
+        _h.Ad.ReadsAs = (_, stored) =>
+        {
+            _operator = byRevokingTheCircuit
+                ? new ClaimsPrincipal(new ClaimsIdentity())
+                : SignedIn(ClickActorCases.Other, ClickActorCases.OtherSid);
+            return stored;
+        };
+
+        await ConfirmSave(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal(byRevokingTheCircuit ? WriteRefusal.AuthorizationStep : WriteRefusal.AccountChangedStep, Text(record, "refusedAt"));
+        AssertEveryRecordNames(ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the save writes as it would have, nothing escapes the handler,
+    // and its row and notice name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_SavesAsItWouldHave_AndNamesNoAccount()
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        OpenedByAnotherAccount(page);
+        _operator = RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await ConfirmSave(page);
+
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        Assert.Single(_h.Ad.Sets);
+        AssertEveryRecordNames(null, Ip);
     }
 
     // Sweep item 41. The ticket was gated only by the Save button's markup, and SaveAsync has no ticket step: it is now checked

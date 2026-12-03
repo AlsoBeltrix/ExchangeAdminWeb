@@ -196,7 +196,7 @@ public class PageAuthorizationRecheckTests
     [Theory]
     [InlineData("ADAttributeEditor.razor", "ConfirmSave", "\"an attribute write\"",
         ".Requiring(\"ADAttributeEditor\", \"Authorization denied.\");",
-        "var result = await EditorService.SaveAsync(target, proposedValues, currentUser, clientIpAddress, ticket, actingUser: editingOperator, permission, maxLevel: saveMaxLevel);")]
+        "var result = await EditorService.SaveAsync(target, proposedValues, actor, actorAddress, ticket, actingUser: editingOperator, permission, maxLevel: saveMaxLevel);")]
     [InlineData("AdminEventLog.razor", "ExecuteUndo", "\"an undo\"",
         ".Requiring(\"EventLog\", notAuthorized) .Requiring(\"UndoAuditedActions\", notAuthorized);",
         "var result = await handler.ExecuteUndoAsync( fields, userName, clientIp, ticket, undoingOperator, permission);")]

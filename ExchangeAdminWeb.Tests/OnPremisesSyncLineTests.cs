@@ -486,6 +486,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Email", h.Email);
         SetProperty(page, "Logger", NullLogger<AePage>.Instance);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", @"EXAMPLE\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", Ticket);
