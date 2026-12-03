@@ -511,8 +511,12 @@ Older questions that entries still mark as asked and unanswered, each checked ag
   opposite: package T (merged `439143bf`) leaves prod's pool STOPPED when the rollback did not complete
   (`tools/promote-dev-to-prod.ps1` at `6f472a01`, the `finally` near line 609 and the verdict near line 666:
   "deliberately LEFT STOPPED so it does not serve a part-restored folder"). The comment there names sweep item
-  38, so the rule may predate package T; entry (ew) says package T made it. FLAG for the supervisor and the
-  owner: the code contradicts a recorded owner ruling; nothing was changed here.
+  38, so the rule may predate package T; entry (ew) says package T made it. CONFIRMED by the supervisor
+  2026-12-03: commit `5aca650f` of package T introduced it (`git log -S`); before it the `finally` restarted
+  prod on every failure, as the ruling says. This is the SUPERVISOR'S ERROR, not an owner decision: the ruling
+  is explicit. BEING REPAIRED on `fix/promotion-prod-always-started` (worktree `pt`,
+  `brief-prod-always-started.md`): the pool is started whenever the script stopped it, the verdict says the
+  folder is mixed and what to mirror back; the branch is reviewed before it merges. The owner is told plainly.
 - The refused edit of `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list,
   2026-11-16). ANSWERED by the 2026-12-01 ruling "CI is the supervisor's"; the edit was then made on the
   unmerged deploy branch. On master the module does not exist (checked at `6f472a01`), so nothing is owed on
@@ -863,9 +867,19 @@ apart (they collide on the harness's config file, (bo)).
 
 As of `6f472a01`.
 
-- IN FLIGHT: package V2 merged `1252bbb8` (app 2.37.80); its ONE review, Codex general pass `qv2` on
-  `94b633d5..1252bbb8`, is running. Its findings are triaged against the code and repaired without a further
-  pass (recorded UNREVIEWED). Handed to that review to weigh: the self-grant check's live name read; Migration's
+- IN FLIGHT (2026-12-03, after this file was cut): package V2 merged `1252bbb8` (app 2.37.80); its ONE review
+  returned NOT CLEAN - 2 HIGH, 7 MEDIUM, 3 LOW (`.agents/review/queue-v2-codex-2026-12-03.md`; the triage of
+  each against the code is the last block of `.agents/review/reviewer-comparison.md`). Both HIGH are older
+  than the package: Self-Service Groups decides a write on the page-opener's own right; Intune's Entra device
+  removal can be allowed by a different account than the retire or wipe. REPAIRS by two Opus agents on
+  disjoint files (`brief-qv2-repairs.md`): R1 `fix/queue-v2-repairs-authz` (worktree `r1`: the two HIGH,
+  Message Trace's job owner, the self-grant check's name, the servicer log line), R2
+  `fix/queue-v2-repairs-rows` (worktree `r2`: refresh rows, name-and-address adopted together, log lines,
+  two test gaps, README). The supervisor combines, gates, merges and bumps the base version; no further pass
+  (recorded UNREVIEWED). LEFT by the supervisor: the review's finding 6 (Comms-10k's owned-jobs refresh and
+  Account Lockout's own policy checks read the name outside a bound).
+  ALSO IN FLIGHT: the promotion script is put back under the owner's "prod is always started" rule (section 3,
+  older questions; branch `fix/promotion-prod-always-started`, worktree `pt`). Handed to that review to weigh: the self-grant check's live name read; Migration's
   batch action with no click-actor test; a queued job's `SubmittedIp` (section 5).
 - QUEUED, no agent yet (from the entries; order not set unless stated): the verified-settings separator from the
   catalog (B17, go-item 13); the phase 5 review's leftover MEDIUM and LOW; the plan ledger's D1, B2 and B5 rows
