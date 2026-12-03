@@ -603,6 +603,14 @@ public class ADAttributeEditorService
             SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
     /// <summary>
+    /// Records an allowlist save refused at an authorization ask, as every write's refusal is recorded: what refused
+    /// (<see cref="WriteRefusal.Extra"/> - its step, <c>mutationAttempted</c> false, and <c>foundAtRecheck</c> for one found
+    /// at a re-check) and the refusal's own words. Never throws, as the overload above.
+    /// </summary>
+    public void LogAllowlistSaveRefused(string performedBy, string ip, WriteRefusal refusal) =>
+        WriteAllowlistSaveFailure(performedBy, ip, refusal.Recorded, refusal.Extra());
+
+    /// <summary>
     /// Records an allowlist save that failed with an exception (aud-a28f). Public and non-throwing
     /// for the same reasons as <see cref="LogAllowlistSaveRefused"/>: the page's catch writes one.
     /// </summary>

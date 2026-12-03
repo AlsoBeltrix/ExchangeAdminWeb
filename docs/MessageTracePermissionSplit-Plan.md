@@ -1,8 +1,7 @@
 # Message Analysis: separate the trace-search grant from header analysis
 
-Status: **APPROVED by the owner 2026-09-22 and IN PROGRESS: implementation of every slice is
-complete on branch `feat/message-trace-permission-split-finish` (2026-11-16) and awaits merge and
-review.** Slice 1 is on master; slices 2 to 4 are on that branch only. What was built, where it
+Status: **IMPLEMENTED, not deployed. Approved by the owner 2026-09-22; every slice is on master
+(slice 1 earlier; slices 2 to 4 merged c0b897c4, 2026-11-16).** What was built, where it
 differs from the text below and why, is in "Implementation traceability" near the end; where that
 section and the older text disagree about code that exists, that section is the current one. All
 seven open questions are

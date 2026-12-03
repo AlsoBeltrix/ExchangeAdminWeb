@@ -238,11 +238,19 @@ public class PageRequestRevalidationTests
     }
 
     /// <summary>A signed-in principal whose claims throw when they are looked up.</summary>
-    private sealed class UnreadableClaimsPrincipal(ClaimsPrincipal user) : ClaimsPrincipal(user)
+    private sealed class UnreadableClaimsPrincipal(ClaimsPrincipal user)
+        : ClaimsPrincipal(user.Identities.Select(identity => new UnreadableIdentity(identity)).ToList())
     {
         public const string Failure = "The sign-in's claims could not be read (stand-in).";
 
         public override Claim? FindFirst(string type) => throw new InvalidOperationException(Failure);
+    }
+
+    /// <summary>An identity whose account SID throws when it is looked up.</summary>
+    private sealed class UnreadableIdentity(ClaimsIdentity identity) : ClaimsIdentity(identity)
+    {
+        public override IEnumerable<Claim> FindAll(string type) =>
+            type == ClaimTypes.PrimarySid ? throw new InvalidOperationException(UnreadableClaimsPrincipal.Failure) : base.FindAll(type);
     }
 
     [Fact]
