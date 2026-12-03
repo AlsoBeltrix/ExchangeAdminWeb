@@ -22,8 +22,8 @@ at the tip.
   `Modules/ModuleCatalog.cs`.
 - Last gates, as of the commits named: xUnit 13671 passed, AGENT-RUN on the tip merged as `1252bbb8`
   (package V2); Release build 17 warnings, 0 errors (same tip); format, diff-check and ASCII clean (same tip);
-  Pester 724 passed, 0 failed, supervisor-run on the package T branch with master merged (`76d57920`, merged
-  as `439143bf`) - no PowerShell file changed on master since.
+  Pester 734 passed, 0 failed, AGENT-RUN from a fresh shell on the promotion-fix tip `56ec39af` (merged as
+  `97458486`; master's code had not moved under it, and the merged tree equals that tip).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
   No entry records a deployment since; the entries of 2026-12-01 say nothing was deployed by the session.
@@ -462,6 +462,12 @@ follow it, and item 1's whole text follows the list because the list points to i
      group nesting check, the protected-user entry check and the room-list binding. THE CHOICE, when he wants
      it: have that plan written, or leave the searches as they have always been.
 
+  Found 2026-12-03, to be said WITH item 2 when it is put (not a question of its own): after a failed copy,
+  `deploy.ps1` (dev), the generic installer and the one-time cutover script each end with the pool they
+  stopped NOT started (section 5, "Scripts that can leave a stopped pool"). The owner's ruling "prod is always
+  started" is applied to the promotion, which rolls back; these three have no rollback, so starting the pool
+  would serve a half-copied folder - which is what item 2 is about.
+
 Item 1 whole, verbatim from entry (dk) (review findings 4, 5, 6 and 8 of session-check slice 3 wait for it;
 nothing is built for them yet):
 
@@ -507,12 +513,16 @@ Older questions that entries still mark as asked and unanswered, each checked ag
 
 - Prod left stopped after a promotion whose rollback cannot be confirmed (asked 2026-11-16, P0). ANSWERED by
   the owner's ruling of 2026-12-01 (`.agents/decisions.md`, "Prod is always started": "prod cannot EVER fail or
-  not start"; the pool is started again at the end whatever the promotion met). BUT master now does the
-  opposite: package T (merged `439143bf`) leaves prod's pool STOPPED when the rollback did not complete
-  (`tools/promote-dev-to-prod.ps1` at `6f472a01`, the `finally` near line 609 and the verdict near line 666:
-  "deliberately LEFT STOPPED so it does not serve a part-restored folder"). The comment there names sweep item
-  38, so the rule may predate package T; entry (ew) says package T made it. FLAG for the supervisor and the
-  owner: the code contradicts a recorded owner ruling; nothing was changed here.
+  not start"; the pool is started again at the end whatever the promotion met). Master did the
+  opposite from package T (merged `439143bf`; commit `5aca650f` left prod's pool STOPPED when the rollback did
+  not complete) until 2026-12-03. That was the SUPERVISOR'S ERROR, not an owner decision, and the
+  owner was told plainly. REPAIRED and merged as `97458486` (2026-12-03): once the promotion has asked prod's
+  pool to stop, it starts it again at the end however the promotion and its rollback ended, and the run still
+  fails loudly. The verdict says what the script knows and no more: the pool is started (IIS's word only),
+  not running, or of unknown state; the folder is unchanged, restored, or possibly a mixture; a hand copy is
+  told to stop the pool first and start it straight after; prod's settings file is checked whatever the
+  rollback copy answered. Reviewed once on its branch (`.agents/review/promotion-always-started-codex-2026-12-03.md`);
+  the six repairs that followed are UNREVIEWED (gates and guard proofs only). Nothing is asked of the owner.
 - The refused edit of `.github/workflows/ci.yml` (adding `tools/PublishFolderBackup.psm1` to the 5.1 parse list,
   2026-11-16). ANSWERED by the 2026-12-01 ruling "CI is the supervisor's"; the edit was then made on the
   unmerged deploy branch. On master the module does not exist (checked at `6f472a01`), so nothing is owed on
@@ -605,8 +615,8 @@ row 3.1 (2026-11-11). The rest are recorded only in the archive:
 - Package T (entry (ez)), following from "a deploy never overwrites runtime configuration": if prod's
   `appsettings.json` is edited into something invalid while a promotion runs and the promotion then fails, the
   edit is left, the pool started, and the verdict says prod will not start until the file is corrected (master
-  before T put the older file back). Not repaired by decision: a robocopy that cannot be launched leaves an
-  untouched site stopped.
+  before T put the older file back). A robocopy that cannot be launched no longer leaves the site stopped
+  (`97458486`: the pool is started and the verdict says the run changed nothing in prod's folder).
 - Unverified assumptions about real systems, each also a dev check in section 2: the `NT User:` / `NT:`
   prefixes of an orphaned calendar entry (y); on-premises `-User` accepts full well-known names (ak) and a SID
   (ba); Exchange Online `Get-Recipient` carries a `Sid` (ay); Exchange answers a calendar level set by its name
@@ -624,8 +634,15 @@ each names its entry. `unverified` = a later entry may have repaired it, not est
 open: kd-94, rev-x1, cpe-1 to cpe-4, `env-neutrality-delinea-banner` (`.agents/review/index.md`).
 
 Deploy and promotion scripts:
-- A robocopy that cannot be launched during a promotion leaves the site stopped (not repaired by decision; (ew),
-  (ez), (fb)).
+- The promotion's prod-always-started fix (`97458486`), left as found: the "stop was asked for" flag is set
+  before the stop's own check that the pool exists, so a check that throws leads to a start request for a pool
+  that was never stopped (a start of a running pool; harmless). The two errors a COMPLETED promotion throws when
+  the start fails or cannot be confirmed are pinned by source tests only, not run. The start's outcome is told
+  from the start helper's message text (pinned through the real helper; anything unexpected reads as unknown,
+  never as down). The six review repairs are UNREVIEWED.
+- Prod started without its `appsettings.json` (when it went missing during a failed promotion) follows from the
+  owner's ruling; the verdict says the file is missing and how to put it back. The review notes the app would
+  then open its instance-local config database. Not changed.
 - Robocopy may skip a settings file of equal size and time under `-CopyAppSettings` (as before; (ez), (fb)).
 - A folder standing where the database backup file was would be mirrored into prod ((fb)).
 - `deploy.ps1`'s plan-mode line still prints "(exit 8 or more fails the deploy)" (queued, low; (es), (eu), (fb);
@@ -831,6 +848,15 @@ Review coverage: every repair round since the 2026-12-01 spend rule merged on ga
 recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) is running. The blind review of the phase
 3 merges since `e359aa12` (2026-11-12) has no recorded result (`unverified`).
 
+- Scripts that can leave a stopped pool (read, not run, by the promotion-fix agent 2026-12-03 at `9b2ddc83`;
+  `unverified` by the supervisor line by line): `deploy.ps1`, upgrade and fresh paths - a stop that times out
+  or is not confirmed throws before the `try` (near 1067 / 1416), and a mirror that fails or cannot be
+  launched skips the start by design (near 1097 / 1447, `finally` near 1151 / 1520). `deploy.ps1` is aimed at
+  dev by `tools/deploy-pipeline.ps1 -Dev`; `-Prod` runs only the promotion.
+  `tools/Install-ExchangeAdminWeb.ps1` - the same two shapes (near 1303 to 1344, "deliberately LEFT STOPPED").
+  `tools/Move-ConfigDbToShared.ps1` (the one-time cutover) - a failure after an `appsettings.json` was touched
+  restarts neither pool, and it has no `finally` (near 852 to 939). None changed; belongs with owner decision 2.
+
 ### 6. The vault move (old Secret Server to the Delinea Platform)
 
 - Proven from this server as the app pool account: the Platform token (client credentials, scope
@@ -863,9 +889,19 @@ apart (they collide on the harness's config file, (bo)).
 
 As of `6f472a01`.
 
-- IN FLIGHT: package V2 merged `1252bbb8` (app 2.37.80); its ONE review, Codex general pass `qv2` on
-  `94b633d5..1252bbb8`, is running. Its findings are triaged against the code and repaired without a further
-  pass (recorded UNREVIEWED). Handed to that review to weigh: the self-grant check's live name read; Migration's
+- IN FLIGHT (2026-12-03, after this file was cut): package V2 merged `1252bbb8` (app 2.37.80); its ONE review
+  returned NOT CLEAN - 2 HIGH, 7 MEDIUM, 3 LOW (`.agents/review/queue-v2-codex-2026-12-03.md`; the triage of
+  each against the code is the last block of `.agents/review/reviewer-comparison.md`). Both HIGH are older
+  than the package: Self-Service Groups decides a write on the page-opener's own right; Intune's Entra device
+  removal can be allowed by a different account than the retire or wipe. REPAIRS by two Opus agents on
+  disjoint files (`brief-qv2-repairs.md`): R1 `fix/queue-v2-repairs-authz` (worktree `r1`: the two HIGH,
+  Message Trace's job owner, the self-grant check's name, the servicer log line), R2
+  `fix/queue-v2-repairs-rows` (worktree `r2`: refresh rows, name-and-address adopted together, log lines,
+  two test gaps, README). The supervisor combines, gates, merges and bumps the base version; no further pass
+  (recorded UNREVIEWED). LEFT by the supervisor: the review's finding 6 (Comms-10k's owned-jobs refresh and
+  Account Lockout's own policy checks read the name outside a bound).
+  DONE 2026-12-03: the promotion script is back under the owner's "prod is always started" rule, merged
+  `97458486` (section 3, older questions; residuals in section 5). Handed to the V2 review to weigh: the self-grant check's live name read; Migration's
   batch action with no click-actor test; a queued job's `SubmittedIp` (section 5).
 - QUEUED, no agent yet (from the entries; order not set unless stated): the verified-settings separator from the
   catalog (B17, go-item 13); the phase 5 review's leftover MEDIUM and LOW; the plan ledger's D1, B2 and B5 rows
@@ -1103,8 +1139,9 @@ Last results, each with its commit, as the supervising session recorded them:
 
 - Full suite as of the package V2 tip merged as `1252bbb8`: 13671 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
-- Pester: 724 passed, 0 failed, as of the package T branch with master merged (`76d57920`, merged at
-  `439143bf`), supervisor-run; no PowerShell file changed on master after.
+- Pester: 734 passed, 0 failed, AGENT-RUN from a fresh shell on the promotion-fix tip `56ec39af` (merged as
+  `97458486` with no code change on master in between). PSScriptAnalyzer counts on the two changed files equal
+  their counts at the branch base.
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
   `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)). Rewriting them needs the owner's authority.

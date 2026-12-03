@@ -2710,3 +2710,37 @@ PACKAGE V2 - RESULT AND TRIAGE (2026-12-03). Verbatim: `.agents/review/queue-v2-
 - LOW 10 (manager-mail assertion checks nothing), LOW 11 (CSV success tests cannot tell the two addresses
   apart), LOW 12 (README promises name and address in recipient mails that carry neither): CONFIRMED. REPAIR.
 Repairs: two Opus agents on disjoint files; verified by gates and guard proofs; no further pass (UNREVIEWED).
+
+PROMOTION: PROD IS ALWAYS STARTED (2026-12-03), branch `fix/promotion-prod-always-started`, range
+9b2ddc83..d30ad360, reviewed ON THE BRANCH before merging. Author: one Opus agent. Why: commit 5aca650f of
+package T made the promotion leave prod's pool stopped after a rollback that did not complete - against the
+owner's ruling of 2026-12-01 (the supervisor's error). Verbatim review:
+`.agents/review/promotion-always-started-codex-2026-12-03.md`. Result: the mechanism is sound (one start, after
+the rollback, on every traced failure path; the run still throws); six findings in what the verdict SAYS and
+in the tests, each checked against the code by the supervisor and CONFIRMED:
+- HIGH 1: when the start cannot be confirmed the verdict says prod is down, and the advice to stop the pool
+  before a hand copy is printed only after a confirmed start. REPAIR: the pool's state is reported as
+  started / not started / unknown, and every hand-copy instruction says to make sure the pool is stopped first.
+- HIGH 2 (older, from package T): a rollback copy that fails hides that prod's settings file is missing, and
+  the verdict then says to leave settings files out. REPAIR: the file is checked whatever the copy answered.
+- MEDIUM 3: the missing-settings sentence says prod was started even when the start failed. REPAIR.
+- MEDIUM 4: "part new, part old, part restored" is said even where no copy ran or the old build was fully
+  restored. REPAIR: the verdict says what the script knows in each case.
+- MEDIUM 5: an error writing to the console can skip the start or lose the verdict. REPAIR: that output is
+  best-effort around the start.
+- LOW 6: the failed-start test would pass if the rollback verdict were dropped. REPAIR: it asserts the whole
+  message.
+Noted, left: the stop flag is set before the stop's existence probe, so a probe that throws leads to a start
+request for a pool that was never stopped (harmless: a start of a running pool).
+Repairs by the same agent; verified by gates and guard proofs; no further pass (UNREVIEWED).
+
+OUTCOME (2026-12-03): all six repaired by the same agent, one commit each on the branch (`094a02cc` console
+output best-effort; `f5174e4c` the failed-start test pins the whole message; `1f80a587` start outcome
+started / not running / unknown, and a hand copy stops the pool first; `48030c25` the settings file is checked
+whatever the rollback copy answered; `0877a371` the put-back sentence no longer assumes a started pool;
+`56ec39af` the folder is said as unchanged, restored or possibly mixed). Each new test was shown to fail with
+its fix undone. Supervisor read the final script against each finding: borne out. Agent-run gates on
+`56ec39af`: Pester 734 / 0 failed, ScriptAnalyzer counts equal to the base, diff-check and ASCII clean. Merged
+`97458486` (master's code had not moved; merged tree equals the gated tip). No further pass: the repairs are
+UNREVIEWED. Left: the stop flag before the existence probe; the completed-promotion start errors are pinned by
+source tests only; the settings-file put-back does not say to stop the pool first (one file, not a mirror).
