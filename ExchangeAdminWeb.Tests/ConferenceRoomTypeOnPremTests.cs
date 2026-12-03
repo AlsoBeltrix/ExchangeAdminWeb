@@ -337,6 +337,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
         Assert.False(step.Success);
         Assert.Equal("Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: " + ShowsNoOutcome(ExchangeServiceBase.ErrorNotSurfaced), step.Error);
+        Assert.True(step.NotConfirmed);
         Assert.Contains(" Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: the calendar permissions, the time zone, the working hours.",
             result.Message, StringComparison.Ordinal);
         Assert.Equal("Set-Mailbox", _h.Writes[^1]);
@@ -588,8 +589,33 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [Fact]
     public async Task AnAddAnsweredThatTheEntryExists_InTheRecordedShape_ThatReadsBackAtTheLevelAsked_IsAlreadyInPlace_NotWritten()
     {
-        // The entry appears between the Set and the Add; Exchange Online answers the Add that it exists, in the shape
-        // production gives, which names no refusal. Read back, the entry holds the rights asked for.
+        // Another administrator gives the group Editor between the Set and the Add; the stand-in refuses the Add as
+        // Exchange Online does, in the shape production gives, which names no refusal, and changes nothing.
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        AnotherAdministratorGivesAnEntryBeforeTheAdd(Coordinators, "Editor");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Undetermined);
+        Assert.Equal($"Configured as Standard. {AlreadyInPlace} the calendar permission of {Coordinators} ({ExistsFor(Coordinators).TrimEnd('.')}).", result.Message);
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal(
+            $"Add-MailboxFolderPermission was refused: {ExistsFor(Coordinators)} Read back, the permission is in place: it is not counted as written by this apply."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+        // The folder holds the other administrator's entry, which the refused Add left as it was.
+        Assert.Equal("Editor", Folder[Coordinators]);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
+    }
+
+    [Fact]
+    public async Task AnAddThatAppliesThenIsAnsweredThatTheEntryExists_AsOnARetry_ReadsBackInPlace_AndIsNotCountedAsWritten()
+    {
+        // The Exchange Online module's own retry: its first try of the Add made the entry, and the try whose answer
+        // comes back is refused because the entry is there. The read cannot tell whose write it was, so the permission
+        // is in place and not counted as written by this apply.
         TheStandardGroupsHoldEntries(without: Coordinators);
         _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
 
@@ -604,14 +630,33 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             $"Add-MailboxFolderPermission was refused: {ExistsFor(Coordinators)} Read back, the permission is in place: it is not counted as written by this apply."
             + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
+        Assert.Equal("Editor", Folder[Coordinators]);
+    }
+
+    /// <summary>
+    /// Another administrator gives <paramref name="user"/> an entry at <paramref name="rights"/> on the room's calendar
+    /// when the apply sends its Add - after the Set answered that the user holds none - so the stand-in Add meets an
+    /// entry and refuses as Exchange Online does, changing nothing.
+    /// </summary>
+    private void AnotherAdministratorGivesAnEntryBeforeTheAdd(string user, string rights)
+    {
+        static object? Unwrapped(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+        _h.AtCall = command =>
+        {
+            if (command != "Add-MailboxFolderPermission")
+                return;
+            var folder = (IDictionary)Unwrapped(_h.FolderPermissionFolders.Values.Cast<object>().Single())!;
+            ((IList)Unwrapped(folder["Users"])!).Add(user);
+            ((IDictionary)Unwrapped(folder["Rights"])!)[user] = rights;
+        };
     }
 
     [Fact]
     public async Task AnAddAnsweredThatTheEntryExists_ThatReadsBackAtAnotherLevel_IsNotWritten_AndNotASuccess()
     {
+        // Another administrator gives the group Reviewer between the Set and the Add; the Add is refused and changes nothing.
         TheStandardGroupsHoldEntries(without: Coordinators);
-        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
-        _h.FolderPermissionReadBackRow.Add(CalendarAccessRightsReadingTests.Row("strings", "Reviewer"));
+        AnotherAdministratorGivesAnEntryBeforeTheAdd(Coordinators, "Reviewer");
 
         var result = await Apply(new Service(_h), CloudOnly());
 
@@ -626,16 +671,20 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(step.Success);
         Assert.Equal(
             $"Add-MailboxFolderPermission answered that the user already holds an entry: {ExistsFor(Coordinators)} "
-            + "Read back afterwards, the user holds Reviewer on the folder, not Editor. Nothing was written by this apply."
+            + "Read back afterwards, the user holds Reviewer on the folder, not Editor. "
+            + "This permission was not written by this apply, and Editor, the level asked for, is not in place."
             + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
+        // The other administrator's entry is what the folder holds: the refused Add wrote nothing over it.
+        Assert.Equal("Reviewer", Folder[Coordinators]);
+        Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
     }
 
     [Fact]
     public async Task AnAddAnsweredThatTheEntryExists_WhoseReadBackFails_IsNotConfirmed_AndTheApplyStopsThere()
     {
         TheStandardGroupsHoldEntries(without: Coordinators);
-        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
+        AnotherAdministratorGivesAnEntryBeforeTheAdd(Coordinators, "Editor");
         _h.FolderPermissionRefusals[$"Get-MailboxFolderPermission|{Coordinators}"] = new HttpRequestException("The read was not answered.");
 
         var result = await Apply(new Service(_h), CloudOnly());
@@ -651,6 +700,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             + $"Add-MailboxFolderPermission answered that the user already holds an entry: {ExistsFor(Coordinators)} Reading the permission back failed too: The read was not answered."
             + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
+        Assert.Equal("Editor", Folder[Coordinators]);
     }
 
     [Fact]
@@ -1455,10 +1505,38 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("Add-MailboxFolderPermission was sent, and " + NotReceived + " Read back, the permission is in place.", step.Error);
     }
 
+    /// <summary>A read-back row whose rights are <paramref name="rights"/>, each a right of Exchange's own type, deserialized as remoting hands it back.</summary>
+    private static PSObject DeserializedRights(params string[] rights)
+    {
+        var row = new PSObject();
+        row.Properties.Add(new PSNoteProperty("User", Coordinators));
+        row.Properties.Add(new PSNoteProperty("AccessRights", rights.Select(right => new CalendarAccessRightsReadingTests.StandInRight(right)).ToArray()));
+        return (PSObject)PSSerializer.Deserialize(PSSerializer.Serialize(row, 3));
+    }
+
+    [Fact]
+    public async Task AReadBackOfSeveralReadableRights_IsReadAsThoseRights_AndIsNotTheLevelAsked()
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = AnswerLost();
+        _h.FolderPermissionReadBackRow.Add(DeserializedRights("Editor", "FolderVisible"));
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Equal(
+            "Whether the permission was added is not known: " + NotReceived
+            + " Read back afterwards, the user holds Editor, FolderVisible on the folder, not Editor."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            PermissionSteps(result)[^1].Error);
+    }
+
     [Theory]
     [InlineData("single without text")]
     [InlineData("no rights")]
     [InlineData("no rights property")]
+    [InlineData("the level asked, then a right without text")]
+    [InlineData("a right without text, then the level asked")]
     public async Task AReadBackRowWhoseRightsCannotBeRead_IsNeitherNoEntryNorNoRights_ButNotKnown(string shape)
     {
         TheStandardGroupsHoldEntries(without: Coordinators);
@@ -1467,6 +1545,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         {
             "single without text" => DeserializedSingleRight(""),
             "no rights" => CalendarAccessRightsReadingTests.Row("strings"),
+            "the level asked, then a right without text" => DeserializedRights("Editor", ""),
+            "a right without text, then the level asked" => DeserializedRights("", "Editor"),
             _ => new PSObject(),
         };
         if (shape == "no rights property")
@@ -1519,6 +1599,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var step = Assert.Single(PermissionSteps(result));
         Assert.False(step.Success);
         Assert.Equal("Whether the permission was set is not known: " + NotReceived + " Reading the permission back failed too: The read was not answered either.", step.Error);
+        Assert.True(step.NotConfirmed);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal)).NotConfirmed);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         // A read that was not answered at all is not followed by another: the folder is not listed.
         Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));

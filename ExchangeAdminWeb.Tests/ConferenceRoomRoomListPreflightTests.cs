@@ -358,14 +358,21 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         AssertEveryMembershipReadAskedForTheWholeList(reads: 1);
     }
 
+    // Exchange Online's refusal of an add as already a member, naming a recipient and a list that are not this room's.
+    private const string AnotherAlreadyAMember = "The recipient \"someone.else@contoso.test\" is already a member of the group \"Another List\".";
+
     [Theory]
+    [InlineData("refused as already there, quoting the room and the list")]
     [InlineData("refused as already there")]
+    [InlineData("refused as already there, quoting another recipient and list")]
+    [InlineData("refused for another reason")]
     [InlineData("the shape recorded from production")]
     [InlineData("the answer lost")]
     public async Task ACloudAddThatFails_OnAListThatReadAgainHoldsTheRoom_IsNotAFailedRow_AndIsNotToldAsAddedByIt(string failure)
     {
         // The room is not on the list when the add's own check reads it. The add is made - as by the Exchange Online
-        // module's own first try of the request - and then fails. Read again, the list holds the room: the read decides.
+        // module's own first try of the request, or by another administrator - and then fails. Read again, the list
+        // holds the room: the read decides.
         _h.AtCall = command =>
         {
             if (command == "Add-DistributionGroupMember")
@@ -373,13 +380,18 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         };
         _h.Failures["Add-DistributionGroupMember"] = failure switch
         {
-            // A refusal the app's rule reads as one quotes no name the command was not given.
+            "refused as already there, quoting the room and the list" => ExchangeWriteHarness.Refused(AlreadyAMember, ErrorCategory.ResourceExists),
             "refused as already there" => ExchangeWriteHarness.Refused(AlreadyAMemberUnquoted, ErrorCategory.ResourceExists),
+            "refused as already there, quoting another recipient and list" => ExchangeWriteHarness.Refused(AnotherAlreadyAMember, ErrorCategory.ResourceExists),
+            "refused for another reason" => ExchangeWriteHarness.Refused("Access is denied for the stand-in.", ErrorCategory.PermissionDenied),
             "the shape recorded from production" => ExchangeWriteHarness.RecordedRefusal(AlreadyAMember),
             _ => new HttpRequestException("The request was not answered."),
         };
         var words = failure switch
         {
+            "refused as already there, quoting the room and the list" => AlreadyAMember,
+            "refused as already there, quoting another recipient and list" => AnotherAlreadyAMember,
+            "refused for another reason" => "Access is denied for the stand-in.",
             "the shape recorded from production" => "||" + AlreadyAMember,
             "the answer lost" => "The request was not answered.",
             _ => AlreadyAMemberUnquoted,
@@ -398,7 +410,10 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
             failure switch
             {
                 "the answer lost" => "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (The request was not answered). Read back, the room is on the list. ",
-                "the shape recorded from production" => $"Add-DistributionGroupMember was sent, and {ExchangeServiceBase.ErrorShowsNoOutcome} ({words.TrimEnd('.')}). Read back, the room is on the list. ",
+                "the shape recorded from production" or "refused as already there, quoting another recipient and list"
+                    => $"Add-DistributionGroupMember was sent, and {ExchangeServiceBase.ErrorShowsNoOutcome} ({words.TrimEnd('.')}). Read back, the room is on the list. ",
+                // A refusal of another kind is Exchange's words, then what the read found - never "already in place".
+                "refused for another reason" => $"Add-DistributionGroupMember was refused ({words.TrimEnd('.')}). Read back, the room is on the list. ",
                 _ => $"Exchange answered that it is already in place: Add-DistributionGroupMember failed ({words.TrimEnd('.')}), and read back the room is on the list. ",
             }
             + "It is not recorded as added by this row.",
