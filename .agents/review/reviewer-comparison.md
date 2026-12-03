@@ -2293,8 +2293,44 @@ only within one scope), slices by module family as the re-check batch was done, 
 the runner's six actions as candidates that must reproduce their page in tests or stay. If revision 3's
 review again blocks, the obstacle goes to the owner as it is, with the supervisor's recommendation.
 
-## Package Y, merge 5c3f21b2 - cross-family (Codex), RUNNING
+## Package Y, merge 5c3f21b2 - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 7cbbd618 .. head 5c3f21b2;
-2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
-UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 7cbbd618 .. head
+5c3f21b2; 2026-12-02; a general pass (G) and a narrow write pass (W); capability proof passed in both.
+Verbatim: `.agents/review/queue-y-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 1 HIGH, 1 MEDIUM, 5 LOW. Write pass: 1 MEDIUM, 1 LOW. Found sound: the seven
+moved mails keep recipients, the order of mailbox and affected user, the permission text, the ticket and the
+error detail; the renderer HTML-encodes names, values and error text before it inserts `<br>`; the grantee
+and mailbox-owner mails are untouched; the tripwire can fail; on a Send As write the ask comes after the
+entries are read and nothing is awaited between the claim and the command; an unreadable first-write check
+says "Nothing was written."; a refusal after Full Access keeps the applied right in the partial result; the
+three Graph services refuse before any Graph write; no secret value in a message or a log; Account Lockout's
+buttons keep their ticket and scope checks.
+Triage by the supervisor (2026-12-02):
+
+- G1 (HIGH, ADMITTED): the new Send As helper honours a cancellation that arrives AFTER Full Access was
+  written - the Send As removal is then skipped (and with it the Exchange Online side), leaving a combined
+  removal half done where the base carried on. README's rule: a single change can be cancelled up to its
+  first write. The cancellation applies only while nothing of the change has been submitted. The converse
+  case the reviewer names (the on-premises read says unchanged, so the cloud write is the first, and its
+  continuation takes no cancellation) is looked at and tested with it.
+- W1 (MEDIUM, ADMITTED): a lost reply is mailed in the shared shape as FAILED with `_UNCONFIRMED` on the
+  action. The old mail had no other status; the shared one has NOT CONFIRMED, which every other module of
+  this batch uses, and the audit row already says Undetermined. The permission mails pass the outcome-unknown
+  flag (single changes, CSV runs, the notifier).
+- G2 (MEDIUM, ADMITTED): a module configuration that cannot be READ reaches the Graph client lookup as an
+  empty one and is now named "no Secret ID is set - set it in Module Config". A failed read is its own cause.
+- G3 (LOW, ADMITTED): the not-returned sentence names "the Delinea SDK client", wrong on the Platform vault:
+  "the configured vault client".
+- G4 (LOW, ADMITTED): MFA Reset's new warning is logged unguarded before the rethrow.
+- G5 (LOW, ADMITTED): the new secret-disclosure test supplies no secret value to the path it checks.
+- G6 (LOW, ADMITTED): README says every administrator mail begins `[Admin]`; the Send As follow-up still
+  begins `[Exchange Admin] FOLLOW-UP - Send As` (not one of the seven the owner ruled on - it keeps its
+  prefix; README says so).
+- W2 (LOW, ADMITTED): a removal of a right that was already absent is mailed as a plain success; the page
+  says "No change". The mail names the rights that were already as asked.
+- G7 (LOW, NOT A DEFECT): the base version was bumped after the merge (50d2f532, 2.37.71), outside the range.
+
+Repairs: one Opus agent (`brief-qy-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
