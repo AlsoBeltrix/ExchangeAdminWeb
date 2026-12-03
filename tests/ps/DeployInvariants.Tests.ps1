@@ -668,6 +668,7 @@ Describe 'deploy.ps1' {
         try {
             foreach ($spelling in "$site\", "$site/", "$site\.", "$site\\", "$TestDrive\other\..\site\", 'site\.', '.\site') {
                 $PublishPath = $spelling
+                $null = $PublishPath
                 $normalised = & $normalise 6>$null
                 $normalised | Should -BeExactly $site -Because "'$spelling' names the site folder"
                 $staging = "$normalised.staging.20261203000000"
