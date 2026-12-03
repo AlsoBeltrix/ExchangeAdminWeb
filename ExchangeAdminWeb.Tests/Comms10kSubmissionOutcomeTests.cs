@@ -117,7 +117,8 @@ public sealed partial class Comms10kRefusalTests
         SetField(page, "authChecked", true);
         SetField(page, "preview", new Comms10kMemberList
         {
-            GroupName = "Comms-10k", TotalCount = 1,
+            GroupName = "Comms-10k",
+            TotalCount = 1,
             Members = [new Comms10kMember { Email = "previewed@example.test", DisplayName = "Previewed Member" }],
         });
         var before = SubmissionRenderText(page);

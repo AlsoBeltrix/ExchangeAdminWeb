@@ -772,8 +772,14 @@ public class BulkJobServiceTests
             new ConfigurationBuilder().Build(), fault);
         var job = new BulkJob
         {
-            Id = "j1", ModuleId = "M", JobType = "T", Status = BulkJobStatus.Queued, SubmittedBy = "EXAMPLE\\jdoe",
-            SubmittedIp = "192.0.2.7", PayloadJson = "{}", SubmittedAtUtc = DateTime.UtcNow,
+            Id = "j1",
+            ModuleId = "M",
+            JobType = "T",
+            Status = BulkJobStatus.Queued,
+            SubmittedBy = "EXAMPLE\\jdoe",
+            SubmittedIp = "192.0.2.7",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
         };
         repository.Insert(job);
         if (delete)
