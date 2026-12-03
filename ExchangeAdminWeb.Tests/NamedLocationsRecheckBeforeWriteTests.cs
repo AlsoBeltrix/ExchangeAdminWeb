@@ -348,6 +348,31 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
     }
 
+    // The display-name box binds on change, which the browser sends as the box loses focus - before the click on Save that
+    // took the focus away - so the value on screen when the click is taken is the value the handler reads at its entry.
+    // From there the handler holds its own copy: a change to the box landing while the click is under way (here, at each
+    // ask of the operator's permission) renames nothing - not what is sent, what the page says, the row or the mail.
+    [Theory]
+    [InlineData("Create")]
+    [InlineData("Update")]
+    public async Task AChangeToTheNameBoxDuringTheWrite_ChangesNeitherWhatIsShownNorRecordedNorMailed(string write)
+    {
+        var page = PageFor();
+        _h.OnEachAsk = () => SetField(page, "formDisplayName", "Branch office");
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var shown = Shown(page);
+        Assert.True(shown.Success, shown.Message);
+        Assert.Equal(write == "Create" ? "Created IP location 'Head office'." : "Updated 'Head office'.", shown.Message);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal(write == "Create" ? "Head office" : $"Head office ({LocationId})", Text(row, "target"));
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.Contains("Head office", mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Branch office", mail.Subject + mail.Body, StringComparison.Ordinal);
+    }
+
     private sealed class ThrowingLogger : Microsoft.Extensions.Logging.ILogger<NamedLocationsService>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
