@@ -98,9 +98,11 @@ public class AdminBulkJobsRevocationTests
 
         // A refusal that leaves no record looks exactly like a bug to whoever investigates it. kd-26: and one that names no
         // reason reads like a cancel that found the job finished, which is Failed too.
-        // The record names the account the ask read, not the page-load account.
-        Assert.Contains("Refused(action, job, ask.Refusal, actor: ask.AccountRead ?? \"Unknown\");", helper, StringComparison.Ordinal);
-        Assert.Contains("WriteAudit(action, job, success: false, refusal.Recorded, refusal: refusal, actor: actor);",
+        // The record names the account the ask read, not the page-load account, and carries that account's address.
+        Assert.Contains("var actor = ask.AccountRead ?? \"Unknown\";", helper, StringComparison.Ordinal);
+        Assert.Contains("var address = ClientInfo.AuditAddressFor(ask.AccountRead);", helper, StringComparison.Ordinal);
+        Assert.Contains("Refused(action, job, ask.Refusal, actor, address);", helper, StringComparison.Ordinal);
+        Assert.Contains("WriteAudit(action, job, success: false, refusal.Recorded, refusal: refusal, actor: actor, address: address);",
             Handler("private void Refused("), StringComparison.Ordinal);
     }
 }
