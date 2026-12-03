@@ -611,8 +611,9 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false,
                         ticket, ticketRefusal,
-                        new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = selection?.DistinguishedName,
-                            ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.WithRefusalFields(
+                            new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = selection?.DistinguishedName },
+                            SelfGrantRefusalRecord.RefusalExtra(TicketRefusalStep)));
                 }
                 catch (Exception auditEx)
                 {
