@@ -339,6 +339,13 @@
     // SUCCESS audit. Assigned on every validation so one serviced action cannot label the next.
     private string? servicedNote;
 
+    // The page's own account from now on is the one a click's first ask read, for a row written without a click's actor.
+    private void AdoptTheAccountRead(OperatorRecheck firstAsk)
+    {
+        if (firstAsk.AccountRead is { Length: > 0 } read)
+            currentUser = read;
+    }
+
     private async Task SubmitSingle()
     {
         if (!authChecked) return;
@@ -352,14 +359,17 @@
         var user = affectedUser.Trim();
         var ticket = ticketNumber;
         var access = accessRight;
-        // A refusal at the click's first ask passes actor, the account that ask read, instead of the one that opened the page.
-        string RefusedAt(string refusal, string step, string? actor = null) => SelfGrantRefusalRecord.Banner(refusal,
-            () => Audit.LogCalendarPermission(actor ?? currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+        // The account every row, mail and notice of this click names, and the address beside it: the page's own until the
+        // click's first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
+        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogCalendarPermission(actor, actorAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                 isSet ? access.ToString() : null, false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
             Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the target is checked - the re-authorization, the ticket - is the change's own Failed row, nothing attempted
         // The same row for a refusal of the shared permission, with the refusal's own recorded words and fields.
         string RefusedByTheAsk(WriteRefusal refusal) => SelfGrantRefusalRecord.Banner(refusal.Message,
-            () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+            () => Audit.LogCalendarPermission(actor, actorAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                 isSet ? access.ToString() : null, false, ticket, errorDetail: refusal.Recorded, extra: refusal.Extra()),
             Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord);
         isLoading = true;
@@ -385,9 +395,11 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a calendar permission write")
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (firstAsk.Refusal is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt, firstAsk.AccountRead ?? "Unknown")); return; } // recorded
-            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // recorded
+            AdoptTheAccountRead(firstAsk);
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -417,7 +429,7 @@
                 {
                     var action = isSet ? "SetCalendar_Denied" : "RemoveCalendar_Denied";
                     if (Audit.LogCalendarPermission(
-                        currentUser, clientIpAddress, action, target, user,
+                        actor, actorAddress, action, target, user,
                         isSet ? access.ToString() : "", false, ticket, errorDetail: validationError) != JsonlWriteOutcome.Written) result = PermissionResult.Fail(validationError + " " + SelfGrantRefusalRecord.AuditRowNotWritten);
                 }
                 catch (Exception ex)
@@ -434,11 +446,11 @@
                 if (selfGrantError is not null)
                 {
                     // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
-                    var ipAddress = clientIpAddress;
+                    var ipAddress = actorAddress;
                     try
                     {
                         if (Audit.LogCalendarPermission(
-                            currentUser, ipAddress, "SetCalendar_SelfGrantAttempt", target, user,
+                            actor, ipAddress, "SetCalendar_SelfGrantAttempt", target, user,
                             access.ToString(), false, ticket,
                             errorDetail: selfGrantError) != JsonlWriteOutcome.Written) selfGrantError += " " + SelfGrantRefusalRecord.AuditRowNotWritten;
                     }
@@ -460,7 +472,7 @@
             PermissionResult? written = null; // the write's own result once it has returned: a throw after that leaves it standing, and the catch below says it
             var ownRecordWritten = false; // whether the change's own row is in the audit log, for that catch
             string Refused(string refusal) => SelfGrantRefusalRecord.Banner(refusal,
-                () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+                () => Audit.LogCalendarPermission(actor, actorAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                     isSet ? access.ToString() : null, false, ticket, errorDetail: refusal,
                     extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote),
                         validation.Mailbox)),
@@ -520,7 +532,7 @@
                 }
                 step = PermissionChangeFailure.AfterTheWrite;
                 written = opResult;
-                var ipAddress = clientIpAddress;
+                var ipAddress = actorAddress;
 
                 // The note of the grant that held at the last ask that let the write go; none for a write its re-check refused.
                 servicedNote = CalendarPermissionService.NoteOfTheWritten(opResult, authority);
@@ -528,7 +540,7 @@
                 // Serviced note in `extra`, not errorDetail: this is the SUCCESS path and the error
                 // field is dropped on success. The identity written rides beside it (aud-a2d).
                 var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
-                    currentUser, ipAddress, action, target, user, level,
+                    actor, ipAddress, action, target, user, level,
                     opResult.Success, ticket,
                     errorDetail: opResult.Success ? null : opResult.Message, filedAs: PermissionChangeFailure.FiledAs(opResult),
                     extra: CalendarPermissionService.WithNothingChanged(ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(servicedNote),
@@ -540,7 +552,7 @@
                 // One right: an outcome not known is the whole change's, and its mail says NOT CONFIRMED.
                 var (mailAction, notKnown) = PermissionChangeNotifier.AdminMailOutcome(action, opResult.Unconfirmed, anyFailed: false);
                 try { await Email.SendAdminNotificationAsync(
-                    currentUser, ipAddress, mailAction,
+                    actor, ipAddress, mailAction,
                     opResult.Success, ticket,
                     PermissionChangeNotifier.AdminMailRows(target, user,
                         CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet)),
@@ -562,7 +574,7 @@
                     try
                     {
                         if (CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null)
-                            await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
+                            await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", actor, permType, isGrant);
                     }
                     catch (Exception notifyEx)
                     {
@@ -573,7 +585,7 @@
                     step = PermissionChangeFailure.TellingTheOwner;
                     try
                     {
-                        await Email.SendOwnerNotificationAsync(target, user, currentUser, permType, isGrant);
+                        await Email.SendOwnerNotificationAsync(target, user, actor, permType, isGrant);
                     }
                     catch (Exception notifyEx)
                     {
@@ -594,7 +606,7 @@
                 // for a cancel (kd-57), nothing written, and no notification, as for any write never sent. Every other throw, a
                 // cancellation the operator did not ask for included, is the catch below.
                 var cancelled = SelfGrantRefusalRecord.Banner(PermissionChangeFailure.CancelledBeforeTheWrite,
-                    () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+                    () => Audit.LogCalendarPermission(actor, actorAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                         isSet ? access.ToString() : null, false, ticket, errorDetail: PermissionChangeFailure.CancelledBeforeTheWrite,
                         extra: AuditService.FiledCancelled(ValidatedMailbox.WithWrittenIdentity(
                             ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox))),
@@ -618,11 +630,11 @@
                 var shown = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
                     people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success && !CalendarPermissionService.ChangedNothing(written)),
                     followUp: false,
-                    (said, filedAs) => Audit.LogCalendarPermission(currentUser, clientIpAddress, laterAction + PermissionChangeFailure.LaterStepRecordSuffix,
+                    (said, filedAs) => Audit.LogCalendarPermission(actor, actorAddress, laterAction + PermissionChangeFailure.LaterStepRecordSuffix,
                         target, user, isSet ? access.ToString() : null, false, ticket, errorDetail: said,
                         extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote), validation.Mailbox),
                         filedAs: filedAs),
-                    said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
+                    said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, actor, actorAddress,
                         laterAction, target, user, isSet ? access.ToString() : "Remove", ticket, said, Logger),
                     Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null); // no person to tell is owed nothing
                 result = shown;
@@ -642,7 +654,7 @@
                 var failure = PermissionChangeFailure.Banner(step, ex); // nothing came back from the write: before it, never sent, or sent and unanswered
                 Logger.LogWarning(ex, "The permission change on {Target} failed at {Step}", target, step); // aud-a71: recorded as ExecuteOnPrem's catch records - a write that threw may have applied, so its row is filed Undetermined, a throw before or after it Failed (aud-a73), and a write the service says was never sent Failed, nothing written (aud-a76)
                 var failed = SelfGrantRefusalRecord.Banner(failure,
-                    () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+                    () => Audit.LogCalendarPermission(actor, actorAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                         isSet ? access.ToString() : null, false, ticket, errorDetail: failure,
                         extra: ValidatedMailbox.WithWrittenIdentity(ProtectedPrincipalServicing.Extra(validation.ServicedNote),
                             validation.Mailbox),
@@ -650,7 +662,7 @@
                     Logger, target, SelfGrantRefusalRecord.FailedSingleChangeRecord);
                 result = PermissionResult.Fail(failed);
                 await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(PermissionChangeFailure.AuditResultOf(step), Email,
-                    currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+                    actor, actorAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                     isSet ? access.ToString() : "Remove", ticket, failure, Logger); /* aud-a70 (15): administrators only - kd-44 reversed, owner 2026-10-27 */
                 try
                 {
@@ -689,10 +701,12 @@
 
         var isSet = bulkIsSet;
         var ticket = bulkTicketNumber;
+        // The account every row and mail of this run names, and the address beside it: the page's own until the run's first
+        // ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
         var ipAddress = clientIpAddress;
-        // A refusal at the click's first ask passes actor, the account that ask read, instead of the one that opened the page.
-        string RefusedAt(string refusal, string step, string? actor = null) => SelfGrantRefusalRecord.Banner(refusal,
-            () => Audit.LogCalendarPermission(actor ?? currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
+        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogCalendarPermission(actor, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
                 "Multiple", false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
             Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the file is read is the run's own Failed row, nothing attempted
         isLoading = true;
@@ -715,9 +729,11 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a calendar permission write")
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            ipAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (firstAsk.Refusal is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt, firstAsk.AccountRead ?? "Unknown")); return; } // recorded
-            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // recorded
+            AdoptTheAccountRead(firstAsk);
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
@@ -734,12 +750,12 @@
             if (recheck.Refusal is { } refusedAtTheRecheck)
             {
                 result = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(refusedAtTheRecheck.Message,
-                    () => Audit.LogCalendarPermission(currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
+                    () => Audit.LogCalendarPermission(actor, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
                         "Multiple", false, ticket, errorDetail: refusedAtTheRecheck.Recorded, extra: refusedAtTheRecheck.Extra()),
                     Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord));
                 return;
             }
-            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, currentUser, Audit, Email, ipAddress, ticket, recheck.Operator!, permission);
+            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, actor, Audit, Email, ipAddress, ticket, recheck.Operator!, permission);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -748,7 +764,7 @@
             try
             {
                 Audit.LogCalendarPermission(
-                    currentUser, ipAddress, action, "Bulk", file.Name, "Multiple",
+                    actor, ipAddress, action, "Bulk", file.Name, "Multiple",
                     bulk.FailedCount == 0, ticket,
                     errorDetail: bulk.FailedCount > 0 ? $"{bulk.FailedCount} failures" : null);
             }
@@ -760,7 +776,7 @@
             // One mail for the run: which rows failed and why, a row whose outcome is unknown flagged as unconfirmed.
             var (mailAction, notKnown) = PermissionChangeNotifier.AdminMailOutcome(action, bulk.AnyUnconfirmed, bulk.AnyFailedOutright);
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, mailAction,
+                actor, ipAddress, mailAction,
                 bulk.FailedCount == 0, ticket,
                 PermissionChangeNotifier.AdminMailRows("Bulk Operation", file.Name, $"{bulk.TotalRows} rows"),
                 bulk.AdminMailDetail(), outcomeUnknown: notKnown);
@@ -831,6 +847,9 @@
         var step = PermissionChangeFailure.BeforeTheWrite; // aud-a59: the stage a throw in the try below came from
         PermissionResult? written = null; // the write's own result once it has returned, as SubmitSingle keeps it for its catch
         var ownRecordWritten = false; // whether the change's own row is in the audit log, for that catch
+        // As SubmitSingle's: the account every row, mail and notice of this click names, and its address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // As the single change's: stated once, asked here before the target is looked up again, and by the service
@@ -838,16 +857,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an on-premises calendar permission write")
                 .Requiring("CalendarPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (firstAsk.Refusal is { } refusal)
             {
                 var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
-                    () => Audit.LogCalendarPermission(firstAsk.AccountRead ?? "Unknown", clientIpAddress, action, target, user, level, false, ticket,
+                    () => Audit.LogCalendarPermission(actor, actorAddress, action, target, user, level, false, ticket,
                         errorDetail: refusal.Recorded),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
             }
-            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // as SubmitSingle's: the account this ask read
+            AdoptTheAccountRead(firstAsk);
 
             // Re-validate IMMEDIATELY BEFORE the write, not once before the confirmation prompt.
             // This handler re-enters after the operator confirms a dialog, which is an unbounded
@@ -863,7 +884,7 @@
             if (recheck.Refusal is { } refusedAtTheRecheck)
             {
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(refusedAtTheRecheck.Message,
-                    () => Audit.LogCalendarPermission(currentUser, clientIpAddress, action, target, user, level, false, ticket,
+                    () => Audit.LogCalendarPermission(actor, actorAddress, action, target, user, level, false, ticket,
                         errorDetail: refusedAtTheRecheck.Recorded, extra: refusedAtTheRecheck.Extra()),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord));
                 return;
@@ -875,14 +896,14 @@
             {
                 var denial = onPremValidation.Error;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denial, () => Audit.LogCalendarPermission(
-                    currentUser, clientIpAddress, action, target, user, level,
+                    actor, actorAddress, action, target, user, level,
                     false, ticket, errorDetail: denial), Logger, target, SelfGrantRefusalRecord.DenialRecord));
                 return;
             }
             if (isSet && await Validator.ValidateCalendarSelfGrantAsync(clickAccount, user) is { } selfGrantError)
             {
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.AtWrite(selfGrantError),
-                    () => Audit.LogCalendarPermission(currentUser, clientIpAddress, "SetCalendar_SelfGrantAttemptAtWrite", target, user,
+                    () => Audit.LogCalendarPermission(actor, actorAddress, "SetCalendar_SelfGrantAttemptAtWrite", target, user,
                         level, false, ticket, errorDetail: selfGrantError),
                     Logger, target));
                 return;
@@ -906,7 +927,7 @@
             onPremExtra = ValidatedMailbox.WithWrittenIdentity(
                 ProtectedPrincipalServicing.Extra(CalendarPermissionService.NoteOfTheWritten(opResult, authority)), onPremValidation.Mailbox);
             var rowWritten = SelfGrantRefusalRecord.Recorded(() => Audit.LogCalendarPermission(
-                currentUser, clientIpAddress, action, target, user, level,
+                actor, actorAddress, action, target, user, level,
                 opResult.Success, ticket, errorDetail: opResult.Success ? null : opResult.Message,
                 extra: CalendarPermissionService.WithNothingChanged(ExchangeServiceBase.WithRefusal(MailboxPermissionService.WithWrittenGrantee(onPremExtra, opResult, onPrem: true), opResult), opResult), filedAs: PermissionChangeFailure.FiledAs(opResult)), Logger, target, SelfGrantRefusalRecord.OnPremChangeRecord); // aud-a70 (1): in its own guard - a throw is logged, the change's result stands, a row not written is said; (14): unconfirmed, Undetermined
             ownRecordWritten = rowWritten;
@@ -914,7 +935,7 @@
             step = PermissionChangeFailure.TellingTheAdministrators;
             var (mailAction, notKnown) = PermissionChangeNotifier.AdminMailOutcome(action, opResult.Unconfirmed, anyFailed: false); // one right, as the cloud change's
             try { await Email.SendAdminNotificationAsync(
-                currentUser, clientIpAddress, mailAction,
+                actor, actorAddress, mailAction,
                 opResult.Success, ticket,
                 PermissionChangeNotifier.AdminMailRows(target, user,
                     CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet)),
@@ -933,7 +954,7 @@
                 try
                 {
                     if (CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null) // a built-in entry, a well-known principal or an orphaned entry is no person to tell
-                        await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", currentUser, permType, isGrant);
+                        await Email.SendUserNotificationAsync(user, $"{target} (Calendar)", actor, permType, isGrant);
                 }
                 catch (Exception notifyEx)
                 {
@@ -943,7 +964,7 @@
                 step = PermissionChangeFailure.TellingTheOwner;
                 try
                 {
-                    await Email.SendOwnerNotificationAsync(target, user, currentUser, permType, isGrant);
+                    await Email.SendOwnerNotificationAsync(target, user, actor, permType, isGrant);
                 }
                 catch (Exception notifyEx)
                 {
@@ -960,7 +981,7 @@
             // sent - at its credential fetch, the server's queue, the session's open or the connect - filed Cancelled (kd-57), with
             // nothing written; and, as for any write never sent, no notification. Every other throw, an unasked-for cancel too, is below.
             result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(PermissionChangeFailure.CancelledBeforeTheWrite, () => Audit.LogCalendarPermission(
-                currentUser, clientIpAddress, action, target, user, level, false, ticket, errorDetail: PermissionChangeFailure.CancelledBeforeTheWrite,
+                actor, actorAddress, action, target, user, level, false, ticket, errorDetail: PermissionChangeFailure.CancelledBeforeTheWrite,
                 extra: AuditService.FiledCancelled(onPremExtra)), Logger, target, PermissionChangeFailure.CancelledChangeRecord));
         }
         catch (Exception ex) when (written is not null)
@@ -970,9 +991,9 @@
             result = outcome = await PermissionChangeFailure.LaterStepFailedAsync(step, ex, written, ownRecordWritten,
                 people: PermissionChangeFailure.Owed(() => Email.UserNotificationsEnabled && written.Success && !CalendarPermissionService.ChangedNothing(written)),
                 followUp: false,
-                (said, filedAs) => Audit.LogCalendarPermission(currentUser, clientIpAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,
+                (said, filedAs) => Audit.LogCalendarPermission(actor, actorAddress, action + PermissionChangeFailure.LaterStepRecordSuffix,
                     target, user, level, false, ticket, errorDetail: said, extra: onPremExtra, filedAs: filedAs),
-                said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, currentUser, clientIpAddress,
+                said => PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, Email, actor, actorAddress,
                     action, target, user, level ?? "Remove", ticket, said, Logger),
                 Logger, target, grantee: CalendarPermissionService.NoGranteeNotified(user, removal: !isSet) is null); // as SubmitSingle's
         }
@@ -982,10 +1003,10 @@
             var failure = PermissionChangeFailure.Banner(step, ex);
             Logger.LogWarning(ex, "The on-premises permission change on {Target} failed at {Step}", target, step); // aud-a76: a write the service says was never sent is the connection's failure - Failed, nothing written
             result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(failure, () => Audit.LogCalendarPermission(
-                currentUser, clientIpAddress, action, target, user, level,
+                actor, actorAddress, action, target, user, level,
                 false, ticket, errorDetail: failure, extra: onPremExtra, filedAs: PermissionChangeFailure.AuditResultOf(step)), Logger, target, SelfGrantRefusalRecord.FailedChangeRecord));
                 await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(PermissionChangeFailure.AuditResultOf(step), Email,
-                    currentUser, clientIpAddress, action, target, user, level ?? "Remove", ticket, failure, Logger); // aud-a70 (15): an Undetermined change tells the administrators, and only them (kd-44 reversed, owner 2026-10-27); aud-a75: a write that threw is filed Undetermined, a throw before or after it Failed (aud-a73); aud-a70 (4): with the identity written and the servicer note
+                    actor, actorAddress, action, target, user, level ?? "Remove", ticket, failure, Logger); // aud-a70 (15): an Undetermined change tells the administrators, and only them (kd-44 reversed, owner 2026-10-27); aud-a75: a write that threw is filed Undetermined, a throw before or after it Failed (aud-a73); aud-a70 (4): with the identity written and the servicer note
         }
         finally
         {

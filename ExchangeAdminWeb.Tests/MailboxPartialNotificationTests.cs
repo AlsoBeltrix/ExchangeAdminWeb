@@ -125,8 +125,8 @@ public class MailboxPartialNotificationTests
         Assert.Contains("if (applied.Count > 0)", body, StringComparison.Ordinal);
 
         // The notice must carry what landed, not the requested set.
-        Assert.Contains("SendUserNotificationAsync(user, target, currentUser, notifyPerm", body, StringComparison.Ordinal);
-        Assert.Contains("SendOwnerNotificationAsync(target, user, currentUser, notifyPerm", body, StringComparison.Ordinal);
+        Assert.Contains("SendUserNotificationAsync(user, target, actor, notifyPerm", body, StringComparison.Ordinal);
+        Assert.Contains("SendOwnerNotificationAsync(target, user, actor, notifyPerm", body, StringComparison.Ordinal);
 
         // Review of the A23 batch: this passed if the whole applied-rights block were
         // nested back under `if (opResult.Success)`, which re-breaks the partial case while

@@ -161,6 +161,7 @@ public sealed class PermissionPagesCancellationTests : IDisposable
         Set(component, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(component, "Validator", _h.NothingProtectedValidator(ExchangeKnowsTheTargetAndTheOperator()));
         Set(component, "Audit", _h.Audit);
+        Set(component, "ClientInfo", new ClientInfoService());
         Set(component, "Email", _email);
         Set(component, "Progress", progress);
         SetField(component, "currentUser", Logon);
