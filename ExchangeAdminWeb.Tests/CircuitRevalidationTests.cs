@@ -1787,6 +1787,39 @@ public class CircuitRevalidationTests
     }
 
     [Fact(Timeout = 20000)]
+    public async Task TheTimersOwnConfirmationOfTheTabsPrincipal_TakesTheNoticeDown()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (_, provider) = await OpenedTabAsync(h, user);
+        Assert.True(h.Notice.TryRaise());
+
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+
+        Assert.False(h.Notice.IsRaised);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheTimersFallbackToAnOlderAnswer_LeavesTheNoticeUp()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (_, provider) = await OpenedTabAsync(h, user);
+        Assert.True(h.Notice.TryRaise());
+
+        // The read fails; the open check's answer stands in for it.
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+    }
+
+    [Fact(Timeout = 20000)]
     public async Task OneDeadlineCoversTheWholeWait_AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft()
     {
         var timeout = TimeSpan.FromSeconds(3);

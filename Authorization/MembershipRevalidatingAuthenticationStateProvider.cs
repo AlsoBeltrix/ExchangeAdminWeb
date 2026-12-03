@@ -219,6 +219,11 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
             lock (_grantsSync)
                 _grants.UnionWith(result.Grants);
 
+            // The timer's own read confirmed the tab's current principal: the notice comes down, as on the tab's next
+            // confirmed check. An older answer standing in for a failed read confirms nothing new and leaves it up.
+            if (trigger == TriggerInterval && !result.FromRecordedAnswer && IsTheTabsPrincipal(user))
+                ClearNotice();
+
             return true;
         }
 
@@ -429,6 +434,10 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
             _audit, _logger, account, _clientInfo.IpAddress, OperatorAccessCheck.UnverifiedReason,
             Array.Empty<string>(), detail, TriggerActivity);
     }
+
+    // True when user is the principal the tab was last handed.
+    private bool IsTheTabsPrincipal(ClaimsPrincipal user) =>
+        Volatile.Read(ref _handed)?.State is { IsCompletedSuccessfully: true } state && ReferenceEquals(state.Result.User, user);
 
     private void ClearNotice()
     {
