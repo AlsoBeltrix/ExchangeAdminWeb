@@ -722,6 +722,31 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(AuditRows(), email, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
     }
 
+    // Opened under one account, clicked under another, and the permission withdrawn before a later ask: at the ask after
+    // the target check (2), or at the service's own ask immediately before the command (4). Nothing is written, and the
+    // refusal row names the account that clicked, at that account's address - never the page-opener.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task ARefusalAtALaterAsk_ClickedUnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(int refusedAsk)
+    {
+        var (page, email) = BuildPage("none");
+        OpenedByAnotherAccount(page, noCircuitAddress: true, Clicker);
+        var asks = 0;
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(_ => Interlocked.Increment(ref asks) < refusedAsk ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        SetProperty(page, "AuthorizationService", authorization);
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        Assert.Equal(refusedAsk, asks);
+        var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(AuditRows(), email, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
     // A signed-in account whose name throws when read: the set completes as it would have, nothing escapes the handler, and
     // its row and mail name no account rather than the page-opener.
     [Fact]
@@ -1362,5 +1387,55 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         Assert.False(string.IsNullOrEmpty(browser.Error));
         Assert.Contains(UnresolvableZone, server.Error, StringComparison.Ordinal);
         Assert.NotEqual(browser.Error, server.Error);
+    }
+
+    private const string ZoneUnreadSaid = "Your browser's time zone could not be read, so a schedule cannot be set here: its times "
+        + "would name no moment. Enable and Disable still work; reload the page to try again.";
+
+    // What the page settles on for the schedule from each answer the browser can give: a zone it names (the zone, the
+    // label beside the times, and the default times moved to that zone's clock); none, a blank one or a call that throws
+    // (the reload sentence, the defaults left alone); and one this server cannot resolve (the sentence naming it).
+    [Theory]
+    [InlineData("Asia/Kolkata", null)]
+    [InlineData(null, ZoneUnreadSaid)]
+    [InlineData("", ZoneUnreadSaid)]
+    [InlineData("   ", ZoneUnreadSaid)]
+    [InlineData(UnresolvableZone, "Your browser reports its time zone as 'Mars/Olympus_Mons', but this server cannot resolve that name, "
+        + "so a schedule cannot be set here, and reloading the page will not change that. An administrator must fix the server's "
+        + "time-zone data: .NET resolves these names through ICU, which must be present on the server and not switched off "
+        + "(invariant-globalization or NLS mode), with this zone in its data. Enable and Disable still work.")]
+    public void TheScheduleZoneRead_SettlesOnTheBrowsersZone_OrSaysWhyThereIsNone(string? answer, string? said)
+    {
+        var page = new Page();
+        SetProperty(page, "JS", new Browser(answer));
+        SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        var startBefore = GetField<DateTime>(page, "startTime");
+        var endBefore = GetField<DateTime>(page, "endTime");
+
+        var read = (Task)typeof(Page).GetMethod("ReadScheduleZoneAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, null)!;
+
+        Assert.True(read.IsCompletedSuccessfully, "The page's time-zone read must finish without a renderer.");
+        Assert.Equal(said, GetField<string?>(page, "scheduleZoneError"));
+        var zone = GetField<TimeZoneInfo?>(page, "scheduleZone");
+        var label = (string)typeof(Page).GetProperty("ScheduleZoneLabel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        var start = GetField<DateTime>(page, "startTime");
+        var end = GetField<DateTime>(page, "endTime");
+        if (said is null)
+        {
+            Assert.Equal(TimeZoneInfo.FindSystemTimeZoneById(answer!), zone);
+            Assert.Equal($"Times are in your browser's time zone, {OutOfOfficeRequest.ZoneName(zone!)}.", label);
+            var nowThere = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone!);
+            Assert.Equal(DateTimeKind.Unspecified, start.Kind);
+            Assert.InRange((nowThere - start).TotalMinutes, 0, 2);
+            Assert.Equal(start.AddDays(7), end);
+        }
+        else
+        {
+            Assert.Null(zone);
+            Assert.Equal("", label);
+            Assert.Equal(startBefore, start);
+            Assert.Equal(endBefore, end);
+        }
     }
 }

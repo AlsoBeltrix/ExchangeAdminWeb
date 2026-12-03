@@ -1918,7 +1918,7 @@ public class DefenderEndpointDeviceServiceTests
             devices,
             () => throw new InvalidOperationException(
                 "Cannot retrieve the Defender for Endpoint Devices app secret 4242 from Secret Server. "
-                + "Verify this is the correct Secret ID and that the Delinea SDK client can view it."));
+                + GraphClientLookup.CheckTheSecretIdAndItsReader));
 
         var result = await service.ListDevicesAsync();
 

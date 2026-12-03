@@ -264,6 +264,32 @@ public sealed class ModuleConfigVerifyEngineTests
         }
     }
 
+    // The entries Verify reports for each setting, and the value it stores when one entry is removed: a list setting is
+    // split and joined at its own character (Migration's excluded groups at a comma, the Attribute Editor's search bases
+    // at a semicolon); every other setting is one value, whatever characters it holds.
+    [Fact]
+    public void EachVerifiedSetting_IsSplitAndJoinedAtItsOwnSeparator_AndASingleValueIsNeverSplit()
+    {
+        var groups = ModuleConfigVerifyAdapter.SettingFor("ExcludedADGroups")!;
+        Assert.Equal(',', groups.Separator);
+        Assert.Equal(["Group A", "Group B;C", "group-d"], groups.EntriesOf(" Group A ,Group B;C,, group-d ,GROUP A"));
+        Assert.Equal(" Group A ,, group-d ,GROUP A", groups.WithoutEntry(" Group A ,Group B;C,, group-d ,GROUP A", "group b;c"));
+        Assert.Equal("", groups.WithoutEntry("Group A", "group a"));
+
+        var bases = ModuleConfigVerifyAdapter.SettingFor("DefaultSearchBase")!;
+        Assert.Equal(';', bases.Separator);
+        Assert.Equal(["OU=One,DC=example,DC=test", "OU=Two,DC=example,DC=test"],
+            bases.EntriesOf("OU=One,DC=example,DC=test ; ;OU=Two,DC=example,DC=test"));
+        Assert.Equal("OU=One,DC=example,DC=test ; ", bases.WithoutEntry("OU=One,DC=example,DC=test ; ;OU=Two,DC=example,DC=test", "ou=two,dc=example,dc=test"));
+
+        foreach (var single in ModuleConfigVerifyAdapter.Settings.Where(s => s.Key is not ("ExcludedADGroups" or "DefaultSearchBase")))
+        {
+            Assert.Null(single.Separator);
+            Assert.Equal(["OU=X,DC=example,DC=test;b"], single.EntriesOf(" OU=X,DC=example,DC=test;b "));
+            Assert.Equal("", single.WithoutEntry("OU=X,DC=example,DC=test;b", "OU=X,DC=example,DC=test;b"));
+        }
+    }
+
     // ----- A6, the real read: the AD module's not-found is a confirmed absence, any other failure throws -----
 
     private const string StandInOu = """

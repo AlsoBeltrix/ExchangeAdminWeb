@@ -1277,7 +1277,8 @@ Dedicated bulk member replacement for broadcast distribution lists.
   outcome is not known (`Comms10k_Replace`, `Undetermined`, `Outcome` `CouldNotConfirm`, mailed as
   outcome unknown) and the page gives the job's id and says to check the list's members and Your
   jobs before replacing again. Either way the confirmed upload, its validation and any member
-  preview are retired. A failed Preview is shown in the member list's card.
+  preview are retired. A failed Preview or Download CSV is shown in the member list's card, and a
+  failed errors-CSV download beside its button; neither replaces a replace's result banner.
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.
