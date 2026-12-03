@@ -340,7 +340,8 @@ a failed lookup with the reason.
 
 - **Permission at every Check.** Each Check asks the report's permission afresh before anything is read, so a page left
   open after the module is disabled or the operator's section access is removed reads nothing. A refusal is shown and
-  recorded as a refused lookup; a permission that could not be checked refuses too, and says so.
+  recorded as a refused lookup; a permission that could not be checked refuses too, and says so. The report's row,
+  refused or run, names the account that Check's permission ask read (see Audit Logging).
 
 - **Send As on a mailbox with an on-premises account.** Exchange Online is asked first whether the mailbox is
   directory-synced, then this module's on-premises configuration is read; only when it is configured is a synced
