@@ -147,7 +147,8 @@ public sealed class AuditWriterThrowFreeTests : IDisposable
         Assert.Equal(["Complete", "Dispose"],
             Writers().Where(m => m.DeclaringType == typeof(OperationTraceService.OperationScope)).Select(m => m.Name).Order());
         Assert.All(Writers().SelectMany(m => m.GetParameters()), p => Argument(p));
-        Assert.Equal(15, Writers().Count(m => m.GetParameters().Any(p => IsDictionary(p.ParameterType))));
+        // Sixteen: the connection-pool drain's record takes a refusal's fields too.
+        Assert.Equal(16, Writers().Count(m => m.GetParameters().Any(p => IsDictionary(p.ParameterType))));
     }
 
     // ---- the writer itself -------------------------------------------------------------------------------
