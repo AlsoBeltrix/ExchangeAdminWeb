@@ -121,7 +121,8 @@ Check migration eligibility and create move batches between Exchange Online and 
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with
   `refusedAt`; a store that cannot be read - at the policy check or at the snapshot's own read - and an account that
-  gives no usable name say "Authorization could not be re-checked" and queue nothing
+  gives no usable name say "Authorization could not be re-checked" and queue nothing; a record of your access that
+  holds none of your groups queues nothing either, as a denial
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it

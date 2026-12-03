@@ -154,6 +154,24 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
     }
 
+    // The policy passes, and the grant is removed before the snapshot reads the section store: the snapshot holds none of
+    // the operator's groups, so the runner would refuse the job - a refusal of the operator, and nothing is queued.
+    [Fact]
+    public async Task AGrantRemovedBetweenThePolicyAndTheSnapshot_QueuesNothing_AndIsADenial()
+    {
+        var page = OpenedPage();
+        using var separate = new TempDir();
+        var sections = new SectionAccessRepository(TestConfigStore.Create(separate.Path));
+        sections.SaveAll(new Dictionary<string, string[]> { ["MigrationCheck"] = [OtherSid] });
+        // The policies read the stores that still grant the operator's group; the page's snapshot read is this one.
+        MigrationStubExchange.Set(page, "SectionAccess", new SectionAccessService(new ConfigurationBuilder().Build(),
+            NullLogger<SectionAccessService>.Instance, _exchange.Environment, new ExchangeAdminWeb.Modules.ModuleCatalog(), sections));
+
+        await Submit(page);
+
+        AssertRefused(page, "Authorization denied.", "Authorization denied");
+    }
+
     // An account the ask read that gives no usable name: the job's owner cannot come from it, and the page-load name is
     // not used in its place - refused as a check that could not be made.
     [Fact]

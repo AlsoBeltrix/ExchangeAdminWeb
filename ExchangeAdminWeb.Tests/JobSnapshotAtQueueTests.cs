@@ -157,17 +157,13 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
         Assert.Null(QueueMessageTraceExport(stores, Operator(OtherSid)));
     }
 
-    [Theory]
-    [InlineData("Migration", "MigrationCheck", null)]
-    public void TheJobOfAnOperatorNoAllowedGroupAuthorizes_CarriesASnapshotTheRunnerRefuses(string module, string section, string? granular)
+    // An operator no allowed group authorizes would queue a report export the runner refuses: nothing is queued.
+    [Fact]
+    public void TheReportExportOfAnOperatorNoAllowedGroupAuthorizes_QueuesNothing()
     {
-        using var stores = new JobAuthorizationStores(module, section, granular);
+        using var stores = new JobAuthorizationStores("Migration", "MigrationCheck");
 
-        var job = Queue(module, stores, Operator(OtherSid));
-
-        var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
-        Assert.Empty(snapshot.AuthorizedGroups);
-        Assert.Equal(JobRefusal.AccessRemoved, stores.Authorization.Check(job));
+        Assert.Null(QueueMigrationReportExport(stores, Operator(OtherSid)));
     }
 
     [Theory]

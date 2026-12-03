@@ -3184,6 +3184,12 @@
                     || !SectionAccess.TryGetGroupsForSection("MigrationCheck", out var grantedGroups))
                     return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
 
+                // A snapshot that holds none of the operator's groups - the grant removed after the policy read it - is a
+                // refusal of the operator: the runner would refuse the job, so nothing is queued.
+                var snapshot = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(ask.Operator, "MigrationCheck", grantedGroups);
+                if (snapshot.AuthorizedGroups.Count == 0)
+                    return Task.FromResult<WriteRefusal?>(new WriteRefusal("Authorization denied.", WriteRefusal.AuthorizationStep, "Authorization denied", AtRecheck: true));
+
                 submitter = name;
                 job = new ExchangeAdminWeb.Services.Jobs.BulkJob
                 {
@@ -3196,8 +3202,7 @@
                     SubmittedIp = clientIpAddress,
                     // No ticket: R31d. A read does not take one.
                     Ticket = null,
-                    AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                        ask.Operator, "MigrationCheck", grantedGroups).ToJson(),
+                    AuthSnapshotJson = snapshot.ToJson(),
                     PayloadJson = payloadJson,
                     SubmittedAtUtc = submittedAt,
                 };
