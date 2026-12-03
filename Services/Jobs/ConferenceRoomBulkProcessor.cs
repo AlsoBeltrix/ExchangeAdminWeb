@@ -257,8 +257,9 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
         var notAttempted = Math.Max(0, job.TotalRows - job.SuccessCount - job.PartialCount - job.FailedCount);
         var summary =
-            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed " +
-            $"of {job.TotalRows} ({job.Status}).";
+            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed" +
+            (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
+            $" of {job.TotalRows} ({job.Status}).";
         var details = new Dictionary<string, string>
         {
             ["Rows"] = $"{job.TotalRows}",

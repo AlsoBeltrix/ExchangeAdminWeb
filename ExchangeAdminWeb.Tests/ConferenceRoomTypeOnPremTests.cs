@@ -338,7 +338,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(step.Success);
         Assert.Equal("Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: " + ShowsNoOutcome(ExchangeServiceBase.ErrorNotSurfaced), step.Error);
         Assert.True(step.NotConfirmed);
-        Assert.Contains(" Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: the calendar permissions, the time zone, the working hours.",
+        Assert.Contains(" Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not attempted: the calendar permissions, the time zone, the working hours.",
             result.Message, StringComparison.Ordinal);
         Assert.Equal("Set-Mailbox", _h.Writes[^1]);
     }
@@ -374,11 +374,12 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
             + "Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions. "
-            + "Not written: the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the time zone. Not attempted: the working hours. Re-run after fixing the cause.",
             result.Message);
         var stopped = Assert.Single(result.Steps, s => !s.Success);
         Assert.Equal("Stopped at the time zone", stopped.Stage);
-        Assert.Equal("The regional settings could not be saved.", stopped.Error);
+        // The step it stopped at names what it left unsent.
+        Assert.Equal("The regional settings could not be saved. Not attempted: the working hours.", stopped.Error);
         Assert.Null(result.OnPremRoomType);
     }
 
@@ -414,7 +415,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the booking policy: The calendar settings could not be saved. "
             + "Written before that: the removal of the existing calendar permissions. "
-            + "Not written: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the booking policy. Not attempted: the room type tag, the calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
             result.Message);
     }
 
@@ -438,7 +439,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
             + "Written before that: the removal of 1 existing calendar permission(s), the booking policy, the room type tag, the calendar permissions. "
-            + "Not written: the removal of the other existing calendar permissions, the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the removal of the other existing calendar permissions, the time zone. Not attempted: the working hours. Re-run after fixing the cause.",
             result.Message);
         var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
         Assert.False(removal.Success);
@@ -495,7 +496,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the time zone: The regional settings could not be saved. "
             + $"Written before that: the booking policy, the room type tag, the calendar permissions. {gone} "
-            + "Not written: the time zone, the working hours. Re-run after fixing the cause.",
+            + "Not written: the time zone. Not attempted: the working hours. Re-run after fixing the cause.",
             result.Message);
     }
 
@@ -691,7 +692,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.True(result.Undetermined);
-        Assert.Contains($" Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Contains($" Outcome not known: the calendar permission of {Coordinators}. Not attempted: the time zone, the working hours.", result.Message, StringComparison.Ordinal);
         Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
         var step = PermissionSteps(result)[^1];
         Assert.False(step.Success);
@@ -772,7 +773,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||The permission could not be set.") + " "
             + "Written before that: the booking policy, the room type tag, 1 of the 6 calendar permissions. "
-            + "Outcome not known: the calendar permission of Default. Not written: the other 4 calendar permission(s), the time zone, the working hours. "
+            + "Outcome not known: the calendar permission of Default. Not attempted: the other 4 calendar permission(s), the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
             result.Message);
         var step = Assert.Single(PermissionSteps(result), s => !s.Success);
@@ -824,21 +825,21 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [InlineData("Remove-MailboxFolderPermission", RoomType.CEO, false,
         "The Exchange Online changes stopped at the removal of the existing calendar permissions: " + NotReceived
         + " Outcome not known: the removal of the existing calendar permission of previous.editor@contoso.test."
-        + " Not written: the booking policy, the room type tag, " + TheRest + ".")]
+        + " Not attempted: the booking policy, the room type tag, " + TheRest + ".")]
     [InlineData("Set-CalendarProcessing", RoomType.Standard, false,
         "The Exchange Online changes stopped at the booking policy: " + NotReceived
-        + " Outcome not known: the booking policy. Not written: the room type tag, " + TheRest + ".")]
+        + " Outcome not known: the booking policy. Not attempted: the room type tag, " + TheRest + ".")]
     [InlineData("Set-Mailbox", RoomType.Video, true,
         "Partial: the Exchange Online changes stopped at the room type tag and the mail tip: " + NotReceived
-        + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: " + TheRest + ".")]
+        + " Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not attempted: " + TheRest + ".")]
     [InlineData("Set-MailboxFolderPermission", RoomType.Standard, true,
         "Partial: the Exchange Online changes stopped at the calendar permissions: " + NotReceived
         + " Written before that: the booking policy, the room type tag."
-        + " Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.")]
+        + " Outcome not known: the calendar permission of Anonymous. Not attempted: the other 5 calendar permission(s), the time zone, the working hours.")]
     [InlineData("Set-MailboxRegionalConfiguration", RoomType.Video, true,
         "Partial: the Exchange Online changes stopped at the time zone: " + NotReceived
         + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions."
-        + " Outcome not known: the time zone. Not written: the working hours.")]
+        + " Outcome not known: the time zone. Not attempted: the working hours.")]
     [InlineData("Set-MailboxCalendarConfiguration", RoomType.Video, true,
         "Partial: the Exchange Online changes stopped at the working hours: " + NotReceived
         + " Written before that: the booking policy, the room type tag and the mail tip, the calendar permissions, the time zone."
@@ -859,7 +860,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // The stop says why the outcome is not known - no answer came back - with the failure's words, as its step does.
         var stopped = Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal));
         Assert.False(stopped.Success);
-        Assert.Equal(NotReceived, stopped.Error);
+        // And it names what it left unsent, as the result does.
+        var unsent = said.IndexOf(" Not attempted: ", StringComparison.Ordinal);
+        Assert.Equal(NotReceived + (unsent < 0 ? "" : said[unsent..]), stopped.Error);
     }
 
     [Theory]
@@ -876,7 +879,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.Equal(
             "The Exchange Online changes stopped at the booking policy: " + NotReceived
-            + $" Outcome not known: the booking policy. Not written: {planned}, {TheRest}.{CheckTheRoom}",
+            + $" Outcome not known: the booking policy. Not attempted: {planned}, {TheRest}.{CheckTheRoom}",
             result.Message);
     }
 
@@ -917,7 +920,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Undetermined);
-        Assert.Contains(" Outcome not known: the time zone. Not written: the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Contains(" Outcome not known: the time zone. Not attempted: the working hours.", result.Message, StringComparison.Ordinal);
         Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
     }
 
@@ -930,7 +933,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Undetermined);
-        Assert.Contains(" Outcome not known: the time zone. Not written: the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Contains(" Outcome not known: the time zone. Not attempted: the working hours.", result.Message, StringComparison.Ordinal);
         Assert.Empty(_h.CallsTo("Set-MailboxCalendarConfiguration"));
     }
 
@@ -948,7 +951,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.False(result.Undetermined);
-        Assert.Contains(" Not written: the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Contains(" Not written: the time zone. Not attempted: the working hours.", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Outcome not known", result.Message, StringComparison.Ordinal);
         Assert.EndsWith(" Re-run after fixing the cause.", result.Message, StringComparison.Ordinal);
     }
@@ -1394,7 +1397,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||Exchange Online refused the change.") + " "
             + "Written before that: the booking policy, the room type tag. "
-            + "Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours. "
+            + "Outcome not known: the calendar permission of Anonymous. Not attempted: the other 5 calendar permission(s), the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
             result.Message);
         var step = Assert.Single(PermissionSteps(result));
@@ -1412,7 +1415,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly());
 
         Assert.True(result.Undetermined);
-        Assert.Contains(" Outcome not known: the calendar permission of Anonymous. Not written: the other 5 calendar permission(s), the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Contains(" Outcome not known: the calendar permission of Anonymous. Not attempted: the other 5 calendar permission(s), the time zone, the working hours.", result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Add-MailboxFolderPermission"));
         var step = Assert.Single(PermissionSteps(result));
@@ -1618,7 +1621,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(result.Partial);
         Assert.Contains(
             " Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions."
-            + $" Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours.",
+            + $" Outcome not known: the calendar permission of {Coordinators}. Not attempted: the time zone, the working hours.",
             result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Add-MailboxFolderPermission"));
         Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
@@ -1672,7 +1675,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(
             "Partial: the Exchange Online changes stopped at the calendar permissions: " + ShowsNoOutcome("||The group cannot be given calendar permissions.") + " "
             + "Written before that: the booking policy, the room type tag, 5 of the 6 calendar permissions. "
-            + $"Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours. "
+            + $"Outcome not known: the calendar permission of {Coordinators}. Not attempted: the time zone, the working hours. "
             + "Check the room in Exchange Online before re-running.",
             result.Message);
         var step = Assert.Single(PermissionSteps(result), s => !s.Success);
@@ -1952,7 +1955,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Success);
         Assert.True(result.Partial);
         Assert.EndsWith(
-            $" Not written: the time zone, the working hours. The room's mail tip '{HandWritten}' was replaced with '{VideoTip}'. Re-run after fixing the cause.",
+            $" Not written: the time zone. Not attempted: the working hours. The room's mail tip '{HandWritten}' was replaced with '{VideoTip}'. Re-run after fixing the cause.",
             result.Message, StringComparison.Ordinal);
     }
 

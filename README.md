@@ -1559,7 +1559,10 @@ Room mailbox metadata configuration and booking policy management.
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
     steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
     Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
-    <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
+    <step>: <error> Written before that: ... Not written: ... Not attempted: ...". "Not written" is what Exchange
+    Online refused; "Not attempted" is what was never sent - the rest of the step it stopped in (the calendar
+    permissions after it, say) and every step after - and the step it stopped at names them too. One that stops before
+    anything was taken is Failed.
   - *An Exchange Online write that was sent and whose failure is not Exchange Online's answer* - the request timed out,
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never

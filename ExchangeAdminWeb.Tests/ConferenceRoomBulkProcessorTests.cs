@@ -939,6 +939,9 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Equal("0", rows[ConferenceRoomService.NotConfirmedNotificationRow]);
         Assert.Equal($"{failed}", rows[ConferenceRoomService.FailedOrRefusedNotificationRow]);
         Assert.Equal($"{notAttempted}", rows[ConferenceRoomService.NotAttemptedNotificationRow]);
+        // The summary counts the rows not attempted, when there are any.
+        Assert.Equal($"{succeeded} succeeded, {partial} partial, {failed} failed" + (notAttempted > 0 ? $", {notAttempted} not attempted" : "")
+            + $" of 2 ({status}).", rows["Result"]);
     }
 
     private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
@@ -979,7 +982,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var notice = await sent.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
 
         Assert.Equal(BulkJobStatus.Interrupted, store.Get(job.Id)!.Status);
-        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed of 3 (Interrupted).";
+        // The row the restart left unrun is counted as not attempted.
+        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed, 1 not attempted of 3 (Interrupted).";
         Assert.Equal(Summary, notice.Details["Result"]);
         Assert.Equal(Summary, notice.Error);
         Assert.Empty(before.Rooms.TypeCalls);

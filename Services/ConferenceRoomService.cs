@@ -1935,13 +1935,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                         }
 
                         removalErrors.Add($"{user}: {removal.Said}");
-                        notRemoved++;
                         // A removal sent and not answered: the session is not asked for the ones after it.
                         if (removal.Answer == WriteAnswer.Unanswered)
                         {
                             unansweredRemoval = (user, removal.StoppedOn);
                             break;
                         }
+                        notRemoved++;
                     }
                 }
                 catch (Exception ex)
@@ -1953,8 +1953,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     sent.Settle(ExistingPermissionsRemoval,
                         removed > 0 ? $"the removal of {removed} existing calendar permission(s)" : null,
-                        toRemove - removed - alreadyGone.Count > 1 ? "the removal of the other existing calendar permissions" : null,
-                        $"the removal of the existing calendar permission of {unanswered.User}", alreadyGone);
+                        notRemoved > 0 ? $"the removal of {notRemoved} existing calendar permission(s)" : null,
+                        $"the removal of the existing calendar permission of {unanswered.User}", alreadyGone,
+                        notAttempted: toRemove - removed - alreadyGone.Count - notRemoved > 1 ? "the removal of the other existing calendar permissions" : null);
                     stopped = (ExistingPermissionsRemoval, unanswered.Error, true);
                     return;
                 }
@@ -2148,12 +2149,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // those this apply wrote, and not among those that were not written.
             if (unansweredPermission is { } notAnswered)
             {
-                // A permission sent and not answered: the session is not asked for the ones after it.
-                var notSent = permissionsTotal - permissionsSet - permissionsAlready.Count - 1;
+                // A permission sent and not answered: the session is not asked for the ones after it. Those Exchange
+                // Online refused before it and those never sent are said apart.
+                var notSent = permissionsTotal - permissionsSet - permissionsAlready.Count - permissionsRefused - 1;
                 sent.Settle(CalendarPermissions,
                     permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
-                    notSent > 0 ? $"the other {notSent} calendar permission(s)" : null,
-                    $"the calendar permission of {notAnswered.User}", permissionsAlready);
+                    permissionsRefused > 0 ? $"{permissionsRefused} of the {permissionsTotal} calendar permissions" : null,
+                    $"the calendar permission of {notAnswered.User}", permissionsAlready,
+                    notAttempted: notSent > 0 ? $"the other {notSent} calendar permission(s)" : null);
                 stopped = (CalendarPermissions, notAnswered.Error, true);
                 return;
             }
@@ -2268,14 +2271,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Partial = sent.Written.Count > 0;
             result.Undetermined = sent.Unknown.Count > 0;
             result.RecheckRefusal = withheldBy;
-            // A stop at a write whose outcome is not known is marked as that, not as a failure.
-            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true, Error = error });
-            // Stopped by the operator's permission: what Exchange Online refused is not written, and the write refused at
-            // its ask and every one after it were not attempted.
-            var notWritten = withheldBy is null
-                ? (sent.NotWritten.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.NotWritten)}." : "")
-                : (sent.Refused.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.Refused)}." : "")
-                    + (sent.NotAttempted.Count > 0 ? $" Not attempted: {WriteLedger.Listed(sent.NotAttempted)}." : "");
+            // What Exchange Online refused is not written; what was never sent - the write the operator's permission
+            // refused at its ask, the rest of the write the apply stopped in, and every write after it - was not attempted.
+            var notAttempted = sent.NotAttempted.Count > 0 ? $" Not attempted: {WriteLedger.Listed(sent.NotAttempted)}." : "";
+            var notWritten = (sent.Refused.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.Refused)}." : "") + notAttempted;
+            // A stop at a write whose outcome is not known is marked as that, not as a failure; it names what it left unsent.
+            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true,
+                Error = notAttempted.Length == 0 ? error : error + notAttempted });
             result.Message = $"{(result.Partial ? "Partial: the" : "The")} Exchange Online changes stopped at {stoppedAt}: {failure}"
                 + (sent.Written.Count > 0 ? $" Written before that: {WriteLedger.Listed(sent.Written)}." : "")
                 + (sent.AlreadyInPlaceSaid is { } inPlaceAlready ? $" {inPlaceAlready}" : "")
@@ -2514,6 +2516,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         private readonly List<string> _pending = [];
         private readonly List<string> _refused = [];
         private readonly List<string> _withheld = [];
+        private readonly List<string> _skipped = [];
 
         /// <summary>What Exchange Online took, in the order it was sent.</summary>
         public List<string> Written { get; } = [];
@@ -2521,17 +2524,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>What was sent and not answered: whether Exchange Online wrote it is not known.</summary>
         public List<string> Unknown { get; } = [];
 
-        /// <summary>What was not written: what was sent and refused, then what was never settled.</summary>
-        public IReadOnlyList<string> NotWritten => [.. _refused, .. _pending];
-
         /// <summary>What was sent and refused.</summary>
         public IReadOnlyList<string> Refused => _refused;
 
         /// <summary>
-        /// What was not attempted once the operator's permission refused a write at its ask: that write, then what was
-        /// never settled.
+        /// What was not attempted: the write the operator's permission refused at its ask, the rest of a write the apply
+        /// stopped in, then what was never settled.
         /// </summary>
-        public IReadOnlyList<string> NotAttempted => [.. _withheld, .. _pending];
+        public IReadOnlyList<string> NotAttempted => [.. _withheld, .. _skipped, .. _pending];
 
         /// <summary>
         /// What is in place without this apply having written it: an entry that was to be added and that Exchange
@@ -2559,9 +2559,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         public void Begin(string what) => UnderWay = what;
 
         public void Settle(string what, string? written, string? notWritten, string? unknown = null, IEnumerable<string>? alreadyInPlace = null,
-            string? withheld = null)
+            string? withheld = null, string? notAttempted = null)
         {
             _pending.Remove(what);
+            if (notAttempted is not null)
+                _skipped.Add(notAttempted);
             if (written is not null)
                 Written.Add(written);
             if (notWritten is not null)

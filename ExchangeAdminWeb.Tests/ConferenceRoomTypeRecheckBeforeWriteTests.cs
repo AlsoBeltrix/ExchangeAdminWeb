@@ -203,7 +203,14 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         {
             Assert.Equal("the booking policy, the room type tag", details[ConferenceRoomService.WrittenNotificationRow]);
             Assert.Equal("the calendar permission of Default", details[ConferenceRoomService.NotConfirmedNotificationRow]);
-            Assert.NotEqual("nothing", details[ConferenceRoomService.FailedOrRefusedNotificationRow]);
+            // The permission Exchange Online refused, and the permissions never sent, are said apart - in the mail, the
+            // result sentence (the row's error) and the step the apply stopped at.
+            Assert.Equal("1 of the 6 calendar permissions", details[ConferenceRoomService.FailedOrRefusedNotificationRow]);
+            const string NotAttempted = " Not attempted: the other 4 calendar permission(s), the time zone, the working hours.";
+            Assert.Equal(NotAttempted[" Not attempted: ".Length..^1], details[ConferenceRoomService.NotAttemptedNotificationRow]);
+            Assert.Contains(" Not written: 1 of the 6 calendar permissions." + NotAttempted, banner.Message, StringComparison.Ordinal);
+            Assert.EndsWith(NotAttempted, Assert.Single(banner.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal)).Error, StringComparison.Ordinal);
+            Assert.Equal(banner.Message, RecheckBeforeWriteHarness.Text(MainRow(), "error"));
         }
         else
         {
