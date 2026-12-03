@@ -706,10 +706,12 @@ if ($promotionFailed) {
             } else {
                 "This script cannot show that it holds a copy of it: $backupSettings could not be checked."
             }
+            # The same whatever the start of the pool answered: the pool's state is said apart.
+            $putBack = "put it back from the latest known-good production file, then recycle app pool '$ProdAppPoolName' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown."
             $settingsSaid = if ($settingsMissingAtEnd) {
-                " Prod's appsettings.json, $prodAppSettings, is missing: put it back from the latest known-good production file, then recycle the pool. $copySaid"
+                " Prod's appsettings.json, $prodAppSettings, is missing: $putBack $copySaid"
             } else {
-                " Whether prod's appsettings.json, $prodAppSettings, is still there could not be checked ($settingsCheckError): verify that it is. If it is missing, put it back from the latest known-good production file, then recycle the pool. $copySaid"
+                " Whether prod's appsettings.json, $prodAppSettings, is still there could not be checked ($settingsCheckError): verify that it is. If it is missing, $putBack $copySaid"
             }
         }
         # Said only when IIS confirmed the start; a start that failed or could not be confirmed is

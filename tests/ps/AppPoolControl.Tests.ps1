@@ -2398,7 +2398,9 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 # While the rollback's robocopy runs, the backup folder goes ('gone') or becomes a file ('file').
                 [string]$BackupDuringRollback,
                 # After the backup, a folder stands where the database backup file was.
-                [bool]$DbBackupIsDir = $false
+                [bool]$DbBackupIsDir = $false,
+                # The start is asked for and IIS leaves the pool stopped.
+                [bool]$StartFails = $false
             )
             $root = Join-Path $TestDrive ("$script:TOddName " + [guid]::NewGuid().ToString('N'))
             $dev = Join-Path $root 'Dev'; $prod = Join-Path $root 'Prod'
@@ -2502,7 +2504,11 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             } else {
                 . $script:TPathBaseFn
             }
-            Set-Item -Path function:Start-AppPoolChecked -Value { $script:TEvents.Add('start') }
+            $script:T.StartFails = $StartFails
+            Set-Item -Path function:Start-AppPoolChecked -Value {
+                $script:TEvents.Add('start')
+                if ($script:T.StartFails) { $null = AppPoolControl\Start-AppPoolVerified -Name 'Prod' -TimeoutSeconds 0 -ExistsProbe { $true } -StartAction { } -StateProbe { 'Stopped' } -Sleep { } }
+            }
             if ($ProbeFails) {
                 $script:T.ProbePath = switch ($ProbeFails) { 'settings' { $prodAppSettings } 'backup' { $backup } default { Join-Path $backup $dbName } }
                 Set-Item -Path function:Test-Path -Value {
@@ -2575,10 +2581,11 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             # What the verdict says of prod's appsettings.json when it is missing or could not be checked.
             param($Run, [string]$CheckError, [string]$CopySaid)
             if (-not $CopySaid) { $CopySaid = "A copy from before this promotion is at $($Run.Backup)\appsettings.json; it may be older than the last edit to prod's file." }
+            $putBack = "put it back from the latest known-good production file, then recycle app pool 'Prod' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown."
             if ($CheckError) {
-                " Whether prod's appsettings.json, $($Run.ProdSettings), is still there could not be checked ($CheckError): verify that it is. If it is missing, put it back from the latest known-good production file, then recycle the pool. $CopySaid"
+                " Whether prod's appsettings.json, $($Run.ProdSettings), is still there could not be checked ($CheckError): verify that it is. If it is missing, $putBack $CopySaid"
             } else {
-                " Prod's appsettings.json, $($Run.ProdSettings), is missing: put it back from the latest known-good production file, then recycle the pool. $CopySaid"
+                " Prod's appsettings.json, $($Run.ProdSettings), is missing: $putBack $CopySaid"
             }
         }
         $script:TExceptMissing = "Leave out its appsettings*.json files except appsettings.json, which prod is missing: put that one back as said below. This run did not change prod's other settings files, which may be newer."
@@ -2651,11 +2658,11 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         }
     }
 
-    It 'a settings file that was there at the start (the script''s own preflight) and is gone after the rollback: not complete, prod started once, the verdict says without it' {
+    It 'a settings file that was there at the start (the script''s own preflight) and is gone after the rollback: not complete, prod started once, the verdict says it is missing' {
         $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true
         $r.SettingsPresent | Should -BeFalse
         $r.Binary | Should -BeExactly 'old build'
-        $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'prod is always started, and the verdict says it was started without its settings file'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'prod is always started, and the verdict says its settings file is missing'
         $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsNote $script:TExceptMissing -SettingsSaid (Get-TSettingsSaid -Run $r))
         $r.Thrown | Should -Not -Match 'Leave out its appsettings\*\.json files too' -Because 'leaving the settings files out would leave the file the pool needs missing'
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
@@ -2665,6 +2672,16 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r = Invoke-TPromotion -Mirror 'fails' -ProbeFails 'settings'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
         $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsSaid (Get-TSettingsSaid -Run $r -CheckError "the check of $($r.ProdSettings) failed"))
+    }
+
+    It 'a missing settings file with a start that failed: the file''s recovery holds for every pool state, and the pool is said down' {
+        foreach ($exit in 0, 8) {
+            $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true -RollbackExit $exit -StartFails $true
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+            $r.Thrown | Should -Match ([regex]::Escape((Get-TSettingsSaid -Run $r))) -Because "rollback exit $exit"
+            $r.Thrown | Should -Match ([regex]::Escape("The prod app pool is also NOT running (App pool 'Prod' is 'Stopped' after 0 seconds, not Started. The application is DOWN.) - prod is DOWN until it is started by hand."))
+            $r.Thrown | Should -Not -Match 'started without it|then recycle the pool\.|was started again'
+        }
     }
 
     It 'prod''s settings file is checked whatever the rollback copy answered, and a missing one is never left out of the recovery' {

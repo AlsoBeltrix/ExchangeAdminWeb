@@ -2622,8 +2622,9 @@ says how to put it right by hand: make sure the pool is stopped before the copy,
 match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
 `config`, the database backup and - outside the `-CopyAppSettings` case above - the settings files,
 then start the pool again straight after. Prod's `appsettings.json`, if it was there at the start,
-is checked whatever the rollback copy answered: one that has gone missing (prod was started without
-it) must be put back from the latest known-good production copy and the pool recycled - the error
+is checked whatever the rollback copy answered: one that has gone missing must be put back from the
+latest known-good production copy, and the pool then recycled if it is running, started if it is
+stopped, or checked first if its state is unknown - the error
 names the backup folder's copy only when the script can see it is there, and says when it holds
 none - and one whose presence could not be checked must be verified. A start that fails is reported with the verdict in one of two ways: when IIS confirms the
 pool is missing or not started, prod is down until it is started by hand; when the pool's state
