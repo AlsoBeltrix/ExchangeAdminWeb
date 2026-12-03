@@ -2469,3 +2469,9 @@ export): G10 - a click refused at its first ask is recorded under the account th
 the shared piece returns no operator on a refusal.
 
 Repairs verified by gates and guard proofs; no further Codex pass (spend rule): UNREVIEWED, not clean.
+
+## Package Z, merge ceba0a29 - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base e6dadc41 .. head ceba0a29;
+2026-12-03; a general pass and a narrow write pass. Until both return and are triaged here the range is
+UNREVIEWED, not clean.
