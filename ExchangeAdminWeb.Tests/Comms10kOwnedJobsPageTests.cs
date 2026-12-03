@@ -275,6 +275,39 @@ public sealed partial class Comms10kRefusalTests
         }
     }
 
+    // A completed job read in Your jobs: its confirmed Replace stage says when the cloud shows the membership - naming no
+    // interval and assuming no sync - and a Replace stage that is partial, unconfirmed or refused says nothing of it.
+    [Theory]
+    [InlineData(BulkJobRowStatus.Success, "Successfully updated Comms-10k: 1 members.", true)]
+    [InlineData(BulkJobRowStatus.Partial, "Could not confirm. Members written: UNKNOWN. Final membership: UNKNOWN.", false)]
+    [InlineData(BulkJobRowStatus.Failed, "Nothing was written. Fix the file.", false)]
+    public async Task C5ACompletedJobsConfirmedReplaceStage_SaysTheCloudCountFollowsTheNextSynchronization(
+        BulkJobRowStatus replace, string message, bool said)
+    {
+        const string Note = "The Entra/Outlook member count updates after the organization's next directory synchronization, "
+            + "where there is one, not immediately.";
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, repository) = C5Page(fixture, progress);
+        var job = C5Job("done", BulkJobStatus.Completed);
+        job.Message = message;
+        repository.Insert(job);
+        C5Row(repository, job.Id, 0, BulkJobRowStatus.Success, "1 of 1 matched in AD");
+        C5Row(repository, job.Id, 1, replace, message);
+
+        await InvokePage(page, "RefreshOwnedJobs");
+        await C5Invoke(page, "ToggleJobDetails", job.Id);
+        var text = System.Text.RegularExpressions.Regex.Replace(C5RenderText(page), @"\s+", " ");
+
+        Assert.Null(C5Field<Comms10kUpdateResult?>(page, "result"));
+        Assert.Contains(message, text, StringComparison.Ordinal);
+        if (said)
+            Assert.Contains(Note, text, StringComparison.Ordinal);
+        else
+            Assert.DoesNotContain("directory synchronization", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("minutes", text, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("newer-load")]
     [InlineData("denial-after-newer")]

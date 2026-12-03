@@ -1271,7 +1271,8 @@ Dedicated bulk member replacement for broadcast distribution lists.
 - Replacements run as durable background jobs. A separate Submitted notice confirms enqueue;
   **Your jobs** on this page shows all your active replacements and paged retained history,
   including job messages, ticket/times and recorded Resolve/Replace stage outcomes. A Completed
-  job may contain failures or no recorded stages. Missing AD credentials do not hide history;
+  job may contain failures or no recorded stages. A confirmed Replace stage adds that the cloud's member count follows
+  the organization's next directory synchronization, where there is one. Missing AD credentials do not hide history;
   current Comms-10k permission and enablement still gate access. A submission that fails with an
   error is never recorded as refused: if its job is in the store it is said as queued; if not, the
   outcome is not known (`Comms10k_Replace`, `Undetermined`, `Outcome` `CouldNotConfirm`, mailed as
