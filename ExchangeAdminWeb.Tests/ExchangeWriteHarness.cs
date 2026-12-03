@@ -2359,7 +2359,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # cannot reach, failing the group's re-read before it; and FailuresAfterSetPlace holds either key for the calls
         # made after a Set-Place.
         function global:Get-ADGroup {
-            [CmdletBinding()] param($Filter, $LDAPFilter, $Identity, $Properties, $Server, $Credential, $SearchBase)
+            [CmdletBinding()] param($Filter, $LDAPFilter, $Identity, $Properties, $Server, $Credential)
             Write-StandInCall 'Get-ADGroup' $PSBoundParameters
             $reach = Get-StandInReach $PSBoundParameters
             if ($null -eq $reach) { Write-Error "Unable to contact the server '$Server'."; return }
