@@ -581,6 +581,10 @@
         using var activity = Progress.Begin(
             "M365 Group Management", $"{action} {target}", ActivitySize.Unknown);
 
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // What the write is allowed on, stated once. Asked here first, so an operator without it is refused before
@@ -591,10 +595,11 @@
                 .Requiring("M365GroupManagement", "Authorization denied.", "Authorization denied");
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                await RefuseAsync(action, target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target },
-                    firstAsk.AccountRead ?? "Unknown");
+                await RefuseAsync(actor, actorAddress, action, target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target });
                 return;
             }
 
@@ -602,7 +607,7 @@
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
-                AuditTicketRefusal(action, target, ticket, ticketRefusal);
+                AuditTicketRefusal(actor, actorAddress, action, target, ticket, ticketRefusal);
                 return;
             }
 
@@ -617,7 +622,7 @@
             if (result.RecheckRefusal is { } refusedByTheService)
             {
                 completed = result;
-                await RefuseAsync(action, target, ticket, refusedByTheService, new Dictionary<string, string> { ["Group"] = target });
+                await RefuseAsync(actor, actorAddress, action, target, ticket, refusedByTheService, new Dictionary<string, string> { ["Group"] = target });
                 return;
             }
 
@@ -627,14 +632,14 @@
             // A write whose outcome is not known is filed and mailed as that - Undetermined, NOT CONFIRMED - never as failed.
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket,
+                Audit.LogModuleAction(actor, actorAddress, action, "M365GroupManagement", target, result.Success, ticket,
                     result.Success ? null : result.Message, filedAs: FiledAs(result));
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, result.Success, ticket,
                     new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message,
                     outcomeUnknown: result.OutcomeUnknown);
             }
@@ -655,7 +660,7 @@
             Logger.LogError(ex, "Failed to save M365 group");
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, ex.Message);
+                Audit.LogModuleAction(actor, actorAddress, action, "M365GroupManagement", target, false, ticket, ex.Message);
             }
             catch (Exception auditEx)
             {
@@ -663,7 +668,7 @@
             }
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, false, ticket,
                     new Dictionary<string, string> { ["Group"] = target }, ex.Message);
             }
             catch (Exception emailEx)
@@ -696,6 +701,9 @@
         using var activity = Progress.Begin(
             "M365 Group Management", $"Deleting {target}", ActivitySize.Unknown);
 
+        // As SaveGroup: the account and address every row and mail of this click carry.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // As SaveGroup: stated once, asked before the ticket lookup, and again by the service immediately before the
@@ -704,10 +712,12 @@
                 .Requiring("M365GroupManagement", "Authorization denied.", "Authorization denied");
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                await RefuseAsync("M365GroupManagement_Delete", target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target },
-                    firstAsk.AccountRead ?? "Unknown");
+                await RefuseAsync(actor, actorAddress, "M365GroupManagement_Delete", target, ticket, firstAsk.Refusal,
+                    new Dictionary<string, string> { ["Group"] = target });
                 return;
             }
 
@@ -715,7 +725,7 @@
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
-                AuditTicketRefusal("M365GroupManagement_Delete", target, ticket, ticketRefusal);
+                AuditTicketRefusal(actor, actorAddress, "M365GroupManagement_Delete", target, ticket, ticketRefusal);
                 return;
             }
 
@@ -727,7 +737,7 @@
             if (result.RecheckRefusal is { } refusedByTheService)
             {
                 completed = result;
-                await RefuseAsync("M365GroupManagement_Delete", target, ticket, refusedByTheService, new Dictionary<string, string> { ["Group"] = target });
+                await RefuseAsync(actor, actorAddress, "M365GroupManagement_Delete", target, ticket, refusedByTheService, new Dictionary<string, string> { ["Group"] = target });
                 return;
             }
 
@@ -736,14 +746,14 @@
 
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, result.Success,
+                Audit.LogModuleAction(actor, actorAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, result.Success,
                     ticket, result.Success ? null : result.Message, filedAs: FiledAs(result));
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365 group delete"); }
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", result.Success, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "M365GroupManagement_Delete", result.Success, ticket,
                     new Dictionary<string, string> { ["Group"] = target }, result.Success ? null : result.Message,
                     outcomeUnknown: result.OutcomeUnknown);
             }
@@ -769,7 +779,7 @@
             Logger.LogError(ex, "Failed to delete M365 group {Id}", group.Id);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false,
+                Audit.LogModuleAction(actor, actorAddress, "M365GroupManagement_Delete", "M365GroupManagement", target, false,
                     ticket, ex.Message);
             }
             catch (Exception auditEx)
@@ -778,7 +788,7 @@
             }
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "M365GroupManagement_Delete", false, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "M365GroupManagement_Delete", false, ticket,
                     new Dictionary<string, string> { ["Group"] = target }, ex.Message);
             }
             catch (Exception emailEx)
@@ -857,6 +867,9 @@
         using var activity = Progress.Begin(
             "M365 Group Management", $"Updating membership: {target}", ActivitySize.Unknown);
 
+        // As SaveGroup: the account and address every row and mail of this click carry.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // What the write is allowed on, stated once. Asked here first, so an operator without it is refused before the
@@ -867,9 +880,11 @@
                 .Requiring("M365GroupManagement", "Authorization denied.", "Authorization denied");
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                await RefuseAsync(action, target, ticket, firstAsk.Refusal, mailDetails, firstAsk.AccountRead ?? "Unknown");
+                await RefuseAsync(actor, actorAddress, action, target, ticket, firstAsk.Refusal, mailDetails);
                 return;
             }
 
@@ -878,7 +893,7 @@
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new M365GroupResult { Success = false, Message = ticketRefusal };
-                AuditTicketRefusal(action, target, ticket, ticketRefusal);
+                AuditTicketRefusal(actor, actorAddress, action, target, ticket, ticketRefusal);
                 return;
             }
 
@@ -886,7 +901,7 @@
             if (result.RecheckRefusal is { } refusedByTheService)
             {
                 completed = result;
-                await RefuseAsync(action, target, ticket, refusedByTheService, mailDetails);
+                await RefuseAsync(actor, actorAddress, action, target, ticket, refusedByTheService, mailDetails);
                 return;
             }
 
@@ -899,14 +914,14 @@
 
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, result.Success, ticket,
+                Audit.LogModuleAction(actor, actorAddress, action, "M365GroupManagement", target, result.Success, ticket,
                     result.Success ? null : result.Message, extra, FiledAs(result));
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, result.Success, ticket,
                     new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel },
                     result.Success ? null : result.Message, outcomeUnknown: result.OutcomeUnknown);
             }
@@ -953,11 +968,11 @@
         {
             operationResult = new M365GroupResult { Success = false, Message = ex.Message };
             Logger.LogError(ex, "Failed {Action} for {Target}", action, target);
-            try { Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, ex.Message); }
+            try { Audit.LogModuleAction(actor, actorAddress, action, "M365GroupManagement", target, false, ticket, ex.Message); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, false, ticket,
                     new Dictionary<string, string> { ["Group"] = $"{group.DisplayName} ({group.Id})", ["Target"] = targetLabel },
                     ex.Message);
             }
@@ -984,16 +999,15 @@
     /// when what refused is a protected member the operator may no longer service, as that member's refusal is at the
     /// first check; a refused permission, or one that could not be checked, is announced to nobody.
     /// </summary>
-    /// <param name="refusedAccount">For a refusal at the click's first ask: the account that ask read, which the row and the
-    /// mail name instead of the account that opened the page.</param>
-    private async Task RefuseAsync(string action, string target, string ticket, WriteRefusal refusal, Dictionary<string, string> mailDetails,
-        string? refusedAccount = null)
+    /// <param name="actor">The account the row and the mail name: the one the click's first ask read.</param>
+    /// <param name="actorAddress">The address recorded beside it.</param>
+    private async Task RefuseAsync(string actor, string actorAddress, string action, string target, string ticket, WriteRefusal refusal,
+        Dictionary<string, string> mailDetails)
     {
-        var actor = refusedAccount ?? currentUser;
         operationResult = new M365GroupResult { Success = false, Message = refusal.Message };
         try
         {
-            Audit.LogModuleAction(actor, clientIpAddress, action, "M365GroupManagement", target, false, ticket,
+            Audit.LogModuleAction(actor, actorAddress, action, "M365GroupManagement", target, false, ticket,
                 refusal.Recorded, refusal.Extra());
         }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} refusal", action); }
@@ -1003,7 +1017,7 @@
 
         try
         {
-            await Email.SendAdminNotificationAsync(actor, clientIpAddress, action, false, ticket, mailDetails, refusal.Message);
+            await Email.SendAdminNotificationAsync(actor, actorAddress, action, false, ticket, mailDetails, refusal.Message);
         }
         catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
     }
@@ -1015,11 +1029,11 @@
     /// No administrator email, as for the authorization denial beside each call: nothing reached
     /// the group.
     /// </summary>
-    private void AuditTicketRefusal(string action, string target, string ticket, string refusal)
+    private void AuditTicketRefusal(string actor, string actorAddress, string action, string target, string ticket, string refusal)
     {
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket, refusal,
+            Audit.LogModuleAction(actor, actorAddress, action, "M365GroupManagement", target, false, ticket, refusal,
                 SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
         }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} ticket refusal", action); }

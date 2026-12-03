@@ -143,6 +143,79 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- every row and mail of a write names the account its first ask read, with that account's address ------------
+
+    // The page opened under one account and the write clicked under another, who is allowed: the row and the mail name the
+    // account that clicked.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AnAllowedWrite_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked(string write)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        Assert.Equal(1, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the row, allowed or refused, carries the address
+    // of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData("Create", true, false)]
+    [InlineData("AddMember", true, false)]
+    [InlineData("Delete", false, false)]
+    [InlineData("RemoveOwner", false, true)]
+    public async Task AWriteWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string write, bool allowed, bool readNoAccount)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Run(page, write);
+
+        Assert.Equal(allowed, _h.Graph.Requests.Contains(RequestOf(write)));
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The service's ask refuses after the circuit came to hold yet another account: the refusal is recorded under the
+    // account that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string write)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        BeforeTheSend(write, () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid));
+
+        await Run(page, write);
+
+        Assert.DoesNotContain(RequestOf(write), _h.Graph.Requests);
+        AssertRefusalRow(Assert.Single(_h.AuditRows()), "AccountChanged", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the write is sent as it would have been, nothing escapes the
+    // handler, and its row and mail name no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AnAccountWhoseNameThrows_WritesAsItWouldHave_AndNamesNoAccount(string write)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
     // A permission that cannot be read is a refusal - nothing was sent - said as unreadable, not as a denial and not as a
     // failed write: one row, and no mail. At the page's ask or at the service's.
     [Theory]

@@ -420,7 +420,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.13",
+            Version = "1.9.14",
             MainPermission = new(
                 "Access",
                 "M365GroupManagement",
