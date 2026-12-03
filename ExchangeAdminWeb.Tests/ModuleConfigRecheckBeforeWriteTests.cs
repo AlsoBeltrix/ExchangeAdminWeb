@@ -255,6 +255,49 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
         Assert.All(_h.AuditEvents(), record => Assert.Equal("Success", Text(record, "result")));
     }
 
+    // The grants written and the names' write failing at the store: the grants stand, the page says the names were not
+    // saved and why - never "Section access saved." - and the failure is recorded.
+    [Fact]
+    public async Task AnAccessSave_WhoseDisplayNameWriteFails_KeepsTheGrants_AndSaysTheNamesWereNotSaved()
+    {
+        var page = GroupGranted();
+        _h.SectionStore.AfterWrite = () => _h.SectionStore.WritesFail = true;
+
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Contains(NewGroup, _h.StoredSectionAccess(), StringComparison.Ordinal);
+        Assert.False(StoredDisplayNames().ContainsKey(NewGroup));
+        var expected = "Section access saved, but the display names of the groups added were not saved: the settings store could not be written. Save again to retry them.";
+        var shown = SettingsPageHarness.RenderedText(page);
+        Assert.Contains(expected, shown);
+        Assert.DoesNotContain("Section access saved.", shown);
+        var records = _h.AuditEvents();
+        Assert.Single(records, r => Text(r, "result") == "Success" && Text(r, "section") == Module);
+        Assert.Equal(expected, Text(Assert.Single(records, r => Text(r, "result") == "Failed"), "error"));
+    }
+
+    // The names refused at their ask after the grants were written stay pending: the next Save writes them, and only them.
+    [Fact]
+    public async Task AnAccessSave_WhoseDisplayNamesWereRefused_WritesThemOnTheNextSave_WithoutTheGrants()
+    {
+        var page = GroupGranted();
+        _h.SectionStore.AfterWrite = () => Withdraw(_h, "denied");
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+        Assert.False(StoredDisplayNames().ContainsKey(NewGroup));
+        var grantsAfterFirst = _h.StoredSectionAccess();
+
+        _h.AdminAllowed = true;
+        var recordsBefore = _h.AuditEvents().Count;
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Equal("Picked Group", StoredDisplayNames().GetValueOrDefault(NewGroup));
+        Assert.Equal(grantsAfterFirst, _h.StoredSectionAccess());
+        // No grant was written again: the second press records no change of section access.
+        Assert.Equal(recordsBefore, _h.AuditEvents().Count);
+        Assert.Contains("Section access is unchanged; the display names of the groups added earlier were saved.",
+            SettingsPageHarness.RenderedText(page));
+    }
+
     // ---- Module admins (SaveModuleAdminsAsync) -------------------------------------------------
 
     [Theory]

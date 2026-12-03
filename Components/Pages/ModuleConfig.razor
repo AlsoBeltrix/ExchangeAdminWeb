@@ -1206,6 +1206,10 @@
     // aud-a26n. The names picked from the directory on this page - the only ones an access save stores.
     private readonly Dictionary<string, string> pickedDisplayNames = new(StringComparer.OrdinalIgnoreCase);
 
+    // Display names of groups whose grants an access save wrote but whose names it could not write - refused at their ask,
+    // or the store could not be written. The next access save writes them, without writing the grants again.
+    private readonly Dictionary<string, string> displayNamesNotStored = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether the route still asks for the module this load took before its first await (cons-4).
     /// </summary>
@@ -1915,6 +1919,7 @@
         var snapshot = aliases.ToDictionary(a => a, a => accessState[a].ToArray());
         var baseline = accessBaseline.ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
         var picked = new Dictionary<string, string>(pickedDisplayNames, StringComparer.OrdinalIgnoreCase);
+        var namesPending = new Dictionary<string, string>(displayNamesNotStored, StringComparer.OrdinalIgnoreCase);
         // aud-a67 item 11. The names this save reads its refusals by, taken with everything else before the first await:
         // the page own set is replaced by the next module load, so a refusal that arrived after a route change named
         // its groups by their bare SIDs.
@@ -2039,25 +2044,48 @@
             // carry their stored names across (SectionAccessRepository.ReplaceAliases).
             // The names are a second write, asked for on their own: a refusal of the operator's permission there leaves the
             // grants saved and says so, and the names are not written. Built in full before the ask.
+            // Names an earlier save could not write are written with them, or on their own when this save wrote no grant.
             string? namesNotSaved = null;
-            if (outcome.Status == SectionAccessSaveStatus.Saved)
+            var earlierNamesSaved = false;
+            if (outcome.Status is SectionAccessSaveStatus.Saved or SectionAccessSaveStatus.NothingToSave)
             {
-                var writtenAliases = edited
-                    .Where(kv => !outcome.AlreadyApplied.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
-                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-                var toStore = DisplayNamesToStore(writtenAliases, baseline, picked);
+                var toStore = new Dictionary<string, string>(namesPending, StringComparer.OrdinalIgnoreCase);
+                if (outcome.Status == SectionAccessSaveStatus.Saved)
+                {
+                    var writtenAliases = edited
+                        .Where(kv => !outcome.AlreadyApplied.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
+                        .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                    foreach (var (group, name) in DisplayNamesToStore(writtenAliases, baseline, picked))
+                        toStore[group] = name;
+                }
+
                 if (toStore.Count > 0)
                 {
-                    var namesSent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a section access display-name save", () =>
-                    {
-                        SectionAccess.SaveGroupDisplayNames(toStore);
-                        return true;
-                    });
+                    var namesNotSavedPrefix = outcome.Status == SectionAccessSaveStatus.Saved
+                        ? "Section access saved, but the display names of the groups added were not saved: "
+                        : "Section access is unchanged, and the display names of the groups added earlier were not saved: ";
+                    var namesSent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a section access display-name save",
+                        () => SectionAccess.SaveGroupDisplayNames(toStore));
                     if (namesSent.Refusal is { } namesRefused)
                     {
-                        namesNotSaved = "Section access saved, but the display names of the groups added were not saved: " + namesRefused.Message;
+                        namesNotSaved = namesNotSavedPrefix + namesRefused.Message;
                         Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, namesRefused, namesNotSaved);
                     }
+                    else if (!namesSent.Result)
+                    {
+                        namesNotSaved = namesNotSavedPrefix + "the settings store could not be written. Save again to retry them.";
+                        Audit.LogSettingsSaveFailed(Logger, performedBy, ip, section, namesNotSaved);
+                    }
+
+                    // Not written: kept, for the next save to write. Written: no longer pending.
+                    foreach (var (group, name) in toStore)
+                    {
+                        if (namesNotSaved is not null)
+                            displayNamesNotStored[group] = name;
+                        else
+                            displayNamesNotStored.Remove(group);
+                    }
+                    earlierNamesSaved = namesNotSaved is null && namesPending.Count > 0;
                 }
             }
 
@@ -2092,6 +2120,8 @@
             }
             statusMessage = namesNotSaved ?? (outcome.Status != SectionAccessSaveStatus.NothingToSave
                 ? "Section access saved."
+                : earlierNamesSaved
+                    ? "Section access is unchanged; the display names of the groups added earlier were saved."
                 : outcome.AlreadyApplied.Count > 0
                     ? "Section access already held these changes - they were made the same way elsewhere after this page loaded - so nothing needed writing."
                     : "Section access is unchanged; there was nothing to save.");
