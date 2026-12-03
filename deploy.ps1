@@ -114,8 +114,20 @@ function ConvertTo-DeployFolderPath {
     # junction to its own parent, or to a drive root, would put staging inside the folder it replaces.
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { Write-Fail "-PublishPath is required. Nothing was deployed." }
+    # A path of another provider (HKLM:\..., Env:\...) resolves to a name GetFullPath would read as a
+    # folder under the process directory, so only the FileSystem provider's paths are taken.
+    $provider = $null
+    $drive = $null
     try {
-        $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+        $native = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    } catch {
+        Write-Fail "-PublishPath '$Path' cannot be resolved to a folder ($($_.Exception.Message)). Nothing was deployed."
+    }
+    if ($null -eq $provider -or $provider.Name -ne 'FileSystem') {
+        Write-Fail "-PublishPath '$Path' is not a folder on disk: it is a path of the $(if ($provider) { $provider.Name } else { 'unknown' }) provider. Nothing was deployed."
+    }
+    try {
+        $full = [System.IO.Path]::GetFullPath($native)
     } catch {
         Write-Fail "-PublishPath '$Path' cannot be resolved to a folder ($($_.Exception.Message)). Nothing was deployed."
     }

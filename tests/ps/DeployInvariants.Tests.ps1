@@ -684,6 +684,10 @@ Describe 'deploy.ps1' {
         { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
         $PublishPath = "$root."
         { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
+        foreach ($other in 'HKLM:\Software\Example', 'Env:\Example', 'Variable:\Example') {
+            $PublishPath = $other
+            { & $normalise 6>$null } | Should -Throw -ExpectedMessage "-PublishPath '$other' is not a folder on disk*Nothing was deployed." -Because "$other is not a FileSystem path"
+        }
 
         # On disk: a site folder that is a junction to the folder holding it puts staging inside it.
         $holder = Join-Path $TestDrive 'junction holder'
