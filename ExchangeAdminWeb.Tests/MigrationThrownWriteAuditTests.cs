@@ -164,6 +164,44 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
         Assert.Equal([$"{step} {target}"], _exchange.CallList());
     }
 
+    // A mailbox action whose write throws is a failed change, and mails the administrators as its other failures do. The
+    // fault enters at the pool's sign-in inside the service's write, is audited by the executor's wrapper and rethrown, and
+    // reaches the executor's own catch, which sets the page's message - with the mail sent on the way.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxActionWhoseWriteThrows_IsAuditedOnce_MailsTheAdministratorsOnce_AndShowsWhatItShowed(bool afterTheCommand)
+    {
+        _exchange.ConnectFailure = StopFailure(afterTheCommand ? RetrySignIn : SignIn);
+        if (afterTheCommand)
+        {
+            _exchange.ConnectsAllowed = 1;
+            _exchange.Failures["Stop-MigrationUser"] = PreCheck;
+        }
+
+        var service = afterTheCommand ? _exchange.Service() : _exchange.Service(connects: false);
+        var page = _exchange.Page(service);
+        Set(page, "Progress", new RecordingProgress());
+        var email = _exchange.Email();
+        Set(page, "Email", email);
+
+        await Call(page, "ExecuteUserAction",
+            (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Address, authority)),
+            "StopMigrationUser", Address, Ticket);
+
+        var cause = afterTheCommand ? RetrySignIn : SignIn;
+        Assert.Single(_exchange.AuditEvents());
+        var shown = (PermissionResult)Field("batchActionResult").GetValue(page)!;
+        Assert.False(shown.Success);
+        Assert.Contains(cause, shown.Message, StringComparison.Ordinal);
+        var mail = Assert.Single(email.Mails);
+        Assert.Equal("Migration_StopMigrationUser", mail.Action);
+        Assert.False(mail.Success);
+        Assert.Equal(Ticket, mail.Ticket);
+        Assert.Equal([$"Mailbox={Address}"], mail.Rows);
+        Assert.Equal(shown.Message, mail.Error);
+    }
+
     // A bulk run that throws part-way: the rows written as the earlier actions returned stay, the action in flight gets its
     // own, and the ones never reached get none.
     [Fact]
