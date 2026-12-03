@@ -2292,6 +2292,51 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   it; Exchange Online's real error text for a room list name in use and a member already present; that
   `Get-Place` returns Capacity and Floor in a form equal to what was sent (else "not confirmed" where done);
   the amber "?" step line.
+  (de) SESSION CHECK SLICE 2's REVIEW, THE SHARED CODE MERGED 193f0501 (app 2.37.65 at c8984c0e; no module
+  version). SUPERVISOR-GATED at d83e084c, ONE COMBINED GATE with Conference Rooms' branch (master a3c8c8a7 +
+  d2d + these repairs): build 17 warnings; 12772 xUnit = 12748 + 24; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. All eight items, one commit each: (1) an admin policy is granted only when the
+  directory's answer holds a SID of THAT policy's list (`OperatorAccessCheck.CheckPolicyAsync`; a list name
+  that cannot be translated is "could not be read"); (2) one account per decision -
+  `OperatorAccessCheck.AccountSidOf(user)` reads the primary SID of `user.Identity` and is null when that
+  identity has none or two, or ANY other identity carries a primary SID, a group or a role claim; the handler
+  fails that as could-not-be-read, the shared re-check as `CouldNotBeMade` (no production path adds a second
+  identity: Negotiate only, no claims transformation); (3) a lookup's waiters are given the answer the store
+  holds (`LookupOutcome.Superseded`); (4) after a lookup that really waited, enablement and the section's
+  groups are read again (`DecideLocally`); (5) `AuthorizationStoreUnreadable.IsWhy` is true only when EVERY
+  failure is an unreadable one - a mixed failure is a denial; (6) inventory preparation at most two at a time
+  (`PreparationSlots`), not shared (the store has no change counter to prove a shared result fresh), a caller
+  without a slot Unverified at its own deadline - page requests share the two slots; (7) README scoped; (8)
+  `Authorization/ModuleAdminAccess.DecideAsync` - Module Config's two save sites and Verify take the delegated
+  grant only when the directory confirms one of THAT module's admin groups; refused and not-verifiable both
+  show the page's existing refusal words; the page-load use stays on the sign-in. EXISTING TESTS CHANGED:
+  `PageRequestRevalidationTests.AnAnswerFromAReadThatStartedEarlier_DoesNotReplaceALaterOne` asserted the very
+  behaviour review 3 reported (the older read's own request confirmed) and now asserts the refusal; one source
+  anchor and one constructor argument. NOT DONE: a FAILED lookup's waiters still get its failure, not a newer
+  stored answer. With this slice 2's review is repaired except review 10 (Mailbox Permissions' Send As alone
+  claims the write early - QUEUED as its own small repair) and the servicer grant on the directory's answer
+  (QUEUED). No review pass (repair): UNREVIEWED, not clean. OWNER'S DEV CHECK: sign-in and every page work as
+  before for an ordinary account (the one-account rule fails closed - if a real Windows principal carried a
+  second identity with group claims, every decision would read "could not be read").
+  (df) SESSION CHECK SLICE 3 STARTED: one Opus agent, branch `feat/session-check-on-action-3`, worktree `sca3`,
+  `brief-sca3.md` - the plan's section 10 slice 3 (5.6 in `CircuitRevocationGate`, the notice of 5.7, audit as
+  5.8); the timer is NOT touched. Its one review after the merge. Slice 4 does not start before the owner's dev
+  deployment has shown an untouched tab that is sent nothing starts no check.
+  (dg) CONFERENCE ROOMS' REVIEW RETURNED AND TRIAGED (no CRITICAL; general 3 HIGH / 7 MEDIUM / 1 LOW, write
+  pass 2 HIGH / 4 MEDIUM / 1 LOW, mostly the same defects; verbatim
+  `.agents/review/recheck-2d-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER CARRIES THESE
+  UNTIL THE REPAIR MERGES - Conference Rooms 2.22.4 is not ready for the dev deployment before it does. The
+  worst: a Room Type apply refused part-way can record "no mutation attempted" and send no notice after a
+  calendar-permission removal command had gone out; a room-list add whose reply was lost can be filed failed
+  with advice to change AD attributes; a partial message can say City/State/Country "were set" when none were
+  sent. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2d-repairs`, worktree `d2dr`,
+  `brief-d2d-repairs.md`, twelve items. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
+  (dh) RE-CHECK BATCH 2, FAMILY H STARTED - the last family: the admin pages (Admin Settings, Module Config,
+  Exchange Online Config; the Verify actions; the pool drain). One Opus agent, branch
+  `fix/recheck-before-write-2h`, worktree `d2h`, `brief-d2h.md`. Its one review (general; these are writes to
+  the app's own stores, so no narrow directory pass) after the merge. IN FLIGHT NOW, four agents: Emergency
+  Disable's repairs (`d2er`), Conference Rooms' repairs (`d2dr`), session check slice 3 (`sca3`), family H
+  (`d2h`).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2358,7 +2403,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.64). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.65). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

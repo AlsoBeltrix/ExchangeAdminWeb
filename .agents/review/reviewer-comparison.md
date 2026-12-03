@@ -2021,8 +2021,65 @@ Analysis, Bulk Jobs), all 36 pages swept; the supervisor read the Bulk Jobs and 
 merged tree at f27f8529 (12690 xUnit), MERGED ccd4d6ae, app 2.37.64. No further Codex pass (spend rule):
 recorded UNREVIEWED, not clean. The shared-code repairs of the same review (agent A) are still in flight.
 
-## Re-check batch 2, family D, Conference Rooms, merge ed7aa620 - cross-family (Codex), RUNNING
+## Re-check batch 2, family D, Conference Rooms, merge ed7aa620 - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base a3c8c8a7 .. head ed7aa620;
-2026-12-02; a general pass and a narrow write pass. Until both return and are triaged here the range is
-UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base a3c8c8a7 .. head
+ed7aa620; 2026-12-02; a general pass (G) and a narrow write pass (W); capability proof passed in both. Verbatim:
+`.agents/review/recheck-2d-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 3 HIGH, 7 MEDIUM, 1 LOW. Write pass: 2 HIGH, 4 MEDIUM, 1 LOW (five of the seven
+are the general pass's). Found sound: Room Type's Exchange writes, the fallback from Set- to
+Add-MailboxFolderPermission included, each check the built command before the invoke; the on-premises mail
+tip, AD attribute and synced-list writes check after credential, session and target resolution; a lost
+list-create reply stops the add; both CSV submits take owner and snapshot from the account the final ask read
+and an unreadable store queues nothing; a refusal before the first Set-Place sends nothing; a synced Room Type
+apply refused at the tag keeps the completed mail tip; the protection exemption and the runner's own per-row
+check were respected.
+Triage by the supervisor (2026-12-02):
+
+- G1 (HIGH by the reviewer; supervisor MEDIUM, ADMITTED): Set-Place and the time zone are claimed by the
+  shared runner before the callback, and the callback writes its trace step (a synchronous file write under a
+  lock) before the invoke. The claim moves to immediately before the invoke, on every retry too.
+- G2 (HIGH by the reviewer; supervisor MEDIUM, ADMITTED): Cancel and Remove reduce their ask to a bool and
+  then write the job store on the dispatcher's continuation with no claim at issue. They go through the
+  shared send, as the CSV submits do.
+- G3 / W1 (HIGH, ADMITTED): Room Type decides "refused before any write" from what was WRITTEN or UNKNOWN, so
+  a removal command Exchange refused, or one answered already-gone after a retry, is forgotten: the audit says
+  `mutationAttempted` false and no notice is sent though a command went out. Commands issued are tracked apart
+  from their outcome; a removal whose follow-up read failed gets its own outcome, not "not removed".
+- W2 (HIGH, ADMITTED): a room-list add whose reply was lost is filed failed, with advice to change two AD
+  attributes, when its error text carries the non-room-mailbox wording. The structure of a lost reply takes
+  precedence; the AD advice is for a confirmed refusal only.
+- G4 / W5 (MEDIUM, ADMITTED): the time zone and the working hours share one tracker, which keeps its strongest
+  reading - a lost-then-confirmed time zone makes a definite refusal of the working hours read "not known".
+  One tracker per write, as Room Type's `SendWrite`.
+- G5 / W3 (MEDIUM, ADMITTED): the Set-Place read-back takes a property the answer omits for an empty value,
+  and compares text ("02" against 2). A property sent must be present and compare as its type; otherwise not
+  confirmed.
+- G6 (MEDIUM, ADMITTED): a CSV submit can queue a job whose snapshot holds none of the operator's groups (the
+  grant removed between the policy read and the snapshot read); every row is then refused by the runner while
+  the page said submitted. An empty snapshot queues nothing and is a refusal. The same question is put to the
+  two references (Message Analysis, Migration's report export): reported, not repaired here.
+- G7 (MEDIUM, ADMITTED): the page's `currentUser` field is rewritten by any click's ask; an operation in
+  flight then audits and mails under another name. Each operation carries the actor its first ask read.
+- G8 / W4 (MEDIUM, ADMITTED): partial messages say "City/State/Country were set" when none were asked for and
+  no directory write was sent.
+- G9 / W6 (MEDIUM, ADMITTED): a room list created and then an add not confirmed: the creation is only in the
+  step list (a queued row drops it), and a membership read that failed reads as "the list did not show the
+  room". Present, absent and unreadable are three answers; the creation is in every later summary.
+- G10 (MEDIUM, ADMITTED): the read-backs use a tracker that is thrown away, so a session they found broken
+  goes back to the pool. Its health flags are carried to the run's tracker.
+- G11 / W7 (LOW, ADMITTED): README says every click asks before the room is read (the CSV preview reads
+  without it) and that a lost Finder reply is mailed NOT CONFIRMED (a CSV job's completion mail says FAILED
+  with zero failed rows). README scoped; the job's completion mail says NOT CONFIRMED when its only incomplete
+  rows are outcomes not known; a hover tip on the "?" step marker.
+
+Repairs: one Opus agent (`brief-d2d-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
+
+OUTCOME, session check slice 2 review, the shared code (findings 1, 2, 3, 4, 5, 9, 11 in part, 12) (2026-12-02):
+all eight items repaired, one commit each; the supervisor read the account rule, the unreadable/denial
+classification and how a denial is recorded. One combined supervisor gate at d83e084c (12772 xUnit), MERGED
+193f0501, app 2.37.65. No further Codex pass (spend rule): recorded UNREVIEWED, not clean. Open from this
+review: finding 10 (QUEUED, Mailbox Permissions) and the servicer grant on the directory's answer (QUEUED);
+finding 8 is slice 3's notice. Slice 3 is built on this and gets its own one review.
