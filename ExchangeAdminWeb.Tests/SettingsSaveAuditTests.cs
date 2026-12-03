@@ -680,15 +680,42 @@ public sealed class SettingsSaveAuditTests : IDisposable
                 found.Add(page, declaration);
         }
 
-        Assert.True(found.Count >= 11, $"only {found.Count} settings saves were found in the three pages - this guard is stale");
+        Assert.True(found.Count >= SavesFloor.Values.Sum(), $"only {found.Count} settings saves were found in the three pages - this guard is stale");
         return found;
+    }
+
+    /// <summary>
+    /// How many settings saves each page declares today: the rows <see cref="SettingsSaves"/> must find at least. A save whose
+    /// declaration the discovery stops recognising - wrapped, retyped - fails here instead of dropping its row unseen.
+    /// Raise a page's floor when a save is added; lower it only when a save is removed.
+    /// </summary>
+    private static readonly Dictionary<string, int> SavesFloor = new()
+    {
+        ["AdminSettings.razor"] = 6,
+        ["ExchangeOnlineConfig.razor"] = 2,
+        ["ModuleConfig.razor"] = 6,
+    };
+
+    [Fact]
+    public void TheSettingsSaveTripwire_FindsEverySaveOfEachPage_HoweverItsDeclarationIsWrapped()
+    {
+        foreach (var (page, floor) in SavesFloor)
+        {
+            var found = SaveDeclarations(PageCode(page)).ToList();
+            Assert.True(found.Count >= floor, $"{page}: {found.Count} settings saves found, at least {floor} declared - the discovery is stale");
+        }
+
+        // A declaration wrapped over several lines - its return type, its name and its parameters - is found whole, as written.
+        const string wrapped = "    private async Task<(string? Failure, bool PermissionRefused)>\n        SaveSomethingAsync(\n            string loaded,\n            CancellationToken pageGaveUp = default)\n    {\n    }";
+        Assert.Equal(wrapped[4..wrapped.IndexOf("\n    {", StringComparison.Ordinal)], Assert.Single(SaveDeclarations(wrapped)));
     }
 
     private static string PageCode(string page) =>
         ProgressScan.CodeView(File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Components", "Pages", page)));
 
+    // A declaration however it is wrapped: whitespace, line breaks included, between its parts and inside its parameter list.
     private static readonly System.Text.RegularExpressions.Regex SaveDeclaration = new(
-        @"(?:private|internal|public|protected)\s+(?:async\s+)?Task(?:<[^>\r\n]+>)?\s+Save\w*\s*\([^)\r\n]*\)",
+        @"(?:private|internal|public|protected)\s+(?:async\s+)?Task(?:<[^>]+>)?\s+Save\w*\s*\([^)]*\)",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static IEnumerable<string> SaveDeclarations(string code) =>
