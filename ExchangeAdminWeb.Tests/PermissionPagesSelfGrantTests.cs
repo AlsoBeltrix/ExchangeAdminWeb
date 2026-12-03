@@ -2157,7 +2157,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
 
         Assert.Equal($"[Admin] {action} - {status} - Ticket #INC100", subject);
-        Assert.Contains($"<h2>{(outcome == "success" ? "✓" : "✗")} {action}</h2>", body, StringComparison.Ordinal);
+        Assert.Contains($"<h2>{(char)(outcome == "success" ? 0x2713 : 0x2717)} {action}</h2>", body, StringComparison.Ordinal);
         Assert.DoesNotContain("Permission Change Notification", body, StringComparison.Ordinal);
         Assert.Contains("<tr><td>Ticket Number</td><td><strong>INC100</strong></td></tr>", body, StringComparison.Ordinal);
         Assert.Contains($"<tr><td>Action</td><td>{action}</td></tr>", body, StringComparison.Ordinal);
@@ -2192,7 +2192,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
 
         var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
         Assert.Equal("[Admin] RemoveCalendar_UNCONFIRMED - FAILED - Ticket #INC100", subject);
-        Assert.Contains("<h2>✗ RemoveCalendar_UNCONFIRMED</h2>", body, StringComparison.Ordinal);
+        Assert.Contains($"<h2>{(char)0x2717} RemoveCalendar_UNCONFIRMED</h2>", body, StringComparison.Ordinal);
         Assert.Contains($"<tr><td>Target Mailbox</td><td>{Target}</td></tr>", body, StringComparison.Ordinal);
         Assert.Contains($"<tr><td>Affected User</td><td>{Other}</td></tr>", body, StringComparison.Ordinal);
         Assert.Contains("<tr><td>Permission Type</td><td>Remove</td></tr>", body, StringComparison.Ordinal);
