@@ -40,6 +40,7 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
     private const string TraceDenied =
         "Authorization denied. Message trace search, delivery detail and exports require the Trace Search permission.";
     private const string ExportsDenied = "Authorization denied. The trace exports require the Trace Search permission.";
+    private const string ExportsUnreadable = "Your permission to use the trace exports could not be checked, so nothing was read. Try again.";
     private const string Headers =
         "From: first.sender@contoso.test\r\nTo: rcpt@contoso.test\r\nSubject: Quarterly figures\r\n"
         + "Message-ID: <m1@contoso.test>\r\nDate: Tue, 27 Oct 2026 10:00:00 +0000\r\n";
@@ -409,14 +410,38 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
 
         Assert.Equal(0, _listing.Reads);
         Assert.Empty(_browser.FileNames);
+        // A section access store that could not be read refuses as a check that could not be made, never as a denial.
+        var refusal = why == "section-access-unreadable" ? ExportsUnreadable : ExportsDenied;
         Assert.Empty(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
-        Assert.Equal(ExportsDenied, Field<string>(page, "error"));
+        Assert.Equal(refusal, Field<string>(page, "error"));
         Assert.False(Field<bool>(page, "busy"));
         var row = Assert.Single(_credentials.AuditRows());
         Assert.Equal(action, Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
-        Assert.Equal(ExportsDenied, Text(row, "error"));
+        Assert.Equal(refusal, Text(row, "error"));
         Assert.Equal("Authorization", Text(row, "refusedAt"));
+    }
+
+    // The store that could not be read is said as that on the rendered page, not as a denial, and the list is cleared.
+    [Theory]
+    [InlineData("Download")]
+    [InlineData("Refresh")]
+    public async Task DownloadableReports_AStoreThatCannotBeRead_IsSaidAsThatOnTheRenderedPage(string handler)
+    {
+        var jobId = SeedExportWithItsFile();
+        var page = ReportsFor(Searcher);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        _stores.BreakStore(enablement: false);
+
+        await (handler == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh"))
+            .WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        using var rendered = new RenderedPage(page, "message-analysis/reports");
+        var text = rendered.Text();
+        Assert.Contains(ExportsUnreadable, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Authorization denied", text, StringComparison.Ordinal);
+        Assert.Contains("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        Assert.Equal(ExportsUnreadable, Text(Assert.Single(_credentials.AuditRows()), "error"));
     }
 
     // ---- Downloadable Reports: every row of a click names the account its check read ----------------------------------

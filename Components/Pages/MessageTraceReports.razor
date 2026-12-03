@@ -117,6 +117,7 @@
     private const string AuditAction = "MessageTrace_ExportDownload";
     private const string ListAuditAction = "MessageTrace_ExportList";
     private const string SearchDenied = "Authorization denied. The trace exports require the Trace Search permission.";
+    private const string SearchUnreadable = "Your permission to use the trace exports could not be checked, so nothing was read. Try again.";
 
     protected override async Task OnInitializedAsync()
     {
@@ -153,11 +154,13 @@
         if (auth.Succeeded)
             return (true, actor, actorAddress);
 
+        // A permission store that could not be read is said as that, never as a denial.
+        var refusal = ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable.IsWhy(auth) ? SearchUnreadable : SearchDenied;
         items = Array.Empty<MessageTraceExportListItem>();
-        error = SearchDenied;
+        error = refusal;
         try
         {
-            Audit.LogLookupAction(actor, actorAddress, action, target, false, SearchDenied, ticket,
+            Audit.LogLookupAction(actor, actorAddress, action, target, false, refusal, ticket,
                 SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
         }
         catch { }
