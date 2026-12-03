@@ -2150,11 +2150,47 @@ disputed. Gates on the merged tree at 88a028f3 (12864 xUnit), MERGED 82ed5c05, a
 pass (spend rule): recorded UNREVIEWED, not clean. Findings 4, 5, 6 and 8 wait on the owner's decision about
 what a tab does after a check that could not be made (`.agents/state.md`, "OPEN OWNER DECISION").
 
-## Re-check batch 2, family H, the admin pages, merge 87bdab26 - cross-family (Codex), RUNNING
+## Re-check batch 2, family H, the admin pages, merge 87bdab26 - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 3a0bf5ea .. head 87bdab26;
-2026-12-02; one general pass with the fail-open lens. Until it returns and is triaged here the range is
-UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 3a0bf5ea .. head
+87bdab26; 2026-12-02; one general pass with the fail-open lens; capability proof passed. Verbatim:
+`.agents/review/recheck-2h-codex-2026-12-02.md`.
+
+Result: no CRITICAL; 1 HIGH, 6 MEDIUM, 5 LOW. Found sound: the global-only saves use the plain policy; for the
+three stand-alone either-or uses a genuine alternative grant is enough, two definite denials refuse, an
+unverified alternative cannot grant; no page path gives a delegated module admin the global-only status,
+section-access or module-admin saves; each Verify retry asks afresh after the first transaction rolled back; a
+refusal before the first Secret ID skips the second; a refused pool drain keeps the saved connection settings
+and warns; the tripwire's new matcher finds the wrapped declaration and all 14 saves.
+Triage by the supervisor (2026-12-02):
+
+- 1 (HIGH, ADMITTED in part): the delegated grant is confirmed against the list of the module's admin groups
+  captured BEFORE the directory wait; a grant removed during the wait still confirms. The list is read again
+  after a wait and the confirmation held against it. DECLINED (the sixth time): the hop between the ask's
+  answer and the queued worker, and a check inside the write's transaction.
+- 2 (MEDIUM, ADMITTED): `RequiringEither` installs its either-or as the authorization service of the WHOLE
+  derived permission, so a second, plain requirement of the same policy name (or an `Also` that asks it) is
+  answered by the either-or too. No page composes them today. The alternative is held on its own requirement.
+- 3 (MEDIUM, ADMITTED): a module-admin store that cannot be read is answered "refused" and shown as a denial.
+  It is "could not be re-checked".
+- 4 (MEDIUM, ADMITTED): a Verify press writes its audit row and then its last-verified line, and a failure of
+  that write is only logged. The line is written first and the row and the page say whether it was saved.
+- 5 (MEDIUM, ADMITTED): section access's display-name write swallows a store failure (the page says "Section
+  access saved.") and after a partial save the baseline moves, so Save cannot retry the names. The real outcome
+  is returned and the names stay pending.
+- 6 (MEDIUM, ADMITTED): a pool drain refused at its ask is audited by the general settings-refusal helper
+  under another action name, as a failed settings change. It is recorded under the drain's own action.
+- 7 (MEDIUM, ADMITTED): the audit row's IP is looked up by the page-load account's name while the row names
+  the account the ask read. The circuit's own address is used.
+- 8 (LOW, ADMITTED): the log-level save's "previous value" is read before the ask.
+- 9 (LOW, ADMITTED): the Graph Secret ID refusal does not say the first Secret ID was saved.
+- 10 (LOW, ADMITTED): README says an ask does not re-read directory membership (it may, since the session
+  check's slice 2); the Verify tips say "Reads only" though a press saves its summary.
+- 11, 12 (LOW, ADMITTED): the audit tripwire skips refusal returns that carry a value; a test takes an
+  unreadable store for "nothing written".
+
+Repairs: one Opus agent (`brief-d2h-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
 
 ## The phase 4 plan (docs/OperationRunner-Plan.md, draft 03e26e24) - cross-family (Codex) plan review
 
