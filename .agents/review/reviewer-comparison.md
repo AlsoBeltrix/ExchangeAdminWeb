@@ -2510,3 +2510,9 @@ Triage by the supervisor (2026-12-03):
 
 Repairs: one Opus agent (`brief-qz-repairs.md`). Verified by gates and guard proofs; no further Codex pass
 (spend rule): the repair range will be recorded UNREVIEWED, not clean.
+
+OUTCOME, package X review (2026-12-03): the forest-wide catalog searches reverted (general 2, 3, 5, 6, 8 and
+the cross-tree half of 1 go with them) and the nine forward items repaired, none disputed. Supervisor-gated
+at a6eaae20 (13194 xUnit), MERGED 53755d24, app 2.37.76. No further Codex pass (spend rule): recorded
+UNREVIEWED, not clean. General 9 and 12 went to package Z's agent (9 done there; 12 dropped - a permission
+refusal); general 10 is queued as its own piece.
