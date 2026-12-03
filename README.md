@@ -1531,7 +1531,8 @@ Room mailbox metadata configuration and booking policy management.
   - *Where no on-premises Exchange server is set at all* - `OnPremExchange:ServerUri` is empty; it is a deployment
     setting in the instance's `appsettings.json` (`deploy.ps1 -OnPremServerUri`), and Admin Settings has no field for
     it - the mail tip of a synced room is **not managed here**: on-premises Exchange is not asked, and nothing of the
-    tip is read or written. That is decided from the setting alone, when the apply runs, and is not "not checked". A
+    tip is read or written. That is decided from the setting alone, as the page read it when it was opened (a job:
+    when its run began) - a changed setting applies from the next page load or job - and is not "not checked". A
     room type that has no mail tip is then a success, and the result, the step "Mail tip on-premises" and the
     on-premises mail tip row say in one sentence: "The mail tip is not managed here, because no on-premises Exchange
     server is set (OnPremExchange:ServerUri): Exchange Online currently shows <its copy>, and a mail tip left from an
@@ -1645,11 +1646,12 @@ Room mailbox metadata configuration and booking policy management.
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
-  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and says "Exchange
-  answered that it is already in place: Add-DistributionGroupMember failed (<Exchange's words>), and read back the
-  room is on the list. It is not recorded as added by this row." - or, when the failure shows that no answer came
-  back, "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (<the
-  failure's words>). Read back, the room is on the list. It is not recorded as added by this row." - and one that
+  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and, for a failure that is
+  Exchange Online's refusal, says "Exchange answered that it is already in place: Add-DistributionGroupMember failed
+  (<Exchange's words>), and read back the room is on the list. It is not recorded as added by this row." - or, when
+  the failure shows that no answer came back, or is an error that does not show whether the add took effect,
+  "Add-DistributionGroupMember was sent, and <why its outcome is not known> (<the failure's words>). Read back, the
+  room is on the list. It is not recorded as added by this row." - and one that
   does not show the room leaves the failure as it was. The on-premises add reads the group's membership back after
   a refused or failing write in the
   same way ("Membership confirmed present after Active Directory refused the add as a value already there").

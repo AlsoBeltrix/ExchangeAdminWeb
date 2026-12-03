@@ -43,6 +43,8 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     // Exchange Online's refusal of an add for a member the list already holds (aud-a2h).
     private static readonly string AlreadyAMember = $"The recipient \"{Typed}\" is already a member of the group \"{List}\".";
 
+    private const string AlreadyAMemberUnquoted = "The recipient is already a member of the group.";
+
     private readonly ExchangeWriteHarness _h = new();
 
     public ConferenceRoomRoomListPreflightTests()
@@ -371,7 +373,8 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         };
         _h.Failures["Add-DistributionGroupMember"] = failure switch
         {
-            "refused as already there" => ExchangeWriteHarness.Refused(AlreadyAMember, ErrorCategory.ResourceExists),
+            // A refusal the app's rule reads as one quotes no name the command was not given.
+            "refused as already there" => ExchangeWriteHarness.Refused(AlreadyAMemberUnquoted, ErrorCategory.ResourceExists),
             "the shape recorded from production" => ExchangeWriteHarness.RecordedRefusal(AlreadyAMember),
             _ => new HttpRequestException("The request was not answered."),
         };
@@ -379,7 +382,7 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         {
             "the shape recorded from production" => "||" + AlreadyAMember,
             "the answer lost" => "The request was not answered.",
-            _ => AlreadyAMember,
+            _ => AlreadyAMemberUnquoted,
         };
 
         var result = await Apply(new Service(_h), Room());
@@ -389,11 +392,15 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Single(_h.CallsTo("Add-DistributionGroupMember"));
         var step = Assert.Single(result.Steps, s => s.Stage == $"Already in '{List}'");
         Assert.True(step.Success);
-        // An add whose answer did not come back is not told as Exchange Online's answer: the read alone shows the room.
+        // An add whose answer did not come back, or whose error does not show its outcome, is not told as Exchange
+        // Online's answer: the read alone shows the room.
         Assert.Equal(
-            (failure == "the answer lost"
-                ? "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (The request was not answered). Read back, the room is on the list. "
-                : $"Exchange answered that it is already in place: Add-DistributionGroupMember failed ({words.TrimEnd('.')}), and read back the room is on the list. ")
+            failure switch
+            {
+                "the answer lost" => "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (The request was not answered). Read back, the room is on the list. ",
+                "the shape recorded from production" => $"Add-DistributionGroupMember was sent, and {ExchangeServiceBase.ErrorShowsNoOutcome} ({words.TrimEnd('.')}). Read back, the room is on the list. ",
+                _ => $"Exchange answered that it is already in place: Add-DistributionGroupMember failed ({words.TrimEnd('.')}), and read back the room is on the list. ",
+            }
             + "It is not recorded as added by this row.",
             step.Error);
         Assert.DoesNotContain(result.Steps, s => s.Stage == $"Add to '{List}'");

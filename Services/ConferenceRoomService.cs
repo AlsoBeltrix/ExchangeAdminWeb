@@ -1375,9 +1375,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = $"Already in '{roomListName}'",
                         Success = true,
+                        // Exchange's answer that the room is there already is said only of a failure that is its answer:
+                        // one whose outcome is not known says that, and what the read showed.
                         Error = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost
                             ? $"Add-DistributionGroupMember was sent, and {AnswerNotReceived} ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
-                            : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
+                            : NotAnswered(addFailure, addTracker) is { } sentNotAnswered
+                                ? $"Add-DistributionGroupMember was sent, and {sentNotAnswered.NotKnownBecause} Read back, the room is on the list. It is not recorded as added by this row."
+                                : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
                     });
                 }
                 finally
