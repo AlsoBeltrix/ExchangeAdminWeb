@@ -2671,3 +2671,9 @@ merged (13322 xUnit; master's code unmoved since), MERGED 15221e88, app 2.37.79.
 (spend rule): recorded UNREVIEWED, not clean. STILL OPEN from this review: finding 4 on the other pages and
 finding 5 (README; success rows under the page-load account) - both go into package V2, a new change with
 its own review, which makes every row of a click name the account that clicked.
+
+OUTCOME, package T (2026-12-03): the third pass's findings 1, 2, 3, 5, 6, 7, 8 repaired on the branch
+(6ff558ef, 8842f7c0, bacd8ed4, 22fb2501, e4789fe6, 925d59d1, 6367910d; README be7ed09a, a27d1309); finding 4
+left in code, README made exact. Supervisor-gated on the branch with master merged, 76d57920: xUnit 13322,
+Pester 724, format, diff-check, ASCII. MERGED 439143bf, no app version change. Three Codex passes in all;
+the last repair is recorded UNREVIEWED, not clean.
