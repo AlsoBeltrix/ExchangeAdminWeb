@@ -3164,6 +3164,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   `feat/promotion-swap` (dropped by the owner, shelved unmerged, no worktree); `fix/deploy-premirror-backup`
   and `fix/deploy-premirror-backup-c` (earlier, unmerged attempts at the deploy backup; worktrees `dep`,
   `dep-c`) - these last three go when the owner says so.
+  (fd) PACKAGE V2 IS PART DONE ON ITS BRANCH (`fix/queue-v2-click-actor`, tip 2d9e19f2 with master merged, NOT
+  merged; first agent's gates green, xUnit 13394 = 13322 + 72). DONE, seven pages - every row, mail and alert
+  of a click names the account the click's first check read and carries that account's address: Blocked
+  Senders, MFA Reset, Risky Users, Intune Devices, Named Locations, DHCP Authorization, M365 Group
+  Management. The table of all 26 write pages is `qv2click-table.md` in the session scratchpad (not in the
+  repo; the hand-backs carry it). TWO AGENTS CONTINUE AT THE SAME TIME on disjoint pages
+  (`brief-qv2click-cont.md`): P on the same branch - Group Management, Self-Service Groups, Cloud Password
+  Reset, Licensing Updates, AD Attribute Editor, Admin Event Log, Emergency Disable, Account Lockout
+  Remediation, then README; Q on `fix/queue-v2-click-actor-b` (same tip) - the three settings pages, Admin
+  Bulk Jobs, Calendar and Mailbox Permissions, Out of Office, Comms-10k, Conference Rooms, Migration,
+  Message Trace. The supervisor combines the two branches, gates the combined tree, merges, bumps the base
+  version, and dispatches the package's one review. SUPERVISOR DECISIONS IN THE BRIEF: a queued job's owner
+  stays the name read inside the send's check (where a name that cannot be read refuses the submission); a
+  name read from the live identity AFTER a check is replaced by the check's own string; a later check of
+  the same click names the account that clicked; a ticket refusal before any check keeps the page-load name.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
