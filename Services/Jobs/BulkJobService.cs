@@ -194,8 +194,9 @@ public sealed class BulkJobService
         ArgumentNullException.ThrowIfNull(job);
         job.Status = BulkJobStatus.Queued;
         _repository.Insert(job);
-        // The row is committed, so the job must run: the pump is kicked whatever the change event's subscribers, or the
-        // reporting of one that threw, do - a throw there still reaches the caller, after the kick.
+        AfterTheInsert?.Invoke(job.Id);
+        // The row is committed, so the job must run and the caller must get its id: the change event cannot throw
+        // (RaiseChanged contains a subscriber's throw and its own report of it), and the pump is kicked in any case.
         try
         {
             RaiseChanged(job.Id);
@@ -206,6 +207,13 @@ public sealed class BulkJobService
         }
         return job.Id;
     }
+
+    /// <summary>
+    /// For a test only: run in <see cref="Enqueue"/> once the job's row is committed and before anything else, so that a
+    /// test can make a submission throw with its job already in the store - what its caller sees of a store whose write
+    /// landed and whose answer was then lost. Null - nothing run - everywhere else.
+    /// </summary>
+    internal Action<string>? AfterTheInsert { get; set; }
 
     /// <summary>
     /// Cancels a job whether it is Queued or Running, with one entry point (robust against the race
@@ -861,9 +869,12 @@ public sealed class BulkJobService
         }
     }
 
+    // Every caller raises this after a durable change of the store (a job queued, finished, cancelled or deleted), and
+    // tells its own caller that change. So nothing here may throw: a subscriber's exception is contained, and so is a
+    // logging provider that throws while reporting it - otherwise a committed change would reach its caller as a failure.
     private void RaiseChanged(string jobId)
     {
         try { JobChanged?.Invoke(jobId); }
-        catch (Exception ex) { _logger.LogWarning(ex, "A JobChanged subscriber threw (ignored)"); }
+        catch (Exception ex) { AuthorizationRecheck.Report(() => _logger.LogWarning(ex, "A JobChanged subscriber threw (ignored)")); }
     }
 }

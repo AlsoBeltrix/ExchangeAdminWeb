@@ -59,4 +59,34 @@ public sealed partial class Comms10kRefusalTests
         if (!holds)
             Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
     }
+
+    // The store deletes the job, and the queue's change event then fails twice over: a subscriber throws and the queue's
+    // log of it throws too. The fault enters inside the queue's DeleteOwnedJob, after the row is gone. The deletion is
+    // answered as done, shown as done, and its control row says the job was deleted.
+    [Fact]
+    public async Task ADeletionWhoseChangeEventReportingThrowsAfterTheRowIsGone_IsRecordedAsDeleted()
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, _) = C5Page(fixture, progress);
+        var fault = new JobChangedReportingFault();
+        var (queue, repository) = fixture.JobQueue(fault);
+        SetPageProperty(page, "BulkJobs", queue);
+        repository.Insert(C5Job("own-finished", BulkJobStatus.Completed));
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(AuthorizationResult.Success()));
+        SetPageProperty(page, "AuthorizationService", authorization);
+        fault.Arm(queue);
+
+        await C5Invoke(page, "ChangeOwnedJob", "own-finished", true);
+
+        Assert.Equal(1, fault.Reported);
+        Assert.Null(repository.Get("own-finished"));
+        Assert.Contains("Job record deleted.", C5RenderText(page), StringComparison.Ordinal);
+        var row = Assert.Single(fixture.C5ControlAudits());
+        Assert.Equal("Comms10k_DeleteJob", row.GetProperty("action").GetString());
+        Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal("Accepted", row.GetProperty("ControlResult").GetString());
+    }
 }

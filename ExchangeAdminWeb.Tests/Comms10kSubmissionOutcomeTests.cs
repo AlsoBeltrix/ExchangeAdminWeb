@@ -15,19 +15,18 @@ namespace ExchangeAdminWeb.Tests;
 /// </summary>
 /// <remarks>
 /// The compiled page's <c>ExecuteReplace</c> over the real job store and runner (its worker held, as the fixture holds
-/// it), with the job store's change event and the runner's own log as the places a fault enters.
+/// it), with the runner's test hook after the insert and the page's own log as the places a fault enters.
 /// </remarks>
 public sealed partial class Comms10kRefusalTests
 {
-    // The fault enters after the row is committed and before the submission returns: a JobChanged subscriber throws, and
-    // the runner's report of it throws too, so the exception leaves Enqueue, the shared send and the submission. The page's
-    // catch around the submission reads the store and finds the job.
+    // The fault enters after the row is committed and before the submission returns: the queue's test hook run once the
+    // insert has landed throws - a store whose answer was lost - so the exception leaves Enqueue, the shared send and the
+    // submission. The page's catch around the submission reads the store and finds the job.
     [Fact]
     public async Task ASubmissionThatThrowsAfterItsJobWasCommitted_IsSaidAsQueued_AndTheSameConfirmationQueuesNothingMore()
     {
         using var fixture = new Fixture();
         var (queue, repository) = ThrowingQueue(fixture);
-        queue.JobChanged += _ => throw new InvalidOperationException("A subscriber failed.");
         var page = ConfirmedPage(fixture, queue);
 
         await InvokeReplace(page);
@@ -65,26 +64,14 @@ public sealed partial class Comms10kRefusalTests
         Assert.Null(Field<object>(page, "confirmation"));
     }
 
-    // The fault enters as in the first test, and the subscriber has also removed the row - a job that ran and was removed
+    // The fault enters as in the first test, and the hook has also removed the row - a job that ran and was removed
     // already looks the same from here. The page's read finds no job: the outcome is not known. Recorded Undetermined,
     // mailed as outcome unknown, the page says to look before retrying, and no refusal is recorded or mailed.
     [Fact]
     public async Task ASubmissionThatThrows_AndWhoseJobIsNotFound_IsAnUnknownOutcome_NeverARefusal()
     {
         using var fixture = new Fixture();
-        var (queue, repository) = ThrowingQueue(fixture);
-        queue.JobChanged += id =>
-        {
-            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={fixture.JobsDatabase};Pooling=False"))
-            {
-                connection.Open();
-                using var command = connection.CreateCommand();
-                command.CommandText = "DELETE FROM bulk_job WHERE id = $id;";
-                command.Parameters.AddWithValue("$id", id);
-                command.ExecuteNonQuery();
-            }
-            throw new InvalidOperationException("A subscriber failed.");
-        };
+        var (queue, repository) = ThrowingQueue(fixture, removeTheRow: true);
         var page = ConfirmedPage(fixture, queue);
 
         await InvokeReplace(page);
@@ -142,15 +129,26 @@ public sealed partial class Comms10kRefusalTests
     }
 
     /// <summary>
-    /// The fixture's job store under a runner whose report of a JobChanged subscriber that threw itself throws - a log
-    /// sink that failed - and whose worker is held, as the fixture's is.
+    /// The fixture's job store and held worker, with an enqueue that throws once its row is committed - a store whose
+    /// answer was lost; with <paramref name="removeTheRow"/>, the row is removed first, as a job that already ran and was
+    /// removed would be.
     /// </summary>
-    private static (BulkJobService Queue, BulkJobRepository Repository) ThrowingQueue(Fixture fixture)
+    private static (BulkJobService Queue, BulkJobRepository Repository) ThrowingQueue(Fixture fixture, bool removeTheRow = false)
     {
-        var (_, repository) = fixture.JobQueue();
-        var queue = new BulkJobService(null!, repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(), fixture.Config,
-            new SubscriberReportThrowingLogger());
-        SetField(queue, "_pumpRunning", true);
+        var (queue, repository) = fixture.JobQueue();
+        queue.AfterTheInsert = id =>
+        {
+            if (removeTheRow)
+            {
+                using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={fixture.JobsDatabase};Pooling=False");
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "DELETE FROM bulk_job WHERE id = $id;";
+                command.Parameters.AddWithValue("$id", id);
+                command.ExecuteNonQuery();
+            }
+            throw new InvalidOperationException("The job store's answer was lost.");
+        };
         return (queue, repository);
     }
 
@@ -158,19 +156,6 @@ public sealed partial class Comms10kRefusalTests
 
     private static T? Field<T>(object target, string name) where T : class =>
         target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(target) as T;
-
-    private sealed class SubscriberReportThrowingLogger : ILogger<BulkJobService>
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            if (formatter(state, exception).Contains("JobChanged subscriber threw", StringComparison.Ordinal))
-                throw new InvalidOperationException("The log sink failed.");
-        }
-    }
 
     private sealed class InformationThrowingLogger : ILogger<Page>
     {
