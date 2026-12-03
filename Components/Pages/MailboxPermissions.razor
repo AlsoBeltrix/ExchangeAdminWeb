@@ -370,8 +370,9 @@
         var fullAccess = grantFullAccess;
         var sendAs = grantSendAs;
         var autoMap = autoMapping;
-        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
-            () => Audit.LogMailboxPermission(currentUser, clientIpAddress,
+        // A refusal at the click's first ask passes actor, the account that ask read, instead of the one that opened the page.
+        string RefusedAt(string refusal, string step, string? actor = null) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogMailboxPermission(actor ?? currentUser, clientIpAddress,
                 $"{(isAdd ? "Add" : "Remove")}{string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>())}",
                 target, user, string.Join("+", new[] { fullAccess ? "FullAccess" : null, sendAs ? "SendAs" : null }.OfType<string>()),
                 false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
@@ -412,7 +413,7 @@
                 .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
             if (firstAsk.Refusal is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt, firstAsk.AccountRead ?? "Unknown")); return; } // recorded
             currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -756,8 +757,9 @@
         var isAdd = bulkIsAdd;
         var ticket = bulkTicketNumber;
         var ipAddress = clientIpAddress;
-        string RefusedAt(string refusal, string step) => SelfGrantRefusalRecord.Banner(refusal,
-            () => Audit.LogMailboxPermission(currentUser, ipAddress, isAdd ? "BulkAdd" : "BulkRemove", "Bulk", file.Name, "Multiple", false,
+        // A refusal at the click's first ask passes actor, the account that ask read, instead of the one that opened the page.
+        string RefusedAt(string refusal, string step, string? actor = null) => SelfGrantRefusalRecord.Banner(refusal,
+            () => Audit.LogMailboxPermission(actor ?? currentUser, ipAddress, isAdd ? "BulkAdd" : "BulkRemove", "Bulk", file.Name, "Multiple", false,
                 ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
             Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the file is read is the run's own Failed row, nothing attempted
         isLoading = true;
@@ -786,7 +788,7 @@
                 .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied);
             var firstAsk = await permission.AskOperatorAsync();
             if (firstAsk.Refusal is { } denied)
-            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt)); return; } // kd-40: recorded
+            { result = PermissionResult.Fail(RefusedAt(denied.Message, denied.RefusedAt, firstAsk.AccountRead ?? "Unknown")); return; } // recorded
             currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows, the mails and the digest name the account this ask read
 
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -921,7 +923,7 @@
             {
                 var denied = refusal.Message;
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(denied,
-                    () => Audit.LogMailboxPermission(currentUser, clientIpAddress, action, target, user, permType, false, ticket,
+                    () => Audit.LogMailboxPermission(firstAsk.AccountRead ?? "Unknown", clientIpAddress, action, target, user, permType, false, ticket,
                         errorDetail: refusal.Recorded),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord)); // aud-a70 (5): recorded, as SubmitSingle's refusals before the write are
                 return;
