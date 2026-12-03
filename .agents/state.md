@@ -946,6 +946,12 @@ As of `ef66da3b`.
   answered 202 or 203 is not confirmed rather than removed, and a failed audit write no longer fails a reset
   (the phone ordering was already right). Its ONE blind review (general `qaa` and the write pass `qaa-writes`,
   range `a0981a6e..80638b4c`) is running.
+- IN FLIGHT (dispatched 2026-12-03 from `397df362`, one Opus agent): package EE, `fix/queue-ee-small-pages`
+  (worktree `qee`, `brief-qee.md`) - Out of Office (the shared time-zone read; the rows after its second ask;
+  a missing test), Named Locations (logging inside the success closures; the display-name box), Defender's
+  copy of a shared sentence, the Verify separator from the catalog (go-item 13), Comms-10k (a failed CSV
+  download keeps the run's result; no sync interval named). A new change: one blind review and the write pass
+  after it merges.
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
