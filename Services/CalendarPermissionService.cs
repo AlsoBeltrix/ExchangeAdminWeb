@@ -654,8 +654,12 @@ public class CalendarPermissionService : ExchangeServiceBase
     /// its mailbox lives. A run given none refuses every row before anything is written. A refusal of the operator
     /// refuses that row and every later one; a protected mailbox the operator may no longer service refuses its own row.
     /// </param>
+    /// <param name="accountRead">
+    /// The name of the account the click's check read, null when it read none: the self-grant check's string match and
+    /// wording use it, and read no name from <paramref name="actingUser"/>. With none, the directory check decides alone.
+    /// </param>
     public async Task<BulkOperationResult> ProcessCalendarPermissionsCsvAsync(Stream csvStream, bool isSet, PermissionValidator validator, string currentUser, AuditService audit, EmailService email, string ipAddress, string ticketNumber, ClaimsPrincipal? actingUser,
-        WritePermission? permission = null)
+        WritePermission? permission = null, string? accountRead = null)
     {
         var records = await BulkCsvRowLimit.ReadRowsAsync<CalendarPermissionCsvRow>(csvStream);
         if (BulkCsvRowLimit.Exceeds(records.Count))
@@ -780,7 +784,7 @@ public class CalendarPermissionService : ExchangeServiceBase
                 if (isSet)
                 {
                     // aud-a43: the signed-in principal, never currentUser - the logon name is the record's actor only.
-                    var selfGrantError = await validator.ValidateCalendarSelfGrantAsync(actingUser, row.User, selfGrantRun);
+                    var selfGrantError = await validator.ValidateCalendarSelfGrantAsync(actingUser, accountRead, row.User, selfGrantRun);
                     if (selfGrantError is not null)
                     {
                         // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).

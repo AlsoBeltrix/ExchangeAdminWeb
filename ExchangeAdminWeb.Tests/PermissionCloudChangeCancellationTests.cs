@@ -674,6 +674,46 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(_h.AuditRows(), _email!, null, address);
     }
 
+    // The same account granting a right to someone else, with the self-grant check on: the check is handed the name the
+    // click's ask read - none, here - and reads none from the principal, so the grant goes as it would have and nothing
+    // escapes the handler.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task AnAccountWhoseNameThrows_GrantsAsItWouldHave_ThroughTheSelfGrantCheck(string page)
+    {
+        var component = SubmitPage(page, grant: true, new RecordingProgress(), CloudService(page, _h.Pool));
+        var address = OpenedByAnotherAccount(component, noCircuitAddress: false);
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(
+            new ClaimsPrincipal(new NameThrowingIdentity(_jdoe.FindFirst(ClaimTypes.PrimarySid)!.Value))));
+        Set(component, "AuthStateProvider", auth);
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var shown = Assert.IsType<PermissionResult>(GetField(component, "result"));
+        Assert.True(shown.Success, shown.Message);
+        ClickActorCases.AssertEveryRecordNames(_h.AuditRows(), _email!, null, address);
+    }
+
+    // Opened under another account with no circuit address, the click made and completed under jdoe: the page's own
+    // account from then on - the one a row written without a click's check would name - is jdoe, with jdoe's address,
+    // never jdoe's name beside the page-opener's address.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task AfterAClickUnderAnotherAccount_ThePagesOwnAccountIsTheClickersWithItsOwnAddress(string page)
+    {
+        if (page == CalendarPage)
+            _h.HoldsACalendarEntry(Other);
+        var component = SubmitPage(page, grant: false, new RecordingProgress(), CloudService(page, _h.Pool));
+        var address = OpenedByAnotherAccount(component, noCircuitAddress: true);
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.True(Assert.IsType<PermissionResult>(GetField(component, "result")).Success);
+        Assert.Equal(Logon, GetField(component, "currentUser"));
+        Assert.Equal(address, GetField(component, "clientIpAddress"));
+    }
+
     // The page opened under another account; the circuit's address is its own, or it has none and each account has the
     // address last seen for it. Answers the address a record of jdoe's click carries.
     private static string OpenedByAnotherAccount(ComponentBase component, bool noCircuitAddress)

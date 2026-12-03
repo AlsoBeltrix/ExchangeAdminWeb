@@ -122,7 +122,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         // A validator whose protection service reads the stand-in forest too, so the binding of the same name is made.
         var validator = _h.ProtectedValidator(ExchangeKnowsTheTarget(), new ProtectedPrincipalConfig());
 
-        var selfGrant = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+        var selfGrant = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
         var bound = await validator.BindGranteeOnBothSidesAsync(typed);
 
         Assert.Null(selfGrant);
@@ -139,8 +139,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         // By the logon name's own domain the string refuses, before any read. By the same domain's DNS name the string
         // cannot say, and the forest's own domains do: the domain half reads as the operator's own.
-        var netBios = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.NetBiosName}\jdoe");
-        var dnsName = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.DomainDn)}\jdoe");
+        var netBios = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, $@"{SelfGrantDirectoryStandIn.NetBiosName}\jdoe");
+        var dnsName = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, $@"{SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.DomainDn)}\jdoe");
 
         Assert.Equal(SelfGrantRefusal, netBios);
         Assert.Equal(SelfGrantRefusal, dnsName);
@@ -152,10 +152,10 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         ANamesakeInAnotherDomain();
         var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
 
-        var noSuchDomain = await validator.ValidateSelfGrantAsync(Jdoe, @"NOSUCHDOMAIN\jdoe");
+        var noSuchDomain = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, @"NOSUCHDOMAIN\jdoe");
 
         _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
-        var unreadable = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe");
+        var unreadable = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe");
 
         Assert.Equal(NotInTheForest(@"NOSUCHDOMAIN\jdoe", "NOSUCHDOMAIN"), noSuchDomain);
         Assert.Equal(IncompleteBecause($@"the on-premises directory could not resolve '{SelfGrantDirectoryStandIn.OtherNetBiosName}\jdoe'"), unreadable);
@@ -211,7 +211,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var typed = $@"{domain}\jdoe";
         var resolver = ExchangeNamesSomebodyElseAs(typed);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         Assert.Equal(NotInTheForest(typed, domain), result);
 
@@ -234,7 +234,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeNamesSomebodyElseAs(own);
         var validator = _h.NothingProtectedValidator(resolver);
 
-        var ownDomain = await validator.ValidateSelfGrantAsync(principal, own);
+        var ownDomain = await validator.ValidateSelfGrantAsync(principal, principal?.Identity?.Name, own);
 
         // Their own domain, under the name the logon name does not carry: refused as themselves, on the name alone.
         Assert.Equal(SelfGrantRefusal, ownDomain);
@@ -243,7 +243,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         // Another domain of the forest is positively not theirs: not refused on the name, and the directory compares
         // the account of that domain, which is not the operator.
-        var otherDomain = await validator.ValidateSelfGrantAsync(principal, other);
+        var otherDomain = await validator.ValidateSelfGrantAsync(principal, principal?.Identity?.Name, other);
 
         Assert.Null(otherDomain);
         Assert.NotEmpty(GranteeSearches());
@@ -281,7 +281,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         }
         var resolver = ExchangeNamesSomebodyElseAs(typed);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         // Not read is not "another domain": refused, and as a check that could not be completed - not as a self-grant.
         Assert.Equal(IncompleteBecause(reason), result);
@@ -299,7 +299,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var principal = SelfGrantDirectoryStandIn.Principal(Logon, sid: null, upn: "jdoe.claim@contoso.test");
         var resolver = ExchangeNamesSomebodyElseAs(typed);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, typed);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, principal?.Identity?.Name, typed);
 
         Assert.Null(result);
         Assert.NotEmpty(GranteeSearches());
@@ -329,7 +329,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeNamesSomebodyElseAs(typed);
         var searchesBefore = _h.Forest.Searches.Count;
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         Assert.Equal(Malformed(PermissionValidator.Shown(typed)), result);
         Assert.DoesNotContain("\u0001", result, StringComparison.Ordinal);
@@ -353,7 +353,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeNamesSomebodyElseAs();
         var searchesBefore = _h.Forest.Searches.Count;
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateCalendarSelfGrantAsync(Jdoe, typed);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateCalendarSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         Assert.True(entry is "Default" or "Anonymous");
         Assert.Null(result);
@@ -370,9 +370,9 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         // directory holds.
         var validator = _h.NothingProtectedValidator(ExchangeNamesSomebodyElseAs());
 
-        var ownByTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, Upn);
-        var ownByTheOrdinaryCheck = await validator.ValidateSelfGrantAsync(Jdoe, Upn);
-        var aMailboxRightToDefault = await validator.ValidateSelfGrantAsync(Jdoe, "Default");
+        var ownByTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Upn);
+        var ownByTheOrdinaryCheck = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Upn);
+        var aMailboxRightToDefault = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, "Default");
 
         Assert.NotNull(ownByTheCalendarCheck);
         Assert.Equal(ownByTheOrdinaryCheck, ownByTheCalendarCheck);
@@ -390,10 +390,10 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         // The exemption is for the two names exactly: a name beside them is asked as any grantee is.
         var validator = _h.NothingProtectedValidator(ExchangeNamesSomebodyElseAs());
 
-        var byTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, typed);
+        var byTheCalendarCheck = await validator.ValidateCalendarSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         Assert.NotNull(byTheCalendarCheck);
-        Assert.Equal(await validator.ValidateSelfGrantAsync(Jdoe, typed), byTheCalendarCheck);
+        Assert.Equal(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed), byTheCalendarCheck);
     }
 
     [Theory]
@@ -406,7 +406,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         ANamesakeInAnotherDomain();
         var resolver = ExchangeNamesSomebodyElseAs(typed);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, typed);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         Assert.Equal(NotInTheForest(typed.Trim(), domain), result);
         await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
@@ -427,8 +427,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeNamesSomebodyElseAs(own, unknown);
         var validator = _h.NothingProtectedValidator(resolver);
 
-        var ownAccount = await validator.ValidateSelfGrantAsync(principal, own);
-        var underAnUnknownDomain = await validator.ValidateSelfGrantAsync(principal, unknown);
+        var ownAccount = await validator.ValidateSelfGrantAsync(principal, principal?.Identity?.Name, own);
+        var underAnUnknownDomain = await validator.ValidateSelfGrantAsync(principal, principal?.Identity?.Name, unknown);
 
         Assert.Equal(SelfGrantRefusal, ownAccount);
         Assert.Equal(NotInTheForest(unknown, "corp"), underAnUnknownDomain);
@@ -447,8 +447,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeNamesSomebodyElseAs(unmatched);
         var validator = _h.NothingProtectedValidator(resolver);
 
-        var underAnUnmatchedDomain = await validator.ValidateSelfGrantAsync(Jdoe, unmatched);
-        var underItsOwnDomain = await validator.ValidateSelfGrantAsync(Jdoe, $@"{SelfGrantDirectoryStandIn.NetBiosName}\Helpdesk");
+        var underAnUnmatchedDomain = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, unmatched);
+        var underItsOwnDomain = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, $@"{SelfGrantDirectoryStandIn.NetBiosName}\Helpdesk");
 
         Assert.Equal(NotInTheForest(unmatched, "contoso.test."), underAnUnmatchedDomain);
         Assert.Equal(MemberOf("Helpdesk"), underItsOwnDomain);
@@ -463,16 +463,16 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
         var typed = $@"{SelfGrantDirectoryStandIn.OtherNetBiosName}\other";
 
-        var allowed = await validator.ValidateSelfGrantAsync(Jdoe, typed);
-        var notTheForests = await validator.ValidateSelfGrantAsync(Jdoe, @"PARTNER\other");
+        var allowed = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
+        var notTheForests = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, @"PARTNER\other");
 
         // The domain is read and is the forest's, and then the search for the account it names fails.
         _h.Forest.Failures["Get-ADObject (|(userPrincipalName="] = "The server is not operational.";
-        var accountNotRead = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+        var accountNotRead = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         _h.Forest.Failures.Clear();
         _h.Forest.Failures["Get-ADRootDSE"] = "The server is not operational.";
-        var domainNotRead = await validator.ValidateSelfGrantAsync(Jdoe, typed);
+        var domainNotRead = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, typed);
 
         Assert.Null(allowed);
         Assert.Equal(NotInTheForest(@"PARTNER\other", "PARTNER"), notTheForests);
@@ -527,7 +527,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Upn).Returns(own);
         resolver.ResolveRecipientAsync(CloudAlias).Returns(own);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudAlias);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudAlias);
 
         Assert.Equal(SelfGrantRefusal, result);
         await resolver.Received().ResolveRecipientAsync(Upn);
@@ -551,7 +551,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(CloudAlias).Returns(own);
         var principal = SelfGrantDirectoryStandIn.Principal(Logon, withSid ? _jdoe.Sid : null, upn: claimed);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, CloudAlias);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, principal?.Identity?.Name, CloudAlias);
 
         Assert.Equal(SelfGrantRefusal, result);
         await resolver.DidNotReceive().ResolveRecipientAsync(Upn);
@@ -633,7 +633,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
                 break;
         }
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, Other);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, principal?.Identity?.Name, Other);
 
         Assert.Equal(IncompleteBecause(reason), result);
         await resolver.DidNotReceive().ResolveRecipientAsync(Arg.Any<string>());
@@ -656,7 +656,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, "ext-jdoe"));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, grantee);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, grantee);
 
         Assert.Equal(SelfGrantRefusal, result);
         Assert.Empty(_h.Forest.Errors);
@@ -675,7 +675,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         });
         var resolver = ExchangeKnowsTheTarget();
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, "jdoe-linked");
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, "jdoe-linked");
 
         Assert.Equal(SelfGrantRefusal, result);
         Assert.Empty(_h.Forest.Errors);
@@ -692,7 +692,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, "ext-jdoe"));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, dn);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, dn);
 
         if (listed)
         {
@@ -714,7 +714,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, "ext-jdoe"));
         resolver.ResolveRecipientAsync(Other).Returns(Recipient(Other, "ext-other"));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Other);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other);
 
         Assert.Null(result);
         // aud-a69: the grantee is looked up under the directory-read credential.
@@ -728,7 +728,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _h.Forest.Failures["Get-ADObject (mailNickname="] = "The server is not operational.";
         var resolver = ExchangeKnowsTheTarget();
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Other);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other);
 
         Assert.Equal(IncompleteBecause($"the on-premises directory could not resolve '{Other}'"), result);
     }
@@ -751,7 +751,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(otherDomain && !universal ? MemberPathUnread("Mailbox Delegates") : MemberOf("Mailbox Delegates"), result);
         string[] seeds = [_jdoe.Dn, _h.Forest.DomainUsers.Dn];
@@ -771,7 +771,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         // Domain Users groups; the operator's own domain's is their primary group.
         var resolver = ExchangeKnowsTheTarget();
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, "Domain Users");
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, "Domain Users");
 
         Assert.Equal(IsPrimaryGroup("Domain Users"), result);
         Assert.Empty(_h.Forest.Errors);
@@ -785,7 +785,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Null(result);
         var server = SelfGrantDirectoryStandIn.DomainName(SelfGrantDirectoryStandIn.OtherDomainDn);
@@ -812,7 +812,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{Delegates}' could not be read"), result);
     }
@@ -825,7 +825,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(syncedGroup).Returns(GroupRecipient(syncedGroup));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, syncedGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, syncedGroup);
 
         Assert.Equal(IncompleteBecause(
             $"'{syncedGroup}' is a group the on-premises directory does not hold, so whether you are a member could not be checked"), result);
@@ -876,7 +876,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(chain switch
         {
@@ -896,7 +896,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Null(result);
         Assert.Empty(_h.Forest.Errors);
@@ -912,7 +912,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{Delegates}' could not be read"), result);
     }
@@ -948,7 +948,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"),
             by == "address" ? Person(Upn.ToUpperInvariant(), null) : Person(null, "EXT-JDOE"));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(MemberOf(CloudGroup), result);
         await resolver.Received(1).ReadGroupMembersAsync(CloudGroup);
@@ -992,7 +992,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, grantee);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, grantee);
 
         Assert.Equal(expected, result);
         Assert.Empty(_h.Forest.Errors);
@@ -1009,7 +1009,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(MemberPathUnread("Mailbox Delegates"), result);
     }
@@ -1020,7 +1020,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"),
             Person(Upn, "ext-jdoe") with { Via = ["outer-list@contoso.test", "inner-list@contoso.test"] });
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(MemberThrough(CloudGroup, "'inner-list@contoso.test', which is in 'outer-list@contoso.test'"), result);
     }
@@ -1033,7 +1033,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"), GroupMember("nested-cloud@contoso.test", synced: false),
             Person("third@contoso.test", null));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Null(result);
         await resolver.Received(1).ReadGroupMembersAsync(CloudGroup);
@@ -1050,7 +1050,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
             ? Task.FromException<IReadOnlyList<ExchangeGroupMember>>(new InvalidOperationException("Exchange Online is unreachable"))
             : Task.FromResult<IReadOnlyList<ExchangeGroupMember>>(null!));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{CloudGroup}' could not be read"), result);
     }
@@ -1062,7 +1062,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"));
         resolver.ResolveRecipientAsync(Upn).Returns((ResolvedRecipient?)null);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause(
             $"Exchange Online holds no recipient for you, so whether you are a member of the group '{CloudGroup}' could not be checked"), result);
@@ -1079,7 +1079,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         if (memberHasObjectId)
             resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, null));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{CloudGroup}' could not be read"), result);
     }
@@ -1096,7 +1096,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _h.Forest.AddGroup("Synced Team", mail: synced, members: [hidden]);
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"), GroupMember(synced, synced: true));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(operatorInside ? MemberThrough(CloudGroup, "'Hidden Team', which is in 'Synced Team'") : null, result);
         Assert.Empty(_h.Forest.Errors);
@@ -1107,7 +1107,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     {
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"), GroupMember("synced-gone@contoso.test", synced: true));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{CloudGroup}' could not be read"), result);
         Assert.Empty(_h.Forest.Errors);
@@ -1139,7 +1139,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeHoldsAMicrosoft365Group(Person(Other, "ext-other"),
             operatorInside ? Person(Upn, "ext-jdoe") : Person("third@contoso.test", "ext-third"));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Microsoft365Group);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Microsoft365Group);
 
         Assert.Equal(operatorInside ? MemberOf(Microsoft365Group) : null, result);
         await resolver.Received(1).ReadGroupMembersAsync(Microsoft365Group);
@@ -1167,7 +1167,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(hidden == "a group nested in it" ? MemberThrough("Mailbox Delegates", "'Inner Team'") : MemberOf("Mailbox Delegates"), result);
         Assert.NotEmpty(_h.Forest.MembershipReads);
@@ -1239,7 +1239,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
         var (validator, problem) = WithoutTheCredential(resolver, shape);
 
-        var result = await validator.ValidateSelfGrantAsync(Jdoe, Delegates);
+        var result = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{Delegates}' could not be read: {problem}"), result);
         Assert.Empty(_h.Forest.MembershipReads);
@@ -1260,7 +1260,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Other).Returns(Recipient(Other, "ext-other"));
         var (validator, problem) = WithoutTheCredential(resolver, shape);
 
-        var result = await validator.ValidateSelfGrantAsync(Jdoe, Other);
+        var result = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other);
 
         Assert.Equal(IncompleteBecause($"the on-premises directory could not resolve '{Other}': {problem}"), result);
         await resolver.Received(1).ResolveRecipientAsync(Other);
@@ -1279,7 +1279,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"));
         var (validator, problem) = WithoutTheCredential(resolver, shape);
 
-        var result = await validator.ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{CloudGroup}' could not be read: {problem}"), result);
         await resolver.DidNotReceive().ReadGroupMembersAsync(Arg.Any<string>());
@@ -1322,7 +1322,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Delegates).Returns(GroupRecipient(Delegates));
         var principal = SelfGrantDirectoryStandIn.Principal(@"CONTOSO\jd.hidden", upn: claimed);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, Delegates);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(principal, principal?.Identity?.Name, Delegates);
 
         Assert.Equal(operatorInside ? MemberOf("Mailbox Delegates") : null, result);
         Assert.Equal(ExchangeWriteHarness.DirectoryReadAccount, Assert.Single(_h.Forest.CallsAs, read => LooksUpTheOperatorBy(read.Call, claimed)).As);
@@ -1340,7 +1340,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var (validator, problem) = WithoutTheCredential(resolver, shape);
         var principal = SelfGrantDirectoryStandIn.Principal(Logon, upn: claimed);
 
-        var result = await validator.ValidateSelfGrantAsync(principal, Other);
+        var result = await validator.ValidateSelfGrantAsync(principal, principal?.Identity?.Name, Other);
 
         Assert.Equal(IncompleteBecause($"the signed-in operator '{Logon}' could not be looked up in the on-premises directory by their user principal name: {problem}"), result);
         Assert.DoesNotContain(_h.Forest.Calls.Cast<string>(), call => LooksUpTheOperatorBy(call, claimed));
@@ -1366,7 +1366,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _h.Forest.AddGroup(HiddenGroup, hiddenFromSession: true, members: [operatorInside ? _jdoe : _other]);
         var resolver = ExchangeKnowsTheTarget();
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, HiddenGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, HiddenGroup);
 
         Assert.Equal(operatorInside ? MemberOf(HiddenGroup) : null, result);
         Assert.Equal(ExchangeWriteHarness.DirectoryReadAccount, Assert.Single(_h.Forest.CallsAs, read => read.Call == GranteeLookup(HiddenGroup)).As);
@@ -1384,7 +1384,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         const string ghost = "ghost@contoso.test";
         var resolver = ExchangeKnowsTheTarget();
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, ghost);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, ghost);
 
         Assert.Equal(IncompleteBecause(
             $"neither Exchange Online nor the on-premises directory holds '{ghost}', so whether it is you could not be checked"), result);
@@ -1403,7 +1403,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var resolver = ExchangeKnowsTheTarget();
         var (validator, problem) = WithoutTheCredential(resolver, shape);
 
-        var result = await validator.ValidateSelfGrantAsync(Jdoe, Other);
+        var result = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other);
 
         Assert.Equal(IncompleteBecause($"the on-premises directory could not resolve '{Other}': {problem}"), result);
         Assert.DoesNotContain(_h.Forest.Calls.Cast<string>(), call => call == GranteeLookup(Other));
@@ -1420,9 +1420,9 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var validator = _h.NothingProtectedValidator(ExchangeKnowsTheTarget());
         var run = new SelfGrantRun();
 
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Other, run));
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, third, run));
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Other, run));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other, run));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, third, run));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other, run));
 
         Assert.Equal(1, _h.DirectoryReadFetches);
         var lookups = _h.Forest.CallsAs.Where(read => read.Call == GranteeLookup(Other) || read.Call == GranteeLookup(third)).ToList();
@@ -1441,7 +1441,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         _h.Forest.AddGroup("Synced Team", mail: synced, hiddenFromSession: true, members: [operatorInside ? _jdoe : _other]);
         var resolver = ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"), GroupMember(synced, synced: true));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(operatorInside ? MemberThrough(CloudGroup, "'Synced Team'") : null, result);
         Assert.Equal(ExchangeWriteHarness.DirectoryReadAccount, Assert.Single(_h.Forest.CallsAs, read => read.Call == GranteeLookup(synced, synced)).As);
@@ -1457,7 +1457,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var validator = _h.NothingProtectedValidator(ExchangeHoldsTheCloudGroup(Person(Other, "ext-other"), GroupMember(synced, synced: true)));
         ClearTheDirectoryReadSecretId();
 
-        var result = await validator.ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause(
             $"whether you are a member of the group '{CloudGroup}' could not be read: {PermissionValidator.DirectoryReadCredentialNotConfigured}"), result);
@@ -1498,7 +1498,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         // Exchange can say who its members are.
         var resolver = ExchangeHoldsADynamicGroup(Other, operatorInside ? Upn : "third@contoso.test");
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, DynamicGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, DynamicGroup);
 
         Assert.Equal(operatorInside ? MemberOf(DynamicGroup) : null, result);
         Assert.Equal("Unlimited",
@@ -1516,7 +1516,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         if (shape == "the read fails")
             _h.Failures["Get-DynamicDistributionGroupMember"] = "The operation couldn't be performed because the server is busy.";
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, DynamicGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, DynamicGroup);
 
         // aud-a70 (11): no member reported is still a refusal, and it now says so - the group and why - where it read as the
         // same "could not be read" as an outage.
@@ -1564,10 +1564,10 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var run = new SelfGrantRun();
 
         for (var row = 0; row < 3; row++)
-            Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, CloudGroup, run));
+            Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup, run));
 
         await resolver.Received(1).ReadGroupMembersAsync(CloudGroup);
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, CloudGroup));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup));
         await resolver.Received(2).ReadGroupMembersAsync(CloudGroup);
     }
 
@@ -1583,7 +1583,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
 
         for (var row = 0; row < 3; row++)
             Assert.Equal(IncompleteBecause($"whether you are a member of the group '{CloudGroup}' could not be read"),
-                await validator.ValidateSelfGrantAsync(Jdoe, CloudGroup, run));
+                await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup, run));
 
         await resolver.Received(1).ReadGroupMembersAsync(CloudGroup);
     }
@@ -1597,10 +1597,10 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         var validator = _h.NothingProtectedValidator(resolver);
         var run = new SelfGrantRun();
 
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Delegates, run));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates, run));
         var oneEvaluation = _h.Forest.MembershipReads.Count;
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Delegates, run));
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Delegates, run));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates, run));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Delegates, run));
 
         Assert.True(oneEvaluation > 0);
         Assert.Equal(oneEvaluation, _h.Forest.MembershipReads.Count);
@@ -1648,7 +1648,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ReadGroupMembersAsync(CloudGroup).Returns(Task.FromException<IReadOnlyList<ExchangeGroupMember>>(
             new ExchangeGroupNestingBoundException(CloudGroup, ExchangeGroupMembers.MaxNestedGroups)));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause(
             $"the group '{CloudGroup}' holds more than {ExchangeGroupMembers.MaxNestedGroups} nested groups, more than the check reads"), result);
@@ -1669,7 +1669,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(CloudAlias).Returns(own);
         Unreachable(resolver, unreachable);
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudAlias);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudAlias);
 
         Assert.Equal(Incomplete(unreachable), result);
         Assert.Equal(0, _h.Connects);
@@ -1678,7 +1678,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     [Fact]
     public async Task NoIdentityResolver_RefusesTheGrant_AsACheckThatCouldNotBeCompleted()
     {
-        var result = await _h.NothingProtectedValidator(null!).ValidateSelfGrantAsync(Jdoe, Other);
+        var result = await _h.NothingProtectedValidator(null!).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other);
 
         Assert.Equal(Incomplete(Upn), result);
     }
@@ -1695,7 +1695,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, operatorId));
         resolver.ResolveRecipientAsync(CloudAlias).Returns(Recipient(Upn.ToUpperInvariant(), aliasId));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudAlias);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudAlias);
 
         Assert.Equal(SelfGrantRefusal, result);
     }
@@ -1711,7 +1711,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(Upn).Returns(Recipient(Upn, operatorId));
         resolver.ResolveRecipientAsync(Other).Returns(Recipient(Other, otherId));
 
-        Assert.Null(await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Other));
+        Assert.Null(await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other));
     }
 
     [Theory]
@@ -1729,8 +1729,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
             resolver.ResolveRecipientAsync(Other).Returns(Recipient(Other, "ext-other"));
         var validator = _h.NothingProtectedValidator(resolver);
 
-        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Other));
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(Jdoe, Upn));
+        Assert.Null(await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Other));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, Upn));
     }
 
     // ---- the bulk loops --------------------------------------------------------------------------
@@ -2106,7 +2106,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         resolver.ResolveRecipientAsync(CloudGroup).Returns(
             new ResolvedRecipient(CloudGroup, "ext-" + CloudGroup, "MailUniversalSecurityGroup", ExistsOnPrem: false));
 
-        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, CloudGroup);
+        var result = await _h.NothingProtectedValidator(resolver).ValidateSelfGrantAsync(Jdoe, Jdoe.Identity?.Name, CloudGroup);
 
         Assert.Equal(IncompleteBecause($"whether you are a member of the group '{CloudGroup}' could not be read"), result);
     }
@@ -2184,6 +2184,35 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
         Assert.Equal(principals, calls);
     }
 
+    // The operator's principal answers its name with a throw once the click's ask has read it, or the ask read none: the
+    // check reads no name from the principal. A grant to someone else goes through; a grant to the operator is refused -
+    // by the string match on the name the ask read, before Exchange is asked, or, with no name read, by the check that
+    // establishes the operator from the SID.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APrincipalWhoseNameThrows_IsCheckedOnTheNameTheClicksAskRead(bool nameRead)
+    {
+        var principal = new ClaimsPrincipal(new NameThrowingIdentity(_jdoe.Sid));
+        var accountRead = nameRead ? Logon : null;
+
+        var allowed = await _h.NothingProtectedValidator(ExchangeKnowsTheTarget()).ValidateSelfGrantAsync(principal, accountRead, Other);
+        var selfResolver = ExchangeKnowsTheTarget();
+        var self = await _h.NothingProtectedValidator(selfResolver).ValidateSelfGrantAsync(principal, accountRead, Upn);
+
+        Assert.Null(allowed);
+        Assert.Equal(SelfGrantRefusal, self);
+        if (nameRead)
+            await selfResolver.DidNotReceiveWithAnyArgs().ResolveRecipientAsync(default!);
+        else
+            await selfResolver.ReceivedWithAnyArgs().ResolveRecipientAsync(default!);
+    }
+
+    private sealed class NameThrowingIdentity(string accountSid) : ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, accountSid)], "Negotiate")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
     [Fact]
     public void TheStringOnlySelfGrantCheck_IsGone_AndTheCheckTakesThePrincipal()
     {
@@ -2196,9 +2225,9 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
             .Where(method => method.Name == nameof(PermissionValidator.ValidateSelfGrantAsync)).ToList();
         Assert.Equal(2, checks.Count);
         var check = Assert.Single(checks, method => method.IsPublic);
-        Assert.Equal(new[] { typeof(ClaimsPrincipal), typeof(string) }, check.GetParameters().Select(p => p.ParameterType));
+        Assert.Equal(new[] { typeof(ClaimsPrincipal), typeof(string), typeof(string) }, check.GetParameters().Select(p => p.ParameterType));
         var withinARun = Assert.Single(checks, method => !method.IsPublic);
-        Assert.Equal(new[] { typeof(ClaimsPrincipal), typeof(string), typeof(SelfGrantRun) },
+        Assert.Equal(new[] { typeof(ClaimsPrincipal), typeof(string), typeof(string), typeof(SelfGrantRun) },
             withinARun.GetParameters().Select(p => p.ParameterType));
     }
 }

@@ -132,8 +132,8 @@ public sealed class WarmDirectorySessionTests : IDisposable
         var validator = _h.NothingProtectedValidator(ExchangeWriteHarness.ExchangeKnows("nobody@contoso.test", "nobody@contoso.test", Guid.NewGuid()));
         var other = _h.Forest.AddUser("other", upn: "other@contoso.test", mail: "other@contoso.test", proxies: ["SMTP:other@contoso.test"]);
 
-        Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, other.Upn!));
-        Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, other.Upn!));
+        Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, _h.Operator.Identity?.Name, other.Upn!));
+        Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, _h.Operator.Identity?.Name, other.Upn!));
 
         Assert.Equal(1, _h.Forest.RunspacesHandedOut);
         Assert.Equal(1, ModuleImports);

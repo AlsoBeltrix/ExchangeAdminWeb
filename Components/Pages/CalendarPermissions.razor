@@ -339,11 +339,15 @@
     // SUCCESS audit. Assigned on every validation so one serviced action cannot label the next.
     private string? servicedNote;
 
-    // The page's own account from now on is the one a click's first ask read, for a row written without a click's actor.
+    // The page's own account from now on is the one a click's first ask read, with that account's own address, for a row
+    // written without a click's actor.
     private void AdoptTheAccountRead(OperatorRecheck firstAsk)
     {
         if (firstAsk.AccountRead is { Length: > 0 } read)
+        {
             currentUser = read;
+            clientIpAddress = ClientInfo.AuditAddressFor(read);
+        }
     }
 
     private async Task SubmitSingle()
@@ -442,7 +446,7 @@
 
             if (isSet)
             {
-                var selfGrantError = await Validator.ValidateCalendarSelfGrantAsync(clickAccount, user);
+                var selfGrantError = await Validator.ValidateCalendarSelfGrantAsync(clickAccount, firstAsk.AccountRead, user);
                 if (selfGrantError is not null)
                 {
                     // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
@@ -755,7 +759,7 @@
                     Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord));
                 return;
             }
-            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, actor, Audit, Email, ipAddress, ticket, recheck.Operator!, permission);
+            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, actor, Audit, Email, ipAddress, ticket, recheck.Operator!, permission, firstAsk.AccountRead);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -900,7 +904,7 @@
                     false, ticket, errorDetail: denial), Logger, target, SelfGrantRefusalRecord.DenialRecord));
                 return;
             }
-            if (isSet && await Validator.ValidateCalendarSelfGrantAsync(clickAccount, user) is { } selfGrantError)
+            if (isSet && await Validator.ValidateCalendarSelfGrantAsync(clickAccount, firstAsk.AccountRead, user) is { } selfGrantError)
             {
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.AtWrite(selfGrantError),
                     () => Audit.LogCalendarPermission(actor, actorAddress, "SetCalendar_SelfGrantAttemptAtWrite", target, user,

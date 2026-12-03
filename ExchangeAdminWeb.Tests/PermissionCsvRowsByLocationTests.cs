@@ -1184,6 +1184,30 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         return (run.Bulk, run.Banner, run.PoliciesAsked);
     }
 
+    // A successful run of several rows on a page another account opened, with no circuit address and an address cached
+    // for each account: every row's record, the run's summary and its mail name the account that clicked and carry that
+    // account's address, never the page-opener's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePage_ASuccessfulRunClickedUnderAnotherAccount_CarriesTheClickersAddressOnEveryRecord(bool mailbox)
+    {
+        var info = new ClientInfoService { IpAddress = "Unknown" };
+        info.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+        info.StoreForUser(ExchangeWriteHarness.OperatorLogonName, ClickActorCases.ClickerAddress, "agent");
+
+        var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, mailbox ? new MailboxService(_h, _rig) : new CalendarService(_h, _rig), _validator, _email,
+            grant: true, (_, _) => true, Csv(mailbox, CloudBox, OnPremBox), Ip, Ticket, (ClickActorCases.Opener, ClickActorCases.OpenerAddress, info));
+
+        Assert.Null(run.Banner);
+        Assert.NotNull(run.Bulk);
+        Assert.Equal(0, run.Bulk.FailedCount);
+        Assert.Equal(2, run.Bulk.SuccessCount);
+        Assert.True(_h.AuditRows().Count >= 3, "a row for each member and one for the run");
+        Assert.Single(_email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendAdminNotificationAsync");
+        ClickActorCases.AssertEveryRecordNames(_h.AuditRows(), _email, ExchangeWriteHarness.OperatorLogonName, ClickActorCases.ClickerAddress);
+    }
+
     private static string Csv(bool mailbox, params string[] targets) =>
         (mailbox ? "Target,User,FullAccess,SendAs,AutoMapping\n" : "Target,User,AccessRight\n")
         + string.Concat(targets.Select(target => mailbox ? $"{target},{Trustee},True,False,False\n" : $"{target},{Trustee},Reviewer\n"));
@@ -1362,7 +1386,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
         bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
-        Assert.Contains(", recheck.Operator!, permission);",
+        Assert.Contains(", recheck.Operator!, permission, firstAsk.AccountRead);",
             bulk, StringComparison.Ordinal);
 
         // One permission covers a mailbox on either side: no policy of its own is asked for an on-premises one.

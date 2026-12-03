@@ -252,7 +252,7 @@ public sealed class PermissionValidatorTests : IDisposable
     public async Task ValidateSelfGrant_SameUser_ReturnsError()
     {
         var validator = CreateValidator();
-        var result = await validator.ValidateSelfGrantAsync(SignedIn(@"DOMAIN\jdoe"), "jdoe@company.com");
+        var result = await validator.ValidateSelfGrantAsync(SignedIn(@"DOMAIN\jdoe"), @"DOMAIN\jdoe", "jdoe@company.com");
         Assert.NotNull(result);
         Assert.Contains("cannot grant permissions to yourself", result);
     }
@@ -261,7 +261,7 @@ public sealed class PermissionValidatorTests : IDisposable
     public async Task ValidateSelfGrant_SameUser_ExactMatch_ReturnsError()
     {
         var validator = CreateValidator();
-        var result = await validator.ValidateSelfGrantAsync(SignedIn("jdoe"), "jdoe");
+        var result = await validator.ValidateSelfGrantAsync(SignedIn("jdoe"), "jdoe", "jdoe");
         Assert.NotNull(result);
     }
 
@@ -281,7 +281,7 @@ public sealed class PermissionValidatorTests : IDisposable
         validator.SelfGrantDirectoryRunspace = forest.Open;
 
         var result = await validator.ValidateSelfGrantAsync(
-            SelfGrantDirectoryStandIn.Principal(@"DOMAIN\admin", admin.Sid), "jdoe@company.com");
+            SelfGrantDirectoryStandIn.Principal(@"DOMAIN\admin", admin.Sid), @"DOMAIN\admin", "jdoe@company.com");
 
         Assert.Null(result);
     }
@@ -290,7 +290,7 @@ public sealed class PermissionValidatorTests : IDisposable
     public async Task ValidateSelfGrant_Disabled_AllowsSelfGrant()
     {
         var validator = CreateValidator(preventSelfGrant: false);
-        var result = await validator.ValidateSelfGrantAsync(SignedIn("jdoe"), "jdoe");
+        var result = await validator.ValidateSelfGrantAsync(SignedIn("jdoe"), "jdoe", "jdoe");
         Assert.Null(result);
     }
 
@@ -302,7 +302,7 @@ public sealed class PermissionValidatorTests : IDisposable
     public async Task ValidateSelfGrant_ExtractsUsername_AcrossFormats(string current, string affected)
     {
         var validator = CreateValidator();
-        var result = await validator.ValidateSelfGrantAsync(SignedIn(current), affected);
+        var result = await validator.ValidateSelfGrantAsync(SignedIn(current), current, affected);
         Assert.NotNull(result);
     }
 
@@ -310,7 +310,7 @@ public sealed class PermissionValidatorTests : IDisposable
     public async Task ValidateSelfGrant_CaseInsensitive()
     {
         var validator = CreateValidator();
-        var result = await validator.ValidateSelfGrantAsync(SignedIn("JDoe"), "jdoe");
+        var result = await validator.ValidateSelfGrantAsync(SignedIn("JDoe"), "JDoe", "jdoe");
         Assert.NotNull(result);
     }
 

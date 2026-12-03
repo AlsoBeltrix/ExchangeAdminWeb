@@ -105,7 +105,7 @@ public sealed class ProtectionCheckTimingTests : IDisposable
         using (DirectoryReadOperation.Begin())
         {
             Assert.Null((await validator.ValidateTargetMailboxAsync(Target, _h.Operator, "MailboxPermissions")).Error);
-            Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, Other));
+            Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, _h.Operator.Identity?.Name, Other));
         }
 
         Assert.Equal("1", Line(_serviceLog.Information, "Protected-principal check", Target).Groups["fetches"].Value);

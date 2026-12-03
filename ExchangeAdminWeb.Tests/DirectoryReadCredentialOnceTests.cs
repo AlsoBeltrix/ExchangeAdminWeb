@@ -88,7 +88,7 @@ public sealed class DirectoryReadCredentialOnceTests : IDisposable
         using (DirectoryReadOperation.Begin())
         {
             Assert.Null((await validator.ValidateTargetMailboxAsync(Target, _h.Operator, "MailboxPermissions")).Error);
-            Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, Other));
+            Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, _h.Operator.Identity?.Name, Other));
         }
 
         AssertEveryCheckRead();
@@ -103,7 +103,7 @@ public sealed class DirectoryReadCredentialOnceTests : IDisposable
         {
             using var operation = DirectoryReadOperation.Begin();
             Assert.Null((await validator.ValidateTargetMailboxAsync(Target, _h.Operator, "MailboxPermissions")).Error);
-            Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, Other));
+            Assert.Null(await validator.ValidateSelfGrantAsync(_h.Operator, _h.Operator.Identity?.Name, Other));
         }
 
         Assert.Equal(2, _h.DirectoryReadFetches);
