@@ -116,19 +116,11 @@ function Remove-OldBackups {
         Select-Object -Skip $Retention
 
     foreach ($old in $oldBackups) {
-        # The verified config-database backup of the same promotion sits beside its binary backup,
-        # named for the same timestamp, and goes with it.
-        $oldDb = Join-Path $resolvedRoot ("exchangeadmin.{0}.db" -f $old.Name.Substring('ExchangeAdminWeb.backup.'.Length))
         if (-not $Apply) {
             Write-Plan "Remove-Item '$($old.FullName)' -Recurse -Force"
-            if (Test-Path -LiteralPath $oldDb -PathType Leaf) { Write-Plan "Remove-Item '$oldDb' -Force" }
         } else {
             Remove-Item -LiteralPath $old.FullName -Recurse -Force
             Write-Ok "Removed old backup $($old.Name)"
-            if (Test-Path -LiteralPath $oldDb -PathType Leaf) {
-                Remove-Item -LiteralPath $oldDb -Force
-                Write-Ok "Removed old config database backup $(Split-Path -Leaf $oldDb)"
-            }
         }
     }
 }
@@ -446,7 +438,7 @@ Invoke-RobocopyChecked -Description "Backing up prod publish folder" -RobocopyAr
 
 # The publish-folder backup above includes config/ via robocopy, but a robocopy of a LIVE WAL
 # database can be torn/inconsistent - so additionally capture a verified online backup of the
-# config DB prod opens into the backup root. That DB is the file named by prod's
+# config DB prod opens into the same backup folder. That DB is the file named by prod's
 # ConfigStore:Path when set (the database SHARED with dev - promotion never copies or replaces
 # it, decision 2026-09-04), else prod's own config\exchangeadmin.db. With the key set the file
 # MUST exist - a missing shared database stops the promotion here, before anything changes,
@@ -458,16 +450,19 @@ $prodConfigDbPath = Resolve-ConfigDbPath -PublishPath $prod
 if ($prodConfigStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $prodConfigDbPath)) {
     Write-Fail "Prod's ConfigStore:Path names '$prodConfigDbPath' but no database exists there. Prod will not start against a missing shared database (the app never creates one). Fix the key or restore the file before promoting. Nothing was changed."
 }
-# The database backup is written beside the binary backup, not inside it: the rollback mirrors the
-# binary backup into prod's folder, and a copy of the production configuration must not land there.
-# Retention (Remove-OldBackups) removes it together with the binary backup of the same timestamp.
+# The rollback mirrors this folder into prod's, and excludes the database backup by its file name,
+# so no copy of the production configuration lands in the site folder.
 $prodDbBackup = $null
+$rollbackDbExclude = @()
 if ($Apply) {
-    $prodDbBackup = Backup-SqliteConfigDb -DbPath $prodConfigDbPath -DestDir $backupRootResolved -Timestamp $timestamp -AppPath $dev
-    if ($prodDbBackup) { Write-Ok "Config DB ($prodConfigDbPath) backed up (verified) to $prodDbBackup" }
+    $prodDbBackup = Backup-SqliteConfigDb -DbPath $prodConfigDbPath -DestDir $backup -Timestamp $timestamp -AppPath $dev
+    if ($prodDbBackup) {
+        Write-Ok "Config DB ($prodConfigDbPath) backed up (verified) to $prodDbBackup"
+        $rollbackDbExclude = @(Split-Path -Leaf $prodDbBackup)
+    }
 } else {
     $configDbToolPlan = Resolve-ConfigDbTool -AppPath $dev -PlanOnly
-    Write-Plan "Verified online backup of the config DB at $prodConfigDbPath (if present) to $(Join-Path $backupRootResolved "exchangeadmin.$timestamp.db"), beside the binary backup and outside the folder a rollback mirrors, via $($configDbToolPlan.Summary) backup"
+    Write-Plan "Verified online backup of the config DB at $prodConfigDbPath (if present) into $backup via $($configDbToolPlan.Summary) backup"
     # Sweep item 12: whether the real run would refuse to run the tool from the dev folder.
     Write-Plan $configDbToolPlan.AclSummary
 }
@@ -524,7 +519,7 @@ try {
     # file - whichever build starts first migrates it and the other accepts it.
     if (-not $Apply) {
         Write-Plan "Config database at $prodConfigDbPath is shared with dev and is NOT copied or replaced by promotion"
-        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json /XD logs config (the binaries are rolled back; prod's settings files are left as they are), then, only if the settings step had started and $prodAppSettings now differs from its state just before that step (held in memory), put that state back (the bytes through a temporary file and a replace, or the file removed if there was none); if that rollback does not complete, app pool $ProdAppPoolName is LEFT STOPPED for a manual restore from $backup"
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json exchangeadmin.$timestamp.db /XD logs config (the binaries are rolled back; prod's settings files, and the database backup when one was taken, are not copied into prod), then, only if the settings step had started and $prodAppSettings now differs from its state just before that step (held in memory), put that state back (the bytes through a temporary file and a replace, or the file removed if there was none); if that rollback does not complete, app pool $ProdAppPoolName is LEFT STOPPED for a manual restore from $backup"
     }
 } catch {
     $promotionFailed = $true
@@ -545,8 +540,9 @@ try {
             # the publish folder) was never changed by this promotion. Restoring the verified DB
             # backup would roll back dev's live data too, so it is a deliberate manual act.
             # appsettings*.json is excluded exactly as the forward mirror excludes it: the mirror
-            # never changed those files, and the backup's copies may be older than prod's.
-            & robocopy $backup $prod '/MIR' '/XF' 'appsettings*.json' '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+            # never changed those files, and the backup's copies may be older than prod's. The
+            # verified database backup in the backup folder is excluded by its file name.
+            & robocopy $backup $prod '/MIR' '/XF' 'appsettings*.json' @rollbackDbExclude '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
             # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
             if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                 Write-Host "  X  Rollback robocopy failed with exit code $LASTEXITCODE - prod may be in an inconsistent state" -ForegroundColor Red
