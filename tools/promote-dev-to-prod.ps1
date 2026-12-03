@@ -36,6 +36,13 @@ function Write-Warn { param([string]$Message) try { Write-Host "  !  $Message" -
 function Write-Plan { param([string]$Message) try { Write-Host "DRY  $Message" -ForegroundColor DarkGray } catch { $null = $_ } }
 function Write-Fail { param([string]$Message) try { Write-Host "  X  $Message" -ForegroundColor Red } catch { $null = $_ }; throw $Message }
 
+function Test-IsLaunchFailure {
+    # Whether an error is a program that could not be launched at all, as opposed to one that ran
+    # and answered with an exit code.
+    param([System.Exception]$Exception)
+    ($Exception -is [System.Management.Automation.CommandNotFoundException]) -or ($Exception -is [System.Management.Automation.ApplicationFailedException])
+}
+
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -502,6 +509,10 @@ $settingsStepReached = $false
 # Why the rollback did not complete; whether its copy succeeded; and what the check of prod's
 # appsettings.json found afterwards (missing, or the error of a check that could not be made).
 $rollbackError = $null
+# What each copy is known to have done to prod's folder: the mirror could not be launched at all;
+# the rollback's robocopy ran and answered (any exit code); it answered 0 to 7.
+$mirrorNotLaunched = $false
+$rollbackCopyAnswered = $false
 $rollbackCopySucceeded = $false
 $settingsMissingAtEnd = $false
 $settingsCheckError = $null
@@ -540,6 +551,8 @@ try {
 } catch {
     $promotionFailed = $true
     $promotionError = $_.Exception.Message
+    # The mirror is the only step between $mirrorStarted and $settingsStepReached.
+    $mirrorNotLaunched = $mirrorStarted -and -not $settingsStepReached -and (Test-IsLaunchFailure $_.Exception)
     try {
         Write-Host ""
         Write-Host "  X  Promotion FAILED: $_" -ForegroundColor Red
@@ -573,6 +586,7 @@ try {
                 $rollbackXf = @()
                 if ($rollbackExcludes.Count -gt 0) { $rollbackXf = @('/XF') + $rollbackExcludes }
                 & robocopy $backup $prod '/MIR' @rollbackXf '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+                $rollbackCopyAnswered = $true
                 # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                     throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
@@ -630,8 +644,8 @@ try {
     # and rollback verdict below. A failed start is kept and reported beside that verdict instead.
     # Prod is never left stopped by this script. A dry run plans the start. A real run starts prod
     # whenever it asked it to stop, however the promotion and its rollback ended - a rollback that
-    # did not complete included: prod then serves its folder as it is, and the verdict says what
-    # that folder holds and how to put it right. A refusal before the stop starts nothing.
+    # did not complete included: the pool then runs over its folder as it is, and the verdict says
+    # what is known of that folder and how to put it right. A refusal before the stop starts nothing.
     # What is known of the pool afterwards. 'Started': IIS confirmed it. 'Failed': the start helper
     # saw the pool missing or not Started at its deadline. 'Unknown': anything else, a state that
     # could not be read among them - the pool may be running, so nothing may say it is down.
@@ -714,10 +728,19 @@ if ($promotionFailed) {
                 " Whether prod's appsettings.json, $prodAppSettings, is still there could not be checked ($settingsCheckError): verify that it is. If it is missing, $putBack $copySaid"
             }
         }
-        # Said only when IIS confirmed the start; a start that failed or could not be confirmed is
-        # said after this verdict, with its error.
-        $poolSaid = if ($poolStartOutcome -eq 'Started') { " Prod's app pool '$ProdAppPoolName' was started again, so prod is now serving its folder as it is: part new build, part old, part restored." } else { '' }
-        "Promotion failed and automatic rollback did not complete$why. Prod may be in an inconsistent state. $howToRecover$settingsSaid$poolSaid"
+        # What this run is known to have done to prod's folder, and so whether a copy by hand is needed.
+        $folderSaid = if ($rollbackCopySucceeded) {
+            "The rollback's copy completed, so the old build was restored to prod's folder $prod, but its appsettings.json is $(if ($settingsMissingAtEnd) { 'missing' } else { 'unverified' })."
+        } elseif ($mirrorNotLaunched -and -not $rollbackCopyAnswered) {
+            "This run changed nothing in prod's folder ${prod}: the mirror's copy could not be launched, and no rollback copy ran. Nothing needs to be copied back."
+        } else {
+            "Prod's folder $prod may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. $howToRecover"
+        }
+        # Said only when IIS confirmed the start, and no more than that: a started pool does not show
+        # that the application loads. A start that failed or could not be confirmed is said after this
+        # verdict, with its error.
+        $poolSaid = if ($poolStartOutcome -eq 'Started') { " IIS reports app pool '$ProdAppPoolName' started again; that does not show that the application loads from prod's folder." } else { '' }
+        "Promotion failed and automatic rollback did not complete$why. $folderSaid$settingsSaid$poolSaid"
     }
 
     # Both facts, not whichever threw last.
