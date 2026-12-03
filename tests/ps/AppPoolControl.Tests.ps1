@@ -2222,14 +2222,24 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         function Invoke-TPromotion {
             param(
                 [ValidateSet('ok', 'fails')][string]$Mirror = 'ok',
-                # 'fails': the settings step writes appsettings.json, then throws.
-                # 'failsBeforeWrite': it throws having written nothing.
-                [ValidateSet('ok', 'fails', 'failsBeforeWrite')][string]$Settings = 'ok',
+                # Set-AppsettingsPathBase stood in: 'ok'; 'failsAfterWrite' - it attempts and lands its
+                # replace (setting the script's flag, as the real function does just before its
+                # Move-Item), then throws; 'failsNoWrite' - it throws having written nothing;
+                # 'editsThenFails' - an administrator's edit lands during the step, which then throws
+                # having written nothing itself.
+                [ValidateSet('ok', 'failsAfterWrite', 'failsNoWrite', 'editsThenFails')][string]$Settings = 'ok',
                 [string]$EditSettingsAfterBackup,
                 [bool]$ConfigDb = $true,
+                # A handle that lets the file be read but not written, taken when the step fails.
                 [bool]$LockSettingsAfterStep = $false,
-                # Prod has no appsettings.json, and -CopyAppSettings copies dev's in the settings step.
-                [bool]$NoProdSettings = $false
+                # Prod has no appsettings.json before the promotion.
+                [bool]$NoProdSettings = $false,
+                # The real Copy-FileChecked copies dev's appsettings.json over prod's.
+                [bool]$CopyAppSettings = $false,
+                # The rollback's own robocopy exits 8.
+                [bool]$RollbackMirrorFails = $false,
+                # The stand-in for the stop deletes prod's appsettings.json (it went away mid-run).
+                [bool]$SettingsVanish = $false
             )
             $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             $dev = Join-Path $root 'Dev'; $prod = Join-Path $root 'Prod'
@@ -2237,9 +2247,14 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             $timestamp = '20261203120000'
             $backup = Join-Path $backupRootResolved "ExchangeAdminWeb.backup.$timestamp"
             foreach ($dir in $dev, $prod, $backupRootResolved, (Join-Path $root 'shared')) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            # Different sizes, so the forward mirror really replaces the file and the rollback really
+            # restores it.
             Set-Content -LiteralPath (Join-Path $prod 'app.dll') -Value 'old build'
-            if (-not $NoProdSettings) { Set-Content -LiteralPath (Join-Path $prod 'appsettings.json') -Value '{"v":"before the promotion"}' }
-            Set-Content -LiteralPath (Join-Path $dev 'app.dll') -Value 'new build'
+            # A UTF-8 byte-order mark and no trailing newline, so a restore that rewrites the text
+            # instead of the bytes shows.
+            $script:TOriginalBytes = [byte[]](@(0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::ASCII.GetBytes('{"v":"before the promotion"}'))
+            if (-not $NoProdSettings) { [System.IO.File]::WriteAllBytes((Join-Path $prod 'appsettings.json'), $script:TOriginalBytes) }
+            Set-Content -LiteralPath (Join-Path $dev 'app.dll') -Value 'the new build, which is longer'
             Set-Content -LiteralPath (Join-Path $dev 'added.dll') -Value 'only in the new build'
             Set-Content -LiteralPath (Join-Path $dev 'appsettings.json') -Value '{"v":"dev"}'
             $prodConfigDbPath = Join-Path $root 'shared\exchangeadmin.db'
@@ -2257,8 +2272,17 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) { throw "test robocopy failed with exit code $LASTEXITCODE during: $Description" }
                 if ($Description -like 'Promoting*') {
                     $script:TEvents.Add('mirror')
+                    $script:TAfterMirror = (Get-Content -LiteralPath (Join-Path $prod 'app.dll') -Raw).Trim()
                     if ($script:TMirror -eq 'fails') { throw "robocopy failed with exit code -1073741819 during: $Description" }
                 }
+            }
+            # The script's own rollback statement calls robocopy by name; this answers it, with the
+            # real robocopy.exe unless the rollback is to fail by exit code.
+            $script:TRollbackFails = $RollbackMirrorFails
+            Set-Item -Path function:robocopy -Value {
+                $script:TEvents.Add('rollback')
+                if ($script:TRollbackFails) { $global:LASTEXITCODE = 8; return }
+                & $script:RobocopyExe @args | Out-Null
             }
             Set-Item -Path function:Get-ConfigStorePathSetting -Value { $null }
             Set-Item -Path function:Resolve-ConfigDbPath -Value { $prodConfigDbPath }
@@ -2282,19 +2306,32 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                     Set-Content -LiteralPath $script:TProdSettings -Value $script:TEdit
                     (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc = [datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
                 }
+                if ($script:TVanish) { Remove-Item -LiteralPath $script:TProdSettings -Force }
             }
             Set-Item -Path function:Set-AppsettingsPathBase -Value {
                 $script:TEvents.Add('pathbase')
-                if ($script:TSettings -eq 'failsBeforeWrite') { throw 'the settings step failed before writing' }
-                if ($script:TSettings -eq 'fails') {
-                    Set-Content -LiteralPath $script:TProdSettings -Value '{"v":"written by the settings step"}'
-                    if ($script:TLock) { $script:TLockStream = [System.IO.File]::Open($script:TProdSettings, 'Open', 'Read', 'None') }
-                    throw 'the settings step failed after writing'
+                $script:TBeforeFailure = $(if (Test-Path -LiteralPath $script:TProdSettings) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:TProdSettings)) } else { $null })
+                switch ($script:TSettings) {
+                    'failsNoWrite' { throw 'the settings step failed before writing' }
+                    'editsThenFails' {
+                        [System.IO.File]::WriteAllBytes($script:TProdSettings, [System.Text.Encoding]::ASCII.GetBytes('{"v":"edited during the step"}'))
+                        (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc = [datetime]::new(2002, 2, 2, 0, 0, 0, [System.DateTimeKind]::Utc)
+                        throw 'the settings step failed before writing'
+                    }
+                    'failsAfterWrite' {
+                        $script:settingsWriteAttempted = $true
+                        [System.IO.File]::WriteAllBytes($script:TProdSettings, [System.Text.Encoding]::ASCII.GetBytes('{"v":"written by the settings step"}'))
+                        if ($script:TLock) { $script:TLockStream = [System.IO.File]::Open($script:TProdSettings, 'Open', 'Read', 'Read') }
+                        throw 'the settings step failed after writing'
+                    }
                 }
             }
             Set-Item -Path function:Start-AppPoolChecked -Value { $script:TEvents.Add('start') }
 
-            $Apply = $true; $ProdAppPoolName = 'Prod'; $CopyAppSettings = $NoProdSettings
+            $script:TVanish = $SettingsVanish
+            $script:TAfterMirror = $null; $script:TBeforeFailure = $null
+            $script:settingsWriteAttempted = $false
+            $Apply = $true; $ProdAppPoolName = 'Prod'
             $prodAppSettings = Join-Path $prod 'appsettings.json'; $devAppSettings = Join-Path $dev 'appsettings.json'
             $ProdPathBase = '/Prod'; $ProdPublicBaseUrl = $null; $planIisUnavailable = $null
             $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $planIisUnavailable, $backup, $timestamp
@@ -2316,7 +2353,14 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 DbPath   = $prodConfigDbPath
                 Backup   = $backup
                 Root     = $backupRootResolved
-                Settings = $(if (Test-Path -LiteralPath $script:TProdSettings) { (Get-Content -LiteralPath $script:TProdSettings -Raw).Trim() } else { $null })
+                Settings = $(if (Test-Path -LiteralPath $script:TProdSettings -PathType Leaf) { (Get-Content -LiteralPath $script:TProdSettings -Raw).Trim() } else { $null })
+                SettingsBytes = $(if (Test-Path -LiteralPath $script:TProdSettings -PathType Leaf) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:TProdSettings)) } else { $null })
+                SettingsPresent = (Test-Path -LiteralPath $script:TProdSettings)
+                OriginalBytes = [Convert]::ToBase64String($script:TOriginalBytes)
+                BeforeFailure = $script:TBeforeFailure
+                AfterMirror = $script:TAfterMirror
+                ProdSettings = $script:TProdSettings
+                Beside = @(Get-ChildItem -LiteralPath $prod -Force -File | Where-Object { $_.Name -ne 'appsettings.json' -and $_.Name -like 'appsettings*' }).Count
                 SettingsWrittenUtc = $(if (Test-Path -LiteralPath $script:TProdSettings) { (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc } else { $null })
                 Leftovers = @(Get-ChildItem -LiteralPath $prod -Filter '*.tmp' -Force).Count
                 Binary  = (Get-Content -LiteralPath (Join-Path $prod 'app.dll') -Raw).Trim()
@@ -2329,38 +2373,82 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r = Invoke-TPromotion -Mirror 'fails' -EditSettingsAfterBackup '{"v":"an administrator removed a group"}'
         $r.Events | Should -BeLike 'stop,mirror*'
         $r.Thrown | Should -Match 'failed and was rolled back'
+        $r.AfterMirror | Should -BeExactly 'the new build, which is longer' -Because 'the new build reached prod before the failure, so the restore is exercised'
         $r.Binary | Should -BeExactly 'old build' -Because 'the rollback restores the binaries'
         $r.Added | Should -BeFalse -Because 'the rollback purges what only the new build has'
         $r.Settings | Should -BeExactly '{"v":"an administrator removed a group"}' -Because 'the promotion never changed appsettings.json, so the rollback must not put the backup''s older copy back'
     }
 
     It 'a settings step that writes and then fails is undone to the file as it was just before that step - an edit made after the backup included' {
-        $r = Invoke-TPromotion -Settings 'fails' -EditSettingsAfterBackup '{"v":"an administrator removed a group"}'
+        $r = Invoke-TPromotion -Settings 'failsAfterWrite' -EditSettingsAfterBackup '{"v":"an administrator removed a group"}'
         $r.Thrown | Should -Match 'failed and was rolled back'
         $r.Binary | Should -BeExactly 'old build'
         $r.Settings | Should -BeExactly '{"v":"an administrator removed a group"}' -Because 'the undo of the settings step is the file as it was just before it, not the backup''s older copy and not the step''s'
-        $r.Output | Should -Match ([regex]::Escape("Put prod's appsettings.json back as it was before this promotion's settings step"))
-        $r.Output | Should -Not -Match 'from the backup'
-        $r.Leftovers | Should -Be 0 -Because 'the temporary file of the put-back is gone'
-        $r.Events | Should -BeExactly 'stop,mirror,pathbase,start' -Because 'the rollback completed, so prod is started'
+        $r.Output | Should -Match ([regex]::Escape("Put prod's appsettings.json back as it was before this promotion's settings step (read back and matched)"))
+        $r.Output | Should -Not -Match 'appsettings.json from the backup'
+        $r.Beside | Should -Be 0 -Because 'no file is left beside appsettings.json'
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback,start' -Because 'the rollback completed, so prod is started'
     }
 
-    It 'a settings step that fails before writing leaves the file exactly as it is: nothing is written to it' {
-        $r = Invoke-TPromotion -Settings 'failsBeforeWrite' -EditSettingsAfterBackup '{"v":"an administrator removed a group"}'
+    It 'the real settings writer marks a write attempted only at its replace: a parse failure before it leaves the flag unset' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\..\tools\promote-dev-to-prod.ps1')).Path, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-AppsettingsPathBase' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $Apply = $true; $null = $Apply
+        $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '-appsettings.json')
+        Set-Content -LiteralPath $file -Value 'this is not json'
+        $script:settingsWriteAttempted = $false
+        { Set-AppsettingsPathBase -AppSettingsPath $file -PathBase '/Prod' 6>$null } | Should -Throw
+        $script:settingsWriteAttempted | Should -BeFalse -Because 'nothing was written to the file'
+        Set-Content -LiteralPath $file -Value '{"Application":{"PathBase":"/Dev"}}'
+        Set-AppsettingsPathBase -AppSettingsPath $file -PathBase '/Prod' 6>$null
+        $script:settingsWriteAttempted | Should -BeTrue -Because 'its replace was attempted'
+        # And the promotion marks the -CopyAppSettings copy, just before it.
+        $copyIf = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$CopyAppSettings' -and $n.Extent.Text -match 'Copy-FileChecked' }, $true)
+        $body = @($copyIf.Clauses[0].Item2.Statements)
+        $body[0].Extent.Text | Should -BeExactly 'if ($Apply) { $script:settingsWriteAttempted = $true }'
+        $body[1].Extent.Text | Should -Match '^Copy-FileChecked -Source \$devAppSettings -Destination \$prodAppSettings'
+    }
+
+    It '(i) -CopyAppSettings: dev''s file is copied over prod''s, the step then fails, and prod''s file is byte for byte as it was' {
+        $r = Invoke-TPromotion -CopyAppSettings $true -Settings 'failsNoWrite'
+        $r.BeforeFailure | Should -BeExactly ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path (Split-Path -Parent $r.Prod) 'Dev\appsettings.json')))) -Because 'the real Copy-FileChecked put dev''s file over prod''s before the step failed'
+        $r.SettingsBytes | Should -BeExactly $r.OriginalBytes -Because 'the byte-order mark and the missing trailing newline are kept'
+        $r.Thrown | Should -Match 'failed and was rolled back'
+        $r.Beside | Should -Be 0
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback,start'
+    }
+
+    It '(iv) the rollback mirror fails by exit code and a write was attempted: the settings file is still put back, and the rollback is not complete' {
+        $r = Invoke-TPromotion -Settings 'failsAfterWrite' -RollbackMirrorFails $true
+        $r.SettingsBytes | Should -BeExactly $r.OriginalBytes -Because 'the settings undo does not depend on the binary restore'
+        $r.Output | Should -Match 'Rollback robocopy failed with exit code 8'
+        $r.Output | Should -Match ([regex]::Escape("Put prod's appsettings.json back as it was before this promotion's settings step (read back and matched)"))
+        $r.Output | Should -Not -Match 'Rolled back prod binaries'
+        $r.Thrown | Should -Match 'automatic rollback did not complete'
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback' -Because 'not complete, so no start'
+        $r.Beside | Should -Be 0
+    }
+
+    It '(ii) a settings step that fails before any write leaves the file alone - an edit landing after the snapshot included' {
+        $r = Invoke-TPromotion -Settings 'editsThenFails'
         $r.Thrown | Should -Match 'failed and was rolled back'
         $r.Binary | Should -BeExactly 'old build'
-        $r.Settings | Should -BeExactly '{"v":"an administrator removed a group"}'
-        $r.SettingsWrittenUtc | Should -Be ([datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)) -Because 'the file did not change, so the rollback must not rewrite it'
-        $r.Output | Should -Match ([regex]::Escape("Prod's appsettings.json is as it was before this promotion's settings step; left as it is"))
-        $r.Events | Should -BeExactly 'stop,mirror,pathbase,start'
+        $r.Settings | Should -BeExactly '{"v":"edited during the step"}' -Because 'this run attempted no write, so the rollback does not touch the file'
+        $r.SettingsWrittenUtc | Should -Be ([datetime]::new(2002, 2, 2, 0, 0, 0, [System.DateTimeKind]::Utc)) -Because 'the file was not written by the rollback'
+        $r.Output | Should -Not -Match 'Put prod''s appsettings.json back|left as it is'
+        $r.Beside | Should -Be 0
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback,start'
     }
 
-    It 'with no appsettings.json before the settings step, the one -CopyAppSettings wrote is removed' {
-        $r = Invoke-TPromotion -Settings 'fails' -NoProdSettings $true
+    It '(iii) with no appsettings.json before the step, the one -CopyAppSettings wrote is removed and nothing is at the path' {
+        $r = Invoke-TPromotion -NoProdSettings $true -CopyAppSettings $true -Settings 'failsNoWrite'
+        $r.BeforeFailure | Should -Not -BeNullOrEmpty -Because 'the real Copy-FileChecked created the file; no stand-in wrote it'
         $r.Thrown | Should -Match 'failed and was rolled back'
-        $r.Settings | Should -BeNullOrEmpty -Because 'there was no file before the step, so its undo removes it'
+        $r.SettingsPresent | Should -BeFalse -Because 'there was no file before the step, so its undo removes it'
         $r.Output | Should -Match 'Removed the appsettings.json this promotion''s settings step wrote: there was none before that step'
-        $r.Events | Should -BeExactly 'stop,mirror,pathbase,start'
+        $r.Beside | Should -Be 0
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback,start'
     }
 
     It 'a rollback puts no config-database backup into prod''s folder, and the backup is where the message says' {
@@ -2382,16 +2470,20 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
     }
 
     It 'a settings restore that fails leaves the pool stopped and says so, never "rolled back"' {
-        $r = Invoke-TPromotion -Settings 'fails' -LockSettingsAfterStep $true
-        $r.Events | Should -BeExactly 'stop,mirror,pathbase' -Because 'the rollback did not complete, so the pool is not started over a part-restored folder'
+        # (v): the handle allows reading but not writing, so it is the WRITE of the put-back that fails.
+        $r = Invoke-TPromotion -Settings 'failsAfterWrite' -LockSettingsAfterStep $true
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback' -Because 'the rollback did not complete, so the pool is not started over a part-restored folder'
+        $r.Output | Should -Not -Match 'left as it is' -Because 'the read succeeded and found the file changed'
+        $r.Beside | Should -Be 0
         $r.Binary | Should -BeExactly 'old build' -Because 'the binary mirror ran before the settings restore'
         $r.Thrown | Should -Match 'automatic rollback did not complete'
         $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
         $r.Thrown | Should -Match ([regex]::Escape("restore prod's files from $($r.Backup)"))
         $r.Thrown | Should -Not -Match 'rolled back\.|restored from backup'
-        $r.Output | Should -Match 'Rollback failed: .* - restore manually from'
+        $r.Output | Should -Match ([regex]::Escape("Prod's binaries restored from the backup (robocopy exit"))
+        $r.Output | Should -Match ([regex]::Escape("X  Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step"))
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
-        $r.Thrown | Should -Match ([regex]::Escape("Prod's appsettings.json may not be as it was before this promotion's settings step"))
+        $r.Thrown | Should -Match ([regex]::Escape("Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step"))
         $r.Thrown | Should -Match ([regex]::Escape("The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), is from before the promotion and may be older than the last edit to it."))
     }
 }
