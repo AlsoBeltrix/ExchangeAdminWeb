@@ -611,10 +611,18 @@ try {
     # whenever it asked it to stop, however the promotion and its rollback ended - a rollback that
     # did not complete included: prod then serves its folder as it is, and the verdict says what
     # that folder holds and how to put it right. A refusal before the stop starts nothing.
+    # What is known of the pool afterwards. 'Started': IIS confirmed it. 'Failed': the start helper
+    # saw the pool missing or not Started at its deadline. 'Unknown': anything else, a state that
+    # could not be read among them - the pool may be running, so nothing may say it is down.
+    $poolStartOutcome = $null
     try {
-        if (-not $Apply -or $script:prodStopRequested) { Start-AppPoolChecked -Name $ProdAppPoolName }
+        if (-not $Apply -or $script:prodStopRequested) {
+            Start-AppPoolChecked -Name $ProdAppPoolName
+            if ($Apply) { $poolStartOutcome = 'Started' }
+        }
     } catch {
         $poolStartError = $_.Exception.Message
+        $poolStartOutcome = if ($poolStartError -like "App pool '*' does not exist, so it cannot be started*" -or $poolStartError -match "^App pool '.*' is '.*' after \d+ seconds, not Started") { 'Failed' } else { 'Unknown' }
         try { Write-Host "  X  Prod app pool did not start: $poolStartError" -ForegroundColor Red } catch { $null = $_ }
     }
 }
@@ -662,18 +670,20 @@ if ($promotionFailed) {
             } else {
                 "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer."
             }
-            "To put prod right by hand, make prod's folder $prod match the backup folder $backup, which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$dbLeftOut. $settingsNote"
+            "To put prod right by hand, first make sure app pool '$ProdAppPoolName' is stopped (its files are in use while it runs), then make prod's folder $prod match the backup folder $backup, which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$dbLeftOut. $settingsNote Start the pool again straight after."
         }
         $why = if ($rollbackError) { ": $rollbackError" } else { '' }
-        # The pool was started in the finally above, so prod is serving this folder now. A start that
-        # failed is said after this verdict, with its error.
-        $poolSaid = if ($Apply -and $script:prodStopRequested -and -not $poolStartError) { " Prod's app pool '$ProdAppPoolName' was started again, so prod is now serving its folder as it is: part new build, part old, part restored. Its files are in use while it runs: stop the pool for a copy by hand and start it again straight after." } else { '' }
+        # Said only when IIS confirmed the start; a start that failed or could not be confirmed is
+        # said after this verdict, with its error.
+        $poolSaid = if ($poolStartOutcome -eq 'Started') { " Prod's app pool '$ProdAppPoolName' was started again, so prod is now serving its folder as it is: part new build, part old, part restored." } else { '' }
         "Promotion failed and automatic rollback did not complete$why. Prod may be in an inconsistent state. $howToRecover$poolSaid"
     }
 
     # Both facts, not whichever threw last.
-    if ($poolStartError) {
+    if ($poolStartOutcome -eq 'Failed') {
         $verdict += " The prod app pool is also NOT running ($poolStartError) - prod is DOWN until it is started by hand."
+    } elseif ($poolStartOutcome -eq 'Unknown') {
+        $verdict += " The prod app pool's state is also UNKNOWN: its start was asked for and could not be confirmed ($poolStartError). Check it in IIS and start it if it is not running."
     }
 
     throw $verdict
@@ -681,8 +691,11 @@ if ($promotionFailed) {
 
 # A38: the case the old shape could not report at all - the promotion worked, the files are
 # in place, and the application is down.
-if ($poolStartError) {
+if ($poolStartOutcome -eq 'Failed') {
     throw "Promotion completed and prod now holds the new binaries, but the app pool did not start ($poolStartError). Prod is DOWN until it is started by hand. Backup: $backup"
+}
+if ($poolStartOutcome -eq 'Unknown') {
+    throw "Promotion completed and prod now holds the new binaries, but the app pool's start could not be confirmed ($poolStartError). Its state is UNKNOWN: check it in IIS and start it if it is not running. Backup: $backup"
 }
 
 Remove-OldBackups -BackupRootPath $backupRootResolved -Retention $BackupRetention

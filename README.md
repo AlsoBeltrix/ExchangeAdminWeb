@@ -2618,12 +2618,15 @@ is in. After a complete rollback the error says what was restored and what was l
 settings step failed on prod's own `appsettings.json` without `-CopyAppSettings`, that file is left
 as it is, so prod will not start until it is corrected if it is not valid. After one that did not
 complete, prod is serving a folder that is part new build, part old, part restored, and the error
-says how to put it right by hand: stop the pool for the copy, make prod's folder match the backup
-folder as a mirror does (removing what the promotion added), leaving out `logs`, `config`, the
-database backup and - outside the `-CopyAppSettings` case above - the settings files, then start the
-pool again; an `appsettings.json` that has gone missing (prod was started without it) must be put back
-from the latest known-good production copy and the pool recycled. A start that fails is reported
-with the verdict: prod is then down until it is started by hand. After a failure before the mirror,
+says how to put it right by hand: make sure the pool is stopped before the copy, make prod's folder
+match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
+`config`, the database backup and - outside the `-CopyAppSettings` case above - the settings files,
+then start the pool again straight after; an `appsettings.json` that has gone missing (prod was
+started without it) must be put back from the latest known-good production copy and the pool
+recycled. A start that fails is reported with the verdict in one of two ways: when IIS confirms the
+pool is missing or not started, prod is down until it is started by hand; when the pool's state
+cannot be read after the start was asked for, its state is unknown and must be checked in IIS - it
+may be running. After a failure before the mirror,
 prod is started again only if the promotion had asked it to stop (a stop that never confirmed
 included); a refusal before that starts nothing. `deploy.ps1` still
 leaves its pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to

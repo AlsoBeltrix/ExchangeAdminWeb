@@ -461,7 +461,7 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
         # An exception raised in finally REPLACES whatever was propagating, so a failed
         # restart used to erase the promotion and rollback verdict entirely.
         # On a real run the start is gated only on a stop having been asked for, inside the try.
-        $script:Promote | Should -Match '(?s)\} finally \{.*?try \{\s*if \(-not \$Apply -or \$script:prodStopRequested\) \{ Start-AppPoolChecked'
+        $script:Promote | Should -Match '(?s)\} finally \{.*?try \{\s*if \(-not \$Apply -or \$script:prodStopRequested\) \{\s*Start-AppPoolChecked'
     }
 
     It 'records the restart failure instead of discarding it' {
@@ -469,7 +469,7 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
     }
 
     It 'reports a failed promotion AND a dead pool together, not whichever threw last' {
-        $script:Promote | Should -Match '(?s)if \(\$promotionFailed\).*?if \(\$poolStartError\).*?NOT running'
+        $script:Promote | Should -Match '(?s)if \(\$promotionFailed\).*?if \(\$poolStartOutcome -eq ''Failed''\).*?NOT running'
     }
 
     It 'reports the case the old shape could not: promotion succeeded, application down' {
@@ -479,7 +479,8 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
         # asserted only the message text, and a mutation that changed the branch to
         # if ($false) left the string sitting there unreachable and the guard green - the
         # repo's recurring "a source scan passes for the wrong reason" trap.
-        $script:Promote | Should -Match '(?s)if \(\$poolStartError\) \{\s*throw "Promotion completed and prod now holds the new binaries, but the app pool did not start'
+        $script:Promote | Should -Match '(?s)if \(\$poolStartOutcome -eq ''Failed''\) \{\s*throw "Promotion completed and prod now holds the new binaries, but the app pool did not start'
+        $script:Promote | Should -Match '(?s)if \(\$poolStartOutcome -eq ''Unknown''\) \{\s*throw "Promotion completed and prod now holds the new binaries, but the app pool''s start could not be confirmed'
     }
 
     It 'confirms the pool is running rather than announcing it' {
@@ -2136,14 +2137,24 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
                 # No robocopy can be launched: the name resolves to a program that is not there, and
                 # the script's own Invoke-RobocopyChecked runs the mirror.
                 [bool]$RobocopyUnlaunchable = $false,
-                # The start is asked for and fails.
-                [bool]$StartFails = $false,
+                # How the real Start-AppPoolVerified, with IIS stood in, answers the start: '' confirms it;
+                # 'stopped': IIS refuses it and the pool stays Stopped; 'unreadable': the pool's state
+                # cannot be read after the request.
+                [ValidateSet('', 'stopped', 'unreadable')][string]$StartAnswer = '',
                 # The script's own Start-AppPoolChecked runs; only Start-AppPoolVerified is stood in.
                 [bool]$RealStart = $false,
                 # Every write to the host throws.
                 [bool]$HostThrows = $false
             )
-            $script:S38StartFails = $StartFails
+            $script:S38StartAnswer = $StartAnswer
+            $script:S38VerifiedStart = {
+                $script:S38Events.Add('start')
+                switch ($script:S38StartAnswer) {
+                    'stopped' { AppPoolControl\Start-AppPoolVerified -Name 'Prod' -TimeoutSeconds 0 -ExistsProbe { $true } -StartAction { throw 'rapid-fail protection' } -StateProbe { 'Stopped' } -Sleep { } }
+                    'unreadable' { AppPoolControl\Start-AppPoolVerified -Name 'Prod' -ExistsProbe { $true } -StartAction { } -StateProbe { throw 'RPC server unavailable' } -Sleep { } }
+                    default { 'Started' }
+                }
+            }
             $script:S38Events = New-Object System.Collections.Generic.List[string]
             $script:S38StopMode = $Stop
             $script:S38MirrorFails = $MirrorFails
@@ -2169,9 +2180,9 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             Set-Item -Path function:Set-AppsettingsPathBase -Value { $script:S38Events.Add('pathbase'); if ($script:S38SettingsStepFails) { throw 'the settings step failed after it had begun' } }
             if ($RealStart) {
                 Set-Item -Path function:Start-AppPoolChecked -Value $script:S38RealStartChecked
-                Set-Item -Path function:Start-AppPoolVerified -Value { $script:S38Events.Add('start'); if ($script:S38StartFails) { throw 'rapid-fail protection' }; 'Started' }
+                Set-Item -Path function:Start-AppPoolVerified -Value $script:S38VerifiedStart
             } else {
-                Set-Item -Path function:Start-AppPoolChecked -Value { $script:S38Events.Add('start'); if ($script:S38StartFails) { throw 'rapid-fail protection' } }
+                Set-Item -Path function:Start-AppPoolChecked -Value { $null = & $script:S38VerifiedStart }
             }
             if ($HostThrows) { Set-Item -Path function:Write-Host -Value { throw 'the host cannot be written to' } }
             Set-Item -Path function:robocopy -Value {
@@ -2230,7 +2241,7 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because "prod is always started, a rollback that exited $exit included"
             $r.Thrown | Should -Match 'automatic rollback did not complete' -Because "a rollback that exited $exit did not restore prod"
             $r.Thrown | Should -Match ([regex]::Escape("Prod's app pool 'Prod' was started again, so prod is now serving its folder as it is: part new build, part old, part restored."))
-            $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand, make prod's folder $(Join-Path $TestDrive 'prod') match the backup folder $(Join-Path $TestDrive 'backup'), which is there, as a mirror does: copy what differs and remove the files this promotion added."))
+            $r.Thrown | Should -Match ([regex]::Escape("then make prod's folder $(Join-Path $TestDrive 'prod') match the backup folder $(Join-Path $TestDrive 'backup'), which is there, as a mirror does: copy what differs and remove the files this promotion added."))
             $r.Thrown | Should -Not -Match 'restored from backup'
             $r.Thrown | Should -Not -Match 'LEFT STOPPED'
         }
@@ -2274,7 +2285,7 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
     }
 
     It 'a host that cannot be written to neither skips the start nor changes the verdict' {
-        foreach ($case in @{ MirrorFails = $true; RollbackExit = 8 }, @{ MirrorFails = $true; RollbackExit = 1 }, @{ MirrorFails = $true; RollbackExit = 8; StartFails = $true }) {
+        foreach ($case in @{ MirrorFails = $true; RollbackExit = 8 }, @{ MirrorFails = $true; RollbackExit = 1 }, @{ MirrorFails = $true; RollbackExit = 8; StartAnswer = 'stopped' }, @{ MirrorFails = $true; RollbackExit = 8; StartAnswer = 'unreadable' }) {
             $quiet = Invoke-S38Promotion -Stop 'ok' -RealStart $true @case
             $r = Invoke-S38Promotion -Stop 'ok' -RealStart $true -HostThrows $true @case
             $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'a banner that cannot be written must not skip the IIS start request'
@@ -2284,14 +2295,32 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
     }
 
     It 'a start that fails after an incomplete rollback is reported with its error, and the pool is not said started' {
-        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartFails $true
+        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartAnswer 'stopped'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
-        $r.Thrown | Should -Match ([regex]::Escape("The prod app pool is also NOT running (rapid-fail protection) - prod is DOWN until it is started by hand."))
+        $r.Thrown | Should -Match ([regex]::Escape("The prod app pool is also NOT running (App pool 'Prod' is 'Stopped' after 0 seconds, not Started. The start attempt reported: rapid-fail protection. The application is DOWN.) - prod is DOWN until it is started by hand."))
         $r.Thrown | Should -Not -Match 'was started again'
+        $r.Thrown | Should -Not -Match 'UNKNOWN'
         # One thrown message carries the rollback's failure, the recovery by hand and the start's error.
         $r.Thrown | Should -Match ([regex]::Escape('automatic rollback did not complete: the rollback robocopy failed with exit code 8'))
         $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand"))
-        $r.Thrown | Should -Match ([regex]::Escape('(rapid-fail protection)'))
+        $r.Thrown | Should -Match ([regex]::Escape('rapid-fail protection'))
+    }
+
+    It 'a start whose result cannot be read is said as the pool''s state unknown, never as prod down' {
+        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartAnswer 'unreadable'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -Match ([regex]::Escape("The prod app pool's state is also UNKNOWN: its start was asked for and could not be confirmed (Cannot read the state of app pool 'Prod', so it cannot be confirmed running: RPC server unavailable). Check it in IIS and start it if it is not running."))
+        $r.Thrown | Should -Not -MatchExactly 'is DOWN|NOT running|was started again'
+        $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand, first make sure app pool 'Prod' is stopped (its files are in use while it runs), then make prod's folder"))
+        $r.Thrown | Should -Match ([regex]::Escape('Start the pool again straight after.'))
+    }
+
+    It 'every hand copy the verdict asks for says to make sure the pool is stopped first, whatever the start answered' {
+        foreach ($answer in '', 'stopped', 'unreadable') {
+            $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartAnswer $answer
+            $r.Thrown | Should -Match ([regex]::Escape("first make sure app pool 'Prod' is stopped (its files are in use while it runs)")) -Because "start answer '$answer'"
+            $r.Thrown | Should -Match ([regex]::Escape('Start the pool again straight after.'))
+        }
     }
 
     It 'a promotion that succeeds restarts prod and throws nothing' {
@@ -2341,7 +2370,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $script:TUnparseableEdit = [byte[]]($bom + [System.Text.Encoding]::ASCII.GetBytes('{"v":"an administrator removed a group",'))
         $script:TDevBytes = [System.Text.Encoding]::ASCII.GetBytes('{"Application":{"PathBase":"/ExchangeAdminWebDev"},"v":"dev"}')
         $script:TEditTime = [datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
-        $script:TStartedAgain = " Prod's app pool 'Prod' was started again, so prod is now serving its folder as it is: part new build, part old, part restored. Its files are in use while it runs: stop the pool for a copy by hand and start it again straight after."
+        $script:TStartedAgain = " Prod's app pool 'Prod' was started again, so prod is now serving its folder as it is: part new build, part old, part restored."
 
         function ConvertTo-TBase64 { param([byte[]]$Bytes) [Convert]::ToBase64String($Bytes) }
 
@@ -2539,7 +2568,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 $SettingsNote = if ($CopySettings) { "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's." } else { "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer." }
                 if ($NoSettingsAtStart) { $SettingsNote += " Prod had no appsettings.json when this promotion started: remove the one this run created, $($Run.ProdSettings)." }
             }
-            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote$script:TStartedAgain"
+            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, first make sure app pool 'Prod' is stopped (its files are in use while it runs), then make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote Start the pool again straight after.$script:TStartedAgain"
         }
     }
 
