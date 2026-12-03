@@ -142,20 +142,34 @@
     /// and every download ask this for themselves: the page being open is not the permission, which may have been taken
     /// away since it opened. A refusal is recorded under <paramref name="action"/>, and the list - which names who traced
     /// what - is taken off the page. The account is the one the check decided on, its name read only once the decision
-    /// is made and best-effort (a name that cannot be read is Unknown), so the read can change no decision.
+    /// is made and best-effort (a name that cannot be read is Unknown), so the read can change no decision. A check that
+    /// throws refuses as one that could not be made, and never throws itself; one that threw before it read an account
+    /// names the account the page was opened under.
     /// </summary>
     private async Task<(bool Allowed, string Actor, string ActorAddress)> MaySearchAsync(string action, string target, string ticket)
     {
-        var read = (await AuthStateProvider.GetAuthenticationStateAsync()).User;
-        var auth = await AuthorizationService.AuthorizeAsync(read, "MessageTraceSearch");
+        System.Security.Claims.ClaimsPrincipal? read = null;
+        string? refusal;
+        try
+        {
+            read = (await AuthStateProvider.GetAuthenticationStateAsync()).User;
+            var auth = await AuthorizationService.AuthorizeAsync(read, "MessageTraceSearch");
+            // A permission store that could not be read is said as that, never as a denial.
+            refusal = auth.Succeeded
+                ? null
+                : ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable.IsWhy(auth) ? SearchUnreadable : SearchDenied;
+        }
+        catch (Exception)
+        {
+            refusal = SearchUnreadable;
+        }
+
         var name = OperatorRecheck.NameOf(read);
-        var actor = name ?? "Unknown";
-        var actorAddress = ClientInfo.AuditAddressFor(name);
-        if (auth.Succeeded)
+        var actor = read is null ? currentUser : name ?? "Unknown";
+        var actorAddress = read is null ? clientIpAddress : ClientInfo.AuditAddressFor(name);
+        if (refusal is null)
             return (true, actor, actorAddress);
 
-        // A permission store that could not be read is said as that, never as a denial.
-        var refusal = ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable.IsWhy(auth) ? SearchUnreadable : SearchDenied;
         items = Array.Empty<MessageTraceExportListItem>();
         error = refusal;
         try

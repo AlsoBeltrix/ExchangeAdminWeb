@@ -514,6 +514,62 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("Unknown", Text(row, "ip"));
     }
 
+    // The check throws - the circuit's state cannot be read, the policy throws, or the real policy throws reading a name
+    // that cannot be read: the list or the download is refused as a check that could not be made, nothing is read or
+    // shown, the refusal is recorded, and nothing escapes the handler. A throw before any account was read is recorded
+    // under the account the page was opened under; one after, under the account read (Unknown when its name throws).
+    [Theory]
+    [InlineData("Download", "the state")]
+    [InlineData("Refresh", "the state")]
+    [InlineData("Download", "the policy")]
+    [InlineData("Refresh", "the policy")]
+    [InlineData("Download", "the name")]
+    public async Task DownloadableReports_ACheckThatThrows_Refuses_RecordsTheRefusal_AndNothingEscapes(string handler, string throws)
+    {
+        var jobId = SeedExportWithItsFile();
+        var clicker = throws == "the name"
+            ? new ClaimsPrincipal(new NameThrowingIdentity(JobAuthorizationStores.GroupSid))
+            : Operator(ClickActorCases.Clicker, JobAuthorizationStores.GroupSid);
+        var page = ReportsOpenedByAnotherAccount(clicker, noCircuitAddress: true);
+        if (throws == "the state")
+        {
+            var state = NSubstitute.Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+            NSubstitute.SubstituteExtensions.Returns(state.GetAuthenticationStateAsync(),
+                Task.FromException<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>(
+                    new InvalidOperationException("the circuit's state could not be read")));
+            Set(page, "AuthStateProvider", state);
+        }
+        else if (throws == "the policy")
+        {
+            var policy = NSubstitute.Substitute.For<IAuthorizationService>();
+            NSubstitute.SubstituteExtensions.Returns(policy.AuthorizeAsync(NSubstitute.Arg.Any<ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), Search),
+                Task.FromException<AuthorizationResult>(new InvalidOperationException("the policy stand-in failed")));
+            PageAuthorizationStandIn.SignIn(page, clicker, policy);
+        }
+
+        await (handler == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh"))
+            .WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, _listing.Reads);
+        Assert.Empty(_browser.FileNames);
+        Assert.Empty(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        Assert.Equal(ExportsUnreadable, Field<string>(page, "error"));
+        Assert.False(Field<bool>(page, "busy"));
+        var row = Assert.Single(_credentials.AuditRows());
+        Assert.Equal(handler == "Download" ? "MessageTrace_ExportDownload" : "MessageTrace_ExportList", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(ExportsUnreadable, Text(row, "error"));
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        var (user, ip) = throws switch
+        {
+            "the state" => (ClickActorCases.RowUser(ClickActorCases.Opener), ClickActorCases.OpenerAddress),
+            "the policy" => (ClickActorCases.RowUser(ClickActorCases.Clicker), ClickActorCases.ClickerAddress),
+            _ => ("Unknown", "Unknown"),
+        };
+        Assert.Equal(user, Text(row, "user"));
+        Assert.Equal(ip, Text(row, "ip"));
+    }
+
     /// <summary>A signed-in account holding <paramref name="groupSid"/>, whose name throws when it is read.</summary>
     private sealed class NameThrowingIdentity(string groupSid) : ClaimsIdentity(
         [new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test")
