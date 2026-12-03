@@ -42,6 +42,8 @@ public sealed partial class Comms10kRefusalTests
         {
             Assert.Same(principal, call.ArgAt<ClaimsPrincipal>(0));
             var result = await livePolicy.AuthorizeAsync(principal, "Comms10k");
+            // The submission's first ask passes, and the access is taken away behind it; the enqueue's ask reads the policy as it now stands.
+            if (authorized) return result;
             Assert.True(result.Succeeded);
             authorized = true;
             if (mode == "disabled") C2Revoke(fixture, true);
@@ -57,7 +59,7 @@ public sealed partial class Comms10kRefusalTests
         Assert.Empty(repository.GetActiveOwned("Comms10k", Comms10kReplaceJobPayload.JobType, C2ReviewFreshActor));
         C5ReviewAssertEmptyScope(page);
         Assert.Equal("OLD\\page-initialization", C5Field<string>(page, "currentUser"));
-        var reason = mode == "capture-unreadable" ? "Authorization could not be verified." : "Authorization denied.";
+        var reason = mode == "capture-unreadable" ? AuthorizationRecheck.UnreadableNothingWritten : "Authorization denied.";
         Assert.Equal(reason, C5Field<Comms10kUpdateResult>(page, "result").Message);
         Assert.Multiple(
             () => fixture.AssertAudit(reason, Comms10kOutcome.RefusedBeforeAnyChange, actor: "fresh-operator"),
@@ -65,7 +67,7 @@ public sealed partial class Comms10kRefusalTests
     }
 
     private sealed class C2ReviewPrincipal(bool unreadableRoles) : ClaimsPrincipal(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, C2ReviewFreshActor), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"))
+        [new Claim(ClaimTypes.Name, C2ReviewFreshActor), new Claim(ClaimTypes.PrimarySid, C5OtherAccountSid), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"))
     {
         public override bool IsInRole(string role) => unreadableRoles
             ? throw new InvalidOperationException("Token roles unavailable.") : base.IsInRole(role);

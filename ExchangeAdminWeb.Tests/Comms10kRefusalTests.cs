@@ -336,13 +336,15 @@ public sealed partial class Comms10kRefusalTests
         public ExchangeAdminWeb.Services.Storage.SectionAccessRepository SectionRepository { get; }
         public ExchangeAdminWeb.Services.Storage.ModuleEnablementRepository EnablementRepository { get; }
         public Func<Task>? BeforeCredentialResponse { get; set; }
+        public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
         public int C5NotificationCount => _notifications.Count;
-        public IReadOnlyList<JsonElement> C5ControlAudits() => _log.GetAuditLogPaths(DateTime.Now)
+        public IReadOnlyList<JsonElement> C5ControlAudits() => C2Audits("Comms10k_CancelJob", "Comms10k_DeleteJob");
+        public IReadOnlyList<JsonElement> C2Audits(params string[] actions) => _log.GetAuditLogPaths(DateTime.Now)
             .Where(File.Exists).SelectMany(File.ReadAllLines).Select(line =>
             {
                 using var document = JsonDocument.Parse(line);
                 return document.RootElement.Clone();
-            }).Where(e => e.GetProperty("action").GetString() is "Comms10k_CancelJob" or "Comms10k_DeleteJob").ToArray();
+            }).Where(e => actions.Contains(e.GetProperty("action").GetString())).ToArray();
 
         public (BulkJobService Queue, BulkJobRepository Repository) JobQueue()
         {
@@ -448,11 +450,12 @@ public sealed partial class Comms10kRefusalTests
                 .Returns(authorized ? AuthorizationResult.Success() : AuthorizationResult.Failed());
             var authState = Substitute.For<AuthenticationStateProvider>();
             authState.GetAuthenticationStateAsync().Returns(new AuthenticationState(new ClaimsPrincipal(
-                new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\operator"), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"))));
+                new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\operator"), new Claim(ClaimTypes.PrimarySid, C5AccountSid),
+                    new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"))));
             foreach (var (name, value) in new (string, object)[]
             {
                 ("Audit", _audit), ("Email", _email), ("AuthorizationService", authorization),
-                ("AuthStateProvider", authState), ("Logger", NullLogger<Page>.Instance),
+                ("AuthStateProvider", authState), ("Logger", NullLogger<Page>.Instance), ("Revocation", Revocation),
                 ("SectionAccess", Sections), ("Enablement", Enablement),
             })
                 typeof(Page).GetProperty(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, value);

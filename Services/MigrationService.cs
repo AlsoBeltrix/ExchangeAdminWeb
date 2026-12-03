@@ -343,9 +343,12 @@ public class MigrationService : ExchangeServiceBase
         var catalog = (run.Catalog ??= DirectoryRead<string>.Of(() => ForestGlobalCatalog(ps))).Get();
 
         var address = result.EmailAddress.Trim();
+        // The empty -SearchBase makes the catalog search every partition, as Microsoft documents it on a catalog port: with
+        // none the AD cmdlets start at the catalog's own domain partition, which does not hold another tree's users.
         ps.AddCommand("Get-ADUser")
           .AddParameter("LDAPFilter", AddressFilter(address))
           .AddParameter("Server", catalog)
+          .AddParameter("SearchBase", "")
           .AddParameter("ErrorAction", "Stop");
         var users = DirectoryStep(ps, "Get-ADUser failed");
         if (users.Count != 1)
@@ -2110,7 +2113,7 @@ https://admin.exchange.microsoft.com/#/migration";
         var refusal = reason.Trim().TrimEnd('.');
         try
         {
-            var extra = new Dictionary<string, object?> { ["mutationAttempted"] = false, ["refusedAt"] = "TicketValidation" };
+            var extra = SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.TicketRefusalStep);
             if (targets is not null)
             {
                 extra["targetCount"] = targets.Count;

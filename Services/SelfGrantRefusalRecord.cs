@@ -68,6 +68,19 @@ internal static class SelfGrantRefusalRecord
     internal static Dictionary<string, object?> RefusalExtra(string step) =>
         new() { ["refusedAt"] = step, ["mutationAttempted"] = false };
 
+    /// <summary>
+    /// A row's own fields with a refusal's after them: <paramref name="extra"/>, or a new dictionary when none is handed in,
+    /// gains each of <paramref name="refusal"/>'s fields in the order they come - <see cref="RefusalExtra"/>'s, or a shared
+    /// refusal's (<see cref="WriteRefusal.Extra"/>) - so every refusal row carries the same fields in the same shape.
+    /// </summary>
+    internal static Dictionary<string, object?> WithRefusalFields(Dictionary<string, object?>? extra, Dictionary<string, object?> refusal)
+    {
+        extra ??= new Dictionary<string, object?>();
+        foreach (var (key, value) in refusal)
+            extra[key] = value;
+        return extra;
+    }
+
     /// <summary>A ticket refusal as its banner and its row say it: the gate's own words, and that nothing was written.</summary>
     internal static string TicketRefused(string refusal) =>
         $"{refusal.Trim().TrimEnd('.')}. Nothing was written.";

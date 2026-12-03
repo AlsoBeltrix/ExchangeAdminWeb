@@ -198,6 +198,37 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
     }
 
+    // The policies pass, and the grant is removed before the snapshot reads the section store: the snapshot holds none of
+    // the operator's groups for the module, or for Trace Search beside it, so the runner would refuse the job - a refusal of
+    // the operator, in the words of the permission it lacks, and nothing is queued.
+    [Theory]
+    [InlineData("MessageTrace")]
+    [InlineData(Search)]
+    public async Task AGrantRemovedBetweenThePolicyAndTheSnapshot_QueuesNothing_AndIsADenial(string removed)
+    {
+        var page = OpenedPage();
+        using var separate = new TempDir();
+        var repository = new SectionAccessRepository(TestConfigStore.Create(separate.Path));
+        repository.SaveAll(new Dictionary<string, string[]>
+        {
+            ["MessageTrace"] = [removed == "MessageTrace" ? OtherSid : JobAuthorizationStores.GroupSid],
+            [Search] = [removed == Search ? OtherSid : JobAuthorizationStores.GroupSid],
+        });
+        var env = Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+        env.ContentRootPath.Returns(separate.Path);
+        Set(page, "SectionAccess", new SectionAccessService(new ConfigurationBuilder().Build(), NullLogger<SectionAccessService>.Instance,
+            env, new ExchangeAdminWeb.Modules.ModuleCatalog(), repository));
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        if (removed == Search)
+            AssertRefused(page, TraceDenied, TraceDenied);
+        else
+            AssertRefused(page, "Authorization denied.", "Authorization denied");
+        Assert.Equal(JsonValueKind.True, Assert.Single(AuditRows()).GetProperty(WriteRefusal.AtRecheckKey).ValueKind);
+    }
+
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1999";
 
     private void AssertRefused(TracePage page, string shown, string recorded)

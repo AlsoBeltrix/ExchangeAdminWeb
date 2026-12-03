@@ -99,6 +99,11 @@ Check migration eligibility and create move batches between Exchange Online and 
   so nothing was sent."), counted not attempted and recorded with `mutationAttempted` false and `refusedAt`
   `ScheduleTime`: Exchange takes a past `CompleteAfter` as "complete now". A batch's stored reports are discarded
   after any write that landed or may have, stopped run or not, with nothing read
+- **Schedule completion reads the typed time in your own time zone** - the browser's, named beside the box before
+  you type ("Times are in your browser's time zone, ..."). It used to be read in the server's zone, so a time typed
+  out of that habit now lands at that clock time in yours. Exchange is still told UTC, shown beside the box. A zone
+  the browser does not report, or this server cannot resolve, is shown as the reason in place of the box and nothing
+  can be scheduled (the other batch actions still work); a time the clocks skip or repeat in your zone is refused
 - **A create asks your permission again immediately before each of its writes.** The `MigrationCreate` permission is
   asked when you click Create, before the mailboxes' protection checks, and again - with the connection held, after
   those checks and the batch-name check - before `New-MigrationBatch`, `Start-MigrationBatch` and the auto-complete
@@ -121,7 +126,8 @@ Check migration eligibility and create move batches between Exchange Online and 
   is asked afresh, the same way, and the job's owner and its record of your access are taken of the account that ask
   read, not as the page was opened. A refusal queues nothing and is recorded on the `ExportUserReports` row with
   `refusedAt`; a store that cannot be read - at the policy check or at the snapshot's own read - and an account that
-  gives no usable name say "Authorization could not be re-checked" and queue nothing
+  gives no usable name say "Authorization could not be re-checked" and queue nothing; a record of your access that
+  holds none of your groups queues nothing either, as a denial
 - **A create that stops part-way is not a plain failure.** A create sends `New-MigrationBatch`, then
   `Start-MigrationBatch` and `Set-MigrationBatch -CompleteAfter` when auto-start and auto-complete are ticked. When
   Exchange refuses a later write the batch already exists, so the result is **Partial**: it names the batch, says it
@@ -231,7 +237,7 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
   Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10
 - Subject and Message ID filters work on every range, including a 90-day one
 - Per-message delivery-detail exports above the live threshold run as background jobs. The notification email carries a link to the Downloadable Reports page (`/message-analysis/reports`), never the export itself, so the data stays behind the login gate
-- Submitting a detail export asks the module's permission and Trace Search as it starts and afresh as the last step before the job is queued, both held to one signed-in account, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. That account owns the job, is the audit record's operator and - when the notify box was left as the page filled it - is the one notified; an address the operator typed is kept as typed. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made - the section access the job's record is taken from included - says "Authorization could not be re-checked", never a denial
+- Submitting a detail export asks the module's permission and Trace Search as it starts and afresh as the last step before the job is queued, both held to one signed-in account, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. That account owns the job, is the audit record's operator and - when the notify box was left as the page filled it - is the one notified; an address the operator typed is kept as typed. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made - the section access the job's record is taken from included - says "Authorization could not be re-checked", never a denial; and a record that holds none of the operator's groups for either permission queues nothing, as a denial
 - A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation), against Trace Search as well as the module's own permission: it runs only while a group that gave its operator Trace Search when it was queued is still allowed for Trace Search. If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Denied, which is never downloadable. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before. A detail export queued before Trace Search was enforced carries no record of it and is refused the same way
 - The notification recipient box is pre-filled with the operator's own address and is freely editable: any address may be added, and clearing it entirely is valid and means no email is sent. The export is still produced and still listed on the Downloadable Reports page. Administrators are never added to the recipient set
 - Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit
@@ -1253,6 +1259,12 @@ Dedicated bulk member replacement for broadcast distribution lists.
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.
+- A replace's submission, a cancellation and a deletion each ask the module's permission when
+  the click starts and again immediately before the job store is written (see Background Jobs).
+  The queued job's owner and authorization snapshot are those of the account that last ask
+  read; a snapshot holding none of your groups queues nothing, as a denial, and access settings
+  that cannot be read queue and change nothing ("Authorization could not be re-checked.
+  Nothing was written.").
 - Section access key: `Comms10k`
 
 ### AD Attribute Editor (`/ad-attribute-editor`)
@@ -2750,6 +2762,14 @@ over no export and no link. The outcome mail a Comms-10k or Conference Rooms job
 administrators is not a result and is still sent. This re-reads the app's settings, not the
 operator's Windows group membership.
 
+Cancelling or removing a job - on the Bulk Jobs page, or on Conference Rooms' or Comms-10k's own job list - asks
+the page's permission when the click starts and again immediately before the job store is written,
+reading the circuit's revocation mark once more. Refused, the job is untouched, the page says so -
+"Authorization could not be re-checked. Nothing was written." when the access settings cannot be
+read - and the refusal is audited with `refusedAt` and `foundAtRecheck`. These asks read the app's
+own access settings and the session's revocation; a removal from a directory group is detected by
+the next successful session re-check (Session Revalidation).
+
 ### Session Revalidation
 
 An open tab keeps its Windows sign-in for as long as it stays connected, so the app re-checks
@@ -3143,30 +3163,25 @@ The other Exchange Online writes do not make this distinction: a Blocked Senders
 bound, and Migration's user actions and its batch actions other than the create, report a command that failed as
 failed, whatever became of it.
 
-**How a refusal is recorded - the current conventions.** A refusal (the operation was stopped before its write) is
-filed `Failed`, but its shape differs by page. The shapes in use today:
+**How a refusal is recorded.** A refusal (the operation was stopped before its write) is filed `Failed`. Its refusal
+fields take one shape, built in one place (`SelfGrantRefusalRecord`): after the row's own fields (a member, a job, a
+batch's counts, a run's targets), `refusedAt` - the step that refused, e.g. `TicketValidation`, `Authorization`,
+`JobState` - then `mutationAttempted` `false`, then, only for a refusal found at the re-check made immediately before
+the write, `foundAtRecheck` `true`. A test fails the build on a refusal row whose fields are written by hand. The
+action name still differs by page and is unchanged:
 
-1. A `*_Refused` action with the refusal fields `refusedAt` (the step that refused, e.g. `TicketValidation`,
-   `Authorization`) and `mutationAttempted` `false` - for example `ADAttributeEdit_Refused`.
-2. The operation's own action with the refusal fields - for example `MfaReset_Execute`, `DHCP_Deauthorize`, the
-   Mailbox and Calendar Permissions changes' own actions, `LicensingUpdates_Update` with target `(bulk) N rows`, the
-   module's own undo action for an Event Log undo.
-3. A `*_Denied` action with `error` only and no refusal fields - for example `UnblockSender_Denied`,
-   `OutOfOffice_Denied`, `Add_Denied`/`Remove_Denied` on Mailbox Permissions, `SetCalendar_Denied`/`RemoveCalendar_Denied`
-   (authorization and protected-principal refusals). Since sweep-e item 41 the ticket refusals on Blocked Senders and Out
-   of Office use the same `*_Denied` action with the refusal fields added.
-4. A `{action}_Denied` action with `mutationAttempted` `false` - Migration's authorization denials (with `targetCount`
-   and `targets` for a bulk run); its ticket refusals (sweep-e item 41) add `refusedAt` `TicketValidation`.
-5. The operation's own action, `Failed`, with the reason in `error` and no refusal fields - authorization refusals on
-   DHCP Authorization, Named Locations, M365 Groups, AD Group Management, Self-Service Groups, MFA Reset, Intune Devices
-   and Risky Users.
-6. The outcome in the action name - `_PARTIAL` (some rights applied) and `_UNCONFIRMED` (administrator notification of
+1. A `*_Refused` action - for example `ADAttributeEdit_Refused`.
+2. The operation's own action - for example `MfaReset_Execute`, `DHCP_Deauthorize`, the Mailbox and Calendar
+   Permissions changes' own actions, `LicensingUpdates_Update` with target `(bulk) N rows`, `AdminBulkJobs_CancelJob`,
+   the module's own undo action for an Event Log undo, `AdminEventLog_Undo` for one no module claims.
+3. A `*_Denied` action - for example `UnblockSender_Denied`, `OutOfOffice_Denied`, Migration's `{action}_Denied` (with
+   `targetCount` and `targets` for a bulk run).
+4. The outcome in the action name - `_PARTIAL` (some rights applied) and `_UNCONFIRMED` (administrator notification of
    a change or CSV run in which an outcome not known sits beside a failure; one with only outcomes not known is mailed
    NOT CONFIRMED under its own action) on Mailbox Permissions.
 
-To find every refusal, search for `refusedAt=*` OR `action="*_Denied"` OR `action="*_Refused"`; shape 5 is told apart
-from a failed write only by its `error` text. Unifying these shapes would change what existing Splunk searches match,
-so it is left as it is pending an owner decision.
+To find every refusal, search for `refusedAt=*`; a refusal row written with no refusal fields at all is not caught by
+that test, so a search that must miss nothing also ORs `action="*_Denied"` and `action="*_Refused"`.
 
 **Operation trace records:** Each audit transaction writes structured trace events with the same `operationId`:
 - `operation.start` — transaction accepted by the logging pipeline

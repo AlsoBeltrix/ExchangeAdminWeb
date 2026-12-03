@@ -29,6 +29,25 @@ internal sealed class StubJobAuthorization : IJobAuthorization
 }
 
 /// <summary>
+/// The application's policies, with something done once the page's first ask has wholly answered: as the next policy
+/// ask - the write's - begins. <paramref name="firstAskPolicies"/> is how many policies the first ask reads.
+/// </summary>
+internal sealed class AfterTheFirstAsk(IAuthorizationService inner, Action then, int firstAskPolicies = 1) : IAuthorizationService
+{
+    private int _asks;
+
+    public Task<AuthorizationResult> AuthorizeAsync(System.Security.Claims.ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements) =>
+        inner.AuthorizeAsync(user, resource, requirements);
+
+    public Task<AuthorizationResult> AuthorizeAsync(System.Security.Claims.ClaimsPrincipal user, object? resource, string policyName)
+    {
+        if (Interlocked.Increment(ref _asks) == firstAskPolicies + 1)
+            then();
+        return inner.AuthorizeAsync(user, resource, policyName);
+    }
+}
+
+/// <summary>
 /// The real authorization check over real enablement and section-access stores in a temp directory:
 /// one module enabled, one group allowed for its section - and for the granular permission its jobs
 /// need, when a test names one - and the ways a test takes each away.

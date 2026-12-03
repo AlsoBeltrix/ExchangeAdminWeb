@@ -93,7 +93,6 @@ public sealed class SharedPieceTripwireTests
     }
 
     private const string TicketSurvey = ".agents/review/ticket-copies-survey.md";
-    private const string RefusalSurvey = ".agents/review/refusal-rows-survey.md";
     private const string GraphSetupSurvey = ".agents/review/graph-setup-survey.md";
     private const string GraphLookupSurvey = ".agents/review/graph-lookup-survey.md";
     private const string RunspaceSurvey = ".agents/review/runspace-survey.md";
@@ -155,23 +154,9 @@ public sealed class SharedPieceTripwireTests
         AssertNoCopy(
             new Regex(@"""refusedAt"""),
             "a refusal's audit fields written by hand (the \"refusedAt\" key)",
-            "SelfGrantRefusalRecord.RefusalExtra(step) (Services/SelfGrantRefusalRecord.cs)",
+            "SelfGrantRefusalRecord.RefusalExtra(step), added to a row's own fields with SelfGrantRefusalRecord.WithRefusalFields (Services/SelfGrantRefusalRecord.cs)",
             homes: ["Services/SelfGrantRefusalRecord.cs"],
-            allowed:
-            [
-                new("Components/Pages/AdminBulkJobs.razor", 1,
-                    $"the two fields are added to a dictionary that already holds six job fields; waits on the owner's ruling on the audit convention ({RefusalSurvey} row 15)"),
-                new("Components/Pages/AdminEventLog.razor", 1,
-                    $"an extra key first, the two fields in the other order, and no step on some rows; waits on the same ruling ({RefusalSurvey} row 16)"),
-                new("Components/Pages/GroupManagement.razor", 3,
-                    $"member keys or the batch's own keys precede the two fields in the same dictionary; waits on the same ruling ({RefusalSurvey} rows 17 to 19)"),
-                new("Services/ADAttributeEditorUndoService.cs", 1,
-                    $"the two fields are added to the undo's own dictionary; waits on the same ruling ({RefusalSurvey} row 21)"),
-                new("Services/ConferenceRoomService.cs", 1,
-                    $"WithRefusal adds the two fields to a dictionary handed in; waits on the same ruling ({RefusalSurvey} row 22)"),
-                new("Services/MigrationService.cs", 1,
-                    $"the two keys are in the other order and target keys follow; waits on the same ruling ({RefusalSurvey} row 24)"),
-            ]);
+            allowed: []);
     }
 
     [Fact]

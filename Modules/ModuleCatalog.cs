@@ -246,7 +246,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.24",
+            Version = "1.27.25",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -302,7 +302,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.3",
+            Version = "1.9.4",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -395,7 +395,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.16.16",
+            Version = "2.16.17",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
@@ -440,7 +440,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.30",
+            Version = "1.4.31",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -558,7 +558,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.22.5",
+            Version = "2.22.6",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -972,7 +972,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.5",
+            Version = "1.2.6",
             // FailClosed: this page aggregates EVERY module's jobs - submitters, tickets, targets
             // and per-row outcomes across section-access boundaries. That aggregation is exactly
             // what those boundaries exist to prevent leaking, so a failure to evaluate the policy

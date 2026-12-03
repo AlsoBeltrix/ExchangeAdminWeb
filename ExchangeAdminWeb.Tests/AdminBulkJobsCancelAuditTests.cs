@@ -88,6 +88,8 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         // kd-32. A refusal by the job's state, not a failed write: nothing was changed.
         Assert.Equal("JobState", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        // The job's six fields, then the refusal's in the convention's shape.
+        RefusalRowConventionTests.AssertRefusalShape(row, "JobState");
         Assert.Equal($"{Module} job T was not cancelled - it had already finished, or it no longer exists.", GetField(page, "actionMessage"));
         if (state == "finished")
             Assert.Equal(BulkJobStatus.Completed, store.Get(job.Id)!.Status);
@@ -186,6 +188,7 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         var row = TheRow(job, success: false, error: $"The job was not removed: {because}", action: RemoveAction);
         Assert.Equal("JobState", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        RefusalRowConventionTests.AssertRefusalShape(row, "JobState");
         Assert.Equal($"Could not remove {Module} job T - {because}", GetField(page, "actionMessage"));
         if (state == "gone")
             Assert.Null(store.Get(job.Id));
@@ -549,6 +552,7 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         SetProperty(page, "Audit", _h.Audit);
         SetProperty(page, "AuthStateProvider", Authentication());
         SetProperty(page, "AuthorizationService", Authorization(authorized));
+        SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", logger ?? NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetField(page, "currentUser", Operator);
@@ -562,7 +566,9 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
 
     private static AuthenticationStateProvider Authentication()
     {
-        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Operator)], "test")));
+        // A signed-in account with its account SID, which the shared permission holds each ask of a click to.
+        var state = new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, Operator), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid)], "test")));
         var provider = Substitute.For<AuthenticationStateProvider>();
         provider.GetAuthenticationStateAsync().Returns(Task.FromResult(state));
         return provider;

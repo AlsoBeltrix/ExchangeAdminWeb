@@ -45,6 +45,10 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
         Assert.Equal(error, Text(record, "error"));
         Assert.Equal(refusedAt, Text(record, "refusedAt"));
         Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        // After the undo's own fields, the refusal's in the convention's shape.
+        RefusalRowConventionTests.AssertRefusalShape(record, refusedAt, foundAtRecheck: record.TryGetProperty(WriteRefusal.AtRecheckKey, out _));
+        var names = record.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.True(names.IndexOf("changedAttributes") < names.IndexOf("refusedAt"), string.Join(", ", names));
         Assert.Equal(target, Text(record, "target"));
         Assert.Equal("operator", Text(record, "user"));
         Assert.Equal("10.0.0.5", Text(record, "ip"));

@@ -165,6 +165,9 @@ public sealed class GroupManagementTicketPresenceTests : IDisposable
         Assert.Equal(refusal, row.GetProperty("error").GetString());
         Assert.Equal("TicketValidation", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        // The write's own fields (the member, or the batch's counts), then the refusal's in the convention's shape.
+        RefusalRowConventionTests.AssertRefusalShape(row, "TicketValidation");
+        Assert.True(row.TryGetProperty(write is "AddMember" or "RemoveMember" ? "member" : "requested", out _));
 
         // A blank ticket is recorded as none: the writer leaves a null field out of the row.
         if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none

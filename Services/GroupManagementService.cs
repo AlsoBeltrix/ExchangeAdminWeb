@@ -158,7 +158,7 @@ public class GroupManagementService
             // yielded the string ":3268", which Get-ADGroup ACCEPTS and then quietly serves
             // from the local domain (see ADDirectorySearchService.ResolveGlobalCatalog).
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog);
+                ps.AddParameter("Server", catalog).AddParameter("SearchBase", WholeCatalog);
             var groups = ps.Invoke();
             ps.Commands.Clear();
 
@@ -194,6 +194,13 @@ public class GroupManagementService
     // silently pinning search to local-domain-only forever. The asymmetry is load-bearing -
     // ADDirectorySearchService.ResolveGlobalCatalog documents the incident that earned it.
     private static string? _searchGlobalCatalog;
+
+    // The -SearchBase every search sent to that catalog states: empty. With no base the AD cmdlets start at the server's
+    // default naming context - on the catalog port as on any other, the catalog's own domain partition, which does not
+    // hold another tree's objects. Microsoft documents an empty base on a catalog port as the search of every partition,
+    // so the search says so rather than relying on the forest's shape. The local-domain fallback states no base: an
+    // empty one off the catalog port is refused.
+    private const string WholeCatalog = "";
 
     private string? ResolveSearchGlobalCatalog(PowerShell ps, PSCredential credential)
     {
@@ -1347,7 +1354,7 @@ public class GroupManagementService
             // The StartsWith guard mirrors SearchGroupsAsync: a failed host lookup once yielded
             // ":3268", which Get-ADObject accepts and quietly serves from the local domain.
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog);
+                ps.AddParameter("Server", catalog).AddParameter("SearchBase", WholeCatalog);
             var objects = ps.Invoke();
             ps.Commands.Clear();
             if (ps.HadErrors)
@@ -1909,7 +1916,7 @@ public class GroupManagementService
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             if (catalog is not null && !catalog.StartsWith(':'))
-                ps.AddParameter("Server", catalog);
+                ps.AddParameter("Server", catalog).AddParameter("SearchBase", WholeCatalog);
             var groups = ps.Invoke();
             ps.Commands.Clear();
             if (ps.HadErrors)

@@ -505,6 +505,10 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         var record = Assert.Single(_h.AuditEvents());
         AssertEventLogRecord(record, shown!, alex);
         Assert.Equal("NoHandler", Text(record, "refusedAt"));
+        // The operation it would have reversed, then the refusal's fields in the convention's shape.
+        RefusalRowConventionTests.AssertRefusalShape(record, "NoHandler");
+        var names = record.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.True(names.IndexOf("originalOperationId") < names.IndexOf("refusedAt"), string.Join(", ", names));
 
         Assert.Equal(0, _h.Service.SessionsOpened);
         Assert.Empty(_h.Ad.Sets);

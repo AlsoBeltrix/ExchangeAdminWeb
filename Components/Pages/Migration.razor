@@ -1516,21 +1516,31 @@
         @if (ScheduleTimeIsRequired)
         {
             @* R13. Scheduling needs a time as well as a ticket, so it is asked for in the same
-               step rather than in a dialog of its own - R13's other half. The resolved UTC is
-               shown live beside the box: the operator types wall-clock time, Exchange is told
-               UTC, and the conversion uses this server's zone rather than the browser's. Showing
-               the result is what stops that difference from being silent. *@
-            <div class="input-group input-group-sm" style="width: 230px;">
-                <span class="input-group-text">Complete after</span>
-                @* Bound by hand, not with @bind. Blazor special-cases type="datetime-local" and
-                   coerces the field to DateTime/TimeOnly, which is exactly the typed binding this
-                   wants to avoid: a half-typed value has to mean "not valid yet", not a binding
-                   error. value + oninput keeps it a plain string and leaves the native picker. *@
-                <input type="datetime-local" class="form-control"
-                       value="@pendingScheduleAtLocal" disabled="@IsBusy"
-                       @oninput="e => pendingScheduleAtLocal = e.Value?.ToString() ?? string.Empty" />
-            </div>
-            <span class="text-muted small">@ScheduleTimePreview</span>
+               step rather than in a dialog of its own - R13's other half. The operator types
+               wall-clock time in the browser's own zone, which is named beside the box before
+               anything is typed; Exchange is told UTC, shown live beside it. Until the browser
+               has said which zone it is in, or if it cannot, there is no box: a time with no
+               zone names no moment, and the page does not guess one. *@
+            if (scheduleZone is null)
+            {
+                <span class="text-warning-emphasis small">@(scheduleZoneError ?? "Reading your browser's time zone...")</span>
+            }
+            else
+            {
+                <div class="input-group input-group-sm" style="width: 230px;"
+                     title="The time is read in your browser's time zone, named beside it.">
+                    <span class="input-group-text">Complete after</span>
+                    @* Bound by hand, not with @bind. Blazor special-cases type="datetime-local" and
+                       coerces the field to DateTime/TimeOnly, which is exactly the typed binding this
+                       wants to avoid: a half-typed value has to mean "not valid yet", not a binding
+                       error. value + oninput keeps it a plain string and leaves the native picker. *@
+                    <input type="datetime-local" class="form-control"
+                           value="@pendingScheduleAtLocal" disabled="@IsBusy"
+                           @oninput="e => pendingScheduleAtLocal = e.Value?.ToString() ?? string.Empty" />
+                </div>
+                <span class="text-muted small">@ScheduleZoneLabel</span>
+                <span class="text-muted small">@ScheduleTimePreview</span>
+            }
         }
         <button class="btn btn-sm btn-primary" @onclick="ConfirmPendingAction"
                 disabled="@(IsBusy || !TicketGate.IsPresent(pendingActionTicket)
@@ -3184,6 +3194,12 @@
                     || !SectionAccess.TryGetGroupsForSection("MigrationCheck", out var grantedGroups))
                     return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
 
+                // A snapshot that holds none of the operator's groups - the grant removed after the policy read it - is a
+                // refusal of the operator: the runner would refuse the job, so nothing is queued.
+                var snapshot = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(ask.Operator, "MigrationCheck", grantedGroups);
+                if (snapshot.AuthorizedGroups.Count == 0)
+                    return Task.FromResult<WriteRefusal?>(new WriteRefusal("Authorization denied.", WriteRefusal.AuthorizationStep, "Authorization denied", AtRecheck: true));
+
                 submitter = name;
                 job = new ExchangeAdminWeb.Services.Jobs.BulkJob
                 {
@@ -3196,8 +3212,7 @@
                     SubmittedIp = clientIpAddress,
                     // No ticket: R31d. A read does not take one.
                     Ticket = null,
-                    AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                        ask.Operator, "MigrationCheck", grantedGroups).ToJson(),
+                    AuthSnapshotJson = snapshot.ToJson(),
                     PayloadJson = payloadJson,
                     SubmittedAtUtc = submittedAt,
                 };
@@ -3461,25 +3476,52 @@
     // ticket, and Confirm stays disabled until both are present.
     private bool ScheduleTimeIsRequired => pendingBatchAction == MigrationBatchAction.Schedule;
 
-    // The typed time as UTC, or null when it is unparseable, blank, or already past. Null is what
-    // the Confirm gate reads, so all three cases refuse in the same direction.
-    //
-    // The wall-clock time is interpreted in THIS SERVER'S zone, not the browser's. The service
-    // refuses a past time outright (it will not silently cut mailboxes over), so the worst a zone
-    // difference can do is schedule a batch some hours off - and ScheduleTimePreview puts the
-    // resolved UTC on screen before the operator commits.
+    // The zone a typed completion time is read in: the browser's own, read once after the first
+    // render (ReadScheduleZoneAsync). Null until then, and null for good when it cannot be read -
+    // never a fallback to the server's zone, which the operator would have no way to know.
+    private TimeZoneInfo? scheduleZone;
+    private string? scheduleZoneError;
+
+    // After the first interactive render, because JS interop does not exist before it
+    // (prerendering included). One read per page.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await ReadScheduleZoneAsync();
+        StateHasChanged();
+    }
+
+    // Kept apart from OnAfterRenderAsync so it runs without a renderer (StateHasChanged needs one).
+    private async Task ReadScheduleZoneAsync()
+    {
+        var reading = await BrowserTimeZone.ReadAsync(JS, Logger, "the Migration completion schedule",
+            "The other batch actions still work");
+        scheduleZone = reading.Zone;
+        scheduleZoneError = reading.Refusal;
+    }
+
+    private string ScheduleZoneLabel =>
+        scheduleZone is null ? "" : $"Times are in your browser's time zone, {OutOfOfficeRequest.ZoneName(scheduleZone)}.";
+
+    // The typed time, read in the browser's zone, as UTC - or null when no zone is known, or the
+    // time is unparseable, blank, names no single moment in that zone (one the clocks skip or
+    // repeat), or is already past. Null is what the Confirm gate reads, so every case refuses in
+    // the same direction.
     private DateTime? PendingScheduleUtc
     {
         get
         {
-            if (!DateTime.TryParse(pendingScheduleAtLocal, System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.None, out var wallClock))
+            if (scheduleZone is null || !TryReadTypedTime(out var wallClock))
                 return null;
 
-            var utc = DateTime.SpecifyKind(wallClock, DateTimeKind.Local).ToUniversalTime();
+            var utc = OutOfOfficeRequest.ToUtc(wallClock, scheduleZone);
             return utc > DateTime.UtcNow ? utc : null;
         }
     }
+
+    private bool TryReadTypedTime(out DateTime wallClock) =>
+        DateTime.TryParse(pendingScheduleAtLocal, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out wallClock);
 
     private string ScheduleTimePreview
     {
@@ -3488,9 +3530,14 @@
             if (PendingScheduleUtc is { } utc)
                 return $"= {utc:yyyy-MM-dd HH:mm} UTC";
 
-            return string.IsNullOrWhiteSpace(pendingScheduleAtLocal)
-                ? "Pick a future time."
-                : "That time has already passed.";
+            if (string.IsNullOrWhiteSpace(pendingScheduleAtLocal))
+                return "Pick a future time.";
+
+            if (scheduleZone is not null && TryReadTypedTime(out var wallClock)
+                && OutOfOfficeRequest.NoInstantReason(wallClock, scheduleZone) is { } reason)
+                return $"That time, {OutOfOfficeRequest.ClockText(wallClock)}, {reason}.";
+
+            return "That time has already passed.";
         }
     }
 

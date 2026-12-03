@@ -26,6 +26,9 @@ public sealed partial class Comms10kRefusalTests
 {
     private const string C5Owner = "EXAMPLE\\operator";
     private const string C5GroupSid = "S-1-5-21-100-200-300-4444";
+    // The account SID a Windows sign-in always carries: the shared permission holds every ask of an operation to it.
+    private const string C5AccountSid = "S-1-5-21-100-200-300-1001";
+    private const string C5OtherAccountSid = "S-1-5-21-100-200-300-1002";
 
     [Fact]
     public async Task C5PageScopesListsAndDetailsToFreshIdentityAndConstants()
@@ -119,7 +122,8 @@ public sealed partial class Comms10kRefusalTests
         var (page, repository) = C5Page(fixture, progress);
         repository.Insert(C5Job("mine"));
         var name = identity switch { "blank" => "", "spaces" => "  ", _ => C5Owner };
-        var claims = identity == "display-only" ? new[] { new Claim("displayName", C5Owner) } : [new Claim(ClaimTypes.Name, name)];
+        var claims = identity == "display-only" ? new[] { new Claim("displayName", C5Owner), new Claim(ClaimTypes.PrimarySid, C5AccountSid) }
+            : [new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.PrimarySid, C5AccountSid)];
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, identity == "unauthenticated" ? null : "test"));
         SetPageProperty(page, "AuthStateProvider", C5Authentication(principal));
         await InvokePage(page, "RefreshOwnedJobs");
@@ -481,7 +485,7 @@ public sealed partial class Comms10kRefusalTests
     private static Task C5Invoke(Page page, string method, params object[] args) =>
         (Task)typeof(Page).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, args)!;
     private static AuthenticationState C5State() => new(new ClaimsPrincipal(new ClaimsIdentity(
-        [new Claim(ClaimTypes.Name, C5Owner), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test")));
+        [new Claim(ClaimTypes.Name, C5Owner), new Claim(ClaimTypes.PrimarySid, C5AccountSid), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test")));
     private static AuthenticationStateProvider C5Authentication(ClaimsPrincipal principal)
     {
         var provider = Substitute.For<AuthenticationStateProvider>();

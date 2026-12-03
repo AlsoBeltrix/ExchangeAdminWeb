@@ -527,14 +527,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
         // aud-a28's two fields. Without them a refused reversal could not be told from one that
         // reached the directory and failed - materially different events.
         if (refusedAt is not null)
-        {
-            extra["refusedAt"] = refusedAt;
-            extra["mutationAttempted"] = false;
-        }
+            SelfGrantRefusalRecord.WithRefusalFields(extra, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
         // The same two fields by what refused, and that it was found at the re-check.
-        foreach (var (key, value) in recheckRefusal?.Extra() ?? [])
-            extra[key] = value;
+        if (recheckRefusal is not null)
+            SelfGrantRefusalRecord.WithRefusalFields(extra, recheckRefusal.Extra());
 
         foreach (var attr in changedAttributes)
         {

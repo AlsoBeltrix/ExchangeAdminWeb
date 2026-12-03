@@ -1390,13 +1390,8 @@ public abstract class ExchangeServiceBase
     /// The <c>extra</c> of a CSV row refused before anything was sent: the step that refused and
     /// <c>mutationAttempted</c> false, beside what <paramref name="extra"/> already carries.
     /// </summary>
-    protected static Dictionary<string, object?> CsvRowRefusalExtra(Dictionary<string, object?>? extra, string step)
-    {
-        extra ??= new Dictionary<string, object?>();
-        foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(step))
-            extra[key] = value;
-        return extra;
-    }
+    protected static Dictionary<string, object?> CsvRowRefusalExtra(Dictionary<string, object?>? extra, string step) =>
+        SelfGrantRefusalRecord.WithRefusalFields(extra, SelfGrantRefusalRecord.RefusalExtra(step));
 
     /// <summary>
     /// The <c>extra</c> of a change's own record: as <paramref name="extra"/> is, and, when the change was refused before

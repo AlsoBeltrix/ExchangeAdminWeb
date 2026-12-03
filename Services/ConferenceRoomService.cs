@@ -4931,9 +4931,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         step = "searching the forest's global catalog for the list's group";
         var escaped = ProtectedPrincipalService.EscapeLdapFilter(address);
+        // The empty -SearchBase makes the catalog search every partition, as Microsoft documents it on a catalog port: with
+        // none the AD cmdlets start at the catalog's own domain partition, which does not hold another tree's groups.
         ps.AddCommand("Get-ADGroup")
           .AddParameter("LDAPFilter", $"(mail={escaped})")
           .AddParameter("Server", catalog)
+          .AddParameter("SearchBase", "")
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
         var found = ps.Invoke();
@@ -5391,15 +5394,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// ticket refusals pass it, so their rows say that nothing was sent to Exchange or the directory, which is what tells a
     /// refusal apart from a failed write.
     /// </summary>
-    public static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, string? refusedAt)
-    {
-        if (refusedAt is null)
-            return extra;
-        extra ??= new Dictionary<string, object?>();
-        extra["refusedAt"] = refusedAt;
-        extra["mutationAttempted"] = false;
-        return extra;
-    }
+    public static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, string? refusedAt) =>
+        refusedAt is null ? extra : SelfGrantRefusalRecord.WithRefusalFields(extra, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
     /// <summary>
     /// aud-a2r. The admin notification's row carrying <see cref="RoomOperationResult.DirectoryAttributesConfirmed"/>

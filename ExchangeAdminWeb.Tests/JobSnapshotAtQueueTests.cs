@@ -138,33 +138,32 @@ public sealed class JobSnapshotAtQueueTests : IDisposable
     }
 
     // The two decisions are captured apart: a group that opens the module is not recorded as one that grants trace
-    // search, and the runner refuses the job for it.
+    // search, and a job the runner would refuse for it is not queued.
     [Fact]
-    public void TheDetailExportOfAnOperatorOnlyTheModulesGroupAuthorizes_RecordsNoGroupForTraceSearch_AndTheRunnerRefusesIt()
+    public void TheDetailExportOfAnOperatorOnlyTheModulesGroupAuthorizes_QueuesNothing()
     {
         using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
         stores.Allow(Search, OtherSid);
 
-        var job = QueueMessageTraceExport(stores, Operator(JobAuthorizationStores.GroupSid));
-
-        var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
-        Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
-        Assert.Empty(Assert.Single(snapshot.Granular!, entry => entry.Key == Search).Value);
-        Assert.Equal(JobRefusal.AccessRemoved, stores.Authorization.Check(job));
+        Assert.Null(QueueMessageTraceExport(stores, Operator(JobAuthorizationStores.GroupSid)));
     }
 
-    [Theory]
-    [InlineData("MessageTrace", "MessageTrace", Search)]
-    [InlineData("Migration", "MigrationCheck", null)]
-    public void TheJobOfAnOperatorNoAllowedGroupAuthorizes_CarriesASnapshotTheRunnerRefuses(string module, string section, string? granular)
+    // An operator no allowed group authorizes would queue a job the runner refuses: nothing is queued.
+    [Fact]
+    public void TheDetailExportOfAnOperatorNoAllowedGroupAuthorizes_QueuesNothing()
     {
-        using var stores = new JobAuthorizationStores(module, section, granular);
+        using var stores = new JobAuthorizationStores("MessageTrace", "MessageTrace", Search);
 
-        var job = Queue(module, stores, Operator(OtherSid));
+        Assert.Null(QueueMessageTraceExport(stores, Operator(OtherSid)));
+    }
 
-        var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
-        Assert.Empty(snapshot.AuthorizedGroups);
-        Assert.Equal(JobRefusal.AccessRemoved, stores.Authorization.Check(job));
+    // An operator no allowed group authorizes would queue a report export the runner refuses: nothing is queued.
+    [Fact]
+    public void TheReportExportOfAnOperatorNoAllowedGroupAuthorizes_QueuesNothing()
+    {
+        using var stores = new JobAuthorizationStores("Migration", "MigrationCheck");
+
+        Assert.Null(QueueMigrationReportExport(stores, Operator(OtherSid)));
     }
 
     [Theory]

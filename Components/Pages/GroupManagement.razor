@@ -611,8 +611,9 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_AddMember", "GroupManagement", group.Name, false,
                         ticket, ticketRefusal,
-                        new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = selection?.DistinguishedName,
-                            ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.WithRefusalFields(
+                            new Dictionary<string, object?> { ["member"] = memberLabel, ["memberDn"] = selection?.DistinguishedName },
+                            SelfGrantRefusalRecord.RefusalExtra(TicketRefusalStep)));
                 }
                 catch (Exception auditEx)
                 {
@@ -801,8 +802,10 @@
                 {
                     Audit.LogModuleAction(currentUser, clientIpAddress, "GroupManagement_RemoveMember", "GroupManagement", group.Name,
                         false, ticket, ticketRefusal,
-                        new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid,
-                            ["memberDn"] = listed.DistinguishedName, ["refusedAt"] = TicketRefusalStep, ["mutationAttempted"] = false });
+                        SelfGrantRefusalRecord.WithRefusalFields(
+                            new Dictionary<string, object?> { ["member"] = member, ["memberObjectGuid"] = listed.ObjectGuid,
+                                ["memberDn"] = listed.DistinguishedName },
+                            SelfGrantRefusalRecord.RefusalExtra(TicketRefusalStep)));
                 }
                 catch (Exception auditEx)
                 {
@@ -1070,17 +1073,11 @@
         // kd-18: a refusal says where it refused and that nothing was attempted (the aud-a28
         // convention), which is what tells it apart from a batch that ran and failed.
         if (refusedAt is not null)
-        {
-            extra["refusedAt"] = refusedAt;
-            extra["mutationAttempted"] = false;
-        }
+            SelfGrantRefusalRecord.WithRefusalFields(extra, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
         // An authorization refusal is recorded by what refused, as it is wherever it is found.
         if (refusal is not null)
-        {
-            foreach (var (key, value) in refusal.Extra())
-                extra[key] = value;
-        }
+            SelfGrantRefusalRecord.WithRefusalFields(extra, refusal.Extra());
 
         try
         {

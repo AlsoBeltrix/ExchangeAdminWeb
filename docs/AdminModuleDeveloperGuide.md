@@ -1033,7 +1033,10 @@ time zone, working hours and its room list's create and add (cloud or on-premise
 pooled run, a synced room's mail tip on-premises and its tag - each asked at its own command through `CommandRecheck`,
 its target `TargetProtection.NotAPrincipal`; and both CSV applies' job submission, asked through
 `AuthorizationRecheck.SendAsync` as the last step before the enqueue, the job's owner and snapshot from the account that
-ask read) and the three administration pages, whose writes go to the app's own configuration store, each through
+ask read) and Comms-10k (its replace's job submission, asked through `AuthorizationRecheck.SendAsync` as the last
+step before the enqueue, the job's owner and snapshot from the account that ask read; and a job's cancel and removal,
+each asked again at the job store's write through `SendAsync`; no protected-principal check of either kind,
+`TargetProtection.NotAPrincipal`) and the three administration pages, whose writes go to the app's own configuration store, each through
 `AuthorizationRecheck.SendOnPoolAsync` with `TargetProtection.NotAPrincipal` after everything it needs was read,
 confirmed and built, the page's first ask kept so a refused operator causes no read, directory lookup or vault read:
 Exchange Online Config (the status save, the connection save, and the connection pool's drain after it as a write of
