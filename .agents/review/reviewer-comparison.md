@@ -2733,3 +2733,14 @@ in the tests, each checked against the code by the supervisor and CONFIRMED:
 Noted, left: the stop flag is set before the stop's existence probe, so a probe that throws leads to a start
 request for a pool that was never stopped (harmless: a start of a running pool).
 Repairs by the same agent; verified by gates and guard proofs; no further pass (UNREVIEWED).
+
+OUTCOME (2026-12-03): all six repaired by the same agent, one commit each on the branch (`094a02cc` console
+output best-effort; `f5174e4c` the failed-start test pins the whole message; `1f80a587` start outcome
+started / not running / unknown, and a hand copy stops the pool first; `48030c25` the settings file is checked
+whatever the rollback copy answered; `0877a371` the put-back sentence no longer assumes a started pool;
+`56ec39af` the folder is said as unchanged, restored or possibly mixed). Each new test was shown to fail with
+its fix undone. Supervisor read the final script against each finding: borne out. Agent-run gates on
+`56ec39af`: Pester 734 / 0 failed, ScriptAnalyzer counts equal to the base, diff-check and ASCII clean. Merged
+`97458486` (master's code had not moved; merged tree equals the gated tip). No further pass: the repairs are
+UNREVIEWED. Left: the stop flag before the existence probe; the completed-promotion start errors are pinned by
+source tests only; the settings-file put-back does not say to stop the pool first (one file, not a mirror).
