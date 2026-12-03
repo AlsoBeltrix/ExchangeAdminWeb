@@ -1614,8 +1614,10 @@ Room mailbox metadata configuration and booking policy management.
     in place; the account a synced room's mail tip was written on is named there as `mailTipWrittenDirectoryObject`.
 - CSV bulk upload for multi-room setup
 - Room list management (add/remove rooms from room lists). A room list Exchange reports as synchronized from
-  on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written):
-  the add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
+  on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written).
+  The add writes to the group proven then, by its objectGUID: if the list's address leads to another group by the time
+  of the add, or to none, the add is not made and the row is the partial "room metadata was set, but the room was not
+  added to room list '<list>': <why>". The add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members

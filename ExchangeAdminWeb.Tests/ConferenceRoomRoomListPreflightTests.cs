@@ -842,6 +842,36 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Empty(MembershipReads());
     }
 
+    // The group the preflight checked before any write is the group the add writes to. Once the room's metadata is
+    // written, the list's address moves to another group of the same domain, or leaves every group: the add is not made,
+    // and the row is the partial that says the room was not added to the list, and why.
+    [Theory]
+    [InlineData("another group carries the address")]
+    [InlineData("no group carries the address")]
+    public async Task TheListsAddressLeavingTheGroupCheckedBeforeTheWrites_LeavesTheRoomNotAdded_AsAPartial(string change)
+    {
+        const string AnotherGroupGuid = "88888888-8888-8888-8888-888888888888";
+        SyncedListTheRoomIsNotOnInExchange();
+        _h.AtSetPlace = () =>
+        {
+            _h.DirectoryGroupGuids.Clear();
+            if (change == "another group carries the address")
+                _h.DirectoryGroupGuids.Add(AnotherGroupGuid);
+        };
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.Single(_h.CallsTo("Set-Place"));
+        Assert.Empty(_h.CallsTo("Set-ADGroup"));
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.StartsWith($"Partial: room metadata was set, but the room was not added to room list '{List}': ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(change == "another group carries the address"
+            ? $"now leads to on-premises group {ExchangeWriteHarness.DirectoryGroupDn(AnotherGroupGuid)} ({AnotherGroupGuid}), not to the group checked before the writes ({ExchangeWriteHarness.DefaultDirectoryGroupGuid})."
+            : "No on-prem AD group in the forest has mail", result.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheHarness_AWriteFindsItsGroupAndMembersOnlyInTheDomainItReaches()
     {
