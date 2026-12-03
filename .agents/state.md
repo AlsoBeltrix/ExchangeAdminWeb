@@ -2948,6 +2948,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   preflight still resolves the group by its address; binding the Exchange list to its group by SID (not
   built). No review pass (repair): UNREVIEWED, not clean. AD Group Management, Conference Rooms and the
   directory pickers are NO LONGER HELD from the dev deployment; Migration waits for package Z's repair.
+  (er) TWO MORE PACKAGES FROM THE QUEUE. PACKAGE U STARTED (one Opus agent, branch `fix/queue-u-robocopy-exit`,
+  worktree `qu`, `brief-qu.md`; the scripts are never run - Pester in `TestDrive:` only): the ops scripts test
+  robocopy with "exit code 8 or more is failure", so a robocopy that CRASHED (a negative code as PowerShell
+  reads it) is taken for success and the script goes on - `deploy.ps1` (both mirrors, lines about 1095 and
+  1443: it would start the pool on a half-mirrored folder), `tools/promote-dev-to-prod.ps1`,
+  `tools/Install-ExchangeAdminWeb.ps1`. Success becomes 0 to 7 only, through the same failure path; nothing
+  else of the scripts changes. Its one review after the merge - THE DEV DEPLOYMENT SHOULD USE THE SCRIPT ONLY
+  AFTER THAT REVIEW IS TRIAGED (until it merges, `deploy.ps1` is unchanged). PACKAGE V IS BRIEFED
+  (`brief-qv.md`), to start when package Z's repairs have merged: a click refused at its first ask is recorded
+  under the account the ask read (an additive member on the shared `OperatorRecheck`, then every page), and
+  every page takes its audit rows' client address from the circuit, not by the page-load account's name.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
