@@ -3285,13 +3285,17 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
 **Admin Notifications (always sent):**
 - Every permission operation (success or failure)
 - Includes full details: who, what, when, IP address, ticket number
-- Every administrator mail has one shape: a subject `[Admin] <action> - <outcome> - Ticket #<ticket>`, the action as
-  its heading, and rows named for what they hold (Migration: Mailbox, Batch, CSV File, Eligibility, Mailboxes, Options,
-  Succeeded; Out of Office: Mailbox). Mailbox and Calendar Permissions send Target Mailbox, Affected User and Permission
-  Type (for a CSV run: "Bulk Operation", the file and its row count). A change or run whose only outcomes not done are
-  not known is sent under NOT CONFIRMED with its own action; one with a failure beside them is sent under FAILED as
-  `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a right as already as asked carries a
-  Changes row: "No change was made" when that is every right, otherwise which rights were changed and which were not
+- Every operation notification has one shape: a subject `[Admin] <action> - <outcome> - Ticket #<ticket>`, where the
+  outcome is SUCCESS, FAILED or NOT CONFIRMED, the action as its heading, and rows named for what they hold (Migration:
+  Mailbox, Batch, CSV File, Eligibility, Mailboxes, Options, Succeeded; Out of Office: Mailbox). Mailbox and Calendar
+  Permissions send Target Mailbox, Affected User and Permission Type (for a CSV run: "Bulk Operation", the file and its
+  row count). A change or run whose only outcomes not done are not known is NOT CONFIRMED under its own action; one with
+  a failure beside them is FAILED as `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a
+  right as already as asked adds a Changes row: "No change was made" when that is every right, otherwise which rights
+  were changed and which were not
+- One administrator mail keeps its own subject: the Send As follow-up, sent when only one side of a Send As change on a
+  synced mailbox is settled, begins `[Exchange Admin] FOLLOW-UP - Send As` and names the side still owed. An inbox rule
+  for administrator mail needs both prefixes
 
 **User Notifications (optional):**
 - Set `NotifyUsersOnPermissionGrant: true` to enable
