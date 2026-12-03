@@ -35,17 +35,22 @@ public sealed class ModuleAdminAccess
 
     /// <summary>
     /// Confirmed when <paramref name="user"/> is a module admin of <paramref name="moduleId"/> and the directory agrees;
-    /// Refused when the sign-in or the directory says no; Unverified when the directory's answer could not be had.
+    /// Refused when the sign-in or the directory says no; Unverified when the directory's answer could not be had, or the module admin store could not be read.
     /// </summary>
     public async Task<AccessCheckOutcome> DecideAsync(string moduleId, ClaimsPrincipal user)
     {
-        if (!_moduleAdmins.IsModuleAdmin(moduleId, user))
+        // One read that says whether it succeeded: a module admin store that cannot be read is a check that could not be
+        // made, never "not a module admin".
+        if (!_moduleAdmins.TryGetAllGrants(out var stored))
+            return AccessCheckOutcome.Unverified;
+
+        var grants = GroupMembershipChecker.UsableSidsOnly(stored.TryGetValue(moduleId, out var loaded) ? loaded : []);
+        if (grants.Count == 0 || !GroupMembershipChecker.IsMemberOfAny(GroupMembershipChecker.ExtractGroupClaims(user), grants))
             return AccessCheckOutcome.Refused;
 
         if (_accessCheck is null)
             return AccessCheckOutcome.Confirmed;
 
-        var grants = GroupMembershipChecker.UsableSidsOnly(_moduleAdmins.GetModuleAdmins(moduleId));
         var askedBy = $"ModuleAdmin {moduleId}";
         try
         {
@@ -62,10 +67,10 @@ public sealed class ModuleAdminAccess
             if (waited != AccessCheckOutcome.Confirmed)
                 return waited;
 
-            if (!_moduleAdmins.TryGetAllGrants(out var stored))
+            if (!_moduleAdmins.TryGetAllGrants(out var storedNow))
                 return AccessCheckOutcome.Unverified;
 
-            var now = GroupMembershipChecker.UsableSidsOnly(stored.TryGetValue(moduleId, out var groups) ? groups : []);
+            var now = GroupMembershipChecker.UsableSidsOnly(storedNow.TryGetValue(moduleId, out var groups) ? groups : []);
             if (now.Count == 0)
                 return AccessCheckOutcome.Refused;
 

@@ -138,6 +138,27 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
         Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
     }
 
+    // The Admin Settings policy withdrawn at the write's ask, and the module admin store unreadable then: the module admin
+    // grant could not be decided - not saved, said as a check that could not be made, never as the denial.
+    [Fact]
+    public async Task AConfigSave_WhoseModuleAdminStoreCannotBeReadAtTheRecheck_SaysItCouldNotBeRechecked()
+    {
+        _h.ModuleAdmins.SetModuleAdmins(Module, [SettingsPageHarness.AdminSid]);
+        var page = ConfigEntered();
+        var before = _h.StoredModuleConfig(Module);
+        _h.AdminsStore.ReadsFail = true;
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        Assert.Equal(before, _h.StoredModuleConfig(Module));
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleConfig:{Module}", "denied", AuthorizationRecheck.UnreadableNothingWritten);
+        var shown = SettingsPageHarness.RenderedText(page);
+        Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown);
+        Assert.DoesNotContain(ConfigDenied, shown);
+    }
+
     // ---- Module status (SaveModuleEnablementAsync) ---------------------------------------------
 
     [Theory]

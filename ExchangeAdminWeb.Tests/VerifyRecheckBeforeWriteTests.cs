@@ -139,6 +139,27 @@ public sealed class VerifyRecheckBeforeWriteTests : IDisposable
         Assert.Contains(expected, SettingsPageHarness.RenderedText(c.Page));
     }
 
+    // The config pane's either-or at the write's ask, with the module admin store unreadable then: not written, said as a
+    // check that could not be made, never as the denial.
+    [Fact]
+    public async Task AConfigVerifyWrite_WhoseModuleAdminStoreCannotBeReadAtItsAsk_SaysItCouldNotBeRechecked()
+    {
+        _h.ModuleAdmins.SetModuleAdmins(ConfigModule, [SettingsPageHarness.AdminSid]);
+        var c = Prepare("config-write");
+        var before = c.Stored();
+        _h.AdminsStore.ReadsFail = true;
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await c.Run();
+
+        Assert.Equal(before, c.Stored());
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, ModuleConfigVerifyActions.Section, "denied", AuthorizationRecheck.UnreadableNothingWritten);
+        var shown = SettingsPageHarness.RenderedText(c.Page);
+        Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown);
+        Assert.DoesNotContain(ConfigDenied, shown);
+    }
+
     // Replace's first ask is made before the replacement is looked up: an operator refused there causes no directory lookup.
     // (Another account signed in before a click's first ask is the account that click runs on: not a withdrawal there.)
     [Theory]
