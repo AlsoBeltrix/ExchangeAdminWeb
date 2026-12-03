@@ -221,6 +221,31 @@ public sealed partial class Comms10kRefusalTests
         Assert.DoesNotContain("Could not download the member list", ShownText(page), StringComparison.Ordinal);
     }
 
+    // The module's credential setting is removed after Download CSV was drawn: the download fails, and the page - now
+    // drawing only the not-configured notice - still says why it failed, with the run's result still shown.
+    [Fact]
+    public async Task AMemberDownloadThatFailsAsTheConfigurationGoes_IsStillShown_BesideTheNoticeAndTheRunsResult()
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, _, _) = C7Page(fixture, progress);
+        var run = new Comms10kUpdateResult { Success = false, Outcome = Comms10kOutcome.PartlyApplied, Message = "The list holds 4,000 of 10,000 members." };
+        SetField(page, "result", run);
+        var moduleConfig = (ModuleConfigService)typeof(Comms10kService)
+            .GetField("_moduleConfig", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(fixture.Service)!;
+        moduleConfig.SaveModuleConfig("Comms10k", []);
+        Assert.False(fixture.Service.IsConfigured);
+
+        await InvokePage(page, "DownloadFull");
+
+        var error = C5Field<string?>(page, "memberExportError");
+        Assert.False(string.IsNullOrEmpty(error));
+        var shown = ShownText(page);
+        Assert.Contains("Module not configured", shown, StringComparison.Ordinal);
+        Assert.Contains("Could not download the member list: " + error, shown, StringComparison.Ordinal);
+        Assert.Contains(run.Message, shown, StringComparison.Ordinal);
+    }
+
     // A run that replaced the membership says when the cloud shows it without naming an interval or assuming a sync exists.
     [Theory]
     [InlineData(Comms10kOutcome.Succeeded)]

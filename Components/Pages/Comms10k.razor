@@ -173,6 +173,15 @@
     @if (!Comms10kService.IsConfigured)
     {
         <div class="alert alert-danger">Module not configured. Set the Comms-10k AD credential in Admin Settings.</div>
+        @* A download that failed as the configuration went is still said: its card is not drawn here. *@
+        @if (memberExportError != null)
+        {
+            <div class="alert alert-danger py-2">Could not download the member list: @memberExportError</div>
+        }
+        @if (rejectionsExportError != null)
+        {
+            <div class="alert alert-danger py-2">Could not download the errors CSV: @rejectionsExportError</div>
+        }
         @ReplaceResult
     }
     else
