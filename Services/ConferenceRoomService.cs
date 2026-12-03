@@ -1009,9 +1009,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Step 4: Room list - keyed on building (the room list IS the building; city is
         // metadata only). A room with no building is not added to any list. The list is the one
         // resolved and proven before the writes (aud-a2f), not looked up again.
+        (string Sentence, List<string> Kinds)? listInPlace = null;
         if (roomList is not null)
         {
             var listResult = await AddToRoomListAsync(room, roomInfo.Email, roomEmail, roomList, directory, recheck);
+            if (listResult.AlreadyInPlace is { } listSaid)
+                listInPlace = (listSaid, listResult.AlreadyInPlaceKinds);
             result.WrittenDirectoryObject ??= listResult.WrittenDirectoryObject; // the on-prem add's (aud-a2g)
             // aud-a2n. Why, if the list add confirmed a membership it is not known to have written, no
             // object is named for it: the audit records this in its place.
@@ -1077,6 +1080,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             : adConfirmed is null
                 ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one."
                 : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one.";
+        // A room-list membership this row found in place rather than made is said with the success, so the job's row,
+        // which keeps the message, carries it too.
+        if (listInPlace is { } inPlace)
+        {
+            result.AlreadyInPlace = inPlace.Sentence;
+            result.AlreadyInPlaceKinds.AddRange(inPlace.Kinds);
+            result.Message += $" {inPlace.Sentence}";
+        }
         return result;
     }
 
@@ -1526,6 +1537,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Message = alreadyInList
             ? BuildRoomListAlreadyInMessage(roomListName)
             : BuildRoomListAddedMessage(roomListName, viaOnPrem: false);
+        // A room on the list that this row did not add - there before it, or found there after an add whose outcome is not
+        // known - is said as that, in the step's own words where it has them.
+        if (alreadyInList)
+        {
+            result.AlreadyInPlace = result.Steps.LastOrDefault(s => s.Stage == $"Already in '{roomListName}'")?.Error
+                ?? BuildRoomListAlreadyInMessage(roomListName);
+            result.AlreadyInPlaceKinds.Add(RoomListMembershipInPlace);
+        }
         return result;
     }
 
@@ -2251,6 +2270,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // sent it, never as a refusal that sent nothing.
             result.WriteSent = sent.AnyIssued;
             result.Tally = sent.Tally(stoppedAtUnknown: withheldBy is null && stopped?.Unanswered == true);
+            sent.CarryAlreadyInPlace(result);
             if (synced)
             {
                 if (writesOnPremMailTip)
@@ -2300,6 +2320,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             : null;
 
         result.Tally = sent.Tally(stoppedAtUnknown: false);
+        sent.CarryAlreadyInPlace(result);
         // A mail tip Exchange Online did not report was not cleared: nothing was sent for it.
         if (!synced && tipPlan is { Action: RoomMailTipAction.NotRead })
             result.Tally.NotAttempted.Add(MailTipInExchangeOnline);
@@ -2506,6 +2527,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// </summary>
     internal const string AlreadyInPlaceLead = "Exchange answered that it is already in place:";
 
+    // The closed list of what an apply can find already in place (RoomOperationResult.AlreadyInPlaceKinds).
+    public const string CalendarPermissionInPlace = "CalendarPermission";
+    public const string PermissionRemovalInPlace = "PermissionRemoval";
+    public const string RoomListMembershipInPlace = "RoomListMembership";
+
     /// <summary>
     /// What one Room Type apply has sent to Exchange Online: each write planned, in the order it is sent, then settled as
     /// written, not written, sent with its outcome not known, or some of each. A write planned and never settled - every
@@ -2540,6 +2566,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// </summary>
         public List<string> AlreadyInPlace { get; } = [];
 
+        /// <summary>The kinds of what is already in place, from the closed list an audit row records.</summary>
+        public List<string> AlreadyInPlaceKinds { get; } = [];
+
         /// <summary>What is already in place, as a result says it; null when nothing is.</summary>
         public string? AlreadyInPlaceSaid => AlreadyInPlace.Count == 0 ? null : $"{AlreadyInPlaceLead} {Listed(AlreadyInPlace)}.";
 
@@ -2573,7 +2602,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             if (withheld is not null)
                 _withheld.Add(withheld);
             if (alreadyInPlace is not null)
+            {
+                var before = AlreadyInPlace.Count;
                 AlreadyInPlace.AddRange(alreadyInPlace);
+                var kind = what == ExistingPermissionsRemoval ? PermissionRemovalInPlace : CalendarPermissionInPlace;
+                if (AlreadyInPlace.Count > before && !AlreadyInPlaceKinds.Contains(kind))
+                    AlreadyInPlaceKinds.Add(kind);
+            }
             UnderWay = null;
         }
 
@@ -2585,6 +2620,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             withheld: answer == WriteAnswer.Withheld ? what : null);
 
         public void Wrote(string what) => Settle(what, what, null);
+
+        /// <summary>What is already in place, as the result says it and by kind, onto <paramref name="result"/>.</summary>
+        public void CarryAlreadyInPlace(RoomOperationResult result)
+        {
+            result.AlreadyInPlace = AlreadyInPlaceSaid;
+            result.AlreadyInPlaceKinds.AddRange(AlreadyInPlaceKinds);
+        }
 
         /// <summary>What the apply sent to Exchange Online came to, each kind of outcome apart.</summary>
         public RoomWriteTally Tally(bool stoppedAtUnknown)
@@ -5398,13 +5440,22 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     public const string PartiallyWrittenAuditKey = "partiallyWritten";
 
     /// <summary>
-    /// <paramref name="extra"/>, created when absent, with <see cref="PartiallyWrittenAuditKey"/>: true when
-    /// <paramref name="applied"/> wrote at least one change and did not complete; false otherwise, and for no result.
+    /// The <c>extra</c> key, on every audit row of a Room Finder or Room Type apply, listing what the apply found already
+    /// in place rather than wrote: a JSON array drawn from <see cref="CalendarPermissionInPlace"/>,
+    /// <see cref="PermissionRemovalInPlace"/> and <see cref="RoomListMembershipInPlace"/>, empty when nothing was.
     /// </summary>
-    public static Dictionary<string, object?> WithPartiallyWritten(Dictionary<string, object?>? extra, RoomOperationResult? applied)
+    public const string AlreadyInPlaceAuditKey = "alreadyInPlace";
+
+    /// <summary>
+    /// <paramref name="extra"/>, created when absent, with the two facts every apply row records:
+    /// <see cref="PartiallyWrittenAuditKey"/> - true when <paramref name="applied"/> wrote at least one change and did
+    /// not complete, false otherwise and for no result - and <see cref="AlreadyInPlaceAuditKey"/>.
+    /// </summary>
+    public static Dictionary<string, object?> WithApplyFacts(Dictionary<string, object?>? extra, RoomOperationResult? applied)
     {
         extra ??= new Dictionary<string, object?>();
         extra[PartiallyWrittenAuditKey] = applied is { Success: false, Partial: true };
+        extra[AlreadyInPlaceAuditKey] = applied?.AlreadyInPlaceKinds.ToArray() ?? [];
         return extra;
     }
 
@@ -5437,9 +5488,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var nothingDue = result.OnPremMailTip is { State: RoomTypeOnPremState.NotManaged }
             && result.MailTip is { Action: RoomMailTipAction.NotManaged, New: null };
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, tipNew, tipOld,
-            WithPartiallyWritten(WithMailTipOutcome(null, result, onPremises: true), result), nothingDue);
+            WithApplyFacts(WithMailTipOutcome(null, result, onPremises: true), result), nothingDue);
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremRoomType, RoomTypeSideWrite, newValues,
-            more: WithPartiallyWritten(null, result));
+            more: WithApplyFacts(null, result));
     }
 
     /// <summary>
@@ -5641,11 +5692,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Undetermined);
 
     /// <summary>
-    /// The administrators' notice's rows of what an apply that did not complete came to, each kind apart; none for a
-    /// success, or for an apply with no <see cref="RoomOperationResult.Tally"/>.
+    /// The administrators' notice's rows of what an apply that did not complete came to, each kind apart, for an apply
+    /// with a <see cref="RoomOperationResult.Tally"/>; for a success, only what it found already in place, when anything.
     /// </summary>
     public static Dictionary<string, string> WithTallyRows(Dictionary<string, string> details, RoomOperationResult? result)
     {
+        // A success that rests in part on what was already in place says so on its own row.
+        if (result is { Success: true, AlreadyInPlace: { } inPlace })
+            details[AlreadyInPlaceNotificationRow] = inPlace;
         if (result is not { Success: false, Tally: { } tally })
             return details;
         static string Said(List<string> what) => what.Count == 0 ? "nothing" : WriteLedger.Listed(what);

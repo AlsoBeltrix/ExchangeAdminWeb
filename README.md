@@ -1637,7 +1637,11 @@ Room mailbox metadata configuration and booking policy management.
   - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
     and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
     `true` when the apply wrote at least one change and did not complete - its `result` stays `Failed`, or
-    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise.
+    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise;
+    and `alreadyInPlace`, a JSON array of what the apply found in place rather than wrote (`CalendarPermission`,
+    `PermissionRemoval`, `RoomListMembership`; empty when nothing). A success that rests on such a finding stays a
+    success: its message (which a job's row keeps) says it, and the administrators' mail carries it on an "Already in
+    place" row.
     Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was

@@ -158,6 +158,30 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("x Stopped at", rendered, StringComparison.Ordinal);
     }
 
+    // ---- a success that rests on what was already in place ----
+
+    [Fact]
+    public async Task ASuccessThatFoundAnEntryAlreadyGone_SaysSoInTheRowAndTheMail_AndStaysASuccess()
+    {
+        _h.AtCall = command => { if (command == "Remove-MailboxFolderPermission") TakeTheEntryAway("previous.editor@contoso.test"); };
+
+        var banner = await ApplyTheType(synced: false, removeExisting: true);
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.NotNull(banner.AlreadyInPlace);
+        Assert.StartsWith(ConferenceRoomService.AlreadyInPlaceLead, banner.AlreadyInPlace, StringComparison.Ordinal);
+        Assert.Contains(banner.AlreadyInPlace, banner.Message, StringComparison.Ordinal);
+        var row = MainRow();
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal([ConferenceRoomService.PermissionRemovalInPlace],
+            row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray().Select(e => e.GetString()));
+        var mail = Assert.Single(_r.AdminMails());
+        Assert.Contains(" - SUCCESS - ", mail.Subject, StringComparison.Ordinal);
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        Assert.Equal(banner.AlreadyInPlace, details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
+    }
+
     // ---- an apply that wrote part of what it set out to ----
 
     // The administrators are told PARTIAL - PARTIAL - NOT CONFIRMED beside a write whose outcome is not known - never

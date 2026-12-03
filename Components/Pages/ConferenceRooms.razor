@@ -2040,7 +2040,7 @@
         try
         {
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, action, target, false, ticket, errorDetail: refusal.Recorded,
-                extra: ConferenceRoomService.WithPartiallyWritten(refusal.Extra(), null));
+                extra: ConferenceRoomService.WithApplyFacts(refusal.Extra(), null));
         }
         catch (Exception ex)
         {
@@ -2053,7 +2053,7 @@
         try
         {
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, action, target, false, ticket, errorDetail: refusal,
-                extra: ConferenceRoomService.WithPartiallyWritten(SelfGrantRefusalRecord.RefusalExtra(refusedAt), null));
+                extra: ConferenceRoomService.WithApplyFacts(SelfGrantRefusalRecord.RefusalExtra(refusedAt), null));
         }
         catch (Exception ex)
         {
@@ -2067,7 +2067,7 @@
     {
         try
         {
-            var extra = ConferenceRoomService.WithPartiallyWritten(ConferenceRoomService.WithUndetermined(
+            var extra = ConferenceRoomService.WithApplyFacts(ConferenceRoomService.WithUndetermined(
                 ConferenceRoomService.WithRefusal(
                     ConferenceRoomService.WithAttributesConfirmed(
                         ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
@@ -2090,7 +2090,7 @@
     {
         try
         {
-            var extra = ConferenceRoomService.WithPartiallyWritten(ConferenceRoomService.WithUndetermined(
+            var extra = ConferenceRoomService.WithApplyFacts(ConferenceRoomService.WithUndetermined(
                 ConferenceRoomService.WithRefusal(
                     ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
                     refusedAt),

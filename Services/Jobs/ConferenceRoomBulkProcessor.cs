@@ -340,7 +340,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         try
         {
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, actionAudit, target, false, job.Ticket ?? "",
-                errorDetail: refusal, extra: ConferenceRoomService.WithPartiallyWritten(
+                errorDetail: refusal, extra: ConferenceRoomService.WithApplyFacts(
                     ConferenceRoomService.WithRefusal(null, ConferenceRoomService.TicketRefusalStep), null));
         }
         catch (Exception ex)
@@ -367,7 +367,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
-                extra: Filed(ConferenceRoomService.WithPartiallyWritten(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
+                extra: Filed(ConferenceRoomService.WithApplyFacts(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
                     attributesConfirmed), refusedAt), undetermined), applied), outcome), cancelled));
         }

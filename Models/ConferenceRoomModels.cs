@@ -389,6 +389,14 @@ public class RoomOperationResult
     // What a Room Type apply that reached its writes came to, each kind of outcome apart. Null for an apply refused or
     // failed before any write, and for a Room Finder apply, whose message says it.
     public RoomWriteTally? Tally { get; set; }
+
+    // What the apply found already in place rather than wrote, as the result says it: a calendar permission Exchange
+    // answered was there, a removal it answered was not needed, a room already on its room list - or found on it after
+    // an add whose outcome is not known. Null when nothing was. It never makes a success anything else.
+    public string? AlreadyInPlace { get; set; }
+
+    // The kinds of what AlreadyInPlace says, from a closed list: CalendarPermission, PermissionRemoval, RoomListMembership.
+    public List<string> AlreadyInPlaceKinds { get; } = [];
 }
 
 /// <summary>

@@ -475,6 +475,16 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
         Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
         Assert.Contains("SUCCESS", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+        // The membership was found, not made: the success says so in the result's message (a job's row keeps it), the
+        // audit row's closed list and the mail's own row - and stays a success.
+        Assert.Equal(step.Error, banner.AlreadyInPlace);
+        Assert.EndsWith($" {step.Error}", banner.Message, StringComparison.Ordinal);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal([ConferenceRoomService.RoomListMembershipInPlace],
+            row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray().Select(e => e.GetString()));
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        Assert.Equal(step.Error, details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
     }
 
     [Fact]

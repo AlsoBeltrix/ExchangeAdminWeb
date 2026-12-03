@@ -352,8 +352,9 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Empty(f.Rooms.FinderCalls);
         f.Audit.Received().LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetMetadata_Bulk",
             "ghost@x", false, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(), newValues: Arg.Any<Dictionary<string, object?>?>(),
-            // A refused row wrote nothing: its only extra field is partiallyWritten, false.
-            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && e.Count == 1 && Equals(e[ConferenceRoomService.PartiallyWrittenAuditKey], false)));
+            // A refused row wrote nothing and found nothing in place: its only extra fields say so.
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && e.Count == 2 && Equals(e[ConferenceRoomService.PartiallyWrittenAuditKey], false)
+                && ((string[])e[ConferenceRoomService.AlreadyInPlaceAuditKey]!).Length == 0));
     }
 
     [Fact]
