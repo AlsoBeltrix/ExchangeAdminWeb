@@ -1409,9 +1409,11 @@ Room mailbox metadata configuration and booking policy management.
   re-checked", never a denial. No protected-principal check applies to Conference Rooms.
 - **Where the room type tag is written.** Applying a type writes the tag `RoomType:<type>` (Exchange's `CustomAttribute9`)
   besides the booking policy, calendar permissions and time zone. For a room that is not synced the tag goes to Exchange
-  Online right after the booking policy and before the permissions and time zone, so an apply that stops at one of those
-  leaves the tag written and its result says so ("Written before that: the booking policy, the room type tag, ...
-  Not written: ..."); a synced room's tag is written last, on-premises. Where the tag goes is decided per room from what
+  Online right after the booking policy and before the permissions and time zone. When Exchange Online accepted the tag
+  write, an apply that stops at one of those leaves the tag written and its result says so ("Written before that: the
+  booking policy, the room type tag, ... Not written: ..."); a refused tag write is a failed step, the apply goes on,
+  and the result lists the tag as not written; and a removal of the existing permissions that stops the apply does so
+  before the booking policy and the tag are sent. A synced room's tag is written last, on-premises. Where the tag goes is decided per room from what
   Exchange reported when the room was bound:
   - *A room that is not synchronized from on-premises:* the tag goes to Exchange Online with `Set-Mailbox`, together
     with the type's mail tip when the type has one. A type with no mail tip sends the tag alone; a mail tip the room
@@ -1534,8 +1536,9 @@ Room mailbox metadata configuration and booking policy management.
   - *Where no on-premises Exchange server is set at all* - `OnPremExchange:ServerUri` is empty; it is a deployment
     setting in the instance's `appsettings.json` (`deploy.ps1 -OnPremServerUri`), and Admin Settings has no field for
     it - the mail tip of a synced room is **not managed here**: on-premises Exchange is not asked, and nothing of the
-    tip is read or written. That is decided from the setting alone, as the page read it when it was opened (a job:
-    when its run began) - a changed setting applies from the next page load or job - and is not "not checked". A
+    tip is read or written. That is decided from the setting alone, as the page's session read it when it began (a job:
+    when its run began) - a changed setting applies from a full reload of the page (a new session of it; returning to
+    the page within the same session can keep the old value) or the next job - and is not "not checked". A
     room type that has no mail tip is then a success, and the result, the step "Mail tip on-premises" and the
     on-premises mail tip row say in one sentence: "The mail tip is not managed here, because no on-premises Exchange
     server is set (OnPremExchange:ServerUri): Exchange Online currently shows <its copy>, and a mail tip left from an
