@@ -884,8 +884,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
 
         var notice = AdminNotification(email);
-        Assert.Equal(side + "SetOutOfOffice_Scheduled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        OutOfOfficeOnPremTests.AssertMailedNotConfirmed(notice, side + "SetOutOfOffice_Scheduled" + PermissionChangeNotifier.UnconfirmedSuffix, Ticket);
         Assert.Equal(Ticket, notice[4]);
         Assert.Equal(said, notice[6]);
         Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendOofNotificationAsync));

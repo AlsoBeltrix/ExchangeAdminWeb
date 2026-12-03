@@ -442,7 +442,7 @@ lives first, and reads or writes on that side.
   not be made, `ProtectedPrincipalCheck` for a protected mailbox the operator may no longer service; a refusal found
   after the first check also carries `foundAtRecheck` `true`. No mail is sent for a refusal.
 - **Mail:** the administrators are mailed for every change that reaches the write; the action starts `OnPrem_` for an
-  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome or `_PARTIAL` for a change in place with a
+  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome (mailed NOT CONFIRMED) or `_PARTIAL` for a change in place with a
   difference. The mailbox owner is mailed for a change that succeeded and, for a change in place with a difference,
   when the auto-reply is in the state asked for - then with what is in place, a schedule with the window in place.
   The owner's notice goes to the primary address of the mailbox that was checked and written, never to the address
@@ -3433,7 +3433,8 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
   Permissions send Target Mailbox, Affected User and Permission Type (for a CSV run: "Bulk Operation", the file and its
   row count). A change or run whose only outcomes not done are not known is NOT CONFIRMED under its own action; one with
   a failure beside them is FAILED as `<action>_UNCONFIRMED` - except MFA Reset, whose reset with any method not
-  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not. A Mailbox Permissions change in which Exchange answered a
+  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not, and Out of
+  Office, whose one write of unknown outcome is NOT CONFIRMED as `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a
   right as already as asked adds a Changes row: "No change was made" when that is every right, otherwise which rights
   were changed and which were not
 - One administrator mail keeps its own subject: the Send As follow-up, sent when only one side of a Send As change on a

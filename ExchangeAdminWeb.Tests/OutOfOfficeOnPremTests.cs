@@ -709,9 +709,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal(shown.Message, row.GetProperty("error").GetString());
         Assert.Equal(Cloud.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
-        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        AssertMailedNotConfirmed(Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync))),
+            "SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
@@ -742,10 +741,23 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal("Undetermined", row.GetProperty("result").GetString());
         Assert.Equal(shown.Message, row.GetProperty("error").GetString());
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
-        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        AssertMailedNotConfirmed(Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync))),
+            "SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    /// <summary>
+    /// The administrators' mail as it is sent - its subject and its Status row - says NOT CONFIRMED under
+    /// <paramref name="action"/>: never FAILED for a change that may have been made.
+    /// </summary>
+    internal static void AssertMailedNotConfirmed(object?[] notice, string action, string ticket = Ticket)
+    {
+        Assert.Equal(action, notice[2]);
+        var (subject, body) = EmailService.ModuleNotificationMail((string)notice[0]!, (string)notice[1]!, (string)notice[2]!,
+            (bool)notice[3]!, (string)notice[4]!, (IReadOnlyDictionary<string, string>)notice[5]!, (string?)notice[6], (bool)notice[7]!);
+        Assert.Equal($"[Admin] {action} - NOT CONFIRMED - Ticket #{ticket}", subject);
+        Assert.Contains("<tr><td>Status</td><td>NOT CONFIRMED</td></tr>", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", subject + body, StringComparison.Ordinal);
     }
 
     // ---- a state Exchange did not report -----------------------------------------------------------
@@ -1234,8 +1246,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
 
         var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("OnPrem_SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        AssertMailedNotConfirmed(notice, "OnPrem_SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
         Assert.Equal(shown.Message, notice[6]);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
