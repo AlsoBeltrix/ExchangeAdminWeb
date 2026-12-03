@@ -218,6 +218,10 @@ function Assert-ConfigDbToolSucceeded {
     per-instance default, where a missing database just means a first start has not happened).
     Strict-mode safe: never dereferences a property that is not there.
 
+    The key is read as the app's JSON configuration reads it: a Path property inside a ConfigStore
+    object, or a top-level property named ConfigStore:Path, names compared case-insensitively. A
+    file that carries both spellings THROWS, as the app's JSON provider refuses a duplicate key.
+
     A set value must be an absolute local path (cdt-17): anything else THROWS, naming the value and
     the file, so no caller tests for, backs up or checks a file the app would never open. An
     accepted value comes back with its forward slashes turned into backslashes (cdt-30), so every
@@ -242,13 +246,20 @@ function Get-ConfigStorePathSetting {
     }
     if ($null -eq $json) { return $null }
 
+    # PSObject.Properties looks names up case-insensitively, as the app's configuration does.
+    $found = @()
     $section = $json.PSObject.Properties['ConfigStore']
-    if ($null -eq $section -or $null -eq $section.Value) { return $null }
+    if ($null -ne $section -and $null -ne $section.Value) {
+        $nested = $section.Value.PSObject.Properties['Path']
+        if ($null -ne $nested) { $found += $nested }
+    }
+    $found += @($json.PSObject.Properties | Where-Object { $_.Name -ieq 'ConfigStore:Path' })
+    if ($found.Count -gt 1) {
+        throw "$appsettings names ConfigStore:Path more than once ($(@($found | ForEach-Object { if ($_.Name -ieq 'Path') { 'ConfigStore.Path' } else { $_.Name } }) -join ' and ')). The app refuses a duplicate configuration key at startup, so it cannot be told which database it would open; keep one of them. Nothing was changed."
+    }
+    if ($found.Count -eq 0) { return $null }
 
-    $pathProperty = $section.Value.PSObject.Properties['Path']
-    if ($null -eq $pathProperty) { return $null }
-
-    $value = [string]$pathProperty.Value
+    $value = [string]$found[0].Value
     if ([string]::IsNullOrWhiteSpace($value)) { return $null }
     $value = $value.Trim()
     Assert-ConfigStorePathValue -Value $value -AppSettingsPath $appsettings

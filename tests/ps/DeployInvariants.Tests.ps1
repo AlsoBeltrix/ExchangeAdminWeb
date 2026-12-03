@@ -4115,6 +4115,45 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
         }
     }
 
+    It 'the one reader takes ConfigStore:Path in either spelling the app''s JSON configuration accepts, and refuses both at once' {
+        $cases = [ordered]@{
+            '{"ConfigStore":{"Path":"D:/shared/a.db"}}' = 'D:\shared\a.db'
+            '{"ConfigStore:Path":"D:/shared/b.db"}'     = 'D:\shared\b.db'
+            '{"configstore:PATH":"D:/shared/c.db"}'     = 'D:\shared\c.db'
+            '{"configStore":{"path":"D:/shared/d.db"}}' = 'D:\shared\d.db'
+            '{"ConfigStore:Path":null}'                 = $null
+            '{"ConfigStore":{},"Other:Path":"D:/x.db"}' = $null
+        }
+        $i = 0
+        foreach ($json in $cases.Keys) {
+            $folder = Join-Path $TestDrive "reader$i"; $i++
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $folder 'appsettings.json') -Value $json
+            Get-ConfigStorePathSetting -PublishPath $folder | Should -Be $cases[$json] -Because $json
+        }
+        foreach ($json in '{"ConfigStore":{"Path":"D:/a.db"},"ConfigStore:Path":"D:/b.db"}', '{"ConfigStore":{"Path":"D:/a.db"},"configstore:path":"D:/a.db"}') {
+            $folder = Join-Path $TestDrive "reader$i"; $i++
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $folder 'appsettings.json') -Value $json
+            { Get-ConfigStorePathSetting -PublishPath $folder } | Should -Throw -ExpectedMessage '*names ConfigStore:Path more than once*The app refuses a duplicate configuration key*' -Because $json
+            { Resolve-ConfigDbPath -PublishPath $folder } | Should -Throw -ExpectedMessage '*more than once*'
+        }
+    }
+
+    It 'deploy.ps1''s check, driven through the real reader, refuses a top-level ConfigStore:Path inside the site folder' {
+        $s = Get-ScriptUnderTest 'deploy.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
+        . ([scriptblock]::Create((Find-FunctionDefinition $s 'Write-Fail').Extent.Text))
+        $site = Join-Path $TestDrive 'real reader site'
+        New-Item -ItemType Directory -Path $site -Force | Out-Null
+        $db = Join-Path $site 'data\live.db'
+        Set-Content -LiteralPath (Join-Path $site 'appsettings.json') -Value (@{ 'ConfigStore:Path' = $db } | ConvertTo-Json)
+        $servingFolder = $site; $PublishPath = $site
+        $null = $servingFolder, $PublishPath
+        { . $block 6>$null } | Should -Throw -ExpectedMessage "The config database '$db' is inside '$site'*Nothing was deployed."
+    }
+
     It 'Get-ConfigDbMirrorRefusal refuses a database the mirror would purge, and only that' {
         foreach ($inside in "$Site\exchangeadmin.db", "$Site\data\exchangeadmin.db", "$Site/data/x.db", "$Site\app\..\data\x.db", "$Site\configs\x.db") {
             Get-ConfigDbMirrorRefusal -DbPath $inside -SiteFolder "$Site\" | Should -Match "is inside '.*site\\' and outside its config and logs folders" -Because "'$inside' would be purged"

@@ -64,15 +64,17 @@ Notepad.
 
 | `ConfigStore:Path` in that instance's `appsettings.json` | Database used |
 |---|---|
-| Set (the normal arrangement) | That path — **one file, both instances** |
+| Set (the normal arrangement), as a `Path` inside a `ConfigStore` object or as a top-level `"ConfigStore:Path"` property (names in any case, as the app reads them) | That path — **one file, both instances** |
+| Set in both spellings at once | None: the app refuses a duplicate key at startup, and every ops script refuses the file |
 | Absent | That instance's own `<PublishPath>\config\exchangeadmin.db` |
 | Unreadable (`appsettings.json` there but locked, denied or not valid JSON) | None: every ops script **refuses** ("Cannot read ... Refusing to fall back") rather than back up or check the instance's own file, which would be the wrong one (sweep item 37) |
 
 Find it before you touch anything:
 
 ```powershell
-# What this instance is actually configured to open
-(Get-Content D:\inetpub\ExchangeAdminWeb\appsettings.json | ConvertFrom-Json).ConfigStore.Path
+# What this instance is actually configured to open (either spelling of the key)
+Import-Module .\tools\SqliteConfigBackup.psm1
+Get-ConfigStorePathSetting -PublishPath D:\inetpub\ExchangeAdminWeb
 ```
 
 Three consequences, all of which have bitten:
