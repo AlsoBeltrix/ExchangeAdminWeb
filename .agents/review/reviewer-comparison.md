@@ -2587,3 +2587,53 @@ checked against the code at 22fb2abc; the branch stays unmerged:
 Supervisor: repairs go to the same agent. Because this is the PROD promotion and the repair redoes two of
 the four items, the repaired branch gets ONE more Codex pass before it merges (an exception to the spend
 rule, which would record a repair unreviewed).
+
+SECOND PASS, package T repaired (2026-12-03; base 3ae3b5e3 .. head 0c6d90b2; verbatim
+`.agents/review/promotion-recovery-r2-codex-2026-12-03.md`). NOT CLEAN: 2 HIGH, 6 MEDIUM, 3 LOW. The four
+original defects and the first pass's findings are reported sound; what is new sits in the settings undo the
+supervisor asked for and in the printed manual command:
+- HIGH (ADMITTED): the settings undo sits inside the "backup folder exists" branch, so a backup folder gone
+  mid-run leaves dev's settings on prod though the original bytes were in memory.
+- HIGH (ADMITTED): the manual robocopy command printed in the verdict is not safe to paste for a path
+  holding `$` or an apostrophe, and lacks the bounded retries.
+- MEDIUM (ADMITTED): the write-attempted flag is set before a copy that can return without copying; two
+  probes outside any catch can lose the verdict; the database exclusion by leaf name matches a same-named
+  file anywhere in the tree; a stale static guard (`$verifiedDb`) and a test that supplies the decision it
+  claims to verify. MEDIUM (NOT REPAIRED, second time raised): a robocopy that cannot be launched.
+- LOW (ADMITTED): messages can name an artifact that has since gone; the dry-run line and README inexact.
+Supervisor: every finding of both passes is in code that exists only because prod's settings file is put
+back from memory. THE DESIGN IS REPLACED, not patched a third time: no in-memory copy, no undo block, no
+flag in the writers. The rollback is one mirror whose exclusions say everything - the settings files are
+excluded unless this run was told to replace them (`-CopyAppSettings`) and had reached that step, in which
+case they come back from the backup as on master; the database backup excluded by its full path; complete
+only if the mirror succeeded and the settings file that was there is still a file; the verdict in words, no
+command to paste. One fresh agent, then ONE last Codex pass. If that pass has a finding that stands as
+HIGH, the branch stays unmerged and the question goes to the owner (`.agents/state.md`, open decisions).
+
+## Package V, merge f4d237a7 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base b25a5af6 .. head
+f4d237a7; one general pass (the range changes who a refusal is recorded under, not any write). Verbatim:
+`.agents/review/queue-v-codex-2026-12-03.md`. 1 HIGH, 4 MEDIUM, 5 LOW. Triage against the code:
+- 1 (HIGH, ADMITTED): the account's name is read from the live identity AFTER the bounded ask returns, in
+  the shared ask and the shared send. A name read that throws (a Windows identity can) now escapes the check;
+  at Cloud Password Reset's re-check before the write that is reported as "sent to Entra ID but no response
+  came back" for a write never sent. A name read that blocks is outside the ask's time limit.
+- 2 (MEDIUM, ADMITTED): Group Management and Self-Service Groups use the new actor also for a batch
+  member's RE-ask, so a member row can name an account that never clicked (or "Unknown") while the batch
+  row names the clicker. Only a first-ask refusal takes the new actor.
+- 3 (MEDIUM, ADMITTED as LOW in effect): a read that answers during the timeout's log call can still
+  supply the name. The name would be the true one; repaired if contained, else the comment made exact.
+- 4 (MEDIUM, ADMITTED) and 9 (LOW, ADMITTED): with no circuit address, a refusal row pairs the clicker's
+  name with the page-opener's cached address; and the tripwire's pattern can be dodged and fails a
+  legitimate spelling. Repair: one method on the client-info service gives the audit address for an
+  account; pages call it and never the by-name cache; the tripwire becomes "no page calls the cache".
+- 5 (MEDIUM, ADMITTED): README says every row's user is the account the click's check read; a SUCCESSFUL
+  row on Cloud Password Reset (and possibly other pages) still names the account that opened the page.
+  README made exact; the success rows are their own queued item, not changed here.
+- 6 (LOW, ADMITTED): the send reads the account from a property on the authority that a second ask can
+  overwrite. 7 (LOW, ADMITTED): a whitespace-only name is recorded as a blank actor. 8 (LOW, ADMITTED):
+  Event Log undo writes "unknown" where README documents "Unknown".
+- 10 (LOW, NOT A DEFECT): the base version was bumped to 2.37.78 in the commit after the merge (3c6a7a3d),
+  outside the reviewed range.
+Supervisor: one Opus repair agent on `fix/queue-v-repairs`; no further Codex pass (spend rule).
