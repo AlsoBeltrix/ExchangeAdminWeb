@@ -1964,8 +1964,7 @@
     /// What the admin is told, null when it was saved; and whether the operator's permission was refused at its ask, which
     /// stops the save there.
     /// </returns>
-    private async Task<(string? Failure, bool PermissionRefused)> SaveDirectoryReadSecretAsync(
-        string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
+    private async Task<(string? Failure, bool PermissionRefused)> SaveDirectoryReadSecretAsync(string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
     {
         try
         {
@@ -2044,8 +2043,7 @@
     /// section, as <see cref="SaveDirectoryReadSecretAsync"/> does for the directory-read one. Null when it was saved;
     /// otherwise what the admin is told.
     /// </summary>
-    private async Task<(string? Failure, bool PermissionRefused)> SaveGraphReadSecretAsync(
-        string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
+    private async Task<(string? Failure, bool PermissionRefused)> SaveGraphReadSecretAsync(string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
     {
         try
         {
