@@ -20,9 +20,9 @@ at the tip.
 
 - Base app version 2.37.82 since `b834b1ea` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13827 passed, AGENT-RUN on `a63f73a3` (package FF, test code only,
-  with master merged in; merged as `e68e1da6`, merged tree equal to that tip); Release build 17 warnings, 0
-  errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13836 passed, SUPERVISOR-RUN on `07286d79` (package DD with master
+  merged in; merged as `53ffa245`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
+  diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -430,6 +430,15 @@ Packages X, Z, V and V2:
 117. [same] Module Config's Verify reports Migration's excluded groups and the Attribute Editor's search bases
      as before.
 118. [same] a Defender secret that cannot be read shows "configured vault client".
+119. [package DD, `53ffa245`] a Conference Rooms Room Type apply on a test room where one Exchange Online step
+     fails after the booking policy: the mail subject reads "- PARTIAL -" and its body counts written, already
+     in place, not confirmed, failed or refused and not attempted apart; the audit row has `result` Failed,
+     `partiallyWritten` true and an `alreadyInPlace` list - and Splunk receives the two new fields as a boolean
+     and an array.
+120. [same] a Room Finder row whose room is already on its room list: the job row ends with the "already on the
+     list" sentence and the audit row has `alreadyInPlace` holding `RoomListMembership`.
+121. [same] a CSV job cancelled part-way: its mail says PARTIAL and its summary says how many rows were not
+     attempted.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -824,12 +833,11 @@ Migration:
 Conference Rooms:
 - A stored blank mail tip setting reads as blank though the field help says blank uses the built-in text; README
   and a test say a stored blank means no tip - help and README disagree, so it is OWNER DECISION 6 (section 3).
-- IN FLIGHT as package DD (section 8). Administrator mails for a run that wrote part (package BB stopped on it,
-  `84a8c7e2`; its reviews rate it HIGH): a single apply's mail
-  says FAILED or NOT CONFIRMED even when it wrote part; a job with some rows written and some failed is mailed
-  FAILED; the job summary does not count rows not attempted. The banner is already right. Repairing it changes
-  the shared test harness's reading of administrator notices and about 30 expectations - queued as its own
-  package (the agent's unapplied attempt is `qbb-item3-partial.patch` in the session scratchpad).
+- REPAIRED in package DD (`53ffa245`): a part-written apply or job is mailed PARTIAL (with NOT CONFIRMED beside
+  an unknown outcome), its audit row keeps the three result values and carries `partiallyWritten` and
+  `alreadyInPlace`, refused and not-attempted are said apart. Left by it: the Room Finder's own results carry
+  no per-kind counts in a single-room mail (only the job notice counts rows); two new mail labels exist only
+  here ("PARTIAL - NOT CONFIRMED", "FAILED - NOT CONFIRMED").
 - A page result that is green for a room "not managed here" (rounds 4 and 5 review LOW; documented in README;
   left - changing it is the owner's).
 - The on-premises room-list add passes the group's domain name as `-Server`, so Windows picks any controller of
@@ -973,13 +981,15 @@ As of `ef66da3b`.
   `1a7abc5c..84a8c7e2`) returned NOT CLEAN, the two passes agreeing
   (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): its six
   repairs MERGED as `13452261` (Conference Rooms 2.22.12; UNREVIEWED - gates and guard proofs only).
-  IN FLIGHT, package DD (one Opus agent, `fix/queue-dd-cr-partial`, worktree `qdd`, `brief-qdd.md`, dispatched
-  from `13452261`; a new change - one blind review and the write pass after it merges): a part-written
-  Conference Rooms apply
-  is mailed PARTIAL through the existing notice states; its audit row keeps the three published result values
-  and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
-  success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
-  administrator notices changes with it. Package CC's review on its branch returned NOT CLEAN
+  Package DD MERGED as `53ffa245` (Conference Rooms 2.22.13; no base version change - module code and one
+  test harness): a part-written Conference Rooms apply or job is mailed PARTIAL through the existing notice
+  states; its audit row keeps the three published result values and says `partiallyWritten` (a boolean) and
+  `alreadyInPlace` (a closed list) in fields of their own on every apply row; refused and not-attempted are
+  said apart; about thirty existing expectations moved from FAILED to PARTIAL and to the new wording (listed in
+  the token log's entry and the agent's hand-back). A safety check flagged its agent for audit tampering while
+  it worked: the supervisor compared base and tip - no audit call was removed and the shared audit and mail
+  services are untouched (a false alarm from editing audit-row code). Its ONE blind review (general `qdd` and
+  the write pass `qdd-writes`, range `8bd82179..53ffa245`) is running. Package CC's review on its branch returned NOT CLEAN
   (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): its nine repairs were made and
   package CC MERGED as `57883a68` (PowerShell and documents only; no app version change; Pester 752). Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
   Event Log 1.5.14, MFA Reset 1.6.22; no base version change): the two report pages keep their own check and
@@ -1010,7 +1020,10 @@ As of `ef66da3b`.
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
   progress-wiring scans prove they found what they scan; the account-switch fixture reaches the on-premises
   prompt. No strengthened test failed against today's code. Reported, not repaired: nine pages draw the result
-  banner by hand (section 5). Its ONE blind review (general `qff`, range `421f177d..e68e1da6`) is running.
+  banner by hand (section 5). Its ONE blind review (general `qff`, range `421f177d..e68e1da6`) returned NOT CLEAN
+  (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): nine
+  repairs, all in test code, are with a fresh agent on `fix/queue-ff-repairs` (worktree `qffr`,
+  `brief-qff-repairs.md`); five findings about spellings the text-matching tripwires still miss are left.
 - IN FLIGHT (dispatched 2026-12-03 from `e68e1da6`, one Opus agent): package FF's unfinished item, the four
   load-sensitive tests, `fix/queue-ff-load-tests` (worktree `qff6`, item 6 of `brief-qff.md`), test code only.
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
@@ -1277,7 +1290,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `a63f73a3` (merged as `e68e1da6`): 13827 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `07286d79` (merged as `53ffa245`): 13836 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
