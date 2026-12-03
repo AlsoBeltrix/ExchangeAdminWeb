@@ -640,8 +640,10 @@ internal sealed class MigrationStubExchange : IDisposable
     }
 
     // aud-a23r. A forest: Get-ADForest reports ForestCatalogs and ForestDomains. A user search on a catalog (a server on port
-    // 3268) answers every domain's users as the catalog's partial copy - no memberOf - and one on a domain answers that
-    // domain's only; a read by DN answers on the DN's own domain only. Get-ADGroup answers, on a domain, the groups that
+    // 3268) with an empty -SearchBase answers every domain's users as the catalog's partial copy - no memberOf; with no base
+    // it starts at the catalog's own domain partition, as the AD cmdlets do, and answers only the host's domain's (the
+    // first of ForestDomains, the catalog's own). One on a domain answers that domain's only; a read by DN answers on the
+    // DN's own domain only. A search that states a base is recorded with it. Get-ADGroup answers, on a domain, the groups that
     // domain holds under the identity, else the AD module's not-found; Failures["Get-ADGroup <identity> @<domain>"] fails one
     // domain's. A call that names no server is the host's domain's, the first of ForestDomains.
     private static readonly (string Name, string Parameters, string Answer)[] DirectoryStubs =
@@ -650,8 +652,10 @@ internal sealed class MigrationStubExchange : IDisposable
         ("Get-ADForest", "", """
             [pscustomobject]@{ GlobalCatalogs = @($ForestCatalogs); Domains = @($ForestDomains) }
             """),
-        ("Get-ADUser", "[string] $Filter, [string] $LDAPFilter, [object] $Properties, [string] $Server, [string] $Identity", """
-            $null = $DirectoryCalls.Add("Get-ADUser -Server $Server $(if ($Identity) { $Identity } elseif ($LDAPFilter) { $LDAPFilter } else { $Filter })")
+        ("Get-ADUser", "[string] $Filter, [string] $LDAPFilter, [object] $Properties, [string] $Server, [string] $Identity, [string] $SearchBase", """
+            $stated = $PSBoundParameters.ContainsKey('SearchBase')
+            $null = $DirectoryCalls.Add("Get-ADUser -Server $Server$(if ($stated) { " -SearchBase '$SearchBase'" }) $(if ($Identity) { $Identity } elseif ($LDAPFilter) { $LDAPFilter } else { $Filter })")
+            $wholeForest = $stated -and $SearchBase -eq ''
             if ($Identity) {
                 foreach ($rows in $DirectoryUsers.Values) { foreach ($row in $rows) {
                     if ([string]$row.DistinguishedName -ieq $Identity -and (Get-StandInDomain ([string]$row.DistinguishedName)) -ieq $Server) { return $row }
@@ -674,7 +678,11 @@ internal sealed class MigrationStubExchange : IDisposable
                 $rows = @($DirectoryUsers[$upn])
             }
             foreach ($row in $rows) {
-                if ($Server -like '*:3268') { [pscustomobject]@{ UserPrincipalName = $row.UserPrincipalName; DistinguishedName = $row.DistinguishedName } }
+                if ($Server -like '*:3268') {
+                    if ($wholeForest -or (Get-StandInDomain ([string]$row.DistinguishedName)) -ieq [string]$ForestDomains[0]) {
+                        [pscustomobject]@{ UserPrincipalName = $row.UserPrincipalName; DistinguishedName = $row.DistinguishedName }
+                    }
+                }
                 elseif ((Get-StandInDomain ([string]$row.DistinguishedName)) -ieq $scope) { $row }
             }
             """),
@@ -855,7 +863,7 @@ internal sealed class MigrationStubExchange : IDisposable
     private static string Stub(string name, string parameters, string answer, string? label = null) => $$"""
         [CmdletBinding()]
         param({{parameters}})
-        $switches = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Identity', 'BatchId', 'ResultSize', 'IncludeReport', 'ErrorAction', 'Confirm', 'Name', 'CSVData', 'TargetDeliveryDomain', 'AutoStart', 'AutoComplete', 'SenderAddress', 'Reason', 'Filter', 'LDAPFilter', 'Properties', 'SourceEndpoint', 'TargetEndpoint', 'TargetDatabases', 'NotificationEmails', 'Server', 'AccessRights', 'Trustee', 'InputObject' } | ForEach-Object { " -$_" }) -join ''
+        $switches = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Identity', 'BatchId', 'ResultSize', 'IncludeReport', 'ErrorAction', 'Confirm', 'Name', 'CSVData', 'TargetDeliveryDomain', 'AutoStart', 'AutoComplete', 'SenderAddress', 'Reason', 'Filter', 'LDAPFilter', 'Properties', 'SourceEndpoint', 'TargetEndpoint', 'TargetDatabases', 'NotificationEmails', 'Server', 'SearchBase', 'AccessRights', 'Trustee', 'InputObject' } | ForEach-Object { " -$_" }) -join ''
         $step = '{{label ?? name}}' + $switches
         $null = $Calls.Add(("$step $Identity").Trim())
         if ($null -ne $Behaviour -and $null -ne $Behaviour["Cancel $step"]) { $Behaviour["Cancel $step"].Cancel() }
