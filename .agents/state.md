@@ -989,7 +989,12 @@ As of `ef66da3b`.
   right, with new tests: Out of Office's rows after its second ask; Named Locations' name box. Left: an
   unreachable lost-answer branch in Out of Office's cloud write (defence only); Recipient Lookup holds its own
   copy of the browser-zone read (display only). Its ONE blind review (general `qee` and the write pass
-  `qee-writes`, range `b42d195d..71f917bd`) is running.
+  `qee-writes`, range `b42d195d..71f917bd`) returned NOT CLEAN, the two passes agreeing
+  (`.agents/review/queue-ee-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE EE"): eight
+  repairs are with the same agent on `fix/queue-ee-repairs` (worktree `qee2`), the first an older defect the
+  review surfaced - an Out of Office change whose answer was lost is mailed FAILED where README says NOT
+  CONFIRMED; two of them touch shared files (one log call each), so the base version is bumped at the merge.
+  No further pass after them.
 - IN FLIGHT (dispatched 2026-12-03 from `b834b1ea`, one Opus agent): package FF, `fix/queue-ff-tests` (worktree
   `qff`, `brief-qff.md`), TEST CODE ONLY - the refusal-log scan sees wrapped returns; the held-await shape in
   the "while in flight" tests; tripwires that match however a call is spelled; source scans that cannot fail;
