@@ -2915,6 +2915,19 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   at once by leaving the page still leaves its audit row; Out of Office opened by a user without the
   permission; a Mailbox or Calendar change made while the signed-in account switches; a Migration mailbox
   action whose sign-in fails mails the administrators.
+  (ep) PACKAGE Z's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 3 HIGH / 4 MEDIUM / 2 LOW, the write
+  pass's three the same; verbatim `.agents/review/queue-z-codex-2026-12-03.md`). MASTER 2.37.75 CARRIES THESE
+  UNTIL THE REPAIR MERGES - Comms-10k, Migration, Out of Office and the two permission pages are not ready for
+  the dev deployment before it does. Admitted: after a Comms-10k submission whose outcome is not known the
+  page still says the list has not changed and to re-upload; the change event's reporting can still throw out
+  of `Enqueue`, `CancelJob` and `DeleteJob` after their commit, so other submitters record a failure while the
+  job runs and a committed cancel or delete is audited as failed; the new Migration mail says FAILED for a
+  command the audit files `Undetermined`; Out of Office hands a second-read principal to its validator; the
+  permission pages validate with the first ask's principal (stale group claims after a reconnect as the same
+  account) and two on-premises handlers record an account-change refusal without its fields; a recovered
+  Comms-10k job id can be shown to another operator. REPAIR DISPATCHED: one Opus agent, branch
+  `fix/queue-z-repairs`, worktree `qzr`, `brief-qz-repairs.md`, six items. No further Codex pass (spend rule).
+  IN FLIGHT NOW: package X's repairs (`qxr`, in its final gates) and package Z's repairs (`qzr`).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
