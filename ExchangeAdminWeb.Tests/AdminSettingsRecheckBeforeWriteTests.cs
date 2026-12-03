@@ -98,6 +98,28 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
     }
 
+    // Another administrator sets the level while this save's last ask is held: the row's "from" is the level the write
+    // replaced, not the one in effect before the ask.
+    [Fact]
+    public async Task ALogLevelSave_RecordsTheLevelItsWriteReplaced_ChangedElsewhereDuringTheAsk()
+    {
+        var page = LevelChosen();
+        var calls = 0;
+        _h.Asking = _ =>
+        {
+            if (++calls == 2)
+                new AppSettingRepository(TestConfigStore.Create(_h.Root)).Set("extended_log_level", "Error");
+        };
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        Assert.Equal("Warning", _h.StoredLogLevel());
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("Error", Assert.Single(record.GetProperty("removed").EnumerateArray()).GetString());
+        Assert.Equal("Warning", Assert.Single(record.GetProperty("added").EnumerateArray()).GetString());
+    }
+
     // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
     // read, and carries the circuit's own address - not one looked up by the page-load account's name.
     [Fact]

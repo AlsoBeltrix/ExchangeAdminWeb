@@ -981,14 +981,11 @@
             }
 
             performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
-            var previousLevel = ExtendedLog.CurrentLevel;
-            // aud-a41. Its write runs off the circuit; the level is the one read above the yield.
+            // aud-a41. Its write runs off the circuit; the level is the one read above the yield. The write returns the level
+            // it replaced, which the record names: one changed elsewhere while this save waited is the one replaced.
             var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the log level is not a directory principal"));
-            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a log level save", () =>
-            {
-                ExtendedLog.SetLevel(level);
-                return true;
-            });
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a log level save",
+                () => ExtendedLog.SetLevel(level));
             if (sent.Refusal is { } refused)
             {
                 statusMessage = refused.Message;
@@ -997,6 +994,7 @@
                 return;
             }
 
+            var previousLevel = sent.Result!;
             try { Audit.LogSettingsChange(performedBy, ip, section, new[] { previousLevel }, new[] { level }); }
             catch { }
 
