@@ -499,9 +499,12 @@ $mirrorStarted = $false
 # dev's, so a rollback after it restores the settings files from the backup; in every other case the
 # rollback leaves them as they are (without -CopyAppSettings the step's only write is its last).
 $settingsStepReached = $false
-# Why the rollback did not complete, and whether that was prod's appsettings.json gone missing.
+# Why the rollback did not complete; whether its copy succeeded; and what the check of prod's
+# appsettings.json found afterwards (missing, or the error of a check that could not be made).
 $rollbackError = $null
+$rollbackCopySucceeded = $false
 $settingsMissingAtEnd = $false
+$settingsCheckError = $null
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -574,15 +577,33 @@ try {
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                     throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
                 }
-                # The app reads this file at start; without it prod would start on other settings.
-                if ($settingsFileAtStart -and -not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
-                    $settingsMissingAtEnd = $true
-                    throw "prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now"
-                }
-                $rolledBack = $true
+                $rollbackCopySucceeded = $true
             }
         } catch {
             $rollbackError = $_.Exception.Message
+        }
+        # The app reads this file at start; without it prod would start on other settings. It is
+        # checked whatever the rollback copy answered, and whether or not one ran, so that a copy
+        # that failed cannot hide a settings file that is gone. A check that fails is kept as such.
+        if ($settingsFileAtStart) {
+            try {
+                if (-not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) { $settingsMissingAtEnd = $true }
+            } catch {
+                $settingsCheckError = $_.Exception.Message
+            }
+        }
+        # The rollback is complete only when its copy succeeded and the settings file, if it was there
+        # at the start, is shown to be there still.
+        if ($rollbackCopySucceeded) {
+            if ($settingsMissingAtEnd) {
+                $rollbackError = "prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now"
+            } elseif ($settingsCheckError) {
+                $rollbackError = $settingsCheckError
+            } else {
+                $rolledBack = $true
+            }
+        }
+        if ($rollbackError) {
             try { Write-Host "  X  Rollback did not complete: $rollbackError" -ForegroundColor Red } catch { $null = $_ }
         }
 
@@ -662,9 +683,8 @@ if ($promotionFailed) {
                 $dbState = Get-RecoveryPathState -Path $prodDbBackup -PathType Leaf
                 ", and the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
             }
-            $settingsNote = if ($settingsMissingAtEnd) {
-                $backupSettings = "$backup\appsettings.json"
-                "Prod's appsettings.json, $prodAppSettings, is missing, and prod was started without it: put it back from the latest known-good production file, then recycle the pool. The backup's copy, $backupSettings, which $(Get-RecoveryPathState -Path $backupSettings -PathType Leaf), is from before this promotion and may be older than the last edit to it."
+            $settingsNote = if ($settingsMissingAtEnd -and -not $settingsReplaced) {
+                "Leave out its appsettings*.json files except appsettings.json, which prod is missing: put that one back as said below. This run did not change prod's other settings files, which may be newer."
             } elseif ($settingsReplaced) {
                 "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's.$(if (-not $settingsFileAtStart) { " Prod had no appsettings.json when this promotion started: remove the one this run created, $prodAppSettings." })"
             } else {
@@ -673,10 +693,29 @@ if ($promotionFailed) {
             "To put prod right by hand, first make sure app pool '$ProdAppPoolName' is stopped (its files are in use while it runs), then make prod's folder $prod match the backup folder $backup, which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$dbLeftOut. $settingsNote Start the pool again straight after."
         }
         $why = if ($rollbackError) { ": $rollbackError" } else { '' }
+        # Prod's appsettings.json, checked whatever the copies did. A copy of it is named only where
+        # the script can show one: the backup folder holds prod's file from before the mirror.
+        $settingsSaid = ''
+        if ($settingsMissingAtEnd -or $settingsCheckError) {
+            $backupSettings = "$backup\appsettings.json"
+            $backupSettingsState = Get-RecoveryPathState -Path $backupSettings -PathType Leaf
+            $copySaid = if ($backupSettingsState -eq 'is there') {
+                "A copy from before this promotion is at $backupSettings; it may be older than the last edit to prod's file."
+            } elseif ($backupSettingsState -eq 'is not there now') {
+                "This script holds no copy of it: $backupSettings is not there now."
+            } else {
+                "This script cannot show that it holds a copy of it: $backupSettings could not be checked."
+            }
+            $settingsSaid = if ($settingsMissingAtEnd) {
+                " Prod's appsettings.json, $prodAppSettings, is missing: put it back from the latest known-good production file, then recycle the pool. $copySaid"
+            } else {
+                " Whether prod's appsettings.json, $prodAppSettings, is still there could not be checked ($settingsCheckError): verify that it is. If it is missing, put it back from the latest known-good production file, then recycle the pool. $copySaid"
+            }
+        }
         # Said only when IIS confirmed the start; a start that failed or could not be confirmed is
         # said after this verdict, with its error.
         $poolSaid = if ($poolStartOutcome -eq 'Started') { " Prod's app pool '$ProdAppPoolName' was started again, so prod is now serving its folder as it is: part new build, part old, part restored." } else { '' }
-        "Promotion failed and automatic rollback did not complete$why. Prod may be in an inconsistent state. $howToRecover$poolSaid"
+        "Promotion failed and automatic rollback did not complete$why. Prod may be in an inconsistent state. $howToRecover$settingsSaid$poolSaid"
     }
 
     # Both facts, not whichever threw last.

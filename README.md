@@ -2621,9 +2621,11 @@ complete, prod is serving a folder that is part new build, part old, part restor
 says how to put it right by hand: make sure the pool is stopped before the copy, make prod's folder
 match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
 `config`, the database backup and - outside the `-CopyAppSettings` case above - the settings files,
-then start the pool again straight after; an `appsettings.json` that has gone missing (prod was
-started without it) must be put back from the latest known-good production copy and the pool
-recycled. A start that fails is reported with the verdict in one of two ways: when IIS confirms the
+then start the pool again straight after. Prod's `appsettings.json`, if it was there at the start,
+is checked whatever the rollback copy answered: one that has gone missing (prod was started without
+it) must be put back from the latest known-good production copy and the pool recycled - the error
+names the backup folder's copy only when the script can see it is there, and says when it holds
+none - and one whose presence could not be checked must be verified. A start that fails is reported with the verdict in one of two ways: when IIS confirms the
 pool is missing or not started, prod is down until it is started by hand; when the pool's state
 cannot be read after the start was asked for, its state is unknown and must be checked in IIS - it
 may be running. After a failure before the mirror,

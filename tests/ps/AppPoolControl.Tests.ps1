@@ -2563,13 +2563,25 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
 
         function Get-TIncompleteVerdict {
             # The verdict of a rollback that did not complete, built from a run's own paths.
-            param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings, [switch]$NoSettingsAtStart, [string]$SettingsNote)
+            param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings, [switch]$NoSettingsAtStart, [string]$SettingsNote, [string]$SettingsSaid)
             if (-not $SettingsNote) {
                 $SettingsNote = if ($CopySettings) { "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's." } else { "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer." }
                 if ($NoSettingsAtStart) { $SettingsNote += " Prod had no appsettings.json when this promotion started: remove the one this run created, $($Run.ProdSettings)." }
             }
-            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, first make sure app pool 'Prod' is stopped (its files are in use while it runs), then make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote Start the pool again straight after.$script:TStartedAgain"
+            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, first make sure app pool 'Prod' is stopped (its files are in use while it runs), then make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote Start the pool again straight after.$SettingsSaid$script:TStartedAgain"
         }
+
+        function Get-TSettingsSaid {
+            # What the verdict says of prod's appsettings.json when it is missing or could not be checked.
+            param($Run, [string]$CheckError, [string]$CopySaid)
+            if (-not $CopySaid) { $CopySaid = "A copy from before this promotion is at $($Run.Backup)\appsettings.json; it may be older than the last edit to prod's file." }
+            if ($CheckError) {
+                " Whether prod's appsettings.json, $($Run.ProdSettings), is still there could not be checked ($CheckError): verify that it is. If it is missing, put it back from the latest known-good production file, then recycle the pool. $CopySaid"
+            } else {
+                " Prod's appsettings.json, $($Run.ProdSettings), is missing: put it back from the latest known-good production file, then recycle the pool. $CopySaid"
+            }
+        }
+        $script:TExceptMissing = "Leave out its appsettings*.json files except appsettings.json, which prod is missing: put that one back as said below. This run did not change prod's other settings files, which may be newer."
     }
 
     It 'no -CopyAppSettings, the mirror fails: the binaries come back, and an edit made to appsettings.json after the backup survives byte for byte, unwritten' {
@@ -2644,16 +2656,38 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.SettingsPresent | Should -BeFalse
         $r.Binary | Should -BeExactly 'old build'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'prod is always started, and the verdict says it was started without its settings file'
-        $missing = "Prod's appsettings.json, $($r.ProdSettings), is missing, and prod was started without it: put it back from the latest known-good production file, then recycle the pool. The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), which is there, is from before this promotion and may be older than the last edit to it."
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsNote $missing)
-        $r.Thrown | Should -Not -Match 'Leave out its appsettings' -Because 'leaving the settings files out would leave the file the pool needs missing'
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsNote $script:TExceptMissing -SettingsSaid (Get-TSettingsSaid -Run $r))
+        $r.Thrown | Should -Not -Match 'Leave out its appsettings\*\.json files too' -Because 'leaving the settings files out would leave the file the pool needs missing'
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 
     It 'a check of the settings file that itself fails counts as not complete, and its error is in the verdict' {
         $r = Invoke-TPromotion -Mirror 'fails' -ProbeFails 'settings'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -DbNote ", and the config database backup $($r.DbBackup), which is there")
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsSaid (Get-TSettingsSaid -Run $r -CheckError "the check of $($r.ProdSettings) failed"))
+    }
+
+    It 'prod''s settings file is checked whatever the rollback copy answered, and a missing one is never left out of the recovery' {
+        $why = "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new"
+        $db = ', and the config database backup {0}, which is there'
+        # The file goes after the backup; the real settings step then refuses it, and the rollback's copy answers 8.
+        $r = Invoke-TPromotion -SettingsVanish $true -RollbackExit 8
+        $r.Output | Should -Match ([regex]::Escape("appsettings.json was not found: $($r.ProdSettings)")) -Because 'the real settings step met the missing file'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why $why -DbNote ($db -f $r.DbBackup) -SettingsNote $script:TExceptMissing -SettingsSaid (Get-TSettingsSaid -Run $r))
+        $r.Thrown | Should -Not -Match 'Leave out its appsettings\*\.json files too'
+        # The mirror fails, the file is gone, and the rollback's copy answers 8 or a crash's negative code.
+        foreach ($exit in 8, -1073741819) {
+            $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true -RollbackExit $exit
+            $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code $exit, so prod's binaries may be part old, part new" -DbNote ($db -f $r.DbBackup) -SettingsNote $script:TExceptMissing -SettingsSaid (Get-TSettingsSaid -Run $r))
+        }
+        # The check itself fails after a copy that answered 8.
+        $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -ProbeFails 'settings'
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why $why -DbNote ($db -f $r.DbBackup) -SettingsSaid (Get-TSettingsSaid -Run $r -CheckError "the check of $($r.ProdSettings) failed"))
+        # No backup folder: nothing to roll back from, and no copy of the file to name.
+        $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true -NoBackupFolder $true
+        $r.Events | Should -BeExactly 'stop,mirror,start'
+        $r.Thrown | Should -BeExactly ("Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from." + (Get-TSettingsSaid -Run $r -CopySaid "This script holds no copy of it: $($r.Backup)\appsettings.json is not there now.") + $script:TStartedAgain)
     }
 
     It 'after a rollback no database backup is under prod, the live database keeps what was written after the backup, and the backup is named where it is' {
