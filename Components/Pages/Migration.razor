@@ -3242,7 +3242,9 @@
             batchActionResult = PermissionResult.Fail(refusal.Message);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportUserReports", "Migration", described, false, "",
+                // The export's only ask is the send's: its refusal names the account that ask read, not the one that
+                // opened the page.
+                Audit.LogModuleAction(sent.AccountRead ?? "Unknown", clientIpAddress, "ExportUserReports", "Migration", described, false, "",
                     refusal.Recorded, refusal.Extra());
             }
             catch (Exception ex)
