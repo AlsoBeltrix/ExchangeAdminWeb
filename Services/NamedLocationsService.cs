@@ -216,7 +216,7 @@ public class NamedLocationsService
 
         return CreateAsync(displayName, body, authority, id =>
         {
-            _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, id);
+            AuthorizationRecheck.Report(() => _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, id));
             return new NamedLocationResult { Success = true, Message = $"Created IP location '{displayName}'." };
         });
     }
@@ -233,7 +233,7 @@ public class NamedLocationsService
 
         return CreateAsync(displayName, body, authority, _ =>
         {
-            _logger.LogInformation("Created country named location '{Name}'", displayName);
+            AuthorizationRecheck.Report(() => _logger.LogInformation("Created country named location '{Name}'", displayName));
             return new NamedLocationResult { Success = true, Message = $"Created country location '{displayName}'." };
         });
     }
@@ -254,7 +254,7 @@ public class NamedLocationsService
 
         return UpdateAsync(id, displayName, body, authority, () =>
         {
-            _logger.LogInformation("Updated IP named location '{Name}' (id={Id})", displayName, id);
+            AuthorizationRecheck.Report(() => _logger.LogInformation("Updated IP named location '{Name}' (id={Id})", displayName, id));
             return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
         });
     }
@@ -271,7 +271,7 @@ public class NamedLocationsService
 
         return UpdateAsync(id, displayName, body, authority, () =>
         {
-            _logger.LogInformation("Updated country named location '{Name}' (id={Id})", displayName, id);
+            AuthorizationRecheck.Report(() => _logger.LogInformation("Updated country named location '{Name}' (id={Id})", displayName, id));
             return new NamedLocationResult { Success = true, Message = $"Updated '{displayName}'." };
         });
     }
@@ -282,7 +282,7 @@ public class NamedLocationsService
             request => request.SendAsync(),
             answer => ReadChange(answer, DeletedNotKnown(displayName), "Failed to delete named location.", () =>
             {
-                _logger.LogInformation("Deleted named location '{Name}' (id={Id})", displayName, id);
+                AuthorizationRecheck.Report(() => _logger.LogInformation("Deleted named location '{Name}' (id={Id})", displayName, id));
                 return new NamedLocationResult { Success = true, Message = $"Deleted '{displayName}'." };
             }));
 

@@ -319,6 +319,46 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         AssertRecordedAndMailedAsNotKnown(write, shown.Message);
     }
 
+    // The service's logger throws on every line it writes: a write Graph confirmed stays confirmed - shown as done,
+    // recorded Success and mailed as a success - and nothing of the log's failure reaches the page.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AConfirmedWrite_WhoseServiceLoggerThrows_IsStillDone_OnThePage_InTheRow_AndInTheMail(string write)
+    {
+        var page = PageFor();
+        SetProperty(page, "LocationService", new NamedLocationsService(new ThrowingLogger(), _h.GraphClientsFor("NamedLocations")));
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var shown = Shown(page);
+        Assert.True(shown.Success, shown.Message);
+        Assert.False(shown.OutcomeUnknown);
+        Assert.Equal(write switch
+        {
+            "Create" => "Created IP location 'Head office'.",
+            "Update" => "Updated 'Head office'.",
+            _ => "Deleted 'Head office'.",
+        }, shown.Message);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"NamedLocations_{write}", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        var mail = Assert.Single(_h.AdminMails());
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+    }
+
+    private sealed class ThrowingLogger : Microsoft.Extensions.Logging.ILogger<NamedLocationsService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("The logging provider failed.");
+    }
+
     private static string RequestOf(string write) => write switch
     {
         "Create" => $"POST {Endpoint}",
