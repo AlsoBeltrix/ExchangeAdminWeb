@@ -305,12 +305,17 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     /// place of - a confirmation, a refusal or one that could not be made - counts for nothing, and the tab's current principal
     /// is checked instead.
     /// </remarks>
-    internal async Task<ActivityCheck> CheckForActivityAsync()
+    /// <param name="deadline">
+    /// The end of the whole wait - the state read, the check and any check made again for a principal handed over meanwhile:
+    /// once it is cancelled the outcome is Unverified.
+    /// </param>
+    internal async Task<ActivityCheck> CheckForActivityAsync(CancellationToken deadline)
     {
         if (!_options.Enabled)
             return new ActivityCheck(ActivityCheckOutcome.Confirmed, Volatile.Read(ref _handed));
 
         var cancellationToken = _disposed.Token;
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline);
         while (true)
         {
             if (_revocation.IsRevoked)
@@ -329,7 +334,7 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                 if (handed is null)
                     throw new InvalidOperationException("The tab has not been handed a principal.");
 
-                user = (await handed.State.WaitAsync(_options.LookupTimeout, cancellationToken).ConfigureAwait(false)).User;
+                user = (await handed.State.WaitAsync(wait.Token).ConfigureAwait(false)).User;
                 copy = Copy(user, out var unreadable);
                 if (copy is null)
                 {
@@ -349,12 +354,17 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                 }
                 else
                 {
-                    result = await _accessCheck.CheckAsync(copy, CapturedGrants, TriggerActivity, cancellationToken).ConfigureAwait(false);
+                    result = await _accessCheck.CheckAsync(copy, CapturedGrants, TriggerActivity, wait.Token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return ActivityCheckOutcome.Closed;
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                result = AccessCheckResult.Unverified(
+                    $"The access check did not finish within {_options.LookupTimeout.TotalSeconds:0} seconds.");
             }
             catch (Exception ex)
             {

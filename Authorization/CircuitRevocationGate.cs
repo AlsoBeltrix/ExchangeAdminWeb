@@ -215,8 +215,11 @@ public sealed class CircuitRevocationGate : CircuitHandler
     // batch is decided again, ahead of what came later. Refused or Unverified: the batch is dropped, and nothing is retried.
     private async Task DecideWaitingAsync()
     {
+        // When the batch being decided again began: what is left of a batch keeps the batch's one deadline.
+        long? carried = null;
         while (true)
         {
+            long since;
             lock (_sync)
             {
                 if (_waiting!.Count == 0)
@@ -224,11 +227,14 @@ public sealed class CircuitRevocationGate : CircuitHandler
                     Volatile.Write(ref _waiting, null);
                     return;
                 }
+
+                since = carried ?? _waiting.Peek().Arrived;
+                carried = null;
             }
 
             var verdict = !Ended && _provider!.FreshHandOver() is { } fresh
                 ? new ActivityCheck(ActivityCheckOutcome.Confirmed, fresh)
-                : await CheckOnceAsync().ConfigureAwait(false);
+                : await CheckOnceAsync(since).ConfigureAwait(false);
 
             int batch;
             lock (_sync)
@@ -239,7 +245,10 @@ public sealed class CircuitRevocationGate : CircuitHandler
             {
                 var ended = Ended;
                 if (confirmed && !ended && !_provider!.StillHolds(verdict.HandOver))
+                {
+                    carried = since;
                     break;
+                }
 
                 WaitingActivity next;
                 lock (_sync)
@@ -256,15 +265,23 @@ public sealed class CircuitRevocationGate : CircuitHandler
     // The tab is ended, or closed: nothing it sent may run from here.
     private bool Ended => _revocation.IsRevoked || _provider!.IsClosed;
 
-    // One check for the tab's current principal. Never throws.
-    private async Task<ActivityCheck> CheckOnceAsync()
+    // One check for the tab's current principal, ending when LookupTimeout has passed since the batch's first activity
+    // arrived (since, a Stopwatch timestamp): one deadline for the whole wait. Never throws.
+    private async Task<ActivityCheck> CheckOnceAsync(long since)
     {
         Interlocked.Increment(ref _checksStarted);
         _logger.LogInformation("Access check started for an open tab's activity (the tab was not fresh)");
 
+        using var deadline = new CancellationTokenSource();
+        var left = _options.LookupTimeout - System.Diagnostics.Stopwatch.GetElapsedTime(since);
+        if (left > TimeSpan.Zero)
+            deadline.CancelAfter(left);
+        else
+            deadline.Cancel();
+
         try
         {
-            return await _provider!.CheckForActivityAsync().ConfigureAwait(false);
+            return await _provider!.CheckForActivityAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -320,6 +337,9 @@ public sealed class CircuitRevocationGate : CircuitHandler
         public Func<CircuitInboundActivityContext, Task> Next { get; } = next;
 
         public ExecutionContext? Flow { get; } = flow;
+
+        // When it arrived, as a Stopwatch timestamp: a batch's deadline runs from its first activity's arrival.
+        public long Arrived { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
 
         public Task? Started { get; set; }
 

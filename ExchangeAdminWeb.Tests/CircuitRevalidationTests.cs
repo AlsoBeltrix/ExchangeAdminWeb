@@ -1786,6 +1786,39 @@ public class CircuitRevalidationTests
         Assert.Empty(h.AccessCheck.RecordedAccountSids);
     }
 
+    [Fact(Timeout = 20000)]
+    public async Task OneDeadlineCoversTheWholeWait_AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft()
+    {
+        var timeout = TimeSpan.FromSeconds(3);
+        using var h = new Harness(lookupTimeout: timeout);
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        // A hand-over whose state comes late, then a directory that does not answer.
+        var state = new TaskCompletionSource<AuthenticationState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((IHostEnvironmentAuthenticationStateProvider)provider).SetAuthenticationState(state.Task);
+        var (asked, _) = h.DirectoryAnswersLater();
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        var waiting = Send(handler, "held");
+        await Task.Delay(timeout * 0.8, Ct);
+        state.SetResult(new AuthenticationState(Operator(SectionGroupSid)));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        waited.Stop();
+
+        // Ended at the one deadline from the activity's arrival, not a lookup's time after the state came.
+        Assert.True(waited.Elapsed < timeout * 1.5, $"The wait took {waited.Elapsed.TotalSeconds:0.0} s.");
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Equal("Unverified", Assert.Single(h.AuditEvents()).RootElement.GetProperty("reason").GetString());
+    }
+
     // A principal whose name is one identity's while its account and groups are another's.
     private static ClaimsPrincipal TwoIdentities()
     {
