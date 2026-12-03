@@ -83,7 +83,8 @@ public class OperationTraceService
         return new OperationScope(this, context);
     }
 
-    public void Step(
+    // Virtual for a test's stand-in, which acts as a step is written: a write's last check must come after its trace.
+    public virtual void Step(
         string stage,
         string result = "Success",
         string? backend = null,

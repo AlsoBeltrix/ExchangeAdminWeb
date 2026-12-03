@@ -1352,19 +1352,22 @@ Room mailbox metadata configuration and booking policy management.
   - **Exception** — Restricted to an exception group, 1080-day window
   - **CEO** — CEO-group only; always clears existing calendar permissions, 1080-day window
   - **Executive** — Exec VP/admin groups, 1080-day window
-- **Permission, asked again before each write.** Every click asks the module's permission first, before the room is
-  read; a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
+- **Permission, asked again before each write.** Every write click asks the module's permission first, before the room
+  is read (the CSV preview, which writes nothing, reads its rooms without that ask); a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
   on the room's AD account, the time zone, the working hours, and the room list's create and add (in Exchange Online, or
   on-premises for a synced list); a single-room Room Type apply asks it again immediately
   before each write it sends - each removal of an existing calendar permission, the booking policy, the tag and mail tip
   (or their clearing), each calendar permission, the time zone, the working hours and, for a synced room, the mail tip
   on-premises and the tag on the room's AD account. A CSV apply asks it again as the last step before its job is queued;
-  the job's owner and the authorization snapshot the job runner re-checks are those of the account that ask read, and a
-  snapshot that cannot be read queues nothing. Each ask reads the app's own permission stores (module
+  the job's owner and the authorization snapshot the job runner re-checks are those of the account that ask read; a
+  snapshot that cannot be read queues nothing ("could not be re-checked"), and one that grants none of the operator's
+  groups queues nothing either, as a denial. A job's Cancel and Remove ask it again at the job store's write, the
+  claim made where the write is issued. Each ask reads the app's own permission stores (module
   enabled, section access) and whether the session has been revoked; a removal from a directory group is detected by the
-  next successful session re-check (see Session Revalidation). A refusal before the first write sends nothing and is
-  recorded as a refusal (`refusedAt`, `foundAtRecheck`), mailed to no one; one after a write is the partial it is, naming
-  what was written and what was not attempted. An ask that could not be made says "Authorization could not be
+  next successful session re-check (see Session Revalidation). A refusal before the first write command sends nothing
+  and is recorded as a refusal (`refusedAt`, `foundAtRecheck`), mailed to no one; one after a command was sent - even one
+  Exchange refused or answered as already in place - is recorded and mailed as what it is, naming what was written, not
+  written and not attempted. An ask that could not be made says "Authorization could not be
   re-checked", never a denial. No protected-principal check applies to Conference Rooms.
 - **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
   Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
@@ -1419,14 +1422,23 @@ Room mailbox metadata configuration and booking policy management.
     directory sync.
   - *A Room Finder step in Exchange Online whose reply is lost* - Set-Place, the time zone, the working hours, the room
     list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
-    confirmed: ..." in the step list (marked `?`), never failed: the row stops there, says "whether <it> was set is not
-    known", is filed `Undetermined`, mailed NOT CONFIRMED, and ends "Check the room in Exchange Online before
-    re-running." Set-Place and the time zone are read back once on the same connection (Get-Place,
-    Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done; the room's add
-    reads the list again, as it does after any failed add, and a list that holds the room is "Already in '<list>'". A
+    confirmed: ..." in the step list (marked `?`, whose hover tip says so), never failed: the row stops there, says
+    "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
+    re-running." A single-room apply's mail says NOT CONFIRMED. In a CSV job the row is labelled UNKNOWN and counted
+    partial; the job's completion mail says NOT CONFIRMED when every row it did not complete is one whose outcome is not
+    known, and FAILED otherwise. Set-Place and the time zone are read back once on the same connection (Get-Place,
+    Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
+    present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
+    is shown by an empty or null value, never by a property the answer leaves out); the room's add
+    reads the list again, as it does after any failed add: a list that holds the room is "Already in '<list>'", one
+    that does not is "Read again, the list did not show the room.", and one that cannot be read is "The list could not
+    be read again, so whether it holds the room is not known.". A list the row created is named, with the identity
+    Exchange returned, in every outcome after it (a job's row keeps only the message). A
     lost create is not read back - a list is never found by its name - so the add is not attempted. Exchange Online's own
     "already a member" names the room and the list otherwise than the add (which sends their GUIDs), so on a list that
-    read again does not hold the room it is "Not confirmed" too; a refusal the rule recognises stays failed.
+    read again does not hold the room it is "Not confirmed" too; a refusal the rule recognises stays failed. A lost
+    reply is "Not confirmed" whatever its text says: the advice on the room's AD attributes (not a room mailbox) and the
+    on-prem-mastered sentence are given only for a failure that is not a lost reply.
   - *The mail tip of a synced room* is written on-premises as well, through Exchange - Exchange Online refuses it for a
     synced mailbox, so nothing is sent there for it. It is set, or cleared, with `Set-RemoteMailbox -MailTip` in an
     on-premises Exchange session (`OnPremExchange:ServerUri`) opened with the module's one credential: the account behind
@@ -1513,7 +1525,9 @@ Room mailbox metadata configuration and booking policy management.
     Exchange Online answers with "no existing permission entry" is followed by listing the folder again: an entry the
     folder no longer holds is listed apart ("no calendar permission of <user> (<Exchange's words>)"), its step is not
     failed by it and the apply goes on; one the folder still holds is a removal that failed ("... Listed again, the
-    folder still holds the entry.") - a room is never told as rid of an earlier holder's entry on that answer alone.
+    folder still holds the entry."); a folder that cannot be listed again leaves the removal's outcome not known ("whether
+    the entry is gone is not known"), and the apply stops there as at a removal not answered, filed `Undetermined`. A room
+    is never told as rid of an earlier holder's entry on that answer alone.
     An `Add-MailboxFolderPermission` that Exchange Online refuses is read back: with the rights asked for in place the
     permission is listed apart ("the calendar permission of <user> (<Exchange's words>)") and its step, done, says
     "Add-MailboxFolderPermission was refused: ... Read back, the permission is in place: it is not counted as written
@@ -1688,15 +1702,25 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **Each write asks the operator's permission.** The page asks before anything is read; the run asks again at the
   protection check, before it goes on record, and as the last step before each of its up to six writes (Sign out
   again: before its revoke). An ask reads the app's own stores afresh - the module enabled, section access, the
-  servicer entry for a protected account - and the circuit's revocation mark; it does not re-read directory group
-  membership: a removal from a directory group is detected by the next SUCCESSFUL session re-check (see Session
-  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. A
+  servicer entry for a protected account - and the circuit's revocation mark; the directory's answer on the operator's
+  group membership is the one a lookup made less than `RevalidationInterval` ago gave, or a new lookup's when there is
+  none - so an ask can refuse on a fresh read, and fails as "could not be re-checked" when the directory cannot be
+  asked (see Session Revalidation, "Every permission decision needs the directory's answer"). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. For a
+  protected account, the closing row names the servicer grant the last sent write's ask held, and every grant, in order
+  (`protectedPrincipalServicedByEachGrant`), when it changed during the run. A
   refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
   begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
-  the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,
-  each write not sent is `NOT MADE` with the cause, what is owed is said, and the row (`refusedAt`, `foundAtRecheck`)
-  and the notice are written. A write whose account the directory now answers under another name than the one its
-  protection was checked on is not sent either (`ChangedInTheDirectory`).
+  this run sent no disable, and the account's on-premises state as the run last read it, before the refusal. One after a write ends the run as every run that wrote ends: what was done stands,
+  each write not sent is `NOT MADE` with the cause (every step's outcome is in the closing row's `stepOutcomes`, whatever
+  its error says), what is owed is decided on what the run last observed of each side
+  (a cloud account read no longer synced is owed the direct disable no sync will make) and said, and the row (`refusedAt`, `foundAtRecheck`)
+  and the notice are written. Each directory write is addressed to the account's object GUID, and on the worker that
+  sends it the account is read again by that GUID immediately before it: an account that has moved or been renamed since
+  its protection was checked (after this run's own lockdown move: anywhere but where that move put it), another object
+  under the GUID, or the directory's definite answer that no object has it, is not written, nor is anything after it,
+  and the run stops the same way (`ChangedInTheDirectory`). A read that cannot be made - a controller that cannot be
+  reached, a timeout, any other error - is not a change: that write is not sent and its step is FAILED ("could not be
+  verified before the write"), and the run goes on to its other steps and to the cloud writes, each behind its own ask.
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
@@ -1746,7 +1770,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   finds another object, or another kind of match, than the one shown sends nothing and says so) -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
   - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
-    sessions are revoked and the sign-out is done. A sign-out a disable left owed is owed for the cloud object it
+    sessions are revoked, and the sign-out is done only once both are read again after the revoke and still show it
+    disabled: re-enabled while the revoke waited for its permission, or not readable, the revoke is reported as made and
+    the sign-out stays owed (`EmergencyDisable_SignOutNow`, an owed row, `STILL OWED`). A sign-out a disable left owed is owed for the cloud object it
     acted on - the owed row carries its `cloudObjectId` and `tenant` - and the page counts it done only for a revoke
     of that object in that tenant. The page hands that object to the run, so a revoke of another object (the name
     or the SID leads elsewhere now) is never done: it is filed `EmergencyDisable_SignOutNow`, an owed row names the
@@ -1811,7 +1837,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   before it is called missing (`lockdownStampOutcome`: Stamped only when the Notes read back are exactly those read
   before plus this run's line - an identical line an earlier run left the same day is not this run's - Failed when
   they are as they were, NotConfirmed when they are neither, cannot be read, or no controller was located to read
-  them from). An on-premises disable found as it was is FAILED and says what the read
+  them from). Notes that changed between the stamp's preparation and its send - another administrator's edit while
+  the permission was being confirmed - are kept: the stamp is not written and is reported Failed, saying so, and the
+  move stands. An on-premises disable found as it was is FAILED and says what the read
   showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
   once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
   is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,

@@ -328,6 +328,11 @@ public static class SecondSignOutText
     /// A revoke made while the cloud still shows the account enabled: made, and not the last one owed. Never
     /// "done".
     /// </summary>
+    /// <summary>A revoke made whose account, read again after it, is not as the plan found it: the sign-out stays owed.</summary>
+    public static string RevokedNotSettled(string upn, string why) =>
+        $"The sign-in sessions of {upn} were revoked, but read again after the revoke {why.Trim().TrimEnd('.')}, so the sign-out is STILL OWED: "
+        + $"once the account is disabled, use {Control} again.";
+
     public static string SignedOutNowStillOwed(string upn, bool synced) => synced
         ? $"{upn} is disabled on-premises and the cloud still shows it enabled. Its sign-in sessions were revoked now: {WhatARevokeDoes}. "
           + "A further sign-out is STILL OWED once the cloud shows the account disabled: until the next directory sync the cloud account stays enabled, and new sign-in may remain possible."
@@ -1431,6 +1436,12 @@ public class EmergencyDisableService
         var revokeOutcome = RevokeOutcome.NotAttempted;
         var disableEntraResult = NotReached("DisableEntra");
         bool? cloudEnabledAfterTheDisable = null;
+        var cloudDisableRan = false;
+
+        // What the cloud showed when the revoke was to be made, and whether it was then no longer synced: read before the
+        // revoke's ask, and kept for a run that stops there as for one that goes on.
+        var cloudEnabledAtTheRevoke = preEntraEnabled;
+        var syncStopped = false;
         var secondSignOut = SecondSignOutState.NotNeeded;
         var disabledOnPremises = false;
 
@@ -1518,9 +1529,7 @@ public class EmergencyDisableService
             // so a sync in that gap leaves the second sign-out owed. A read that fails is "still enabled".
             // The same read is held to the account again: identifiers that now say the object is not this
             // account's withhold the revoke, and an object no longer synced is a plan that changed.
-            var cloudEnabledAtTheRevoke = preEntraEnabled;
             string? contradicted = null;
-            var syncStopped = false;
             if (cloud is not null && graphClient is not null && isSynced && possiblyDisabledOnPremises)
             {
                 BetweenSteps("CloudStateBeforeTheRevoke");
@@ -1564,6 +1573,10 @@ public class EmergencyDisableService
                     // A synced account: revoke, and no cloud disable. accountEnabled is on-prem mastered and
                     // Entra rejects a direct PATCH; the AD disable (6a) is the master and propagates on the
                     // next sync, so the doomed write is skipped and recorded as not-applicable rather than failed.
+                    // No longer synced when it was read again: no sync will disable it, and that is what is owed for it
+                    // whatever the revoke's ask answers.
+                    if (syncStopped)
+                        isSynced = false;
                     BetweenSteps("RevokeEntraSessions");
                     (revokeResult, revokeOutcome) = await ExecuteRevokeEntraSessions(cloud, target.UserPrincipalName, graphClient, run);
                     steps.Add(revokeResult);
@@ -1579,8 +1592,6 @@ public class EmergencyDisableService
                         ? new DisableStepResult("DisableEntra", "NOT MADE", CloudLookupText.NoLongerSyncedAtTheRevoke)
                         : new DisableStepResult("DisableEntra", "SKIPPED", skipReason);
                     steps.Add(disableEntraResult);
-                    if (syncStopped)
-                        isSynced = false;
                 }
                 else
                 {
@@ -1590,6 +1601,7 @@ public class EmergencyDisableService
                     // and the account, left enabled, is owed.
                     BetweenSteps("DisableEntra");
                     (disableEntraResult, cloudEnabledAfterTheDisable) = await ExecuteDisableEntra(cloud, target.UserPrincipalName, graphClient, run);
+                    cloudDisableRan = true;
                     steps.Add(disableEntraResult);
                     StopIfRefused(run);
 
@@ -1650,6 +1662,10 @@ public class EmergencyDisableService
         {
             var notMade = NotMadeBecause(refused);
             _operationTrace.Step(refused.RefusedAt, "Failed", details: new Dictionary<string, object?> { ["reason"] = refused.Message, ["afterAWrite"] = run.Sent });
+
+            // The rows below are built from what the disable came to, as the run's other rows are.
+            disabledOnPremises = adEnabledAfterTheDisable == false;
+            disableNotConfirmed = disableAdResult.Status == ReadBackText.NotConfirmed;
             if (!steps.Any(step => step.Step == "DisableAD"))
                 steps.Add(disableAdResult = new DisableStepResult("DisableAD", NotMadeStatus, notMade));
             if (!steps.Any(step => step.Step == "ResetPassword"))
@@ -1665,9 +1681,13 @@ public class EmergencyDisableService
 
             if (cloud is not null && graphClient is not null)
             {
+                // A synced account read no longer synced before the revoke needs the direct disable no sync will make.
                 if (!steps.Any(step => step.Step == "DisableEntra"))
-                    steps.Add(disableEntraResult = isSynced
-                        ? new DisableStepResult("DisableEntra", "SKIPPED", SyncedCloudDisableSkipped(disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName))
+                    steps.Add(disableEntraResult = syncStopped
+                        ? new DisableStepResult("DisableEntra", NotMadeStatus, CloudLookupText.NoLongerSyncedAtTheRevoke)
+                        : isSynced
+                        ? new DisableStepResult("DisableEntra", "SKIPPED", SyncedCloudDisableSkipped(
+                            disabledOnPremises, lookup.Kind == CloudLookupKind.MatchedByName, disableNotConfirmed))
                         : new DisableStepResult("DisableEntra", NotMadeStatus, notMade));
                 if (!steps.Any(step => step.Step == "RevokeEntraSessions"))
                     steps.Add(revokeResult = new DisableStepResult("RevokeEntraSessions", NotMadeStatus, notMade));
@@ -1687,7 +1707,7 @@ public class EmergencyDisableService
         // before any write mails nobody.
         if (refused is not null && !run.Sent)
         {
-            var nothingWritten = NothingWrittenAtTheFirstWrite(refused, preAdEnabled);
+            var nothingWritten = NothingWrittenAtTheFirstWrite(refused, adEnabledAfterTheDisable);
             var firstSnapshot = snapshot with { Steps = new List<DisableStepResult>(steps) };
             try
             {
@@ -1711,12 +1731,20 @@ public class EmergencyDisableService
             // What is owed for a run that stopped is decided on the cautious reading: the cloud account it was
             // to sign out is taken as still enabled unless this run disabled it, and its sign-out as made only
             // if the revoke was answered.
+            // A run a refusal stopped is decided on what it observed, as a run that went on is: the on-premises state as last
+            // read (not known is possibly disabled), and the cloud state as last read - before the revoke for a synced account
+            // or one read no longer synced, after this run's own cloud disable when that ran.
             disabledOnPremises = adEnabledAfterTheDisable == false;
             disableNotConfirmed = disableAdResult.Status == ReadBackText.NotConfirmed;
+            var possiblyDisabledOnPremises = disabledOnPremises || disableNotConfirmed || adEnabledAfterTheDisable is null;
+            var cloudStillEnabled = refused is null
+                ? disableEntraResult.Status != "OK"
+                : !isSynced && cloudDisableRan ? cloudEnabledAfterTheDisable ?? true : cloudEnabledAtTheRevoke;
             secondSignOut = cloud is null
-                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, disabledOnPremises || disableNotConfirmed)
-                : DecideSecondSignOut(disabledOnPremises || disableNotConfirmed, disableEntraResult.Status != "OK", revokeOutcome == RevokeOutcome.Revoked);
-            if (SecondSignOutText.OwedHere(secondSignOut) && !steps.Any(step => step.Step == "SecondSignOut"))
+                ? CloudLookupText.OwedWithNothingWritten(lookup.Kind, possiblyDisabledOnPremises)
+                : DecideSecondSignOut(possiblyDisabledOnPremises, cloudStillEnabled, revokeOutcome == RevokeOutcome.Revoked);
+            // Every sign-out owed is said, by hand as well as here: OwedHere decides only whether the page's button can settle it.
+            if (secondSignOut is not (SecondSignOutState.NotNeeded or SecondSignOutState.NotKnown) && !steps.Any(step => step.Step == "SecondSignOut"))
                 steps.Add(new DisableStepResult("SecondSignOut", "OWED",
                     (cloud is null
                         ? OwedWithNothingWrittenText(secondSignOut, lookup.Kind)
@@ -1792,9 +1820,13 @@ public class EmergencyDisableService
         try
         {
             // The writer does not throw for a row it could not write: it says so, and that is read here.
+            // The grant the writes were sent under: as the last ask before a sent write held it, and every one when it changed.
+            if (run.NotesHeld.Count > 0)
+                servicedNote = run.NotesHeld[^1];
             var written = LogAudit(target, performedBy, ip, ticket, overallSuccess, steps, overallError, servicedNote,
                 moveToLockdownOu, lockdownOutcome, lockdownStampOutcome, secondSignOut, revokeOutcome,
-                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId, refused);
+                revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined : null, lookup.Kind, opScope.OperationId, refused,
+                servicedNotesHeld: run.NotesHeld);
             if (written != JsonlWriteOutcome.Written)
             {
                 _logger.LogError("The closing audit row of the disable of {Upn} could not be written ({Outcome})", target.UserPrincipalName, written);
@@ -1886,8 +1918,19 @@ public class EmergencyDisableService
             return new DisableStepResult(step, NotMadeStatus, NotMadeBecause(refusal));
         }
 
+        /// <summary>
+        /// The servicer notes of the grants that let the run's writes go, in the order they first did: each the note the
+        /// ask before a sent write held. Empty for an account that is not protected, and until a write was sent.
+        /// </summary>
+        public List<string> NotesHeld { get; } = [];
+
         /// <summary>A write's ask let it go, and it was handed to the directory or to Graph.</summary>
-        internal void Went() => Sent = true;
+        internal void Went()
+        {
+            Sent = true;
+            if (Authority?.ServicedNote is { } note && !NotesHeld.Contains(note))
+                NotesHeld.Add(note);
+        }
     }
 
     /// <summary>
@@ -1935,8 +1978,11 @@ public class EmergencyDisableService
     /// <summary>The step of a refusal of a write whose account is no longer where, or what, its protection check read.</summary>
     internal const string ChangedInTheDirectoryStep = "ChangedInTheDirectory";
 
-    /// <summary>What a write's re-read says of an account that changed in the directory since its protection was checked.</summary>
-    internal const string ChangedInTheDirectory = "The account changed in the directory since it was checked; nothing was written.";
+    /// <summary>What a write's read at issue says of an account that changed in the directory since its protection was checked.</summary>
+    /// <param name="withheld">The write not sent, once an earlier write of the run was: then only it and those after it were not written.</param>
+    internal static string ChangedInTheDirectory(string why, string? withheld = null) => withheld is null
+        ? $"The account changed in the directory since it was checked ({why.Trim().TrimEnd('.')}); nothing was written."
+        : $"The account changed in the directory since it was checked ({why.Trim().TrimEnd('.')}): the {withheld} was not sent, nor any write after it.";
 
     /// <summary>Why a write was not made, in its row: the refusal, in the module's words for it.</summary>
     internal static string NotMadeBecause(WriteRefusal refusal) =>
@@ -1947,9 +1993,14 @@ public class EmergencyDisableService
         : "Not made - your permission to disable accounts could no longer be confirmed.";
 
     /// <summary>What a disable says when the first write's ask refused: nothing was written, and the account was not disabled.</summary>
-    internal static string NothingWrittenAtTheFirstWrite(WriteRefusal refusal, bool enabledBefore) =>
-        $"{NotMadeBecause(refusal)} Nothing was written: the account was NOT disabled."
-        + (enabledBefore ? " It is still enabled on-premises." : "");
+    /// <param name="lastRead">The account's on-premises enabled state as this run last read it, before the refusal; null when not known.</param>
+    internal static string NothingWrittenAtTheFirstWrite(WriteRefusal refusal, bool? lastRead) =>
+        $"{NotMadeBecause(refusal)} " + lastRead switch
+        {
+            true => "Nothing was written: this run sent no disable, and when it last read the account, before the refusal, it was enabled on-premises.",
+            false => "Nothing was written: this run sent no disable, and when it last read the account, before the refusal, it was already disabled on-premises.",
+            null => "Nothing was written: this run sent no disable, and the account's on-premises state was not known when it last read it, before the refusal.",
+        };
 
     /// <summary>What a disable says when a write's ask refused after an earlier write of the run was sent.</summary>
     internal static string RefusedAmongItsWrites(WriteRefusal refusal) =>
@@ -2807,13 +2858,21 @@ public class EmergencyDisableService
     /// A directory session a write was prepared on and is still to be sent on: open across the write's ask, so that the
     /// ask is the last thing awaited before the command is handed over. Disposing it closes the session.
     /// </summary>
-    private sealed class DirectoryWrite(Runspace runspace, PowerShell shell, PSCredential credential) : IDisposable
+    private sealed class DirectoryWrite(Runspace runspace, PowerShell shell, PowerShell reader, PSCredential credential) : IDisposable
     {
         public PowerShell Shell { get; } = shell;
+
+        /// <summary>
+        /// A second shell on the same session, for the read made at issue (<see cref="ReadAtIssue"/>): the write's own shell
+        /// holds its command, built before the ask.
+        /// </summary>
+        public PowerShell Reader { get; } = reader;
+
         public PSCredential Credential { get; } = credential;
 
         public void Dispose()
         {
+            Reader.Dispose();
             Shell.Dispose();
             runspace.Dispose();
         }
@@ -2824,18 +2883,41 @@ public class EmergencyDisableService
     {
         var runspace = CreateDirectoryRunspace();
         PowerShell? ps = null;
+        PowerShell? reader = null;
         try
         {
             runspace.Open();
             ps = PowerShell.Create();
             ps.Runspace = runspace;
             ActiveDirectoryModuleImport.Import(ps);
-            return new DirectoryWrite(runspace, ps, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain));
+            reader = PowerShell.Create();
+            reader.Runspace = runspace;
+            return new DirectoryWrite(runspace, ps, reader, VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain));
         }
         catch
         {
+            reader?.Dispose();
             ps?.Dispose();
             runspace.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Opens a directory session for a write and builds the write's command on it, not sent: blocking, so run on the pool.
+    /// </summary>
+    private DirectoryWrite PrepareDirectoryWrite(
+        (string username, string password, string domain) creds, Action<PowerShell, PSCredential> build)
+    {
+        var session = OpenDirectoryWrite(creds);
+        try
+        {
+            build(session.Shell, session.Credential);
+            return session;
+        }
+        catch
+        {
+            session.Dispose();
             throw;
         }
     }
@@ -2844,8 +2926,8 @@ public class EmergencyDisableService
     /// <returns>
     /// The step, and whether the account is enabled as last observed: false once it is disabled, true when a read
     /// back found it enabled, <paramref name="enabledBefore"/> - the reading before - for a write that was never
-    /// sent, what a fresh read by GUID shows when the check before the write failed, and null when nothing says which
-    /// (sent and not readable back, or that fresh read not made).
+    /// sent, what the read at issue showed for a write it withheld, and null when nothing says which (sent and not
+    /// readable back).
     /// </returns>
     /// <param name="server">
     /// The controller the write is sent to, and the one a write that ended in an error is read back from. Null: the
@@ -2861,59 +2943,39 @@ public class EmergencyDisableService
         // Whether the write itself was sent. An error from then on does not say that the write was not made -
         // a session that dropped, a timeout - so the account is read back and the step says what the read showed.
         var writeSent = false;
-        var verifyFailed = false;
+        var notVerified = false;
         try
         {
-            // Prepared on the pool: the session opened, the account re-read and verified, the command built. Then the
-            // operator's permission is asked, as the last thing awaited, and the command is handed over on the pool.
-            var (write, ended) = await Task.Run(() =>
+            // Prepared on the pool: the session opened and the command built, addressed to the account's object GUID. Then
+            // the operator's permission is asked, as the last thing awaited, and on the worker that issues the write the
+            // account is read again by that GUID and the write handed over, with nothing awaited between the two.
+            var write = await Task.Run(() => PrepareDirectoryWrite(creds, (ps, credential) =>
             {
-                var session = OpenDirectoryWrite(creds);
-                try
-                {
-                    var ps = session.Shell;
-
-                    // A check that throws has failed as one that answers "not this object" has.
-                    verifyFailed = true;
-                    var (verifyError, changed) = VerifyBoundObject(ps, target, session.Credential, server);
-                    if (changed)
-                    {
-                        verifyFailed = false;
-                        session.Dispose();
-                        return ((DirectoryWrite?)null, (DisableStepResult?)run.Refused("DisableAD", ChangedRefusal()));
-                    }
-
-                    if (verifyError != null)
-                    {
-                        _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                        session.Dispose();
-                        return (null, new DisableStepResult("DisableAD", "FAILED", verifyError));
-                    }
-
-                    verifyFailed = false;
-
-                    ps.AddCommand("Set-ADUser")
-                      .AddParameter("Identity", target.DistinguishedName)
-                      .AddParameter("Enabled", false)
-                      .AddParameter("Credential", session.Credential)
-                      .AddParameter("ErrorAction", "Stop");
-                    OnServer(ps, server);
-                    return (session, null);
-                }
-                catch
-                {
-                    session.Dispose();
-                    throw;
-                }
-            });
-
-            if (write is null)
-                return verifyFailed ? (ended!, await EnabledAsReadAgainAsync()) : (ended!, enabledBefore);
+                ps.AddCommand("Set-ADUser")
+                  .AddParameter("Identity", target.ObjectGuid)
+                  .AddParameter("Enabled", false)
+                  .AddParameter("Credential", credential)
+                  .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
+            }));
 
             using (write)
             {
                 var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "an on-premises disable", () =>
                 {
+                    // Not where, or not what, its protection was checked on: not written, and nothing after it is.
+                    var now = ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server);
+                    if (now.Changed is { } why)
+                        return (run.Refused("DisableAD", ChangedRefusal(why, run, "on-premises disable")), (bool?)(now.Enabled ?? enabledBefore));
+
+                    // Not readable: not sent, the step fails, and the run goes on to what it can still do.
+                    if (now.NotRead is { } notRead)
+                    {
+                        notVerified = true;
+                        _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                        return (new DisableStepResult("DisableAD", "FAILED", NotVerifiedAtIssue(notRead)), (bool?)enabledBefore);
+                    }
+
                     var ps = write.Shell;
                     writeSent = true;
                     run.Went();
@@ -2927,7 +2989,13 @@ public class EmergencyDisableService
                     return (new DisableStepResult("DisableAD", "OK", null), (bool?)false);
                 });
 
-                return sent.Refusal is { } refusal ? (run.Refused("DisableAD", refusal), enabledBefore) : sent.Result;
+                if (sent.Refusal is { } refusal)
+                    return (run.Refused("DisableAD", refusal), enabledBefore);
+
+                // The check at issue could not be made, so nothing was sent, and what was read before says nothing of the
+                // account now: it is read again by its GUID before the run says anything of its state or decides what is
+                // owed; a read that cannot be made leaves its state not known.
+                return notVerified ? (sent.Result.Item1, await EnabledAsReadAgainAsync()) : sent.Result;
             }
         }
         catch (Exception ex)
@@ -2936,7 +3004,7 @@ public class EmergencyDisableService
             _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", command: writeSent ? "Set-ADUser -Enabled $false" : null, exception: ex);
             return writeSent
                 ? await ReadTheDisableBackAsync(target, creds, ex.Message, server)
-                : (new DisableStepResult("DisableAD", "FAILED", ex.Message), verifyFailed ? await EnabledAsReadAgainAsync() : enabledBefore);
+                : (new DisableStepResult("DisableAD", "FAILED", ex.Message), enabledBefore);
         }
         finally
         {
@@ -2944,9 +3012,6 @@ public class EmergencyDisableService
                 _adThrottle.Release();
         }
 
-        // The check before the write failed, so nothing was sent, and what was read before says nothing of the account
-        // now: another run may have disabled or moved it since. It is read again by its GUID before the run says anything of its state or decides what is
-        // owed; a read that cannot be made leaves its state not known.
         async Task<bool?> EnabledAsReadAgainAsync()
         {
             try
@@ -3019,27 +3084,15 @@ public class EmergencyDisableService
         var moveSent = false;
         try
         {
-            // Prepared on the pool - the session, the re-read, the destination's read and the command - then asked, then
-            // sent. The session stays open for the stamp, which is asked for in its turn.
+            // Prepared on the pool - the session, the destination's read and the command, addressed to the account's object
+            // GUID - then asked, then, on the worker that issues it, the account read again by that GUID and the move sent.
+            // The session stays open for the stamp, which is asked for in its turn.
             var (write, ended) = await Task.Run(() =>
             {
                 var session = OpenDirectoryWrite(creds);
                 try
                 {
                     var ps = session.Shell;
-                    var (verifyError, changed) = VerifyBoundObject(ps, target, session.Credential, server);
-                    if (changed)
-                    {
-                        session.Dispose();
-                        return ((DirectoryWrite?)null, ([run.Refused("LockdownMove", ChangedRefusal())], LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted));
-                    }
-
-                    if (verifyError != null)
-                    {
-                        _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                        session.Dispose();
-                        return (null, (Only("LockdownMove", "FAILED", verifyError), LockdownOutcome.Failed, LockdownStampOutcome.NotAttempted));
-                    }
 
                     // Confirm the destination exists rather than letting Move-ADObject guess or
                     // fail obscurely. A missing OU fails the step closed - it never picks another.
@@ -3063,7 +3116,7 @@ public class EmergencyDisableService
                     }
 
                     ps.AddCommand("Move-ADObject")
-                      .AddParameter("Identity", target.DistinguishedName)
+                      .AddParameter("Identity", target.ObjectGuid)
                       .AddParameter("TargetPath", lockdownOuDn)
                       .AddParameter("Credential", session.Credential)
                       .AddParameter("ErrorAction", "Stop");
@@ -3084,6 +3137,18 @@ public class EmergencyDisableService
             var previousParent = ParentDnOf(target.DistinguishedName) ?? "(unknown)";
             var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown move", () =>
             {
+                // Not where, or not what, its protection was checked on: not moved, and nothing after it is written.
+                var now = ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server);
+                if (now.Changed is { } why)
+                    return run.Refused("LockdownMove", ChangedRefusal(why, run, "lockdown move"));
+
+                // Not readable: not moved, the step fails, and the run goes on.
+                if (now.NotRead is { } notRead)
+                {
+                    _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                    return new DisableStepResult("LockdownMove", "FAILED", NotVerifiedAtIssue(notRead));
+                }
+
                 var ps = write.Shell;
                 moveSent = true;
                 run.Went();
@@ -3097,17 +3162,20 @@ public class EmergencyDisableService
                     throw new InvalidOperationException(moveError ?? "Move-ADObject failed.");
 
                 _operationTrace.Step("LockdownMove", "Success", backend: "ActiveDirectory", command: "Move-ADObject", target: lockdownOuDn);
-                return true;
+                return (DisableStepResult?)null;
             });
 
             if (sent.Refusal is { } refusal)
                 return ([run.Refused("LockdownMove", refusal)], LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted);
+            if (sent.Result is { } notMoved)
+                return ([notMoved], notMoved.Status == "FAILED" ? LockdownOutcome.Failed : LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted);
 
-            // The DN changed with the move, so every write from here binds by ObjectGUID.
             // The stamp gets its OWN step row rather than a sentence inside this one: a
             // failed breadcrumb behind a green LockdownMove is invisible in the table, the
-            // notification and the audit at once (edl-2). It is a write of its own, asked for in its turn.
-            var (stampOutcome, stampDetail) = await StampPreviousOuAsync(write, target, previousParent, server, run);
+            // notification and the audit at once (edl-2). It is a write of its own, asked for in its turn, and held to the
+            // name the move gave the account.
+            var (stampOutcome, stampDetail) = await StampPreviousOuAsync(
+                write, target, previousParent, MovedDn(target.DistinguishedName, lockdownOuDn), server, run);
 
             return (
                 [
@@ -3186,7 +3254,7 @@ public class EmergencyDisableService
         try
         {
             session = await Task.Run(() => OpenDirectoryWrite(creds));
-            stamped = await StampPreviousOuAsync(session, target, previousParent, server, run);
+            stamped = await StampPreviousOuAsync(session, target, previousParent, MovedDn(target.DistinguishedName, lockdownOuDn), server, run);
         }
         catch (Exception ex)
         {
@@ -3219,10 +3287,12 @@ public class EmergencyDisableService
     /// than buried in a successful move's detail text (edl-2).
     /// </summary>
     /// <returns>The stamp's outcome and detail; a null outcome for a stamp not made because its ask refused.</returns>
+    /// <param name="movedDn">The name the move gave the account: the stamp is written only to the account still there.</param>
     private async Task<(LockdownStampOutcome? Outcome, string Detail)> StampPreviousOuAsync(
-        DirectoryWrite session, ResolvedDirectoryPrincipal target, string previousParentDn, string? server, DisableRunAuthority run)
+        DirectoryWrite session, ResolvedDirectoryPrincipal target, string previousParentDn, string? movedDn, string? server, DisableRunAuthority run)
     {
-        // Prepared on the pool on the move's own session - the Notes re-read and the write built - then asked, then sent.
+        // Prepared on the pool on the move's own session - the Notes re-read and the write built - then asked, then, on the
+        // worker that issues it, the account read again by its GUID and the stamp sent.
         var (ended, before, written) = await Task.Run(() => PrepareStamp(session.Shell, target, session.Credential, previousParentDn, server));
         if (ended is { } done)
             return done;
@@ -3230,6 +3300,25 @@ public class EmergencyDisableService
         BetweenSteps("LockdownStamp");
         var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown stamp", () =>
         {
+            var now = ReadAtIssue(session.Reader, target, movedDn, session.Credential, server);
+            if (now.Changed is { } why)
+                return ((LockdownStampOutcome?)null, run.Refused("LockdownStamp", ChangedRefusal(why, run, "lockdown stamp")).Detail!);
+
+            // Not readable: the breadcrumb is not added, the move stands, and the run goes on.
+            if (now.NotRead is { } notRead)
+            {
+                _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped. {NotVerifiedAtIssue(notRead)}");
+            }
+
+            // The stamp replaces the Notes with those it was built from and its line: Notes someone changed while the ask
+            // waited are kept, and the breadcrumb is not added.
+            if (!string.Equals(now.Info ?? "", before, StringComparison.Ordinal))
+            {
+                _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = "notesChanged" });
+                return (LockdownStampOutcome.Failed, NotesChangedWhileAsked(previousParentDn));
+            }
+
             run.Went();
             return IssueStamp(session.Shell, target, session.Credential, server, before!, written!, previousParentDn);
         });
@@ -3239,6 +3328,11 @@ public class EmergencyDisableService
 
         return sent.Result;
     }
+
+    /// <summary>What a stamp says when the Notes changed between its preparation and its send: not written, the newer Notes kept.</summary>
+    internal static string NotesChangedWhileAsked(string previousParentDn) =>
+        "Previous OU NOT stamped: the Notes (info) changed while the permission was being confirmed, so the breadcrumb was not added "
+        + $"and the newer Notes were kept. The previous OU ({previousParentDn}) is in the operation snapshot and the audit entry.";
 
     /// <summary>
     /// The stamp's preparation: the Notes re-read by the account's GUID and the write built on the session, not sent.
@@ -3407,53 +3501,37 @@ public class EmergencyDisableService
         var resetSent = false;
         try
         {
-            // Prepared on the pool - the session, the re-read, the new password and the command - then asked, then sent.
-            var (write, ended) = await Task.Run(() =>
+            // Prepared on the pool - the session, the new password and the command, addressed to the account's object GUID -
+            // then asked, then, on the worker that issues it, the account read again by that GUID and the reset sent.
+            using var write = await Task.Run(() => PrepareDirectoryWrite(creds, (ps, credential) =>
             {
-                var session = OpenDirectoryWrite(creds);
-                try
-                {
-                    var ps = session.Shell;
-                    var (verifyError, changed) = VerifyBoundObject(ps, target, session.Credential, server);
-                    if (changed)
-                    {
-                        session.Dispose();
-                        return ((DirectoryWrite?)null, (DisableStepResult?)run.Refused("ResetPassword", ChangedRefusal()));
-                    }
+                var newPassword = GenerateRandomPassword(32);
+                var secureNewPassword = new System.Security.SecureString();
+                foreach (var c in newPassword) secureNewPassword.AppendChar(c);
 
-                    if (verifyError != null)
-                    {
-                        _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = verifyError });
-                        session.Dispose();
-                        return (null, new DisableStepResult("ResetPassword", "FAILED", verifyError));
-                    }
+                ps.AddCommand("Set-ADAccountPassword")
+                  .AddParameter("Identity", target.ObjectGuid)
+                  .AddParameter("NewPassword", secureNewPassword)
+                  .AddParameter("Reset")
+                  .AddParameter("Credential", credential)
+                  .AddParameter("ErrorAction", "Stop");
+                OnServer(ps, server);
+            }));
 
-                    var newPassword = GenerateRandomPassword(32);
-                    var secureNewPassword = new System.Security.SecureString();
-                    foreach (var c in newPassword) secureNewPassword.AppendChar(c);
-
-                    ps.AddCommand("Set-ADAccountPassword")
-                      .AddParameter("Identity", target.DistinguishedName)
-                      .AddParameter("NewPassword", secureNewPassword)
-                      .AddParameter("Reset")
-                      .AddParameter("Credential", session.Credential)
-                      .AddParameter("ErrorAction", "Stop");
-                    OnServer(ps, server);
-                    return (session, null);
-                }
-                catch
-                {
-                    session.Dispose();
-                    throw;
-                }
-            });
-
-            if (write is null)
-                return ended!;
-
-            using var held = write;
             var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a password reset", () =>
             {
+                // Not where, or not what, its protection was checked on: not reset, and nothing after it is written.
+                var now = ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server);
+                if (now.Changed is { } why)
+                    return run.Refused("ResetPassword", ChangedRefusal(why, run, "password reset"));
+
+                // Not readable: not reset, the step fails, and the run goes on.
+                if (now.NotRead is { } notRead)
+                {
+                    _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                    return new DisableStepResult("ResetPassword", "FAILED", NotVerifiedAtIssue(notRead));
+                }
+
                 var ps = write.Shell;
                 resetSent = true;
                 run.Went();
@@ -3561,10 +3639,24 @@ public class EmergencyDisableService
             return new SentWrite<GraphWriteAttempt>(null, new GraphWriteAttempt(GraphWriteStage.NotSent, null, null, ex));
         }
 
-        var sent = await AuthorizationRecheck.SendAsync(run.Authority, _logger, write, () =>
+        // A send of the run only once it may have reached Graph: answered, or sent and not answered. One proven never to have
+        // left is not; one that throws is not known not to have left, and counts. An earlier send is never un-counted.
+        var sent = await AuthorizationRecheck.SendAsync(run.Authority, _logger, write, async () =>
         {
-            run.Went();
-            return request.AttemptAsync();
+            GraphWriteAttempt attempt;
+            try
+            {
+                attempt = await request.AttemptAsync();
+            }
+            catch
+            {
+                run.Went();
+                throw;
+            }
+
+            if (attempt.Stage != GraphWriteStage.NotSent)
+                run.Went();
+            return attempt;
         });
         return sent;
     }
@@ -3820,6 +3912,20 @@ public class EmergencyDisableService
                     $"{plan.State} Its sessions were not revoked. {revokeResult.Detail} The sign-out is still owed.",
                     plan.MatchedByName)),
             };
+            // Done only on a state read after the revoke: the account the plan found disabled may have been re-enabled while
+            // the ask waited, and can then sign in again. Read again - the cloud object, and the on-premises account it has -
+            // and anything but disabled, or a read that cannot be made, leaves the revoke made and the sign-out STILL OWED.
+            if (revoke == RevokeOutcome.Revoked && outcome == SecondSignOutOutcome.Done)
+            {
+                stage = "ReadStateAfterTheRevoke";
+                if (await NotSettledAfterTheRevokeAsync(target, cloud, graphClient) is { } notSettled)
+                {
+                    outcome = SecondSignOutOutcome.SignedOutNowStillOwed;
+                    message = Said(SecondSignOutText.RevokedNotSettled(upn, notSettled), plan.MatchedByName);
+                }
+                stage = "RevokeEntraSessions";
+            }
+
             // A revoke of another object than the one a disable left this sign-out owed for settles nothing owed for that
             // one: it is never "done", and the row, the owed row and the notice say the first is STILL OWED.
             var owedElsewhere = revoke == RevokeOutcome.Revoked && owedFor is { } owed
@@ -4093,6 +4199,26 @@ public class EmergencyDisableService
             _logger.LogError(ex, "The on-premises state of {Upn} could not be read for the sign-out", target.UserPrincipalName);
             return (null, ex.Message, "ReadADState");
         }
+    }
+
+    /// <summary>
+    /// Why a revoke that the plan said settles the sign-out does not, as the account reads after it: the cloud object
+    /// enabled or not readable, or its on-premises account enabled or not readable. Null when both are still disabled.
+    /// </summary>
+    private async Task<string?> NotSettledAfterTheRevokeAsync(ResolvedDirectoryPrincipal target, CloudAccount cloud, GraphTokenClient graphClient)
+    {
+        var cloudNow = await ReadCloudObjectAsync(graphClient, cloud.ObjectId, target.UserPrincipalName);
+        if (cloudNow.Object is not { } read)
+            return $"the cloud account could not be read ({(cloudNow.Problem ?? "no answer").Trim().TrimEnd('.')})";
+        if (read.Account.Enabled)
+            return "the cloud shows it enabled";
+        if (!HasOnPremisesHalf(target))
+            return null;
+
+        var (state, notRead, _) = await ReadOnPremisesForSignOutAsync(target);
+        return state is null ? $"its on-premises account could not be read ({(notRead ?? "no answer").Trim().TrimEnd('.')})"
+            : state.Enabled ? "it is enabled on-premises"
+            : null;
     }
 
     /// <summary>Whether the account has an on-premises object the directory can be asked about: one it names by GUID or by distinguished name.</summary>
@@ -4445,6 +4571,12 @@ public class EmergencyDisableService
     /// <summary>What a Sign out again says, on the page and in its notice, when its own audit row could not be written.</summary>
     public const string SignOutRowNotWritten = "The audit row of this run could NOT be written: record it by hand.";
 
+    /// <summary>The closing row's field naming every servicer grant a run's writes were sent under, when there was more than one.</summary>
+    internal const string ServicedNotesHeldKey = "protectedPrincipalServicedByEachGrant";
+
+    /// <summary>The closing row's field holding each reported step's outcome, by step.</summary>
+    internal const string StepOutcomesKey = "stepOutcomes";
+
     /// <returns>What became of the row, as the writer said.</returns>
     internal virtual JsonlWriteOutcome LogAudit(
         ResolvedDirectoryPrincipal target,
@@ -4464,7 +4596,8 @@ public class EmergencyDisableService
         CloudLookupKind cloud,
         string operationId,
         WriteRefusal? refused = null,
-        bool mutationAttempted = true)
+        bool mutationAttempted = true,
+        IReadOnlyList<string>? servicedNotesHeld = null)
     {
         var stepSummary = steps
             .Where(s => IsReportedStep(s.Step))
@@ -4475,6 +4608,15 @@ public class EmergencyDisableService
         // down" - the operator declined the protection, or it did not land - so the durable
         // record carries both the request and the outcome, on success as well as on failure.
         var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? new Dictionary<string, object?>();
+        // Each reported step's outcome in a field of its own, always: the error text may be a refusal, or null on success.
+        var outcomes = new Dictionary<string, string>();
+        foreach (var step in steps.Where(s => IsReportedStep(s.Step)))
+            outcomes[step.Step] = step.Status;
+        extra[StepOutcomesKey] = outcomes;
+
+        // A grant that changed during the run: every one its writes were sent under, in order.
+        if (servicedNotesHeld is { Count: > 1 })
+            extra[ServicedNotesHeldKey] = servicedNotesHeld.ToArray();
         extra["lockdownRequested"] = lockdownRequested;
         extra["lockdownOutcome"] = lockdownOutcome.ToString();
         // edl-2: AuditService writes error as null on a successful event, so a stamp failure
@@ -4988,29 +5130,56 @@ public class EmergencyDisableService
             : line;
     }
 
+    /// <summary>
+    /// What the read made at issue found, one of three: the account as its protection was checked (neither set) - the write
+    /// goes; the directory's answer that it changed (<see cref="AtIssue.Changed"/>) - the run stops; or no answer
+    /// (<see cref="AtIssue.NotRead"/>) - the write is not sent, its step fails, and the run goes on. With the account's
+    /// enabled state and Notes as an answered read found them.
+    /// </summary>
+    private sealed record AtIssue(string? Changed, bool? Enabled, string? Info, string? NotRead = null);
+
+    /// <summary>
+    /// The account read again by its object GUID, on the worker that issues a write and immediately before it: the
+    /// write goes only to the account its protection was checked on, where it was checked. The directory answering with
+    /// another object under the GUID, a distinguished name other than <paramref name="expectedDn"/>, no name, or its
+    /// definite answer that no object has the GUID: the account changed. A read that cannot be made - a controller that
+    /// cannot be reached, a timeout, any error that is not that definite answer - says nothing of the account: it is
+    /// not taken for a change.
+    /// </summary>
     /// <remarks>
-    /// psl-10. The re-read leaves nothing in the stream for the step's next check: it cleared only its commands, so a record
-    /// it wrote past -ErrorAction Stop stayed, and that check - true while any record remains (psl-2) - took it: the
-    /// disable and the password reset reported FAILED after their write had been made, and the lockdown move refused as if
-    /// its OU could not be read. The re-read is judged by what it returns, as before: no object, or another GUID, refuses;
-    /// its failure is the one it throws, which the step's catch reports.
+    /// psl-10. The read leaves nothing in the stream: it clears its commands and its records, and is judged by what it
+    /// returns. It runs on the session's second shell, so the write's command, built before the ask, stays as it was.
     /// </remarks>
-    /// <returns>
-    /// Why the write may not go, or null; and whether that is because the account the directory answers for is no longer
-    /// the one its protection was checked on - another distinguished name than the one the check read.
-    /// </returns>
-    private static (string? Error, bool Changed) VerifyBoundObject(PowerShell ps, ResolvedDirectoryPrincipal target, PSCredential credential, string? server)
+    /// <param name="expectedDn">
+    /// The account's distinguished name as its protection was checked - after this run's own lockdown move, the name
+    /// that move gave it.
+    /// </param>
+    private static AtIssue ReadAtIssue(PowerShell ps, ResolvedDirectoryPrincipal target, string? expectedDn, PSCredential credential, string? server)
     {
+        if (string.IsNullOrWhiteSpace(target.ObjectGuid))
+            return new("it is held without its object GUID, so no write can be bound to it", null, null);
+        if (string.IsNullOrWhiteSpace(expectedDn))
+            return new("where its protection was checked is not known", null, null);
+
+        ps.Commands.Clear();
+        ps.Streams.Error.Clear();
         ps.AddCommand("Get-ADUser")
-          .AddParameter("Identity", target.DistinguishedName)
-          .AddParameter("Properties", new[] { "ObjectGUID" })
+          .AddParameter("Identity", target.ObjectGuid)
+          .AddParameter("Properties", new[] { "ObjectGUID", "Enabled", "info" })
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
         OnServer(ps, server);
-        System.Collections.ObjectModel.Collection<PSObject> reRead;
+        System.Collections.ObjectModel.Collection<PSObject> read;
         try
         {
-            reRead = ps.Invoke();
+            read = ps.Invoke();
+        }
+        catch (Exception ex)
+        {
+            // The directory's own "no such object", read by its structure as the directory code reads it elsewhere.
+            return PowerShellProtectedGroupDirectory.IsConfirmedAbsence(ex, target.ObjectGuid)
+                ? new("the directory answered that no object has its object GUID", null, null)
+                : new(null, null, null, ex.Message.Trim().TrimEnd('.'));
         }
         finally
         {
@@ -5018,27 +5187,36 @@ public class EmergencyDisableService
             ps.Streams.Error.Clear();
         }
 
-        if (reRead.Count == 0)
-            return ("Target object no longer exists at the recorded DN.", false);
+        // Nothing returned and no error: not the directory's definite answer, so not a change.
+        if (read.Count == 0)
+            return new(null, null, null, "the directory returned no object");
 
-        if (!string.IsNullOrEmpty(target.ObjectGuid))
-        {
-            var freshGuid = reRead[0].Properties["ObjectGUID"]?.Value?.ToString();
-            if (!string.Equals(freshGuid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
-                return ($"Bound-object mismatch: expected GUID {target.ObjectGuid}, found {freshGuid}.", false);
-        }
+        var found = read[0].Properties;
+        var guid = found["ObjectGUID"]?.Value?.ToString();
+        if (!string.Equals(guid, target.ObjectGuid, StringComparison.OrdinalIgnoreCase))
+            return new($"the directory answered for another object ({guid ?? "no GUID"})", null, null);
 
-        // The account is read by the name its protection was checked on, so one the directory answers for under another
-        // name is not where the check read it. A read that reports no name says nothing either way.
-        var freshDn = reRead[0].Properties["DistinguishedName"]?.Value?.ToString();
-        if (!string.IsNullOrWhiteSpace(freshDn) && !string.Equals(freshDn.Trim(), target.DistinguishedName?.Trim(), StringComparison.OrdinalIgnoreCase))
-            return (ChangedInTheDirectory, true);
+        var enabled = found["Enabled"]?.Value as bool?;
+        var dn = found["DistinguishedName"]?.Value?.ToString()?.Trim();
+        if (string.IsNullOrWhiteSpace(dn))
+            return new("the directory did not say where it is", enabled, null);
+        if (!string.Equals(dn, expectedDn.Trim(), StringComparison.OrdinalIgnoreCase))
+            return new($"it is now {dn}", enabled, null);
 
-        return (null, false);
+        return new(null, enabled, found["info"]?.Value?.ToString());
     }
 
+    /// <summary>
+    /// What a write's step says when the read at its issue could not be made: not sent, and why - as a check before a write
+    /// that failed has always been said. It says nothing of the account having changed.
+    /// </summary>
+    internal static string NotVerifiedAtIssue(string notRead) =>
+        $"Not sent: the account could not be verified before the write - its read by object GUID could not be made ({notRead.Trim().TrimEnd('.')}).";
+
     /// <summary>The refusal of a write whose account changed in the directory since its protection was checked.</summary>
-    private static WriteRefusal ChangedRefusal() => new(ChangedInTheDirectory, ChangedInTheDirectoryStep, AtRecheck: true);
+    /// <remarks>"Nothing was written" only for a run that has sent nothing; after a write, it names the write withheld.</remarks>
+    private static WriteRefusal ChangedRefusal(string why, DisableRunAuthority run, string write) =>
+        new(ChangedInTheDirectory(why, run.Sent ? write : null), ChangedInTheDirectoryStep, AtRecheck: true);
 
     /// <summary>Sends the command just added to one domain controller, when one is named; with none, to whichever answers.</summary>
     private static void OnServer(PowerShell ps, string? server)

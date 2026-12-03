@@ -2376,6 +2376,128 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   lookup started for <account> (Activity)" line (the timer's own reads still happen); then click once - exactly
   one gate line and at most one "Directory lookup started ... (Activity)" line. If an untouched tab that is sent
   nothing is seen to start a check, slice 4 does not start.
+  (dk) SLICE 3's REVIEW RETURNED AND TRIAGED (no CRITICAL; 5 HIGH, 3 MEDIUM, 2 LOW; verbatim
+  `.agents/review/session-check-slice3-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER 2.37.66
+  CARRIES THESE UNTIL REPAIRED. REPAIR DISPATCHED for review 1, 2, 3, 7, 9, 10 (one Opus agent, branch
+  `fix/session-check-slice3-repairs`, worktree `sca3r`, `brief-sca3r.md`): a check belongs to one principal
+  (generation and state published as one snapshot); a batch closes when its verdict arrives; nothing is
+  released for a principal with no one identifiable account; one deadline for the whole wait; the timer's
+  confirmation clears the notice; the tests dispose what they start.
+  OPEN OWNER DECISION (asked 2026-12-02; review 4, 5, 6, 8 wait for it; nothing is built for them yet):
+  WHAT A TAB DOES AFTER A CHECK THAT COULD NOT BE MADE. As built and as the plan says, when Active Directory
+  cannot be asked the tab drops whatever the browser had sent, shows "Access could not be verified ... Try again
+  in a moment", and carries on at the next click. The review found what that leaves behind, because the app
+  cannot tell a click from the browser's other messages and drops them all: (a) a box ticked or a value typed
+  during the failure is on the operator's screen but not on the server, so a later confirmed change can go out
+  with the OLD value - the reviewer's example is Cloud Password Reset's "require a change at next sign-in" box
+  showing ticked while the reset goes out without it; (b) after about ten dropped screen-update replies the tab
+  stops repainting for good, yet its buttons still act once Active Directory answers - the operator is clicking
+  on a screen that no longer shows what happens; (c) a file download that did arrive can be reported failed and
+  miss its audit row; (d) during an outage every click starts another directory lookup and another warning in
+  the log. SUPERVISOR'S RECOMMENDATION: after a check that could not be made, that tab takes nothing more until
+  the page is reloaded, and the notice says "Reload the page to continue" - no session is ended, nothing is
+  audited as a removal, a reload brings the page back as soon as Active Directory answers; the cost is a reload
+  of every tab that tried to do something (or was being sent updates) during the failure. THE ALTERNATIVES:
+  keep it as built and accept (a) to (d) as known limits; or hold what was sent and run it when Active
+  Directory answers (nothing is lost, but a click made during an outage can run minutes later, unannounced).
+  (dl) FAMILY H, SECOND HAND-BACK (branch tip 397e49be, master 2.37.66 merged, NOT merged to master; its gates
+  green at 12894 = 12791 + 103). THE COUNT GAP EXPLAINED: the first agent had wrapped two `Save*` declarations
+  in `AdminSettings.razor` over two lines, and the tripwire `SettingsSaveAuditTests.EveryRefusalAndCatchInA
+  SettingsSave_WritesItsRecord` - whose pattern matches a declaration on ONE line only - silently lost two
+  rows; restored by 0173531d (the lines unwrapped). The tripwire itself is being made robust by the third
+  agent. DONE: `WritePermission.RequiringEither` (596eab60, additive: one public member, one private nested
+  class wrapping the authorization service for the named policy; no existing member changed; 16 tests) and
+  Module Config's five saves (2a3fe828): config values and the attribute allowlist on "the AdminSettings
+  policy OR the module's delegated grant"; module status; section access (the grants, then the display names
+  with their own ask - refused there: "Section access saved, but the display names of the groups added were not
+  saved: ..."); module admins (the directory confirmation before the ask, an early ask so a refused operator
+  causes no lookup). VISIBLE CHANGE: a module admin whose grant the directory cannot confirm is told
+  "Authorization could not be re-checked. Nothing was written." where the denial was shown. A THIRD Opus agent
+  (`brief-d2h3.md`) has the three Verify services, the tripwire and README. OWNER'S DEV CHECKS so far: as a
+  module admin who is not a global admin - a config save and an allowlist save succeed when the directory
+  confirms the group, say "could not be re-checked" when it cannot, the denial for a disabled account; section
+  access adding a picked group stores the grant and the display name; a module-admin lookup slower than 30
+  seconds is refused as could-not-be-re-checked.
+  (dm) EMERGENCY DISABLE's REVIEW REPAIRS MERGED 04924890 (app 2.37.67 at d6e94088; Emergency Disable 1.9.2).
+  The agent's gate stands (it merged master 2.37.66, whose code did not move after): build 17 warnings; 12816
+  xUnit = 12791 + 25; format; diff-check; ASCII; merged tree identical outside `.agents`. All twelve items,
+  plus ONE CORRECTION THE SUPERVISOR ORDERED: the brief had lumped "unreadable by its GUID" with "changed", so
+  a controller that could not be reached at a write's issue stopped the whole run, the cloud disable and the
+  sign-out included - before the range that failed the on-premises step and the cloud containment went ahead.
+  Now the issue-time read decides three ways: answered and where it was checked - sent; answered with a change
+  (another name, another object under the GUID, the directory's definite not-found, read by its structure
+  through `PowerShellProtectedGroupDirectory.IsConfirmedAbsence`) - the `ChangedInTheDirectory` stop, cloud
+  writes not sent; could NOT be read (unreachable, time-out, anything not classifiable) - that write is not
+  sent, the step FAILED "Not sent: the account could not be verified before the write ...", and the run goes on
+  as before the range, cloud disable and revoke sent. THE ITEMS: every directory write and read-back by
+  objectGUID, verified on the issuing worker with nothing awaited before the invoke (verification at issue
+  only; one more directory read per disable); what a refused run owes decided on the cloud and on-premises
+  state last OBSERVED and the sync state seen before the revoke's ask; refusal rows built from the actual
+  disable step; "nothing was written" kept for a run that sent nothing; a sign-out owed by hand shown on the
+  stopped and refused paths; the stamp not written when Notes changed during its ask
+  (`NotesChangedWhileAsked`, the move stands); the closing row names the servicer grant each write held and
+  carries every step's outcome (`stepOutcomes`); a Graph request proven not sent is not a send of the run; a
+  first-write refusal says what this run did and the state as last read; Sign out again reads both accounts
+  again after its revoke and keeps the sign-out owed if either is enabled or unreadable
+  (`SignedOutNowStillOwed`); `PreparedWrite.AttemptAsync` reads its body within `OptionalBodyDeadline` (the
+  older `WriteAttemptAsync` unchanged); README. No review pass (repair): UNREVIEWED, not clean. Emergency
+  Disable is NO LONGER HELD from the dev deployment. OWNER'S DEV CHECKS: real `Set-ADUser`,
+  `Set-ADAccountPassword` and `Move-ADObject` take the objectGUID as `-Identity`; `Get-ADUser -Properties
+  ObjectGUID,Enabled,info` returns the distinguished name; a disable with the lockdown move stamps; Sign out
+  again on a disabled account ends Done; an account moved between Confirm and the writes is refused as changed.
+  (dn) CONFERENCE ROOMS' REVIEW REPAIRS MERGED 42bad12a (app 2.37.68 at f1710c2f - `OperationTraceService.Step`
+  made virtual for a test stand-in; Conference Rooms 2.22.5). SUPERVISOR-GATED at 48acef5a (master 2.37.67
+  merged in): build 17 warnings; 12849 xUnit = 12816 + 33; format; diff-check; ASCII; merged tree identical
+  outside `.agents`. All twelve items, one commit each: Room Type records that a command was ISSUED
+  (`AnyIssued`, the result's `WriteSent`), so the plain first-write refusal is only for a run that sent none,
+  and a removal whose folder cannot be listed again is "Outcome not known" (`Undetermined`, the apply stops);
+  a room-list add whose structure shows a lost reply is not filed failed on its wording; the membership read
+  after a failed add answers present, absent or unreadable, and a created list (`CreatedRoomListIdentity`) is
+  in every later summary; one tracker per write; `Set-Place`'s read-back needs every property sent to be
+  present and compares Capacity and Floor as whole numbers; a read-back that found the session broken tells
+  the pool; the claim is made inside the callback immediately before the invoke; Cancel and Remove go through
+  the shared send; a CSV submit whose snapshot holds none of the operator's groups is refused and queues
+  nothing; each write click carries the account its first ask read to its audit, trace and mail; a partial
+  message names only what was asked for; a finished job whose only incomplete rows are outcomes not known is
+  mailed NOT CONFIRMED; the "?" step marker has a hover tip. EXISTING TEST CHANGED BY THE BRIEF:
+  `ConferenceRoomTypeOnPremTests...OnAFolderThatCannotBeListedAgain...` now expects not-known, not
+  failed-and-continue. FOUND IN TWO OTHER MODULES, QUEUED: Message Analysis's `EmailSelectedDetails` and
+  Migration's report export queue a job without checking that its snapshot holds a group (the same gap).
+  No review pass (repair): UNREVIEWED, not clean. Conference Rooms is NO LONGER HELD from the dev deployment.
+  OWNER'S DEV CHECKS: a CSV job whose rows end outcome-unknown mails NOT CONFIRMED; a Room Type apply with
+  existing editors refused mid-run still leaves a row and a mail; the "?" hover tip; `Set-Place`'s read-back
+  against real `Get-Place` output (each property present; Floor an integer).
+  (do) INVENTORY OF THE QUEUE, 2026-12-02 (a read-only agent checked each go-item of `.agents/decisions.md`
+  2026-11-13 against the code and history at 076ef81d; "all phases" of the owner's goal is this list plus the
+  work above). DONE: D6 (Out of Office mails the administrators when its write throws, 2b11467b); the Message
+  Trace permission split's slices 2 to 4 (c0b897c4 - the plan's Status header and the Blockers line that calls
+  `MessageTraceSearch` inert are STALE, to be corrected); plan rows 5.4 and 5.6 (5c6788cf). NOT DONE, with the
+  work package each is in:
+  PACKAGE X (one Opus agent, `brief-qx.md`): the nine hand-built refusal rows onto the shared builder (the
+  audit convention, go-item 4); Admin Bulk Jobs' and Comms-10k's job controls and Comms-10k's enqueue through
+  the shared send (D1's remainder - the Conference Rooms review showed the bool-then-write shape has a window;
+  the 2026-12-02 decision to leave Comms-10k is superseded by that finding; its protection exemption stays); a
+  job submitted on a snapshot that holds no group refused in Message Analysis and Migration's report export;
+  the directory catalog searches' SearchBase (rev-x1, go-item 20); Migration's typed time read in the browser's
+  zone, refused when unknown, the zone named beside the field (go-item 10).
+  PACKAGE Y (one Opus agent, `brief-qy.md`): the seven permission mails onto the row-shaped call, the old
+  overload deleted, its tripwire (go-item 5); Mailbox Permissions' Send As alone claims its write only at the
+  command (session-check slice 2 review 10); the four Graph modules name the cause of unavailable credentials
+  (go-item 6); `PermissionValidator.IsUserExcludedAsync` removed after its tests are re-driven (A25); Account
+  Lockout's typed confirmation any case, trimmed (go-item 11); the leave prompt's untrue sentence (go-item 23).
+  PACKAGE W (one Opus agent, `brief-qw.md`): `deploy.ps1` backs up the binaries before the dev mirror and rolls
+  back when it fails (go-item 15) - Pester in `TestDrive:` only, the script is never run.
+  THE PLANNER (Fable, xhigh, `brief-p4.md`): the phase 4 plan - one order of checks, one action name for a
+  check that throws before the write (D5), one trace scope (D8 / ledger B6), then the operation runner (4.1)
+  and the order modules move onto it (4.2), designed against the code as the re-check batch left it. Its exec
+  summary goes to the owner; code follows his answer.
+  AFTER FAMILY H MERGES: the verified-settings separator read from the catalog (B17, go-item 13); the phase 5
+  review's leftover MEDIUM (tripwires that match one exact spelling; two documents that overclaim) if no commit
+  repaired it. SUPERVISOR'S OWN, records only: plan row 5.5's three guidance rules into `.agents/decisions.md`
+  and `.agents/repo-guidance.md` (go-item 14); the stale plan header and Blockers line above; the plan ledger's
+  D1, B2, B5 rows as the packages land. THEN: the Stryker trial (go-item 3); the owner's answer on what a tab
+  does after a check that could not be made, and its repair; the final sweep of worktrees and branches; the ONE
+  reminder; the owner's dev deployment; slice 4 and Delinea slice 3 after it.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2442,7 +2564,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.66). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.68). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
@@ -2608,10 +2730,10 @@ lines not marked otherwise were carried as they stood.
     `aud-a26l` says its check blocks the attribute editor's deploy.
   - `mde-9` changed a duplicate-row behaviour that `mde-3` recorded as deliberate. It serves his
     every-rejection-reported ruling, but he was never asked.
-  - Queue 4 is owner-marked DONE, yet `MessageTraceSearch` is still inert: declared in
-    `Modules/ModuleCatalog.cs` and named by no page, service or authorization file, while
-    `docs/MessageTracePermissionSplit-Plan.md` reads APPROVED and IN PROGRESS with slices 2-4
-    unstarted. Re-verified 2026-11-12 as of `a88b1885` (grep).
+  - Queue 4 (the Message Trace permission split): SETTLED IN CODE. Slices 2 to 4 of
+    `docs/MessageTracePermissionSplit-Plan.md` merged at c0b897c4 (2026-11-16, Message Analysis 1.9.0);
+    `MessageTraceSearch` is asked by the Message Analysis page, the reports page and the queued export
+    (re-verified 2026-12-02 at 076ef81d). The earlier line here that called it inert is withdrawn.
 - **SharedConfigDb record flags:** the decision says SQLite `data_version` / next read; the
   implementation uses the store's change token with a throttle. The additive-only rule has
   operative homes in the decision, guidance and test but not in the Constitution.
