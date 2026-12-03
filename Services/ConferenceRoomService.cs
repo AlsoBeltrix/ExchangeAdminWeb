@@ -5391,15 +5391,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// ticket refusals pass it, so their rows say that nothing was sent to Exchange or the directory, which is what tells a
     /// refusal apart from a failed write.
     /// </summary>
-    public static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, string? refusedAt)
-    {
-        if (refusedAt is null)
-            return extra;
-        extra ??= new Dictionary<string, object?>();
-        extra["refusedAt"] = refusedAt;
-        extra["mutationAttempted"] = false;
-        return extra;
-    }
+    public static Dictionary<string, object?>? WithRefusal(Dictionary<string, object?>? extra, string? refusedAt) =>
+        refusedAt is null ? extra : SelfGrantRefusalRecord.WithRefusalFields(extra, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
     /// <summary>
     /// aud-a2r. The admin notification's row carrying <see cref="RoomOperationResult.DirectoryAttributesConfirmed"/>

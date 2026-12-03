@@ -78,6 +78,7 @@ public sealed class ConferenceRoomBulkTicketTests : IDisposable
             Assert.Equal(refusal, row.GetProperty("error").GetString());
             Assert.Equal("TicketValidation", row.GetProperty("refusedAt").GetString());
             Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+            RefusalRowConventionTests.AssertRefusalShape(row, "TicketValidation");
             Assert.Equal("jdoe", row.GetProperty("user").GetString());
 
             // A blank ticket is recorded as none; a control-only one as it was captured, which is

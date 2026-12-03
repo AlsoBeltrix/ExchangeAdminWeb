@@ -158,6 +158,7 @@ public sealed class ConferenceRoomTicketPresenceTests : IDisposable
         Assert.Equal(refusal, row.GetProperty("error").GetString());
         Assert.Equal("TicketValidation", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        RefusalRowConventionTests.AssertRefusalShape(row, "TicketValidation");
 
         // A blank ticket is recorded as none: the writer leaves a null field out of the row.
         if (TicketGate.Sanitize(ticket).Length == 0) // recorded sanitized; nothing left is recorded as none
