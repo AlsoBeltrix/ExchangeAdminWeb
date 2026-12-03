@@ -3065,11 +3065,32 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $s.Ast.ParamBlock.Parameters.Name.VariablePath.UserPath | Should -Contain 'Apply'
     }
 
-    It 'gates robocopy on $Apply and checks exit code >= 8' {
+    It 'gates robocopy on $Apply and fails an exit code outside 0 to 7 (negative or 8 and above)' {
         $fn = Find-FunctionDefinition $s 'Invoke-RobocopyChecked'
         $fn | Should -Not -BeNullOrEmpty
         $fn.Extent.Text | Should -Match '-not \$Apply'
-        $fn.Extent.Text | Should -Match '-ge\s+8'
+        $fn.Extent.Text | Should -Match '\$exit\s+-lt\s+0\s+-or\s+\$exit\s+-ge\s+8'
+        $rollback = [regex]::Match($s.Text, '(?s)Rolling back prod binaries from backup.*?Rolled back prod binaries').Value
+        $rollback | Should -Match '\$LASTEXITCODE\s+-lt\s+0\s+-or\s+\$LASTEXITCODE\s+-ge\s+8' -Because 'the rollback mirror follows the same rule'
+    }
+
+    It 'runs Invoke-RobocopyChecked: a crashed robocopy''s negative code, 8 and 16 throw; 0, 1, 3 and 7 do not' {
+        foreach ($name in 'Invoke-RobocopyChecked', 'Write-Step', 'Write-Ok', 'Write-Plan') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        function robocopy { $global:LASTEXITCODE = $script:PromoteRobocopyExit }
+        $Apply = $true
+        $null = $Apply
+        foreach ($exit in -1073741819, 8, 16) {
+            $script:PromoteRobocopyExit = $exit
+            { Invoke-RobocopyChecked -RobocopyArgs @('source', 'destination') -Description 'Promoting dev binaries to prod' 6>$null } |
+                Should -Throw -ExpectedMessage "robocopy failed with exit code $exit during: Promoting dev binaries to prod"
+        }
+        foreach ($exit in 0, 1, 3, 7) {
+            $script:PromoteRobocopyExit = $exit
+            { Invoke-RobocopyChecked -RobocopyArgs @('source', 'destination') -Description 'Promoting dev binaries to prod' 6>$null } |
+                Should -Not -Throw -Because "exit $exit is a robocopy success"
+        }
     }
 
     It 'patches prod appsettings.json atomically via a temp file' {
