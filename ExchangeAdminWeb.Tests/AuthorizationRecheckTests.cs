@@ -589,12 +589,30 @@ public sealed class AuthorizationRecheckTests
         var anonymous = await WriteAuthorityStandIn.Permission(_ => true,
             operatorNow: () => new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())).AskOperatorAsync();
 
+        var noAccountSid = await WriteAuthorityStandIn.Permission(_ => true, operatorNow: () => SignedIn(null, "CONTOSO\\nosid")).AskOperatorAsync();
+
         Assert.True(unreadable.Refusal!.CouldNotBeMade);
         Assert.Null(unreadable.AccountRead);
         Assert.False(revoked.Granted);
         Assert.Null(revoked.AccountRead);
         Assert.False(anonymous.Granted);
         Assert.Null(anonymous.AccountRead);
+        Assert.True(noAccountSid.Refusal!.CouldNotBeMade);
+        Assert.Null(noAccountSid.AccountRead);
+    }
+
+    // The account was read and a policy then could not be decided: refused as a check that could not be made, and the
+    // account read is named.
+    [Fact]
+    public async Task AnAskThatReadTheAccountAndThenCouldNotDecide_NamesTheAccountItRead()
+    {
+        var circuit = new Circuit { Principal = SignedIn(OtherAccountSid, "CONTOSO\\clicker") };
+
+        var undecided = await WriteAuthorityStandIn.Permission(_ => throw new InvalidOperationException("the store could not be read"),
+            operatorNow: () => circuit.Principal).AskOperatorAsync();
+
+        Assert.True(undecided.Refusal!.CouldNotBeMade);
+        Assert.Equal("CONTOSO\\clicker", undecided.AccountRead);
     }
 
     // The circuit came to hold another account after the first ask: the refusal names the account read now, not the first.

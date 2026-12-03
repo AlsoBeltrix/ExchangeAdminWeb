@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using ExchangeAdminWeb.Authorization;
 using Microsoft.AspNetCore.Authorization;
@@ -326,8 +327,9 @@ public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRe
 
     /// <summary>
     /// The name of the signed-in account this ask read, granted or refused - so a refusal can be recorded under the account
-    /// that made the click. Null when no signed-in account was read: the circuit was marked revoked before the read, the
-    /// read itself failed or did not answer, or the principal read was not signed in.
+    /// that made the click. Given also when the account was read and a policy then could not be decided. Null when no
+    /// signed-in account was read: the circuit was marked revoked before the read, the read itself failed or did not
+    /// answer, the principal read carries no usable account SID, or it was not signed in.
     /// </summary>
     public string? AccountRead { get; init; }
 
@@ -504,9 +506,16 @@ public sealed class WritePermission
     public async Task<OperatorRecheck> AskOperatorAsync()
     {
         var atRecheck = _asks.NextIsARecheck();
-        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null), _logger, _write, Bound);
+        // The account is noted as soon as it is read, so an ask that then could not be decided still names it.
+        var read = new StrongBox<ClaimsPrincipal?>();
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null, read), _logger, _write, Bound);
         if (!made)
-            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)));
+        {
+            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)))
+            {
+                AccountRead = OperatorRecheck.NameOf(Volatile.Read(ref read.Value)),
+            };
+        }
 
         var accountRead = OperatorRecheck.NameOf(answer.Read);
         return (AccountChangedRefusal(answer.Account) ?? answer.Refusal) is { } refusal
@@ -595,7 +604,7 @@ public sealed class WritePermission
     }
 
     // One ask, all of it, of the operator as read here. Reads only: it may be abandoned at the bound and finish late.
-    private async Task<Decision> DecideAsync(TargetProtection? target)
+    private async Task<Decision> DecideAsync(TargetProtection? target, StrongBox<ClaimsPrincipal?>? noteRead = null)
     {
         if (_policies.IsEmpty)
             throw new InvalidOperationException("A write permission that names no policy cannot be asked.");
@@ -610,6 +619,8 @@ public sealed class WritePermission
         var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
         account = AccountOf(operatorNow);
         read = operatorNow;
+        if (noteRead is not null)
+            Volatile.Write(ref noteRead.Value, operatorNow);
         foreach (var policy in _policies)
         {
             if (!await HoldsAsync(operatorNow, policy))
