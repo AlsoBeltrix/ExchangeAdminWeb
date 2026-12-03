@@ -346,6 +346,17 @@
     // SUCCESS audit. Assigned on every validation so one serviced action cannot label the next.
     private string? servicedNote;
 
+    // Whether the account signed in now is the one a click's first ask read, by account SID. A principal whose account
+    // cannot be read, or an ask that read none, is not.
+    private static bool IsTheClicksAccount(System.Security.Claims.ClaimsPrincipal now, System.Security.Claims.ClaimsPrincipal? asked)
+    {
+        var sid = ExchangeAdminWeb.Authorization.OperatorAccessCheck.AccountSidOf(now);
+        return now.Identity?.IsAuthenticated == true
+            && ExchangeAdminWeb.Authorization.OperatorAccessCheck.IsAccountSid(sid)
+            && asked is not null
+            && string.Equals(sid, ExchangeAdminWeb.Authorization.OperatorAccessCheck.AccountSidOf(asked), StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task SubmitSingle()
     {
         if (!authChecked) return;
@@ -420,7 +431,13 @@
             // and the servicer decision must be made against the current token wherever it is asked.
             using var directoryRead = DirectoryReadOperation.Begin();
             var validationAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the target check and the self-grant check share one directory-read credential fetch
-            var validation = await Validator.ValidateTargetMailboxAsync(target, validationAuthState.User, ServicerModuleId);
+            // The account signed in now must be the one the click's ask read: another account, or one that cannot be read,
+            // is refused here, before the target is looked up on anyone's behalf. The checks below then go by the account
+            // the ask verified.
+            if (!IsTheClicksAccount(validationAuthState.User, firstAsk.Operator))
+            { result = PermissionResult.Fail(RefusedAt(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep)); return; }
+            var clickAccount = firstAsk.Operator!;
+            var validation = await Validator.ValidateTargetMailboxAsync(target, clickAccount, ServicerModuleId);
             servicedNote = validation.ServicedNote;
             var validationError = validation.Error;
             if (validationError is not null)
@@ -446,7 +463,7 @@
             // Validate self-grant (only for Add operations)
             if (isAdd)
             {
-                var selfGrantError = await Validator.ValidateSelfGrantAsync(validationAuthState.User, user);
+                var selfGrantError = await Validator.ValidateSelfGrantAsync(clickAccount, user);
                 if (selfGrantError is not null)
                 {
                     // The record carries the validator's own refusal: a check that could not be completed is not a self-grant (aud-a28y).
@@ -784,11 +801,15 @@
             // The re-authorised principal, so a servicer's CSV row is serviced exactly as their
             // single-target submit would be (pps-1).
             var bulkAuthState = await AuthStateProvider.GetAuthenticationStateAsync();
+            // As the single change's: another account than the one the run's ask read, or one that cannot be read, is
+            // refused before the file is handed over; the rows are checked as the account the ask verified.
+            if (!IsTheClicksAccount(bulkAuthState.User, firstAsk.Operator))
+            { result = PermissionResult.Fail(RefusedAt(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep)); return; }
             // Held in a local and published to the field, never read back off it: the banner dismiss
             // is exempt from the gate and can null bulkResult while this handler is suspended, and
             // every read below would then throw into the catch and report a bulk run that succeeded
             // as a failure.
-            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, bulkAuthState.User, permission);
+            var bulk = await MailboxService.ProcessMailboxPermissionsCsvAsync(stream, isAdd, Validator, currentUser, Audit, Email, ipAddress, ticket, firstAsk.Operator!, permission);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -910,8 +931,20 @@
             // produces the serviced note this path had no way to audit.
             using var directoryRead = DirectoryReadOperation.Begin();
             var onPremAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the re-checks share one directory-read credential fetch
+            // As the single change's: another account than the one this click's ask read, or one that cannot be read, is
+            // refused - recorded as that ask's refusal is - before the target is looked up again.
+            if (!IsTheClicksAccount(onPremAuthState.User, firstAsk.Operator))
+            {
+                var changed = new WriteRefusal(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep);
+                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(changed.Message,
+                    () => Audit.LogMailboxPermission(currentUser, clientIpAddress, action, target, user, permType, false, ticket,
+                        errorDetail: changed.Recorded),
+                    Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord));
+                return;
+            }
+            var clickAccount = firstAsk.Operator!;
             var onPremValidation = await Validator.ValidateTargetMailboxAsync(
-                target, onPremAuthState.User, ServicerModuleId);
+                target, clickAccount, ServicerModuleId);
             if (onPremValidation.Error is not null)
             {
                 var denial = onPremValidation.Error;
@@ -920,7 +953,7 @@
                     false, ticket, errorDetail: denial), Logger, target, SelfGrantRefusalRecord.DenialRecord));
                 return;
             }
-            if (isAdd && await Validator.ValidateSelfGrantAsync(onPremAuthState.User, user) is { } selfGrantError)
+            if (isAdd && await Validator.ValidateSelfGrantAsync(clickAccount, user) is { } selfGrantError)
             {
                 result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(SelfGrantRefusalRecord.AtWrite(selfGrantError),
                     () => Audit.LogMailboxPermission(currentUser, clientIpAddress, $"Add{permType}_SelfGrantAttemptAtWrite", target, user,

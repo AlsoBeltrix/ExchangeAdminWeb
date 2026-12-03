@@ -1542,9 +1542,12 @@
                 return;
             }
 
-            emailJobSubmitted = true;
-            exportActivity.Complete(true, $"Queued as job {jobId}.");
+            // The job is queued. What the notice shows is stored before anything after it that can throw, and ending the
+            // progress activity is guarded, so a fault there neither leaves the notice with another submission's
+            // recipients nor reaches the catch below, which would record this queued job as a failed submission.
             submittedRecipientsDisplay = string.Join(", ", recipients);
+            emailJobSubmitted = true;
+            AuthorizationRecheck.Report(() => exportActivity.Complete(true, $"Queued as job {jobId}."));
             var notified = recipients.Count == 0 ? "no notification" : string.Join(", ", recipients);
             Audit.LogLookupAction(submitter, clientIpAddress, "MessageTrace_DetailEmailJob", target, true, $"{messages.Count} message(s); job {jobId}; notify: {notified}", ticket);
         }

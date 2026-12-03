@@ -229,6 +229,71 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         Assert.Equal(JsonValueKind.True, Assert.Single(AuditRows()).GetProperty(WriteRefusal.AtRecheckKey).ValueKind);
     }
 
+    // The job is queued, and ending the export's progress activity then throws. The fault enters at the activity handle's
+    // Complete, the first call after the enqueue returned, inside the handler's try whose catch records a failed
+    // submission: the queued job keeps its notice, with this submission's recipients - not the ones a previous
+    // submission left - and its one record is the submission's success.
+    [Fact]
+    public async Task AProgressCompletionThatThrowsAfterTheJobIsQueued_LeavesTheQueuedNotice_AndNoFailedSubmissionRow()
+    {
+        var page = OpenedPage();
+        Set(page, "Progress", new CompletionThrowingProgress());
+        SetField(page, "submittedRecipientsDisplay", "earlier@contoso.test");
+
+        await Submit(page);
+
+        Assert.Single(_repository.GetActive());
+        Assert.True(Field<bool>(page, "emailJobSubmitted"));
+        Assert.Null(Field<string>(page, "detailActionError"));
+        var shown = RenderedText(page);
+        Assert.Contains("jdoe@contoso.test", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("earlier@contoso.test", shown, StringComparison.Ordinal);
+        var row = Assert.Single(AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+    }
+
+    /// <summary>A progress channel whose activities throw when they are completed as a success; everything else is the real channel's.</summary>
+    private sealed class CompletionThrowingProgress : IActivityProgress
+    {
+        private readonly ActivityProgressService _inner = new();
+
+        public IActivityHandle Begin(string moduleId, string label, ActivitySize size) => new Handle(_inner.Begin(moduleId, label, size));
+
+        public IReadOnlyList<ProgressActivity> Active => _inner.Active;
+
+        public bool HasActive => _inner.HasActive;
+
+        public void Cancel(string id) => _inner.Cancel(id);
+
+        public void CancelAll() => _inner.CancelAll();
+
+        public event Action? Changed
+        {
+            add => _inner.Changed += value;
+            remove => _inner.Changed -= value;
+        }
+
+        private sealed class Handle(IActivityHandle inner) : IActivityHandle
+        {
+            public string Id => inner.Id;
+
+            public CancellationToken CancellationToken => inner.CancellationToken;
+
+            public void Report(int done, string? detail = null) => inner.Report(done, detail);
+
+            public void Step(string detail) => inner.Step(detail);
+
+            public void Complete(bool success, string? message = null)
+            {
+                if (success)
+                    throw new InvalidOperationException("The progress frame could not be updated.");
+                inner.Complete(success, message);
+            }
+
+            public void Dispose() => inner.Dispose();
+        }
+    }
+
     private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1999";
 
     private void AssertRefused(TracePage page, string shown, string recorded)

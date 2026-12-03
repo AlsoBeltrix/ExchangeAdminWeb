@@ -118,7 +118,9 @@ public class AuditCategoryFilingTests
         Assert.True(pattern.IsMatch(page),
             "the page must still audit a submission failure, which no job will ever record");
 
-        Assert.Equal(2, pattern.Matches(page).Count + pattern.Matches(processor).Count);
+        // The page files two kinds of submission outcome itself: a refusal before any change, and a submission whose
+        // outcome is not known because it threw and its job could not be found.
+        Assert.Equal(3, pattern.Matches(page).Count + pattern.Matches(processor).Count);
     }
 
     [Fact]

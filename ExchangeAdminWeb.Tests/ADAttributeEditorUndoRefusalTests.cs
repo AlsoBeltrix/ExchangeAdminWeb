@@ -210,6 +210,42 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
         Assert.False(undoRecord.TryGetProperty("mutationAttempted", out _));
     }
 
+    /// <summary>
+    /// An undo the directory carried out stays a successful undo when the log call after it throws. The fault enters
+    /// at the service's own logger, at the "Undo completed" information line written after the success record and the
+    /// trace's completion - the call that, unguarded, reached the method's catch-all and recorded a failure.
+    /// </summary>
+    [Fact]
+    public async Task ALogCallThatThrowsAfterAReversal_LeavesTheUndoRecordedAsDone()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var service = _h.CreateUndoService(logger: new InformationThrowingLogger());
+
+        var result = await Undo(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"), service);
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("Analyst", alex.Attributes["title"]);
+        var undone = Assert.Single(_h.AuditEvents(), e => Text(e, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Success", Text(undone, "result"));
+        Assert.DoesNotContain(_h.Notices, n => !n.Success);
+    }
+
+    /// <summary>A logger whose information lines throw, as a broken log sink can; other levels are discarded.</summary>
+    private sealed class InformationThrowingLogger : Microsoft.Extensions.Logging.ILogger<ADAttributeEditorUndoService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Information)
+                throw new InvalidOperationException("The log sink failed.");
+        }
+    }
+
     // ---- aud-a26m: an edit with one side not set is undoable --------------------------------------
 
     /// <summary>A record as the event log hands it to undo: every property, by a case-insensitive name.</summary>

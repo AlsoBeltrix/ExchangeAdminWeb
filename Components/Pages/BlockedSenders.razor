@@ -636,6 +636,10 @@
             Logger.LogWarning(ex, "Failed to send admin notification for unblock of {Address}", address);
         }
 
+        // The unblock's own work - its write, its audit row, its mail - is done: its trace operation ends here, so the
+        // list refresh below is not traced as part of it.
+        scope.Dispose();
+
         // The window closes HERE, before the trailing refresh, and that is a decision rather
         // than a convenience. LoadBlockedSenders opens its OWN activity with its own honest
         // label, so spanning it would put two bars in the frame for one click, the older one

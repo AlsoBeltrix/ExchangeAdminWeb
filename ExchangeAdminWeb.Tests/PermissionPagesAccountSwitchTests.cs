@@ -1,0 +1,170 @@
+using System.Reflection;
+using System.Security.Claims;
+using System.Text;
+using ExchangeAdminWeb.Components.Pages;
+using ExchangeAdminWeb.Models;
+using ExchangeAdminWeb.Services;
+using ExchangeAdminWeb.Services.Progress;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+
+namespace ExchangeAdminWeb.Tests;
+
+/// <summary>
+/// Mailbox Permissions and Calendar Permissions read the signed-in account again after the click's first ask - for the
+/// single change, the on-premises confirmation and the CSV run - and hand it to the target check and the self-grant check.
+/// Another account signed in by then, though it would itself pass every policy, is refused at that read with the shared
+/// "account changed" refusal: nothing is validated, read or written on either account's behalf, and the single change
+/// never reaches its on-premises confirmation prompt.
+/// </summary>
+/// <remarks>
+/// Each handler is the compiled page's, driven by reflection over <see cref="ExchangeWriteHarness"/>. The fault enters at
+/// the circuit's authentication state: its first read - the first ask's - is one account, every later read another. The
+/// validator resolves the target through a stand-in Exchange that records every question, so "nothing validated" is that
+/// stand-in never being asked. No Exchange, no directory.
+/// </remarks>
+public sealed class PermissionPagesAccountSwitchTests : IDisposable
+{
+    private const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private const string Target = "shared@contoso.test";
+    private const string Grantee = "other@contoso.test";
+    private const string Ticket = "INC100";
+    private static readonly Guid TargetMailbox = Guid.Parse("0f0f0f0f-3333-4444-8555-888888888888");
+
+    private readonly ExchangeWriteHarness _h = new();
+    private readonly IIdentityResolver _exchange = ExchangeWriteHarness.ExchangeKnows(Target, Target, TargetMailbox);
+
+    private readonly ClaimsPrincipal _first;
+    private readonly ClaimsPrincipal _second;
+
+    public PermissionPagesAccountSwitchTests()
+    {
+        // A mailbox that lives on-premises, a grantee and two operators the directory holds: a single change that
+        // validated them would pass its checks and stop at the on-premises confirmation prompt.
+        _h.AddOnPremMailbox(Target, TargetMailbox);
+        _h.Forest.AddUser("other", upn: Grantee, mail: Grantee, proxies: [$"SMTP:{Grantee}"]);
+        _first = SelfGrantDirectoryStandIn.Principal(@"CONTOSO\first",
+            _h.Forest.AddUser("first", upn: "first@contoso.test", mail: "first@contoso.test", proxies: ["SMTP:first@contoso.test"]).Sid);
+        _second = SelfGrantDirectoryStandIn.Principal(@"CONTOSO\second",
+            _h.Forest.AddUser("second", upn: "second@contoso.test", mail: "second@contoso.test", proxies: ["SMTP:second@contoso.test"]).Sid);
+    }
+
+    public void Dispose() => _h.Dispose();
+
+    public static TheoryData<bool, string> EveryPath => new()
+    {
+        { true, "SubmitSingle" }, { true, "ExecuteOnPrem" }, { true, "ProcessBulk" },
+        { false, "SubmitSingle" }, { false, "ExecuteOnPrem" }, { false, "ProcessBulk" },
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryPath))]
+    public async Task AnotherAccountSignedInAfterTheClicksAsk_IsRefusedAsAChangedAccount_BeforeAnythingIsValidatedReadOrWritten(bool mailbox, string handler)
+    {
+        var page = Page(mailbox, handler);
+
+        await (Task)page.GetType().GetMethod(handler, Members)!.Invoke(page, null)!;
+
+        Assert.Empty(_exchange.ReceivedCalls());
+        Assert.Empty(_h.Writes);
+        Assert.Equal(0, _h.Connects);
+        Assert.False(Field<bool>(page, "onPremConfirmPending"), "the on-premises confirmation was reached for the second account");
+        Assert.False(Field<bool>(page, "isLoading"));
+        var shown = Assert.IsType<PermissionResult>(Field<PermissionResult>(page, "result"));
+        Assert.False(shown.Success);
+        Assert.StartsWith(AuthorizationRecheck.AccountChanged, shown.Message, StringComparison.Ordinal);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal(AuthorizationRecheck.AccountChanged, row.GetProperty("error").GetString());
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        if (handler != "ExecuteOnPrem")
+            Assert.Equal(WriteRefusal.AccountChangedStep, row.GetProperty("refusedAt").GetString());
+    }
+
+    /// <summary>The page for <paramref name="handler"/>, its form filled as the operator left it, the circuit switching accounts after its first read.</summary>
+    private ComponentBase Page(bool mailbox, string handler)
+    {
+        var reads = 0;
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(_ =>
+            Task.FromResult(new AuthenticationState(Interlocked.Increment(ref reads) == 1 ? _first : _second)));
+        // Both accounts hold every policy: only the account binding can refuse the second.
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(AuthorizationResult.Success());
+
+        ComponentBase page = mailbox ? new MailboxPermissions() : new CalendarPermissions();
+        Set(page, "AuthStateProvider", auth);
+        Set(page, "AuthorizationService", authorization);
+        Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
+        Set(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
+        Set(page, "Validator", _h.NothingProtectedValidator(_exchange));
+        Set(page, "Audit", _h.Audit);
+        Set(page, "Email", Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>()));
+        Set(page, "ClientInfo", new ClientInfoService());
+        Set(page, "Logger", mailbox ? NullLogger<MailboxPermissions>.Instance : NullLogger<CalendarPermissions>.Instance);
+        Set(page, "Progress", new ActivityProgressService());
+        if (mailbox)
+            Set(page, "MailboxService", new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace));
+        else
+            Set(page, "CalendarService", new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace));
+        SetField(page, "currentUser", @"CONTOSO\first");
+        SetField(page, "authChecked", true); // the page's own check passed when it opened; the click is what is driven
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "tabIndex", 0);
+
+        switch (handler)
+        {
+            case "SubmitSingle":
+                SetField(page, "targetMailbox", Target);
+                SetField(page, "affectedUser", Grantee);
+                SetField(page, "ticketNumber", Ticket);
+                if (mailbox)
+                {
+                    SetField(page, "grantFullAccess", true);
+                    SetField(page, "grantSendAs", false);
+                }
+                else
+                {
+                    SetField(page, "accessRight", CalendarAccessRight.Reviewer);
+                }
+                break;
+            case "ExecuteOnPrem":
+                SetField(page, "onPremTarget", Target);
+                SetField(page, "onPremUser", Grantee);
+                SetField(page, "onPremTicket", Ticket);
+                if (mailbox)
+                    SetField(page, "onPremFullAccess", true);
+                else
+                    SetField(page, "onPremAccessRight", CalendarAccessRight.Reviewer);
+                break;
+            default:
+                var csv = mailbox
+                    ? $"Target,User,FullAccess,SendAs,AutoMapping\n{Target},{Grantee},True,False,False\n"
+                    : $"Target,User,AccessRight\n{Target},{Grantee},Reviewer\n";
+                var file = Substitute.For<IBrowserFile>();
+                file.Name.Returns("rows.csv");
+                file.OpenReadStream(Arg.Any<long>(), Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream(Encoding.UTF8.GetBytes(csv)));
+                SetField(page, mailbox ? "bulkIsAdd" : "bulkIsSet", true);
+                SetField(page, "bulkTicketNumber", Ticket);
+                SetField(page, "csvFile", file);
+                break;
+        }
+
+        return page;
+    }
+
+    private static void Set(object page, string property, object? value) =>
+        page.GetType().GetProperty(property, Members)!.SetValue(page, value);
+
+    private static void SetField(object page, string field, object? value) =>
+        page.GetType().GetField(field, Members)!.SetValue(page, value);
+
+    private static T? Field<T>(object page, string field) =>
+        (T?)page.GetType().GetField(field, Members)!.GetValue(page);
+}

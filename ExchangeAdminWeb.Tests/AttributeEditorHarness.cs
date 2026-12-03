@@ -250,9 +250,9 @@ internal sealed class AttributeEditorHarness : IDisposable
             ["_undoMaxLevel"] = 3,
         };
 
-    public ADAttributeEditorUndoService CreateUndoService(bool moduleEnabled = true) =>
+    public ADAttributeEditorUndoService CreateUndoService(bool moduleEnabled = true, ILogger<ADAttributeEditorUndoService>? logger = null) =>
         new(Service, Protection, Servicers, Enablement(moduleEnabled), Audit, Trace, Email,
-            NullLogger<ADAttributeEditorUndoService>.Instance);
+            logger ?? NullLogger<ADAttributeEditorUndoService>.Instance);
 
     /// <summary>
     /// The undo service with its trace operation failing to begin, with <paramref name="failure"/> as the
