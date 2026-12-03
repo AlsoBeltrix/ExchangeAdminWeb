@@ -103,6 +103,62 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
         Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
     }
 
+    // The module admin grant decided at the write's ask waits for the directory, and the module's admin groups change
+    // during that wait: the answer is held against the groups as they are after it. The only grant removed - not saved, the
+    // denial; the store unreadable then - not saved, a check that could not be made; another group added - saved.
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("unreadable")]
+    [InlineData("added")]
+    public async Task AConfigSave_WhoseModuleAdminGroupsChangeDuringTheDirectoryLookup_IsDecidedOnTheGroupsAfterIt(string change)
+    {
+        GrantTheModuleAdminDecidedBy("confirmed", Module, change switch
+        {
+            "removed" => () => _h.ModuleAdmins.SetModuleAdmins(Module, []),
+            "unreadable" => () => _h.AdminsStore.ReadsFail = true,
+            _ => () => _h.ModuleAdmins.SetModuleAdmins(Module, [SettingsPageHarness.AdminSid, NewGroup]),
+        });
+        var page = ConfigEntered();
+        var before = _h.StoredModuleConfig(Module);
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        if (change == "added")
+        {
+            Assert.Contains("4242", _h.StoredModuleConfig(Module), StringComparison.Ordinal);
+            Assert.Equal("Success", Text(record, "result"));
+            return;
+        }
+
+        Assert.Equal(before, _h.StoredModuleConfig(Module));
+        var expected = change == "removed" ? ConfigDenied : AuthorizationRecheck.UnreadableNothingWritten;
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleConfig:{Module}", "denied", expected);
+        Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
+    }
+
+    // The Admin Settings policy withdrawn at the write's ask, and the module admin store unreadable then: the module admin
+    // grant could not be decided - not saved, said as a check that could not be made, never as the denial.
+    [Fact]
+    public async Task AConfigSave_WhoseModuleAdminStoreCannotBeReadAtTheRecheck_SaysItCouldNotBeRechecked()
+    {
+        _h.ModuleAdmins.SetModuleAdmins(Module, [SettingsPageHarness.AdminSid]);
+        var page = ConfigEntered();
+        var before = _h.StoredModuleConfig(Module);
+        _h.AdminsStore.ReadsFail = true;
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        Assert.Equal(before, _h.StoredModuleConfig(Module));
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, $"ModuleConfig:{Module}", "denied", AuthorizationRecheck.UnreadableNothingWritten);
+        var shown = SettingsPageHarness.RenderedText(page);
+        Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown);
+        Assert.DoesNotContain(ConfigDenied, shown);
+    }
+
     // ---- Module status (SaveModuleEnablementAsync) ---------------------------------------------
 
     [Theory]
@@ -197,6 +253,66 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal(2, writes());
         Assert.Contains("Section access saved.", SettingsPageHarness.RenderedText(page));
         Assert.All(_h.AuditEvents(), record => Assert.Equal("Success", Text(record, "result")));
+    }
+
+    // The grants written and the names' write failing at the store: the grants stand, the page says the names were not
+    // saved and why - never "Section access saved." - and the failure is recorded.
+    [Fact]
+    public async Task AnAccessSave_WhoseDisplayNameWriteFails_KeepsTheGrants_AndSaysTheNamesWereNotSaved()
+    {
+        var page = GroupGranted();
+        _h.SectionStore.AfterWrite = () => _h.SectionStore.WritesFail = true;
+
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Contains(NewGroup, _h.StoredSectionAccess(), StringComparison.Ordinal);
+        Assert.False(StoredDisplayNames().ContainsKey(NewGroup));
+        var expected = "Section access saved, but the display names of the groups added were not saved: the settings store could not be written. Save again to retry them.";
+        var shown = SettingsPageHarness.RenderedText(page);
+        Assert.Contains(expected, shown);
+        Assert.DoesNotContain("Section access saved.", shown);
+        var records = _h.AuditEvents();
+        Assert.Single(records, r => Text(r, "result") == "Success" && Text(r, "section") == Module);
+        Assert.Equal(expected, Text(Assert.Single(records, r => Text(r, "result") == "Failed"), "error"));
+    }
+
+    // The names refused at their ask after the grants were written stay pending: the next Save writes them, and only them.
+    [Fact]
+    public async Task AnAccessSave_WhoseDisplayNamesWereRefused_WritesThemOnTheNextSave_WithoutTheGrants()
+    {
+        var page = GroupGranted();
+        _h.SectionStore.AfterWrite = () => Withdraw(_h, "denied");
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+        Assert.False(StoredDisplayNames().ContainsKey(NewGroup));
+        var grantsAfterFirst = _h.StoredSectionAccess();
+
+        _h.AdminAllowed = true;
+        var recordsBefore = _h.AuditEvents().Count;
+        await _h.RunAsync(page, "SaveSectionAccessAsync");
+
+        Assert.Equal("Picked Group", StoredDisplayNames().GetValueOrDefault(NewGroup));
+        Assert.Equal(grantsAfterFirst, _h.StoredSectionAccess());
+        // No grant was written again: the second press records no change of section access.
+        Assert.Equal(recordsBefore, _h.AuditEvents().Count);
+        Assert.Contains("Section access is unchanged; the display names of the groups added earlier were saved.",
+            SettingsPageHarness.RenderedText(page));
+    }
+
+    // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
+    // read, and carries the circuit's own address.
+    [Fact]
+    public async Task AConfigSave_ClickedUnderAnotherAccount_IsRecordedWithThatAccountAndTheCircuitsAddress()
+    {
+        var page = ConfigEntered();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
     }
 
     // ---- Module admins (SaveModuleAdminsAsync) -------------------------------------------------
@@ -359,6 +475,6 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
 
     // The operator a module admin of moduleId, through the module admin grant as the app decides it: the sign-in holds the
     // module's admin group, and the directory's answer for the account is read through the real access check.
-    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module) =>
-        SettingsRecheck.GrantTheModuleAdminDecidedBy(_h, directory, moduleId);
+    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module, Action? duringTheLookup = null) =>
+        SettingsRecheck.GrantTheModuleAdminDecidedBy(_h, directory, moduleId, duringTheLookup);
 }

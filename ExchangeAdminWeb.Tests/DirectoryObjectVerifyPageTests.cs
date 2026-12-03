@@ -114,7 +114,8 @@ public sealed class DirectoryObjectVerifyPageTests : IDisposable
 
         foreach (var action in Enum.GetValues<VerifyAction>())
             Assert.True(AdminSettingsPage.VerifyActionTip(action, new VerifyItemResult(item, VerifyFinding.LabelDrift("CN=New"))).Contains("audited", StringComparison.OrdinalIgnoreCase), action.ToString());
-        Assert.Contains("Reads only", AdminSettingsPage.VerifyButtonTip);
+        Assert.Contains("changing no entry", AdminSettingsPage.VerifyButtonTip);
+        Assert.Contains("a press saves only its summary and an audit row", AdminSettingsPage.VerifyButtonTip);
     }
 
     [Fact]

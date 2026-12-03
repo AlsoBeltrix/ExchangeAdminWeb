@@ -734,6 +734,25 @@ public sealed class SettingsSaveAuditTests : IDisposable
     private const string AuditFailureCatch = "catch (Exception auditEx)";
 
     /// <summary>
+    /// A return that ends a save without its write: a bare <c>return;</c>, or a return of a helper's result whose first item
+    /// is a variable holding what the admin is told - <c>return (notSaved, true);</c>. A success's <c>return (null, ...)</c>
+    /// is not one, and neither is a return whose first item is the record's own call.
+    /// </summary>
+    private static bool IsRefusalReturn(string line) =>
+        line.Contains("return;", StringComparison.Ordinal)
+        || System.Text.RegularExpressions.Regex.IsMatch(line, @"\breturn\s*\(\s*(?!null\b)[A-Za-z_]\w*\s*,");
+
+    [Fact]
+    public void TheRefusalReturnMatcher_TakesTheSecretHelpersRefusals_AndNotTheirSuccess()
+    {
+        Assert.True(IsRefusalReturn("                return (notSaved, true);"));
+        Assert.True(IsRefusalReturn("                return (refusal, false);"));
+        Assert.True(IsRefusalReturn("                return;"));
+        Assert.False(IsRefusalReturn("            return (null, false);"));
+        Assert.False(IsRefusalReturn("            return (Audit.LogSettingsSaveException(Logger, performedBy, ip, section, ex,"));
+    }
+
+    /// <summary>
     /// The one save whose records are the attribute-editor service's rather than this helper's: the service writes the
     /// refusal or the failure for everything it does (aud-a28l, aud-a67 item 6), and the page's catch covers its own
     /// authorization re-check. Named here with its reason, so a NEW catch anywhere else is still caught by this guard.
@@ -778,7 +797,7 @@ public sealed class SettingsSaveAuditTests : IDisposable
         var unrecorded = new List<string>();
         for (var i = 0; i < lines.Length; i++)
         {
-            if (!lines[i].Contains("return;", StringComparison.Ordinal))
+            if (!IsRefusalReturn(lines[i]))
                 continue;
 
             // The allowlist save's refusals are the attribute-editor service's records, as its catch is (below).

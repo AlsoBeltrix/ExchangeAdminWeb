@@ -839,8 +839,12 @@ Each save, each Verify action and each Verify press's record is checked once at 
 causes no read, directory lookup or vault read. Everything the write needs is then read, compared, confirmed and
 built. The permission is asked again as the last step, and the write goes only if it still holds. What that ask reads
 afresh is the app's own permission stores (module enablement, section access, the module's admin groups) and the tab's
-revocation mark. It does not re-read the operator's directory group membership: a removal from a directory group is
-detected by the next successful session re-check (Session Revalidation). The ask is also held to the signed-in account
+revocation mark. Its policies, and a module admin's grant, also take the operator's directory group membership from the
+session check (Session Revalidation): the account's answer while it is newer than the interval, otherwise a new lookup.
+So a save can itself see a removal from a directory group, and one made while the directory cannot be read is refused as
+"could not be re-checked"; a removal made after the answer it uses was read is detected when that answer ages out, at the
+next successful session re-check. With revalidation switched off, only the sign-in's groups are read. The ask is also
+held to the signed-in account
 the click's first check read. A refusal writes nothing, is shown on the page, and is recorded as a refusal (`refusedAt`,
 `mutationAttempted` false, `foundAtRecheck` for one found at that last ask). A check that could not be made is said as
 "Authorization could not be re-checked", never as a denial. That includes a module admin's grant the directory cannot
@@ -859,7 +863,9 @@ between:
 
 A Verify action whose ignore list changed since Verify read it is tried once more against the list as it now stands. The
 first attempt wrote nothing, and the retry asks again. A Verify press refused at its record shows none of its findings
-and records nothing.
+and records nothing. A press writes nothing but its record: the pane's last-verified line, then an audit row whose
+`summarySaved` says whether that line was saved. A line that could not be saved is said beside the findings, which are
+still shown, and the line stored before stands.
 
 ### Per-Module Config Pages (`/module-config/{ModuleId}`)
 

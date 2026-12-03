@@ -119,6 +119,9 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(records[0], "result"));
         AssertRefusedAtTheRecheck(_h, records[1], "ExchangeOnlineConfig:ConnectionPool", how,
             SettingsPageHarness.Field<string?>(page, typeof(ExchangeOnlineConfigPage), "statusMessage")!);
+        // Filed as a drain, so a filter on the drain's action finds it; the save's own row stays the settings change it was.
+        Assert.Equal("DrainConnectionPool", Text(records[1], "action"));
+        Assert.Equal("UpdateSectionAccess", Text(records[0], "action"));
     }
 
     [Fact]
@@ -137,6 +140,23 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("Success", Text(record, "result"));
         Assert.Equal(_h.AdminSam, Text(record, "user"));
+    }
+
+    // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
+    // read, and carries the circuit's own address.
+    [Fact]
+    public async Task AConnectionSave_ClickedUnderAnotherAccount_IsRecordedWithThatAccountAndTheCircuitsAddress()
+    {
+        var page = ConnectionEntered();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+
+        await _h.RunAsync(page, "SaveExoConfig");
+
+        var record = _h.AuditEvents()[0];
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
     }
 
     private ExchangeOnlineConfigPage StatusToggled()

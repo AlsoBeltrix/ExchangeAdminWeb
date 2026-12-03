@@ -84,7 +84,9 @@ public class ExtendedLogService : IDisposable
         LoadLevel();
     }
 
-    public string CurrentLevel => MinimumLevel == LogEventLevel.Fatal ? "None" : MinimumLevel.ToString();
+    public string CurrentLevel => NameOf(MinimumLevel);
+
+    private static string NameOf(LogEventLevel level) => level == LogEventLevel.Fatal ? "None" : level.ToString();
 
     public bool IsEnabled => MinimumLevel != LogEventLevel.Fatal;
 
@@ -140,11 +142,17 @@ public class ExtendedLogService : IDisposable
     /// reported a level the store had not kept - in effect on this instance only until the next config
     /// write reloaded the stored one, and never on the other. Stored first, applied after, or neither.
     /// </remarks>
-    public void SetLevel(string level)
+    /// <returns>
+    /// The level the write replaced, as <see cref="CurrentLevel"/> names it: the stored one, read in the write's own
+    /// transaction, or the level in effect when none was stored.
+    /// </returns>
+    public string SetLevel(string level)
     {
+        var inEffect = _minimumLevel;
+        string? replaced;
         try
         {
-            _settings.Set(LevelSettingKey, level);
+            replaced = _settings.Replace(LevelSettingKey, level);
         }
         catch (Exception ex)
         {
@@ -157,6 +165,7 @@ public class ExtendedLogService : IDisposable
         // Our own write bumped the token; re-read (token first) so the next check does not
         // count it as a foreign change.
         LoadLevel();
+        return NameOf(string.IsNullOrWhiteSpace(replaced) ? inEffect : ParseLevel(replaced.Trim()));
     }
 
     private static LogEventLevel ParseLevel(string level) => level.ToLowerInvariant() switch

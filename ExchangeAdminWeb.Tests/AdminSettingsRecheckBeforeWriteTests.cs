@@ -98,6 +98,45 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
     }
 
+    // Another administrator sets the level while this save's last ask is held: the row's "from" is the level the write
+    // replaced, not the one in effect before the ask.
+    [Fact]
+    public async Task ALogLevelSave_RecordsTheLevelItsWriteReplaced_ChangedElsewhereDuringTheAsk()
+    {
+        var page = LevelChosen();
+        var calls = 0;
+        _h.Asking = _ =>
+        {
+            if (++calls == 2)
+                new AppSettingRepository(TestConfigStore.Create(_h.Root)).Set("extended_log_level", "Error");
+        };
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        Assert.Equal("Warning", _h.StoredLogLevel());
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("Error", Assert.Single(record.GetProperty("removed").EnumerateArray()).GetString());
+        Assert.Equal("Warning", Assert.Single(record.GetProperty("added").EnumerateArray()).GetString());
+    }
+
+    // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
+    // read, and carries the circuit's own address - not one looked up by the page-load account's name.
+    [Fact]
+    public async Task ALogLevelSave_ClickedUnderAnotherAccount_IsRecordedWithThatAccountAndTheCircuitsAddress()
+    {
+        var page = LevelChosen();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
     // ---- Protected principals (SaveProtectedPrincipals) ----------------------------------------
 
     [Theory]
@@ -158,7 +197,9 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         await _h.RunAsync(page, "SaveProtectedPrincipals");
 
         Assert.Equal((DirectorySecret, ""), StoredSecrets());
-        var expected = "The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
+        // Each part's outcome: the rules and the directory-read credential saved, the Graph credential not, and why.
+        var expected = "The protection rules and the directory-read credential (Delinea Secret ID) were saved and are in effect, "
+            + "but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
             + Expected(how, afterAWrite: true);
         Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
 
@@ -214,8 +255,9 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
 
     private (string Directory, string Graph) StoredSecrets()
     {
-        new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
-            .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var stored);
+        // A store that could not be read answers empty: it must fail here, never pass as "neither Secret ID written".
+        Assert.True(new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
+            .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var stored), "the stored Secret IDs could not be read");
         return (stored?.GetValueOrDefault(_h.ProtectedPrincipals.DirectoryReadSecretKey) ?? "",
             stored?.GetValueOrDefault(_h.ProtectedPrincipals.GraphDirectoryReadSecretKey) ?? "");
     }

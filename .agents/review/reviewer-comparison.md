@@ -2402,3 +2402,8 @@ with a principal read apart from the one the click authorised; Out of Office tel
 permission whether a mailbox is protected; a successful attribute undo recorded failed when its log line
 throws; a Migration action whose write throws mailing no one; Message Analysis showing a submitted notice
 with stale recipients after a fault. The plan branch stays unmerged as the record of the analysis.
+
+OUTCOME, family H review, the admin pages (2026-12-03): the eleven admitted items repaired, none disputed
+(item 7's second half - naming the account read on a refusal at the first ask - left: it needs the shared
+piece). Gates on the merged tree at da6349df (13093 xUnit), MERGED a9e0758a, app 2.37.72. No further Codex pass
+(spend rule): recorded UNREVIEWED, not clean.
