@@ -64,6 +64,65 @@ internal static class SettingsRecheck
         Assert.Equal(error, Text(record, "error"));
     }
 
+    /// <summary>
+    /// The authority a settings page hands a Verify service for a click allowed on the Admin Settings policy, over the
+    /// harness's operator, authorization and revocation mark - for driving the service directly.
+    /// </summary>
+    public static WriteAuthority Authority(SettingsPageHarness h, string denied = Denied) =>
+        new WritePermission(h.AuthState, h.Authorization, h.Revocation, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "a test's Verify write")
+            .Requiring("AdminSettings", denied)
+            .ForTarget(TargetProtection.NotAPrincipal("a Verify write is configuration, not a directory principal"));
+
+    /// <summary>
+    /// A Verify engine over every store's adapter whose directory is never asked: each read answers that it was not run, so
+    /// every entry is "could not verify". Nothing reaches a directory, Exchange or a vault.
+    /// </summary>
+    public static DirectoryObjectVerifier NoDirectoryVerifier() =>
+        new(new NoDirectory(),
+            [
+                new ProtectedPrincipalVerifyAdapter(),
+                new ModuleGroupVerifyAdapter(VerifyIgnoreList.SectionAccessStore),
+                new ModuleGroupVerifyAdapter(VerifyIgnoreList.ModuleAdminsStore),
+                new ModuleConfigVerifyAdapter(),
+            ], Microsoft.Extensions.Logging.Abstractions.NullLogger<DirectoryObjectVerifier>.Instance);
+
+    private sealed class NoDirectory : IVerifyDirectoryAccess
+    {
+        public Task<VerifyDirectoryRun<T>> RunAsync<T>(Func<IVerifyDirectory, T> reads, CancellationToken cancellationToken) =>
+            Task.FromResult(VerifyDirectoryRun<T>.NotRun("a stand-in that asks no directory"));
+    }
+
+    /// <summary>
+    /// The operator a module admin of <paramref name="moduleId"/>, through the module admin grant as the app decides it: the
+    /// sign-in holds the module's admin group, and the directory's answer for the account - in the group and enabled
+    /// ("confirmed"), disabled ("disabled"), or none to be had (anything else) - is read through the real access check.
+    /// </summary>
+    public static void GrantTheModuleAdminDecidedBy(SettingsPageHarness h, string directory, string moduleId)
+    {
+        h.ModuleAdmins.SetModuleAdmins(moduleId, [SettingsPageHarness.AdminSid]);
+        var options = new ExchangeAdminWeb.Authorization.CircuitRevalidationOptions(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(60));
+        var membership = new MembershipDirectory(directory);
+        var check = new ExchangeAdminWeb.Authorization.OperatorAccessCheck(
+            membership, new ExchangeAdminWeb.Authorization.AuthorizationGroupInventory(h.SectionAccess, h.ModuleAdmins, membership), options);
+        h.ModuleAdminAccess = new ExchangeAdminWeb.Authorization.ModuleAdminAccess(h.ModuleAdmins, check, options);
+    }
+
+    private sealed class MembershipDirectory(string state) : ExchangeAdminWeb.Authorization.IOperatorMembershipDirectory
+    {
+        public Task<ExchangeAdminWeb.Authorization.OperatorDirectoryMembership> GetMembershipAsync(string userSid, string? netBiosDomain, CancellationToken cancellationToken) =>
+            state switch
+            {
+                "confirmed" => Task.FromResult(new ExchangeAdminWeb.Authorization.OperatorDirectoryMembership(
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SettingsPageHarness.AdminSid }, AccountEnabled: true)),
+                "disabled" => Task.FromResult(new ExchangeAdminWeb.Authorization.OperatorDirectoryMembership(
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SettingsPageHarness.AdminSid }, AccountEnabled: false)),
+                _ => Task.FromException<ExchangeAdminWeb.Authorization.OperatorDirectoryMembership>(
+                    new ExchangeAdminWeb.Authorization.DirectoryUnavailableException("no domain controller answered (stand-in)")),
+            };
+
+        public string? TranslateGroupName(string groupName) => null;
+    }
+
     /// <summary>Counts every write <paramref name="store"/> is asked for from now on.</summary>
     public static Func<int> CountWrites(AttributeEditorHarness.SwitchableStore store)
     {

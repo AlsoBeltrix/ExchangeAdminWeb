@@ -2685,7 +2685,44 @@
             ? new ModuleGroupVerifyScope(AccessStore, module.Id, policyAliases.ToList())
             : new ModuleGroupVerifyScope(AdminsStore, module.Id, []);
 
-    private ModuleGroupVerifyActions GroupVerifyActions() => new(SectionAccess, ModuleAdmin, AuthorizationService, Audit, Logger);
+    private ModuleGroupVerifyActions GroupVerifyActions() => new(SectionAccess, ModuleAdmin, Audit, Logger);
+
+    private const string GroupVerifyActionDenied = "Only global admins can act on Verify results here. Nothing was changed.";
+
+    /// <summary>
+    /// What one Verify click on the Access or Module Admins tab is allowed on - the Admin Settings policy, as the tabs' saves
+    /// - stated once, asked at the click before anything is read or looked up, and again by the service as the last step before
+    /// each write it makes (each attempt of an action, and a press's record).
+    /// </summary>
+    private WritePermission GroupVerifyPermission(string write, string denied) =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, write).Requiring("AdminSettings", denied);
+
+    /// <summary>
+    /// What one Verify click on the config pane is allowed on - the Admin Settings policy or this module's admin grant, as
+    /// the config save (<see cref="DelegatedGrant"/>) - stated once, asked at the click before anything is read or looked up,
+    /// and again by the service as the last step before each write it makes.
+    /// </summary>
+    private WritePermission ConfigVerifyPermission(string moduleId, string write, string denied) =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, write)
+            .RequiringEither("AdminSettings", DelegatedGrant(moduleId, denied), denied);
+
+    private static WriteAuthority VerifyAuthority(WritePermission permission) =>
+        permission.ForTarget(TargetProtection.NotAPrincipal("the grants, the settings and the Verify records are configuration, not a directory principal"));
+
+    /// <summary>
+    /// A Verify click's first ask: its authority and the account the ask read, or null - the refusal recorded under
+    /// <paramref name="section"/>, and nothing read, looked up or written.
+    /// </summary>
+    private async Task<(WriteAuthority Authority, string PerformedBy, WriteRefusal? Refusal)> AskForVerifyAsync(
+        WritePermission permission, string section, string ip)
+    {
+        var firstAsk = await permission.AskOperatorAsync();
+        if (firstAsk.Granted)
+            return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser, null);
+
+        Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
+        return (VerifyAuthority(permission), currentUser, firstAsk.Refusal);
+    }
 
     private VerifyReport? GroupVerifyReportOf(string store) => store == AccessStore ? accessVerifyReport : adminsVerifyReport;
 
@@ -2720,7 +2757,7 @@
     }
 
     // Offered (the buttons) to a global admin only; the handlers check only that the tab is idle, so a direct invocation by
-    // anyone else reaches ModuleGroupVerifyActions, whose re-authorization refuses it and audits the refusal.
+    // anyone else reaches the click's own ask (GroupVerifyPermission), which refuses it and audits the refusal.
     private bool CanVerifyGroups(string store) => isGlobalAdmin && GroupVerifyIdle(store);
 
     private bool GroupVerifyIdle(string store) =>
@@ -2793,8 +2830,8 @@
 
     /// <summary>
     /// The Verify press of one tab (plan C.1): the admin re-authorized as a global admin, the tab's rows, their version and the
-    /// ignore list read in one read transaction and shown, every grant looked up, the report shown, one audit row with the
-    /// counts, and the tab's last-verified line stored.
+    /// ignore list read in one read transaction, every grant looked up, the permission asked again and the press recorded -
+    /// one audit row with the counts and the tab's last-verified line - and then the rows and the report shown.
     /// </summary>
     private async Task VerifyGroupsAsync(string store)
     {
@@ -2814,14 +2851,17 @@
         var ip = ClientInfo.GetIpForUser(currentUser);
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var actions = GroupVerifyActions();
-            if (!await actions.AuthorizePressAsync(authState.User, currentUser, ip, scope))
+            // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
+            // step before the press is recorded.
+            var permission = GroupVerifyPermission($"a {store} Verify press", "Only global admins can verify these groups.");
+            var (authority, performedBy, refused) = await AskForVerifyAsync(permission, ModuleGroupVerifyActions.SectionOf(store), ip);
+            if (refused is not null)
             {
-                SetGroupVerifyMessage(store, "Only global admins can verify these groups. Nothing was verified.", true);
+                SetGroupVerifyMessage(store, ProtectedPrincipalVerifyActions.PressRefused(refused), true);
                 return;
             }
 
+            var actions = GroupVerifyActions();
             var workset = await Task.Run(() => actions.ReadForVerify(scope));
             if (workset is null || (store == AccessStore && !workset.Snapshot.Configured))
             {
@@ -2852,6 +2892,24 @@
                 return;
             }
 
+            // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
+            // recorded or shown.
+            var notRecorded = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
+            if (!Holds(started))
+                return;
+            if (notRecorded is not null)
+            {
+                SetGroupVerifyMessage(store, notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded, true);
+                return;
+            }
+
+            // Edited while the record was written: as above.
+            if (dirty.IsSectionDirty(store == AccessStore ? SecAccess : SecAdmins))
+            {
+                SetGroupVerifyMessage(store, "This tab was edited while Verify ran, so its findings are not shown. Save or discard the edit and press Verify again.", true);
+                return;
+            }
+
             ShowGroupRows(store, workset.Snapshot.Rows, workset.Snapshot.DisplayNames);
             if (store == AccessStore)
             {
@@ -2865,7 +2923,6 @@
                 adminsVerifyIgnoresRaw = workset.IgnoresRaw;
                 adminsVerifyLast = null;
             }
-            await Task.Run(() => actions.RecordPress(currentUser, ip, scope, report));
         }
         catch (Exception ex)
         {
@@ -2881,7 +2938,8 @@
     /// <summary>
     /// One action button (plan C.2). Replace is authorized, then takes the grant out of the tab's list for the admin to pick
     /// its replacement and Save; every other action is a direct write through <see cref="ModuleGroupVerifyActions"/>, which
-    /// re-authorizes, writes and audits. A landed write shows the rows it left and rebases the other findings on them.
+    /// writes - asking the click's permission again as the last step before each attempt - and audits. A landed write shows
+    /// the rows it left and rebases the other findings on them.
     /// </summary>
     private async Task OnGroupVerifyActionAsync(VerifyAction action, VerifyItemResult r)
     {
@@ -2898,14 +2956,23 @@
         await Task.Yield();
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var ip = ClientInfo.GetIpForUser(currentUser);
+            // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
+            var (authority, performedBy, refused) = await AskForVerifyAsync(
+                GroupVerifyPermission($"a {store} Verify {action}", GroupVerifyActionDenied), ModuleGroupVerifyActions.SectionOf(store), ip);
+            if (refused is not null)
+            {
+                if (Holds(started))
+                    SetGroupVerifyMessage(store, refused.Message, true);
+                return;
+            }
+
             var actions = GroupVerifyActions();
             var ignoresRaw = store == AccessStore ? accessVerifyIgnoresRaw : adminsVerifyIgnoresRaw;
 
             if (action == VerifyAction.Replace)
             {
-                var authorized = await actions.AuthorizeReplaceAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding);
+                var authorized = actions.OfferReplace(performedBy, ip, scope, r.Item, r.Finding);
                 if (!Holds(started))
                     return;
                 SetGroupVerifyMessage(store, authorized.Message, !authorized.Succeeded);
@@ -2921,10 +2988,10 @@
 
             var result = action switch
             {
-                VerifyAction.Rename => await actions.RenameAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding),
-                VerifyAction.Convert => await actions.ConvertAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding),
-                VerifyAction.Remove => await actions.RemoveAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding, ignoresRaw),
-                _ => await actions.IgnoreAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding, ignoresRaw),
+                VerifyAction.Rename => await actions.RenameAsync(authority, performedBy, ip, scope, r.Item, r.Finding),
+                VerifyAction.Convert => await actions.ConvertAsync(authority, performedBy, ip, scope, r.Item, r.Finding),
+                VerifyAction.Remove => await actions.RemoveAsync(authority, performedBy, ip, scope, r.Item, r.Finding, ignoresRaw),
+                _ => await actions.IgnoreAsync(authority, performedBy, ip, scope, r.Item, r.Finding, ignoresRaw),
             };
             if (!Holds(started))
                 return;
@@ -3081,7 +3148,9 @@
 
     private ModuleConfigVerifyScope? ConfigVerifyScope() => module is null ? null : new ModuleConfigVerifyScope(module.Id);
 
-    private ModuleConfigVerifyActions ConfigVerifyActions() => new(ModuleConfigSvc, ModuleAdminAccess, AuthorizationService, Audit, Logger);
+    private ModuleConfigVerifyActions ConfigVerifyActions() => new(ModuleConfigSvc, Audit, Logger);
+
+    private const string ConfigVerifyActionDenied = "Only global admins and this module's admins can act on Verify results here. Nothing was changed.";
 
     private string ConfigVerifiedAt() => configVerifyReport?.LocalTime() ?? "";
 
@@ -3097,7 +3166,7 @@
     }
 
     // The handlers check only that the pane is idle, so a direct invocation by someone the page's gate would not admit reaches
-    // ModuleConfigVerifyActions, whose re-authorization refuses it and audits the refusal.
+    // the click's own ask (ConfigVerifyPermission), which refuses it and audits the refusal.
     private bool ConfigVerifyIdle() =>
         module is not null && ConfigVerifySettings().Count > 0 && !saving && !configVerifying && !configActing
         && !moduleConfigCorrupt && !dirty.IsSectionDirty(SecConfig);
@@ -3145,8 +3214,8 @@
 
     /// <summary>
     /// The Verify press of the config pane (plan C.1): re-authorized as the page's gate, the verified settings and the ignore
-    /// list read in one read transaction and shown, every entry checked, the report shown, one audit row with the counts, and
-    /// the pane's last-verified line stored.
+    /// list read in one read transaction, every entry checked, the permission asked again and the press recorded - one audit
+    /// row with the counts and the pane's last-verified line - and then the values and the report shown.
     /// </summary>
     private async Task VerifyConfigAsync()
     {
@@ -3168,15 +3237,19 @@
         var ip = ClientInfo.GetIpForUser(currentUser);
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var actions = ConfigVerifyActions();
-            if (!await actions.AuthorizePressAsync(authState.User, currentUser, ip, scope))
+            // Asked here first, so a refused operator causes no store read and no lookup; and again as the last step before the
+            // press is recorded.
+            var permission = ConfigVerifyPermission(scope.ModuleId, "a module configuration Verify press",
+                "Only global admins and this module's admins can verify these settings.");
+            var (authority, performedBy, refused) = await AskForVerifyAsync(permission, ModuleConfigVerifyActions.Section, ip);
+            if (refused is not null)
             {
-                configVerifyMessage = "Only global admins and this module's admins can verify these settings. Nothing was verified.";
+                configVerifyMessage = ProtectedPrincipalVerifyActions.PressRefused(refused);
                 configVerifyIsError = true;
                 return;
             }
 
+            var actions = ConfigVerifyActions();
             var workset = await Task.Run(() => actions.ReadForVerify(scope));
             if (workset is null)
             {
@@ -3205,11 +3278,30 @@
                 return;
             }
 
+            // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
+            // recorded or shown.
+            var notRecorded = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
+            if (!Holds(started))
+                return;
+            if (notRecorded is not null)
+            {
+                configVerifyMessage = notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded;
+                configVerifyIsError = true;
+                return;
+            }
+
+            // Edited while the record was written: as above.
+            if (dirty.IsSectionDirty(SecConfig))
+            {
+                configVerifyMessage = "This pane was edited while Verify ran, so its findings are not shown. Save or discard the edit and press Verify again.";
+                configVerifyIsError = true;
+                return;
+            }
+
             ShowConfigValues(workset.Snapshot.Values);
             configVerifyReport = report;
             configVerifyIgnoresRaw = workset.IgnoresRaw;
             configVerifyLast = null;
-            await Task.Run(() => actions.RecordPress(currentUser, ip, scope, report));
         }
         catch (Exception ex)
         {
@@ -3225,8 +3317,9 @@
 
     /// <summary>
     /// One action button (plan C.2). Edit... is authorized, then opens the field (and the OU browser for a DN) for the admin to
-    /// change and Save; Remove now and Ignore are direct writes through <see cref="ModuleConfigVerifyActions"/>, which
-    /// re-authorizes, writes and audits. Removing the last AD Attribute Editor search base first asks for a confirmation.
+    /// change and Save; Remove now and Ignore are direct writes through <see cref="ModuleConfigVerifyActions"/>, which writes -
+    /// asking the click's permission again as the last step before each attempt - and audits. Removing the last AD Attribute
+    /// Editor search base first asks for a confirmation.
     /// </summary>
     private Task OnConfigVerifyActionAsync(VerifyAction action, VerifyItemResult r) => RunConfigVerifyActionAsync(action, r, confirmed: false);
 
@@ -3257,13 +3350,26 @@
         await Task.Yield();
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var ip = ClientInfo.GetIpForUser(currentUser);
+            // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
+            var (authority, performedBy, refused) = await AskForVerifyAsync(
+                ConfigVerifyPermission(scope.ModuleId, $"a module configuration Verify {action}", ConfigVerifyActionDenied),
+                ModuleConfigVerifyActions.Section, ip);
+            if (refused is not null)
+            {
+                if (Holds(started))
+                {
+                    configVerifyMessage = refused.Message;
+                    configVerifyIsError = true;
+                }
+                return;
+            }
+
             var actions = ConfigVerifyActions();
 
             if (action == VerifyAction.Replace)
             {
-                var authorized = await actions.AuthorizeEditAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding);
+                var authorized = actions.OfferEdit(performedBy, ip, scope, r.Item, r.Finding);
                 if (!Holds(started))
                     return;
                 configVerifyMessage = authorized.Message;
@@ -3280,9 +3386,9 @@
             }
 
             var result = action == VerifyAction.Remove
-                ? await actions.RemoveAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding, configVerifyIgnoresRaw,
+                ? await actions.RemoveAsync(authority, performedBy, ip, scope, r.Item, r.Finding, configVerifyIgnoresRaw,
                     configVerifyValues.GetValueOrDefault(r.Item.RowKey), confirmed)
-                : await actions.IgnoreAsync(authState.User, currentUser, ip, scope, r.Item, r.Finding, configVerifyIgnoresRaw);
+                : await actions.IgnoreAsync(authority, performedBy, ip, scope, r.Item, r.Finding, configVerifyIgnoresRaw);
             if (!Holds(started))
                 return;
 

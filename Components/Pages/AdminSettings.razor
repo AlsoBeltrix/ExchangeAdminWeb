@@ -1298,12 +1298,25 @@
         _ => "Group",
     };
 
-    private ProtectedPrincipalVerifyActions VerifyActions() => new(ProtectedPrincipalService, AuthorizationService, Audit, Logger);
+    private ProtectedPrincipalVerifyActions VerifyActions() => new(ProtectedPrincipalService, Audit, Logger);
+
+    private const string VerifyActionDenied = "Authorization check failed. Nothing was changed.";
+
+    /// <summary>
+    /// What one Verify click is allowed on - the Admin Settings policy - stated once, asked at the click before anything is
+    /// read or looked up, and again by the service as the last step before each write it makes (each attempt of an action,
+    /// and a press's record).
+    /// </summary>
+    private WritePermission VerifyPermission(string write, string denied) =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, write).Requiring("AdminSettings", denied);
+
+    private static WriteAuthority VerifyAuthority(WritePermission permission) =>
+        permission.ForTarget(TargetProtection.NotAPrincipal("the protection rules and the Verify records are configuration, not a directory principal"));
 
     /// <summary>
     /// The Verify press (plan C.1): the admin re-authorized, the rules, their version and the ignore list read in one read
-    /// transaction and shown, every entry looked up in one directory session, the report shown, one audit row with the counts,
-    /// and the last-verified line stored.
+    /// transaction, every entry looked up in one directory session, the permission asked again and the press recorded - one
+    /// audit row with the counts and the last-verified line - and then the rules and the report shown.
     /// </summary>
     private async Task VerifyProtectedAsync()
     {
@@ -1324,15 +1337,21 @@
         var ip = ClientInfo.GetIpForUser(currentUser);
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var actions = VerifyActions();
-            if (!await actions.AuthorizePressAsync(authState.User, currentUser, ip))
+            // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
+            // step before the press is recorded.
+            var permission = VerifyPermission("a protected principals Verify press", "Authorization check failed.");
+            var firstAsk = await permission.AskOperatorAsync();
+            if (!firstAsk.Granted)
             {
-                ppVerifyMessage = "Authorization check failed. Nothing was verified.";
+                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+                ppVerifyMessage = ProtectedPrincipalVerifyActions.PressRefused(firstAsk.Refusal);
                 ppVerifyIsError = true;
                 return;
             }
 
+            // The account that ask read: the later ask is held to it, and the records name it.
+            var performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
+            var actions = VerifyActions();
             var workset = await Task.Run(() => ProtectedPrincipalService.ReadForVerify());
             if (workset is null)
             {
@@ -1360,6 +1379,23 @@
                 return;
             }
 
+            // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
+            // recorded or shown.
+            if (await actions.RecordPressAsync(VerifyAuthority(permission), performedBy, ip, report) is { } notRecorded)
+            {
+                ppVerifyMessage = notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded;
+                ppVerifyIsError = true;
+                return;
+            }
+
+            // Edited while the record was written: as above.
+            if (dirty.IsSectionDirty(SecProtected))
+            {
+                ppVerifyMessage = "This pane was edited while Verify ran, so its findings are not shown. Save or discard the edit and press Verify again.";
+                ppVerifyIsError = true;
+                return;
+            }
+
             // The rows shown are the rows verified: the pane holds no unsaved edit, so showing the snapshot loses nothing.
             ShowRules(workset.Rules);
             SetRulesBaseline(workset.Rules);
@@ -1367,7 +1403,6 @@
             RecountProtected();
             ppVerifyReport = report;
             ppVerifyIgnoresRaw = workset.IgnoresRaw;
-            await Task.Run(() => actions.RecordPress(currentUser, ip, report));
             ppVerifyLast = null;
         }
         catch (Exception ex)
@@ -1391,16 +1426,16 @@
                 StartReplace(r);
                 break;
             case VerifyAction.Rename:
-                await RunVerifyActionAsync(r, (a, user, ip) => a.RenameAsync(user, currentUser, ip, r.Item, r.Finding));
+                await RunVerifyActionAsync(r, (a, authority, performedBy, ip) => a.RenameAsync(authority, performedBy, ip, r.Item, r.Finding));
                 break;
             case VerifyAction.Convert:
-                await RunVerifyActionAsync(r, (a, user, ip) => a.ConvertAsync(user, currentUser, ip, r.Item, r.Finding));
+                await RunVerifyActionAsync(r, (a, authority, performedBy, ip) => a.ConvertAsync(authority, performedBy, ip, r.Item, r.Finding));
                 break;
             case VerifyAction.Remove:
-                await RunVerifyActionAsync(r, (a, user, ip) => a.RemoveAsync(user, currentUser, ip, r.Item, r.Finding, ppVerifyIgnoresRaw));
+                await RunVerifyActionAsync(r, (a, authority, performedBy, ip) => a.RemoveAsync(authority, performedBy, ip, r.Item, r.Finding, ppVerifyIgnoresRaw));
                 break;
             case VerifyAction.Ignore:
-                await RunVerifyActionAsync(r, (a, user, ip) => a.IgnoreAsync(user, currentUser, ip, r.Item, r.Finding, ppVerifyIgnoresRaw));
+                await RunVerifyActionAsync(r, (a, authority, performedBy, ip) => a.IgnoreAsync(authority, performedBy, ip, r.Item, r.Finding, ppVerifyIgnoresRaw));
                 break;
         }
     }
@@ -1418,8 +1453,9 @@
     }
 
     /// <summary>
-    /// Replace (plan C.2): the picked object is checked against Active Directory exactly as an Add is, and replaces the entry
-    /// in place through the direct primitive.
+    /// Replace (plan C.2): the permission asked first, so a refused operator causes no directory lookup; the picked object
+    /// checked against Active Directory exactly as an Add is; and the entry replaced in place through the direct primitive,
+    /// whose write asks the permission again as its last step.
     /// </summary>
     private async Task ReplaceVerifiedAsync()
     {
@@ -1432,8 +1468,13 @@
         ppVerifyMessage = null;
 
         EntryValidationDecision decision;
+        (WriteAuthority Authority, string PerformedBy)? asked;
         try
         {
+            asked = await AskForVerifyActionAsync(VerifyPermission("a protected principals Verify Replace", VerifyActionDenied));
+            if (asked is null)
+                return;
+
             using var activity = Progress.Begin("Admin Settings", "Checking the replacement against Active Directory", ActivitySize.Unknown);
             DirectoryValidationResult result;
             try
@@ -1461,8 +1502,8 @@
             return;
         }
 
-        await RunVerifyActionAsync(r, (a, user, ip) =>
-            a.ReplaceAsync(user, currentUser, ip, r.Item, r.Finding, newRow, decision.CompanionValue, ppVerifyIgnoresRaw));
+        await RunVerifyActionAsync(r, (a, authority, performedBy, ip) =>
+            a.ReplaceAsync(authority, performedBy, ip, r.Item, r.Finding, newRow, decision.CompanionValue, ppVerifyIgnoresRaw), asked);
     }
 
     // The entries a replacement must not duplicate: the other rows of the list it lands in, by the label an Add compares.
@@ -1475,12 +1516,15 @@
     };
 
     /// <summary>
-    /// Runs one direct action: refused while this pane holds unsaved edits or another action runs; otherwise the admin's
-    /// current principal is handed to the action, which re-authorizes, writes and audits. A landed action shows the rows it
-    /// left and rebases the other findings on them (<see cref="ProtectedPrincipalVerifyActions.Rebase"/>).
+    /// Runs one direct action: refused while this pane holds unsaved edits or another action runs; otherwise the action's
+    /// permission is asked - unless the click already asked it (<paramref name="asked"/>: Replace, before its directory
+    /// lookup) - and its authority handed to the action, which writes, asking it again as the last step before each attempt,
+    /// and audits. A landed action shows the rows it left and rebases the other findings on them
+    /// (<see cref="ProtectedPrincipalVerifyActions.Rebase"/>).
     /// </summary>
     private async Task RunVerifyActionAsync(
-        VerifyItemResult r, Func<ProtectedPrincipalVerifyActions, System.Security.Claims.ClaimsPrincipal, string, Task<VerifyActionResult>> act)
+        VerifyItemResult r, Func<ProtectedPrincipalVerifyActions, WriteAuthority, string, string, Task<VerifyActionResult>> act,
+        (WriteAuthority Authority, string PerformedBy)? asked = null)
     {
         if (!CanVerify() || ppVerifyReport is null)
         {
@@ -1494,9 +1538,11 @@
         await Task.Yield();
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            if ((asked ?? await AskForVerifyActionAsync(VerifyPermission("a protected principals Verify action", VerifyActionDenied))) is not { } granted)
+                return;
+
             var ip = ClientInfo.GetIpForUser(currentUser);
-            var result = await act(VerifyActions(), authState.User, ip);
+            var result = await act(VerifyActions(), granted.Authority, granted.PerformedBy, ip);
             ppVerifyMessage = result.Message;
             ppVerifyIsError = !result.Succeeded;
             if (result.Succeeded && dirty.IsSectionDirty(SecProtected))
@@ -1532,6 +1578,22 @@
         {
             ppActing = false;
         }
+    }
+
+    /// <summary>
+    /// A Verify action's first ask: its authority and the account the ask read, or null - the refusal shown and recorded, and
+    /// nothing read, looked up or written.
+    /// </summary>
+    private async Task<(WriteAuthority Authority, string PerformedBy)?> AskForVerifyActionAsync(WritePermission permission)
+    {
+        var firstAsk = await permission.AskOperatorAsync();
+        if (firstAsk.Granted)
+            return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser);
+
+        Audit.LogSettingsSaveRefused(Logger, currentUser, ClientInfo.GetIpForUser(currentUser), ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+        ppVerifyMessage = firstAsk.Refusal.Message;
+        ppVerifyIsError = true;
+        return null;
     }
 
     /// <summary>

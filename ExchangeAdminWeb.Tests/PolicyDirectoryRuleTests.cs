@@ -603,13 +603,19 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
     [InlineData("unreadable")]
     public async Task ModuleConfig_AModuleAdminsVerify_IsDecidedOnTheDirectorysAnswer(string directory)
     {
-        using var h = DelegatedAdmin("EmergencyDisable", directory, out var user);
+        using var h = DelegatedAdmin("EmergencyDisable", directory, out _);
+        h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string> { ["LockdownOuDn"] = "OU=Gone,DC=contoso,DC=com" });
+        h.ModuleConfigVerifier = SettingsRecheck.NoDirectoryVerifier();
+        var page = h.OpenModuleConfig("EmergencyDisable");
         h.AdminAllowed = false;
-        var actions = new ModuleConfigVerifyActions(h.ModuleConfig, h.ModuleAdminAccess, h.Authorization, h.Audit, NullLogger.Instance);
 
-        var allowed = await actions.AuthorizePressAsync(user, h.AdminName, SettingsPageHarness.Ip, new ModuleConfigVerifyScope("EmergencyDisable"));
+        // The press's first ask, on the page: the module admin grant decided on the directory's answer.
+        await h.RunAsync(page, "VerifyConfigAsync");
 
+        var allowed = h.AuditEvents().Any(e => SettingsRecheck.Text(e, "section") == ModuleConfigVerifyActions.Section && SettingsRecheck.Text(e, "result") == "Success");
         Assert.Equal(directory == "confirmed", allowed);
+        if (directory == "unreadable")
+            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "configVerifyMessage"));
     }
 
     // ---- one account per decision -----------------------------------------------------------------------------------------

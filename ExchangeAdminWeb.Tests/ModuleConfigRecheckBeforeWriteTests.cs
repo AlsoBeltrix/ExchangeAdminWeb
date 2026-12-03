@@ -359,28 +359,6 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
 
     // The operator a module admin of moduleId, through the module admin grant as the app decides it: the sign-in holds the
     // module's admin group, and the directory's answer for the account is read through the real access check.
-    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module)
-    {
-        _h.ModuleAdmins.SetModuleAdmins(moduleId, [SettingsPageHarness.AdminSid]);
-        var options = new CircuitRevalidationOptions(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(60));
-        var membership = new MembershipDirectory(directory);
-        var check = new OperatorAccessCheck(membership, new AuthorizationGroupInventory(_h.SectionAccess, _h.ModuleAdmins, membership), options);
-        _h.ModuleAdminAccess = new ModuleAdminAccess(_h.ModuleAdmins, check, options);
-    }
-
-    /// <summary>The directory's answer for the operator's account: in the admin group and enabled, disabled, or none to be had.</summary>
-    private sealed class MembershipDirectory(string state) : IOperatorMembershipDirectory
-    {
-        public Task<OperatorDirectoryMembership> GetMembershipAsync(string userSid, string? netBiosDomain, CancellationToken cancellationToken) =>
-            state switch
-            {
-                "confirmed" => Task.FromResult(new OperatorDirectoryMembership(
-                    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SettingsPageHarness.AdminSid }, AccountEnabled: true)),
-                "disabled" => Task.FromResult(new OperatorDirectoryMembership(
-                    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SettingsPageHarness.AdminSid }, AccountEnabled: false)),
-                _ => Task.FromException<OperatorDirectoryMembership>(new DirectoryUnavailableException("no domain controller answered (stand-in)")),
-            };
-
-        public string? TranslateGroupName(string groupName) => null;
-    }
+    private void GrantTheModuleAdminDecidedBy(string directory, string moduleId = Module) =>
+        SettingsRecheck.GrantTheModuleAdminDecidedBy(_h, directory, moduleId);
 }
