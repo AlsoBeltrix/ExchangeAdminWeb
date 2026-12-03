@@ -1923,6 +1923,12 @@ Describe 'cdt-34: a relative -PublishPath or -LogRoot resolves where the operato
         }
     }
 
+    It 'refuses a path of another provider than the FileSystem, which GetFullPath would turn into a folder' {
+        foreach ($other in 'HKLM:\Software\Example', 'Env:\Example') {
+            { Assert-SafeDirectoryPath $other 'PublishPath' } | Should -Throw -ExpectedMessage "PublishPath '$other' is not a folder on disk*" -Because "$other is not a FileSystem path"
+        }
+    }
+
     It 'a -PlanOnly run from another location plans the folders under it and creates nothing (Windows PowerShell 5.1)' {
         $loc = Join-Path ([System.IO.Path]::GetTempPath()) ('cdt34_' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $loc -Force | Out-Null

@@ -241,10 +241,18 @@ function Assert-SafeDirectoryPath {
         Write-Fail "$Name is required."
     }
 
-    # cdt-34: resolved against PowerShell's current location first. GetFullPath alone resolves a
+    # Resolved against PowerShell's current location first. GetFullPath alone resolves a
     # relative path against the PROCESS directory, which Set-Location does not move, so a relative
     # -PublishPath or -LogRoot landed under wherever the PowerShell process had started.
-    $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    # Only the FileSystem provider's paths: another provider's (HKLM:\..., Env:\...) resolves to a name
+    # GetFullPath would read as a folder under the process directory.
+    $provider = $null
+    $drive = $null
+    $native = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    if ($null -eq $provider -or $provider.Name -ne 'FileSystem') {
+        Write-Fail "$Name '$Path' is not a folder on disk: it is a path of the $(if ($provider) { $provider.Name } else { 'unknown' }) provider."
+    }
+    $full = [System.IO.Path]::GetFullPath($native)
     $root = [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')
     if ($full.TrimEnd('\', '/') -eq $root) {
         Write-Fail "$Name cannot be a drive root: $full"
