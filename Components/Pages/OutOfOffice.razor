@@ -398,6 +398,16 @@
         return null;
     }
 
+    /// <summary>
+    /// Makes the account a click's check read the page's own from now on, with that account's address, so a later row
+    /// written with no check behind it pairs a name with that name's own address.
+    /// </summary>
+    private void AdoptTheAccountRead(string read)
+    {
+        currentUser = read;
+        clientIpAddress = ClientInfo.AuditAddressFor(read);
+    }
+
     private async Task SetOof()
     {
         // Audit finding A7. The mailbox box stayed editable through the awaited
@@ -567,7 +577,7 @@
 
             // The page's own account from now on is the one the click's first ask read, for a row written without a click's actor.
             if (askBeforeTheLookup.AccountRead is { Length: > 0 } read)
-                currentUser = read;
+                AdoptTheAccountRead(read);
 
             servicedNote = protectedValidation.ServicedNote;
             var protectedError = protectedValidation.Error;

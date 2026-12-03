@@ -254,4 +254,29 @@ public sealed class MigrationClickActorTests : IDisposable
         Assert.NotEmpty(Writes());
         AssertEveryRecordNames(null, ClickActorCases.CircuitAddress);
     }
+
+    // Opened under one account with no circuit address, a mailbox action completed under another: a ticket refusal made
+    // afterwards, before any check, names the account that clicked, at that account's own address.
+    [Fact]
+    public async Task ATicketRefusalAfterAClickUnderAnotherAccount_NamesTheClicker_AtTheClickersAddress()
+    {
+        var service = _exchange.Service();
+        var page = OpenedPage(service, UserAction, noCircuitAddress: true);
+        await Click(page, service, UserAction);
+        Assert.True(Shown(page, UserAction).Success, Shown(page, UserAction).Message);
+        var before = _exchange.AuditEvents().Count;
+
+        await Call(page, UserAction,
+            (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Bob, authority)),
+            "StopMigrationUser", Bob, "");
+
+        Assert.False(Shown(page, UserAction).Success);
+        var later = _exchange.AuditEvents().Skip(before).ToList();
+        Assert.NotEmpty(later);
+        foreach (var row in later)
+        {
+            Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), RecheckBeforeWriteHarness.Text(row, "user"));
+            Assert.Equal(ClickActorCases.ClickerAddress, RecheckBeforeWriteHarness.Text(row, "ip"));
+        }
+    }
 }

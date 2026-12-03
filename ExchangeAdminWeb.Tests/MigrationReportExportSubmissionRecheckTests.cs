@@ -294,6 +294,25 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         Assert.Equal(noCircuitAddress ? JdoeAddress : "10.0.0.5", Text(row, "ip"));
     }
 
+    // After an export queued under another account with no circuit address, the page's own account is the one the send's
+    // ask read, at that account's address, for a later row with no check behind it. The queued job keeps the address the
+    // page was opened from as its submission address.
+    [Fact]
+    public async Task AfterAnExportUnderAnotherAccount_ThePagesOwnAccountAndAddressAreTheClickers_AndTheJobKeepsItsSubmissionAddress()
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        NoCircuitAddress();
+        MigrationStubExchange.Field("clientIpAddress").SetValue(page, OpenerAddress);
+        MigrationStubExchange.Field("openedFromAddress").SetValue(page, OpenerAddress);
+
+        await Submit(page);
+
+        var job = Assert.Single(_repository.GetActive());
+        Assert.Equal(OpenerAddress, job.SubmittedIp);
+        Assert.Equal("EXAMPLE\\jdoe", MigrationStubExchange.Field("currentUser").GetValue(page));
+        Assert.Equal(JdoeAddress, MigrationStubExchange.Field("clientIpAddress").GetValue(page));
+    }
+
     // With no circuit address, an export whose ask read no account is recorded as Unknown with no address - never the
     // page-opener's.
     [Fact]

@@ -664,6 +664,24 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         await email.Received(1).SendOofNotificationAsync(Arg.Any<string>(), ClickActorCases.Clicker, Arg.Any<OutOfOfficeRequest>());
     }
 
+    // Opened under one account with no circuit address, a set completed under another: a status check made afterwards,
+    // which no check stands behind, names the account that clicked, at that account's own address.
+    [Fact]
+    public async Task AStatusCheckAfterASetUnderAnotherAccount_NamesTheClicker_AtTheClickersAddress()
+    {
+        var (page, _) = BuildPage("none");
+        OpenedByAnotherAccount(page, noCircuitAddress: true, Clicker);
+
+        await SetOof(page);
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success, GetField<PermissionResult>(page, "setResult").Message);
+        SetField(page, "checkEmail", Mailbox);
+        await CheckStatus(page);
+
+        var row = SingleRow(AuditRows(), "CheckOutOfOffice");
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), row.GetProperty("user").GetString());
+        Assert.Equal(ClickActorCases.ClickerAddress, row.GetProperty("ip").GetString());
+    }
+
     // With no circuit address: a set refused at its first ask carries the address of the account that ask read; one that
     // read no account says Unknown - never the page-opener's.
     [Theory]
