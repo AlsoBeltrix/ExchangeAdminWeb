@@ -1361,7 +1361,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
         bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
-        Assert.Contains(", bulkAuthState.User, permission);",
+        Assert.Contains(", firstAsk.Operator!, permission);",
             bulk, StringComparison.Ordinal);
 
         // One permission covers a mailbox on either side: no policy of its own is asked for an on-premises one.

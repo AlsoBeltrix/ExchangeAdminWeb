@@ -3825,7 +3825,29 @@
 
             AdoptTheAskedOperator(firstAsk);
             var authority = permission.ForTarget(MigrationService.ActionTarget);
-            var result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket); // a throw is audited too
+            PermissionResult result;
+            try
+            {
+                result = await AuditedIfItThrows(() => action(authority), auditAction, target, ticket); // a throw is audited too
+            }
+            catch (Exception writeEx)
+            {
+                // A write that threw is a failed change, so the administrators get the failed-change mail every other
+                // failure of this action gets, with the words the page shows. The throw then goes on to the catch below,
+                // which sets what the page shows, as before.
+                try
+                {
+                    await Email.SendAdminNotificationAsync(
+                        currentUser, clientIpAddress, $"Migration_{auditAction}", false, ticket,
+                        new Dictionary<string, string> { ["Mailbox"] = target }, ExchangeServiceBase.ResolveFailure(writeEx).primary);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to send admin notification for Migration_{Action} on {Target}", auditAction, target);
+                }
+
+                throw;
+            }
 
             // The service's own ask refused, immediately before the command: nothing was sent. Recorded as the refusal it is,
             // and mailed to no one.

@@ -166,6 +166,31 @@ public sealed partial class Comms10kRefusalTests
         Assert.True(send > 0 && source.IndexOf(named, send, StringComparison.Ordinal) is var name && name > send && name < at,
             $"{write} is not made through the shared send");
         Assert.DoesNotContain("await ", source[(send + "AuthorizationRecheck.SendAsync(".Length)..at], StringComparison.Ordinal);
+        // Inside it, not merely after it: the write lies within the send call's own parentheses - its callback - and not
+        // on a line that follows a send that has already returned.
+        Assert.True(at < ClosingParenthesis(source, send + "AuthorizationRecheck.SendAsync".Length),
+            $"{write} follows the shared send instead of being made inside its callback");
+    }
+
+    // The index of the parenthesis that closes the one at `open`, counting nested parentheses and skipping string literals.
+    private static int ClosingParenthesis(string source, int open)
+    {
+        var depth = 0;
+        for (var i = open; i < source.Length; i++)
+        {
+            if (source[i] == '"')
+            {
+                i = source.IndexOf('"', i + 1);
+                continue;
+            }
+
+            if (source[i] == '(')
+                depth++;
+            else if (source[i] == ')' && --depth == 0)
+                return i;
+        }
+
+        throw new InvalidOperationException("The shared send's call is not closed.");
     }
 
     // ---- the harness ----

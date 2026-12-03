@@ -338,6 +338,12 @@ public sealed partial class Comms10kRefusalTests
         public Func<Task>? BeforeCredentialResponse { get; set; }
         public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
         public int C5NotificationCount => _notifications.Count;
+
+        /// <summary>The administrator mail stand-in, for a test that reads every call made of it.</summary>
+        public EmailService Email => _email;
+
+        /// <summary>The job store's file, for a test that changes a row behind the store's back.</summary>
+        public string JobsDatabase => Path.Combine(_root, "exchangeadmin-jobs.db");
         public IReadOnlyList<JsonElement> C5ControlAudits() => C2Audits("Comms10k_CancelJob", "Comms10k_DeleteJob");
         public IReadOnlyList<JsonElement> C2Audits(params string[] actions) => _log.GetAuditLogPaths(DateTime.Now)
             .Where(File.Exists).SelectMany(File.ReadAllLines).Select(line =>

@@ -2164,8 +2164,8 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Components/Pages/MailboxPermissions.razor", new[] { "validationAuthState.User", "onPremAuthState.User" })]
-    [InlineData("Components/Pages/CalendarPermissions.razor", new[] { "validationAuthState.User", "onPremAuthState.User" })]
+    [InlineData("Components/Pages/MailboxPermissions.razor", new[] { "clickAccount", "clickAccount" })]
+    [InlineData("Components/Pages/CalendarPermissions.razor", new[] { "clickAccount", "clickAccount" })]
     [InlineData("Services/MailboxPermissionService.cs", new[] { "actingUser" })]
     [InlineData("Services/CalendarPermissionService.cs", new[] { "actingUser" })]
     public void EverySelfGrantCheck_IsHandedTheSignedInPrincipal_NeverTheLogonName(string relativePath, string[] principals)
