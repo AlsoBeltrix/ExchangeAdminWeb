@@ -735,11 +735,18 @@
     /// predicate - it goes to a different recipient per row. Never throws: an exception is a Not
     /// done row, audited.
     /// </summary>
+    /// <param name="batchActor">For a batch row: the account the batch's first ask read and its address, which every row of
+    /// the batch names. Null for a single removal, whose own first ask decides them.</param>
     private async Task<BulkRowOutcome> RemoveOneAsync(ManageableGroup group, GroupMember member, bool sendAdminEmail,
-        WritePermission permission)
+        WritePermission permission, (string Name, string Address)? batchActor = null)
     {
         var memberLabel = string.IsNullOrWhiteSpace(member.Identity) ? member.DistinguishedName : member.Identity;
         const string action = "SelfServiceGroups_RemoveMember";
+        // The account every row and notice of this member names, and the address beside it: the batch's, or, for a single
+        // removal, the page's own until its first ask, then the account that ask read (Unknown when it read none) and its
+        // address.
+        var actor = batchActor?.Name ?? currentUser;
+        var actorAddress = batchActor?.Address ?? clientIpAddress;
         try
         {
             if (string.IsNullOrWhiteSpace(callerSid))
@@ -749,20 +756,23 @@
 
             // Asked here first, so an operator without the permission is refused before the member is
             // resolved and the group's permissions are read on their behalf. The service asks all of it
-            // again as the last thing it awaits before the write. Refused at the click's first ask (a single
-            // removal), the row names the account that ask read; refused when a batch asks again for this
-            // member, it is recorded as the batch's other rows are.
+            // again as the last thing it awaits before the write. Refused when a batch asks again for this
+            // member, it is recorded under the batch's account, as the batch's other rows are.
             var firstAsk = await permission.AskOperatorAsync();
+            if (batchActor is null)
+            {
+                actor = firstAsk.AccountRead ?? "Unknown";
+                actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
+            }
             if (!firstAsk.Granted)
-                return await RefusedRowAsync(action, group, member.DisplayName, changeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", memberLabel,
-                    firstAsk.Refusal.AtRecheck ? null : firstAsk.AccountRead ?? "Unknown");
+                return await RefusedRowAsync(actor, actorAddress, action, group, member.DisplayName, changeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", memberLabel);
 
             // The row's own DN rides along with its GUID: the service resolves the member in the
             // domain that DN names, which is the only way a cross-domain nested group resolves at
             // all (2026-09-02). The GUID stays the identity that is acted on.
             var outcome = await GroupService.RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission);
             if (outcome.Result.RecheckRefusal is { } refusal)
-                return await RefusedRowAsync(action, group, member.DisplayName, changeExtra, refusal, sendAdminEmail, "Member Removed", memberLabel);
+                return await RefusedRowAsync(actor, actorAddress, action, group, member.DisplayName, changeExtra, refusal, sendAdminEmail, "Member Removed", memberLabel);
 
             // A serviced override succeeded, so it cannot ride errorDetail - that field is written
             // as null on success and the record of who permitted it would vanish.
@@ -776,7 +786,7 @@
             // Audit-first, best-effort notify (owner decision B, 2026-07-27), as on the typed path.
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
+                Audit.LogModuleAction(actor, actorAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
                     outcome.Result.Success ? null : outcome.Result.Message, changeExtra,
                     filedAs: outcome.Result.Unconfirmed ? AuditResult.Undetermined : null);
             }
@@ -790,7 +800,7 @@
             {
                 try
                 {
-                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
+                    await Email.SendAdminNotificationAsync(actor, actorAddress, action, outcome.Result.Success, "",
                         new Dictionary<string, string> { ["Group"] = group.Name, ["Member Removed"] = memberDetail },
                         outcome.Result.Success ? null : outcome.Result.Message, outcomeUnknown: outcome.Result.Unconfirmed);
                 }
@@ -807,7 +817,7 @@
             {
                 try
                 {
-                    await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser, false);
+                    await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, actor, false);
                 }
                 catch (Exception emailEx)
                 {
@@ -822,7 +832,7 @@
             Logger.LogError(ex, "Self-service list removal failed for {User} on {Group}", callerSid, group.Name);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message,
+                Audit.LogModuleAction(actor, actorAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message,
                     new Dictionary<string, object?> { ["member"] = memberLabel, ["memberObjectGuid"] = member.ObjectGuid });
             }
             catch (Exception auditEx)
@@ -883,10 +893,10 @@
         resolution = null;
     }
 
-    // A refusal at the click's first ask passes refusedAccount, the account that ask read, which the row names instead of
-    // the one that opened the page.
-    private void AuditBatch(string action, ManageableGroup group, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines,
-        WriteRefusal? refusal = null, AuditResult? filedAs = null, string? refusedAccount = null)
+    // The batch's row names actor at actorAddress: the account the batch's first ask read, or the page's own for a refusal
+    // made before that ask.
+    private void AuditBatch(string actor, string actorAddress, string action, ManageableGroup group, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines,
+        WriteRefusal? refusal = null, AuditResult? filedAs = null)
     {
         var extra = new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone, ["members"] = memberLines };
 
@@ -899,7 +909,7 @@
 
         try
         {
-            Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail, extra, filedAs);
+            Audit.LogModuleAction(actor, actorAddress, action, "SelfServiceGroups", group.Name, success, "", errorDetail, extra, filedAs);
         }
         catch (Exception auditEx)
         {
@@ -919,17 +929,17 @@
     /// <summary>
     /// A member's write that an authorization refusal stopped with nothing sent: its row, recorded by what refused, and -
     /// only for a protected member the operator may not service - the administrators' notice. A refused or uncheckable
-    /// permission is announced to nobody. A refusal at the click's first ask passes <paramref name="refusedAccount"/>, the
-    /// account that ask read, which the row and the notice name instead of the one that opened the page.
+    /// permission is announced to nobody. The row and the notice name <paramref name="actor"/>, the account the click's
+    /// first ask read, at <paramref name="actorAddress"/>.
     /// </summary>
-    private async Task<BulkRowOutcome> RefusedRowAsync(string action, ManageableGroup group, string label, Dictionary<string, object?> extra,
-        WriteRefusal refusal, bool sendAdminEmail, string mailField, string mailValue, string? refusedAccount = null)
+    private async Task<BulkRowOutcome> RefusedRowAsync(string actor, string actorAddress, string action, ManageableGroup group, string label,
+        Dictionary<string, object?> extra, WriteRefusal refusal, bool sendAdminEmail, string mailField, string mailValue)
     {
         foreach (var (key, value) in refusal.Extra())
             extra[key] = value;
         try
         {
-            Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", refusal.Recorded, extra);
+            Audit.LogModuleAction(actor, actorAddress, action, "SelfServiceGroups", group.Name, false, "", refusal.Recorded, extra);
         }
         catch (Exception auditEx)
         {
@@ -940,7 +950,7 @@
         {
             try
             {
-                await Email.SendAdminNotificationAsync(refusedAccount ?? currentUser, clientIpAddress, action, false, "",
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, false, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, [mailField] = mailValue }, refusal.Recorded);
             }
             catch (Exception emailEx)
@@ -991,7 +1001,7 @@
             if (string.IsNullOrWhiteSpace(callerSid))
             {
                 completed = ShowFor(group, PermissionResult.Fail("Your Windows identity could not be determined. Sign out and back in, then try again."));
-                AuditBatch(action, group, false, "Caller SID unavailable", rows.Count, 0, 0, notAttempted);
+                AuditBatch(currentUser, clientIpAddress, action, group, false, "Caller SID unavailable", rows.Count, 0, 0, notAttempted);
                 return;
             }
 
@@ -999,23 +1009,25 @@
             // its write follow, and a refusal of the operator's permission at either stops the members after it.
             var permission = MembershipPermission("a self-service membership removal");
             var firstAsk = await permission.AskOperatorAsync();
+            // The account every row and mail of the batch names, its members' included, and its address.
+            var actor = firstAsk.AccountRead ?? "Unknown";
+            var actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 completed = ShowFor(group, PermissionResult.Fail(firstAsk.Refusal.Message));
-                AuditBatch(action, group, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, firstAsk.Refusal,
-                    refusedAccount: firstAsk.AccountRead ?? "Unknown");
+                AuditBatch(actor, actorAddress, action, group, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, firstAsk.Refusal);
                 return;
             }
 
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.DisplayName,
-                row => RemoveOneAsync(group, row, sendAdminEmail: false, permission));
+                row => RemoveOneAsync(group, row, sendAdminEmail: false, permission, (actor, actorAddress)));
             stoppedByThePermission = stoppedBy is not null;
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
             {
                 // Refused at the first member: nothing was attempted, and the batch's row is the refusal.
-                AuditBatch(action, group, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, stoppedBy);
+                AuditBatch(actor, actorAddress, action, group, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, stoppedBy);
                 completed = ShowFor(group, PermissionResult.Fail(stoppedBy.Message), outcomes, $"Remove selected: 0 of {summary.Requested} removed");
                 return;
             }
@@ -1023,11 +1035,11 @@
             var errorDetail = stoppedBy is null
                 ? summary.ErrorDetail
                 : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "removed", "already absent", outcomes.Count - stoppedAt - 1);
-            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
+            AuditBatch(actor, actorAddress, action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
                 filedAs: summary.OutcomeUnknown ? AuditResult.Undetermined : null);
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, summary.Success, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
                         ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDoneKnown.ToString(),
                         ["Not confirmed"] = summary.UnconfirmedCount.ToString(),
@@ -1118,11 +1130,15 @@
     /// affected-member notification on the existing predicate. Never throws: an exception is a Not
     /// done row, audited.
     /// </summary>
+    /// <param name="batchActor">As RemoveOneAsync's: the batch's account and address, null for a single change.</param>
     private async Task<BulkRowOutcome> ChangeOneAsync(ManageableGroup group, string member, MembershipOperation operation, bool sendAdminEmail,
-        WritePermission permission)
+        WritePermission permission, (string Name, string Address)? batchActor = null)
     {
         var action = operation == MembershipOperation.Add ? "SelfServiceGroups_AddMember" : "SelfServiceGroups_RemoveMember";
         var mailField = operation == MembershipOperation.Add ? "Member Added" : "Member Removed";
+        // The account and address every row and notice of this member carry: see RemoveOneAsync.
+        var actor = batchActor?.Name ?? currentUser;
+        var actorAddress = batchActor?.Address ?? clientIpAddress;
         try
         {
             if (string.IsNullOrWhiteSpace(callerSid))
@@ -1133,13 +1149,17 @@
             // Asked here first, before the lookups made on the operator's behalf; the service asks again last, and the row's
             // account is chosen: see RemoveOneAsync.
             var firstAsk = await permission.AskOperatorAsync();
+            if (batchActor is null)
+            {
+                actor = firstAsk.AccountRead ?? "Unknown";
+                actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
+            }
             if (!firstAsk.Granted)
-                return await RefusedRowAsync(action, group, member, changeExtra, firstAsk.Refusal, sendAdminEmail, mailField, member,
-                    firstAsk.Refusal.AtRecheck ? null : firstAsk.AccountRead ?? "Unknown");
+                return await RefusedRowAsync(actor, actorAddress, action, group, member, changeExtra, firstAsk.Refusal, sendAdminEmail, mailField, member);
 
             var outcome = await GroupService.ChangeMemberAsync(callerSid, group.ObjectGuid, member, operation, firstAsk.Operator, permission);
             if (outcome.Result.RecheckRefusal is { } refusal)
-                return await RefusedRowAsync(action, group, member, changeExtra, refusal, sendAdminEmail, mailField, member);
+                return await RefusedRowAsync(actor, actorAddress, action, group, member, changeExtra, refusal, sendAdminEmail, mailField, member);
 
             // A serviced override succeeded, so it cannot ride errorDetail - that field is written
             // as null on success and the record of who permitted it would vanish.
@@ -1156,7 +1176,7 @@
             // "Notifications"). No background worker / outbox.
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
+                Audit.LogModuleAction(actor, actorAddress, action, "SelfServiceGroups", group.Name, outcome.Result.Success, "",
                     outcome.Result.Success ? null : outcome.Result.Message, changeExtra,
                     filedAs: outcome.Result.Unconfirmed ? AuditResult.Undetermined : null);
             }
@@ -1170,7 +1190,7 @@
             {
                 try
                 {
-                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, outcome.Result.Success, "",
+                    await Email.SendAdminNotificationAsync(actor, actorAddress, action, outcome.Result.Success, "",
                         new Dictionary<string, string> { ["Group"] = group.Name, [mailField] = memberDetail },
                         outcome.Result.Success ? null : outcome.Result.Message, outcomeUnknown: outcome.Result.Unconfirmed);
                 }
@@ -1187,7 +1207,7 @@
             {
                 try
                 {
-                    await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser,
+                    await Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, actor,
                         operation == MembershipOperation.Add);
                 }
                 catch (Exception emailEx)
@@ -1203,7 +1223,7 @@
             Logger.LogError(ex, "Self-service membership change failed for {User} on {Group}", callerSid, group.Name);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message,
+                Audit.LogModuleAction(actor, actorAddress, action, "SelfServiceGroups", group.Name, false, "", ex.Message,
                     new Dictionary<string, object?> { ["member"] = member });
             }
             catch (Exception auditEx)
@@ -1318,7 +1338,7 @@
             if (string.IsNullOrWhiteSpace(callerSid))
             {
                 completed = ShowFor(group, PermissionResult.Fail("Your Windows identity could not be determined. Sign out and back in, then try again."));
-                AuditBatch(action, group, false, "Caller SID unavailable", rows.Count, 0, 0, notAttempted);
+                AuditBatch(currentUser, clientIpAddress, action, group, false, "Caller SID unavailable", rows.Count, 0, 0, notAttempted);
                 return;
             }
 
@@ -1326,23 +1346,25 @@
             // its write follow, and a refusal of the operator's permission at either stops the members after it.
             var permission = MembershipPermission("a self-service membership add");
             var firstAsk = await permission.AskOperatorAsync();
+            // The account every row and mail of the batch names, its members' included, and its address.
+            var actor = firstAsk.AccountRead ?? "Unknown";
+            var actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 completed = ShowFor(group, PermissionResult.Fail(firstAsk.Refusal.Message));
-                AuditBatch(action, group, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, firstAsk.Refusal,
-                    refusedAccount: firstAsk.AccountRead ?? "Unknown");
+                AuditBatch(actor, actorAddress, action, group, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, firstAsk.Refusal);
                 return;
             }
 
             var (outcomes, stoppedBy, stoppedAt) = await BulkOutcomeSummary.RunUntilRefusedAsync(rows, r => r.Line.Text,
-                row => ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission));
+                row => ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission, (actor, actorAddress)));
             stoppedByThePermission = stoppedBy is not null;
 
             var summary = BulkOutcomeSummary.Of(outcomes);
             if (stoppedBy is not null && stoppedAt == 0)
             {
                 // Refused at the first member: nothing was attempted, and the batch's row is the refusal.
-                AuditBatch(action, group, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, stoppedBy);
+                AuditBatch(actor, actorAddress, action, group, false, stoppedBy.Recorded, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines, stoppedBy);
                 completed = ShowFor(group, PermissionResult.Fail(stoppedBy.Message), outcomes, $"Add resolved: 0 of {summary.Requested} added");
                 return;
             }
@@ -1350,11 +1372,11 @@
             var errorDetail = stoppedBy is null
                 ? summary.ErrorDetail
                 : BulkOutcomeSummary.StoppedPartWay(stoppedBy, summary, "added", "already member(s)", outcomes.Count - stoppedAt - 1);
-            AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
+            AuditBatch(actor, actorAddress, action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,
                 filedAs: summary.OutcomeUnknown ? AuditResult.Undetermined : null);
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, summary.Success, "",
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, summary.Success, "",
                     new Dictionary<string, string> { ["Group"] = group.Name, ["Requested"] = summary.Requested.ToString(),
                         ["Done"] = summary.Done.ToString(), ["Not done"] = summary.NotDoneKnown.ToString(),
                         ["Not confirmed"] = summary.UnconfirmedCount.ToString(),

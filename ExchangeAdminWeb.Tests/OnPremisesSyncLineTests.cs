@@ -385,6 +385,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<SsgPage>.Instance);
         SetProperty(page, "Progress", _progress);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\owner");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "callerSid", "S-1-5-21-1000-2000-3000-1001");
