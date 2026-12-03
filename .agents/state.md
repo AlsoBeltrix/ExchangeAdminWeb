@@ -2565,6 +2565,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and the display name; each Verify press writes its last-verified line and audit row; Replace on Admin
   Settings still looks the entry up and replaces it; two administrators at once so one meets the ignore-list
   retry - the action lands once.
+  (du) THE ADMIN PAGES' REVIEW RETURNED AND TRIAGED (no CRITICAL; 1 HIGH, 6 MEDIUM, 5 LOW; verbatim
+  `.agents/review/recheck-2h-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER 2.37.70 CARRIES
+  THESE UNTIL THE REPAIR MERGES. The HIGH: a module admin's grant removed while the directory lookup of the
+  final check is under way still confirms, so a config or allowlist save can go out on a withdrawn grant. Also
+  admitted: `RequiringEither` answers a second requirement of the same policy name too (no page composes them
+  today); an unreadable module-admin store shown as a denial; a Verify press audited before its summary's
+  write, whose failure is only logged; section access's display names failing silently and not retryable; a
+  refused pool drain audited under the wrong action; a row's address taken by the page-load account's name;
+  three LOW wording and audit points; two tests that could not fail. DECLINED (sixth time): the hop between
+  the ask's answer and the queued worker. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2h-repairs`,
+  worktree `d2hr`, `brief-d2h-repairs.md`, eleven items. No further Codex pass (spend rule): UNREVIEWED.
+  (dv) THE PHASE 4 PLAN'S REVIEW: DO NOT APPROVE (14 HIGH; verbatim
+  `.agents/review/operation-runner-plan-codex-2026-12-02.md`). The draft was NOT put to the owner; the planner
+  is writing revision 2, each finding checked against the code; one more plan review follows it. PACKAGE X:
+  the first agent finished the refusal-row convention (the builder gained `WithRefusalFields`; two rows changed
+  field ORDER only - the Event Log undo's and Migration's ticket refusal) and Admin Bulk Jobs' Cancel and
+  Remove through the shared send (Admin Bulk Jobs 1.2.6); a second agent (`brief-qx2.md`) has Comms-10k's job
+  controls, the two job submissions, the catalog searches and Migration's typed time.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
