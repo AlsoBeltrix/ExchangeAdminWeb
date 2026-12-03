@@ -218,6 +218,10 @@ function Assert-ConfigDbToolSucceeded {
     per-instance default, where a missing database just means a first start has not happened).
     Strict-mode safe: never dereferences a property that is not there.
 
+    The key is read as the app's JSON configuration reads it: a Path property inside a ConfigStore
+    object, or a top-level property named ConfigStore:Path, names compared case-insensitively. A
+    file that carries both spellings THROWS, as the app's JSON provider refuses a duplicate key.
+
     A set value must be an absolute local path (cdt-17): anything else THROWS, naming the value and
     the file, so no caller tests for, backs up or checks a file the app would never open. An
     accepted value comes back with its forward slashes turned into backslashes (cdt-30), so every
@@ -242,13 +246,20 @@ function Get-ConfigStorePathSetting {
     }
     if ($null -eq $json) { return $null }
 
+    # PSObject.Properties looks names up case-insensitively, as the app's configuration does.
+    $found = @()
     $section = $json.PSObject.Properties['ConfigStore']
-    if ($null -eq $section -or $null -eq $section.Value) { return $null }
+    if ($null -ne $section -and $null -ne $section.Value) {
+        $nested = $section.Value.PSObject.Properties['Path']
+        if ($null -ne $nested) { $found += $nested }
+    }
+    $found += @($json.PSObject.Properties | Where-Object { $_.Name -ieq 'ConfigStore:Path' })
+    if ($found.Count -gt 1) {
+        throw "$appsettings names ConfigStore:Path more than once ($(@($found | ForEach-Object { if ($_.Name -ieq 'Path') { 'ConfigStore.Path' } else { $_.Name } }) -join ' and ')). The app refuses a duplicate configuration key at startup, so it cannot be told which database it would open; keep one of them. Nothing was changed."
+    }
+    if ($found.Count -eq 0) { return $null }
 
-    $pathProperty = $section.Value.PSObject.Properties['Path']
-    if ($null -eq $pathProperty) { return $null }
-
-    $value = [string]$pathProperty.Value
+    $value = [string]$found[0].Value
     if ([string]::IsNullOrWhiteSpace($value)) { return $null }
     $value = $value.Trim()
     Assert-ConfigStorePathValue -Value $value -AppSettingsPath $appsettings
@@ -313,14 +324,126 @@ function Get-ConfigStorePathForm {
 .SYNOPSIS
     The config database an instance opens: ConfigStore:Path from its appsettings.json when set,
     else <PublishPath>\config\exchangeadmin.db.
+.DESCRIPTION
+    -SettingsFolder reads the key from another folder's appsettings.json - the file that is about to
+    be copied into PublishPath - while an absent key still resolves against PublishPath, where the
+    app will run.
 #>
 function Resolve-ConfigDbPath {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$PublishPath)
+    param(
+        [Parameter(Mandatory)][string]$PublishPath,
+        [string]$SettingsFolder
+    )
 
-    $configured = Get-ConfigStorePathSetting -PublishPath $PublishPath
+    if (-not $SettingsFolder) { $SettingsFolder = $PublishPath }
+    $configured = Get-ConfigStorePathSetting -PublishPath $SettingsFolder
     if ($configured) { return $configured }
     return (Join-Path (Join-Path $PublishPath 'config') 'exchangeadmin.db')
+}
+
+<#
+.SYNOPSIS
+    The refusal to mirror over a folder that holds the config database outside the folders the
+    mirror leaves alone, or $null when the mirror cannot reach the database.
+.DESCRIPTION
+    The deploy, promotion and install mirrors replace a site folder with /MIR, which removes every
+    file the new build does not have, and exclude only folders named config or logs (at any depth)
+    and the settings files. A database inside the site folder and outside such a folder would be
+    deleted with its -wal and -shm files. The two paths are compared by Get-PathBelowFolder, as
+    spelled and on disk, so a junction or a short name that reaches the site folder counts. A path
+    that cannot be made absolute throws, so the caller refuses rather than mirrors.
+
+    -PhysicalPath is the filesystem's own resolver, Resolve-FinalPhysicalPath from
+    tools\AppPoolControl.psm1, which every caller already imports.
+#>
+function Get-ConfigDbMirrorRefusal {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$DbPath,
+        [Parameter(Mandatory)][string]$SiteFolder,
+        [Parameter(Mandatory)][scriptblock]$PhysicalPath
+    )
+
+    try {
+        $below = @(Get-PathBelowFolder -Path $DbPath -Folder $SiteFolder -PhysicalPath $PhysicalPath)
+        $site = [System.IO.Path]::GetFullPath($SiteFolder).TrimEnd('\', '/')
+    } catch {
+        throw "Cannot tell whether the config database '$DbPath' is inside '$SiteFolder', which the mirror replaces ($($_.Exception.Message)). Refusing to mirror over a folder that may hold it. Nothing was changed."
+    }
+    foreach ($rest in $below) {
+        $folders = @($rest.Split('\'))
+        $excluded = $false
+        for ($i = 0; $i -lt $folders.Count - 1; $i++) {
+            if ($folders[$i] -eq 'config' -or $folders[$i] -eq 'logs') { $excluded = $true }
+        }
+        if (-not $excluded) {
+            return "The config database '$DbPath' is inside '$SiteFolder' and outside its config and logs folders, and the mirror that replaces that folder's files removes every file the new build lacks, so it would delete the database. Move the database outside the site folder, or under '$site\config', and point ConfigStore:Path at it, then re-run."
+        }
+    }
+    return $null
+}
+
+<#
+.SYNOPSIS
+    The part of a path below a folder, once for each way of comparing them that puts it inside.
+.DESCRIPTION
+    Both paths are made absolute (dot segments removed, trailing separators dropped) and compared
+    twice, at a folder boundary and case-insensitively: as spelled, and on disk. On disk, each path
+    is resolved by -PhysicalPath (a folder's or file's final path, or $null when it cannot be
+    opened); a path that does not exist is resolved through its nearest existing ancestor, with the
+    rest appended; and one with no ancestor the resolver answers keeps its spelled form. Returns ''
+    for a path that is the folder, the remaining segments for one inside it, nothing for one outside.
+    Throws when a path cannot be made absolute.
+#>
+function Get-PathBelowFolder {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Folder,
+        [Parameter(Mandatory)][scriptblock]$PhysicalPath
+    )
+
+    $spelledPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $spelledFolder = [System.IO.Path]::GetFullPath($Folder).TrimEnd('\', '/')
+    $pairs = @(
+        , @($spelledPath, $spelledFolder)
+        , @((ConvertTo-PathOnDisk -Path $spelledPath -PhysicalPath $PhysicalPath), (ConvertTo-PathOnDisk -Path $spelledFolder -PhysicalPath $PhysicalPath))
+    )
+    $found = @()
+    foreach ($pair in $pairs) {
+        $inner = $pair[0]; $outer = $pair[1]
+        if ([string]::Equals($inner, $outer, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $found += ''
+        } elseif ($inner.StartsWith($outer + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $found += $inner.Substring($outer.Length + 1)
+        }
+    }
+    return $found
+}
+
+function ConvertTo-PathOnDisk {
+    # Private. The path as the filesystem resolves it: the final path of the path itself or of its
+    # nearest ancestor -PhysicalPath can open, with the segments below that ancestor appended; the
+    # spelled path when no ancestor resolves.
+    param([string]$Path, [scriptblock]$PhysicalPath)
+
+    $rest = @()
+    $current = $Path
+    while (-not [string]::IsNullOrEmpty($current)) {
+        $resolved = & $PhysicalPath $current
+        if (-not [string]::IsNullOrWhiteSpace($resolved)) {
+            return (@("$resolved".TrimEnd('\', '/')) + $rest) -join '\'
+        }
+        $parent = [System.IO.Path]::GetDirectoryName($current)
+        if ([string]::IsNullOrEmpty($parent) -or $parent -eq $current) { break }
+        $rest = @([System.IO.Path]::GetFileName($current)) + $rest
+        $current = $parent.TrimEnd('\', '/')
+        if ($current -match '^[A-Za-z]:$') { $current += '\' }
+    }
+    return $Path
 }
 
 function Resolve-DbPathArgument {
@@ -482,4 +605,4 @@ function Test-SqliteConfigDbIntegrity {
     return $true
 }
 
-Export-ModuleMember -Function Resolve-ConfigDbTool, Get-ConfigStorePathSetting, Get-ConfigStorePathForm, Resolve-ConfigDbPath, Test-IsSqliteConfigDbPresent, Backup-SqliteConfigDb, Copy-SqliteDbFile, Test-SqliteConfigDbIntegrity
+Export-ModuleMember -Function Resolve-ConfigDbTool, Get-ConfigStorePathSetting, Get-ConfigStorePathForm, Resolve-ConfigDbPath, Get-ConfigDbMirrorRefusal, Get-PathBelowFolder, Test-IsSqliteConfigDbPresent, Backup-SqliteConfigDb, Copy-SqliteDbFile, Test-SqliteConfigDbIntegrity

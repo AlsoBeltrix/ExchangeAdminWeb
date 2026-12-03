@@ -49,7 +49,9 @@
     app pool identity Modify on the shared directory in addition to the instance's own config
     folder (which is still created and ACLed: the per-instance jobs database and the first-run
     seed files live there). The shared database must already exist - the installer never
-    creates it; tools\Move-ConfigDbToShared.ps1 does, once, from an existing instance.
+    creates it; tools\Move-ConfigDbToShared.ps1 does, once, from an existing instance - and it
+    must not lie inside -PublishPath outside its config and logs folders, where the mirror
+    would delete it: such a path is refused before anything changes.
     Without -ConfigStorePath an existing instance keeps the ConfigStore:Path its appsettings.json
     already names - also under -RegenerateAppSettings, which regenerates every other value - and
     a new instance uses its own config\exchangeadmin.db. A -ConfigStorePath naming a different
@@ -239,10 +241,18 @@ function Assert-SafeDirectoryPath {
         Write-Fail "$Name is required."
     }
 
-    # cdt-34: resolved against PowerShell's current location first. GetFullPath alone resolves a
+    # Resolved against PowerShell's current location first. GetFullPath alone resolves a
     # relative path against the PROCESS directory, which Set-Location does not move, so a relative
     # -PublishPath or -LogRoot landed under wherever the PowerShell process had started.
-    $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    # Only the FileSystem provider's paths: another provider's (HKLM:\..., Env:\...) resolves to a name
+    # GetFullPath would read as a folder under the process directory.
+    $provider = $null
+    $drive = $null
+    $native = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    if ($null -eq $provider -or $provider.Name -ne 'FileSystem') {
+        Write-Fail "$Name '$Path' is not a folder on disk: it is a path of the $(if ($provider) { $provider.Name } else { 'unknown' }) provider."
+    }
+    $full = [System.IO.Path]::GetFullPath($native)
     $root = [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')
     if ($full.TrimEnd('\', '/') -eq $root) {
         Write-Fail "$Name cannot be a drive root: $full"
@@ -957,6 +967,16 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 # environment-specific deploy tooling (Architectural Invariant 1). Imported outside the
 # PlanOnly guard because the identity decision below is reported during a dry run too.
 Import-Module (Join-Path $PSScriptRoot 'AppPoolControl.psm1') -Force
+
+# The mirror removes every file the new build lacks from the publish folder, except under folders named
+# config or logs, so a config database decided above that lies inside it elsewhere - as spelled or on
+# disk, through a junction or a short name - would be deleted. Refused in plan and apply mode alike,
+# before anything is written.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+if ($mirrorRefusal) {
+    if ($PlanOnly) { Write-Plan "REFUSED: $mirrorRefusal" }
+    Write-Fail "$mirrorRefusal Nothing was changed."
+}
 
 # cdt-59. The shared warning about active bulk jobs before a pool stops, which the promotion and the
 # cutover use too. It ships beside this script and names no host, domain or configuration, so

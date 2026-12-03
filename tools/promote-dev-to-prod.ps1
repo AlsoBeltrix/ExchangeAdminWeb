@@ -384,6 +384,21 @@ if ($Apply -and -not $IUnderstandThisOverwritesProd) {
     throw "Apply mode requires -IUnderstandThisOverwritesProd to confirm this promotion overwrites the prod publish folder."
 }
 
+# The forward mirror and the rollback remove every file the build they copy lacks from prod's folder,
+# except under folders named config or logs. A config database prod opens elsewhere inside that folder
+# would be deleted, so the promotion refuses, in a dry run as in a real one, before its first write (the
+# backup root) and before anything is backed up, stopped or mirrored. A prod appsettings.json that
+# cannot be read refuses here, as it does below.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+if ($mirrorRefusal) { Write-Fail "$mirrorRefusal Nothing was promoted; prod is unchanged." }
+# With -CopyAppSettings prod then runs on dev's appsettings.json, so the database that file names -
+# or, without the key, prod's own config\exchangeadmin.db - must be out of the mirror's reach too.
+$incomingMirrorRefusal = $null
+if ($CopyAppSettings) {
+    $incomingMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod -SettingsFolder $dev) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+}
+if ($incomingMirrorRefusal) { Write-Fail "With -CopyAppSettings prod will run on dev's $(Join-Path $dev 'appsettings.json'), and the database it names is in the mirror's reach. $incomingMirrorRefusal Nothing was promoted; prod is unchanged." }
+
 if (-not $BackupRoot) { $BackupRoot = "D:\backups\ExchangeAdminWeb" }
 if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {
     if ($Apply) { New-Item -ItemType Directory -Path $BackupRoot -Force | Out-Null }
@@ -473,6 +488,14 @@ Invoke-RobocopyChecked -Description "Backing up prod publish folder" -RobocopyAr
 # integrity check (owner decision 2026-06-18).
 $prodConfigStorePathSetting = Get-ConfigStorePathSetting -PublishPath $prod
 $prodConfigDbPath = Resolve-ConfigDbPath -PublishPath $prod
+# The settings were read again here, after the folder backup, so the database they name now - and
+# with -CopyAppSettings the one dev's file names - is checked again before it is backed up. Prod's
+# pool has not been asked to stop yet, so this refusal leaves nothing to start.
+$backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $prodConfigDbPath -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+if (-not $backupMirrorRefusal -and $CopyAppSettings) {
+    $backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod -SettingsFolder $dev) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+}
+if ($backupMirrorRefusal) { Write-Fail "$backupMirrorRefusal (The settings changed while this run backed up prod's folder.) Nothing was promoted; prod's files are unchanged." }
 if ($prodConfigStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $prodConfigDbPath)) {
     Write-Fail "Prod's ConfigStore:Path names '$prodConfigDbPath' but no database exists there. Prod will not start against a missing shared database (the app never creates one). Fix the key or restore the file before promoting. Nothing was changed."
 }
@@ -514,6 +537,8 @@ $rollbackError = $null
 $mirrorNotLaunched = $false
 $rollbackCopyAnswered = $false
 $rollbackCopySucceeded = $false
+# The rollback's mirror itself exited 0 to 7, whatever the copy back of the settings file then did.
+$rollbackMirrorSucceeded = $false
 $settingsMissingAtEnd = $false
 $settingsCheckError = $null
 $promotionError = $null
@@ -542,11 +567,11 @@ try {
     if (-not $Apply) {
         Write-Plan "Config database at $prodConfigDbPath is shared with dev and is NOT copied or replaced by promotion"
         $planSettings = if ($CopyAppSettings) {
-            "/XF appsettings*.json if the mirror fails (prod's settings files are left as they are), and no settings exclusion if the settings step fails (prod's settings files come back from the backup, undoing the copy of dev's)"
+            "/XF appsettings*.json if the mirror fails (prod's settings files are left as they are), and no settings exclusion if the settings step fails (prod's settings files come back from the backup, and its appsettings.json is then copied back by name, undoing the copy of dev's)"
         } else {
             "/XF appsettings*.json (prod's settings files are left as they are)"
         }
-        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool $ProdAppPoolName is started again"
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config and that same full path, so nothing at it is copied, file or folder. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool $ProdAppPoolName is started again"
     }
 } catch {
     $promotionFailed = $true
@@ -575,8 +600,9 @@ try {
                 # jobs database or a per-instance config DB, and the shared config database (outside
                 # the publish folder) was never changed by this promotion. Restoring the verified DB
                 # backup would roll back dev's live data too, so it is a deliberate manual act; the
-                # backup of it in the backup folder is excluded by its full path, so it is never
-                # copied into the site folder. The settings files are excluded as the forward mirror
+                # backup of it in the backup folder is excluded by its full path under /XF and /XD
+                # both, since /XF matches only files, so nothing at that path is copied into the site
+                # folder, file or folder. The settings files are excluded as the forward mirror
                 # excludes them, unless this run was told to replace them with dev's and got as far
                 # as doing so: then they come back from the backup, and one the copy created where
                 # prod had none is purged.
@@ -585,11 +611,30 @@ try {
                 if ($prodDbBackup) { $rollbackExcludes += $prodDbBackup }
                 $rollbackXf = @()
                 if ($rollbackExcludes.Count -gt 0) { $rollbackXf = @('/XF') + $rollbackExcludes }
-                & robocopy $backup $prod '/MIR' @rollbackXf '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+                $rollbackXd = @('/XD', 'logs', 'config')
+                if ($prodDbBackup) { $rollbackXd += $prodDbBackup }
+                & robocopy $backup $prod '/MIR' @rollbackXf @rollbackXd '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
                 $rollbackCopyAnswered = $true
                 # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                     throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
+                }
+                $rollbackMirrorSucceeded = $true
+                # robocopy skips a file whose size and last-write time match the backup's, and the copy
+                # of dev's appsettings.json kept dev's time, so a dev file of the same size and time
+                # would stay. When prod had the file at the start, the one file the settings step
+                # replaced is copied back by name and its bytes compared with the backup's; a backup
+                # copy that is not there, a copy that fails or bytes that differ leave the rollback not
+                # complete. When prod had none, the mirror has removed the one this run created.
+                if ($CopyAppSettings -and $settingsStepReached -and $settingsFileAtStart) {
+                    $backupAppSettings = Join-Path $backup 'appsettings.json'
+                    if (-not (Test-Path -LiteralPath $backupAppSettings -PathType Leaf)) {
+                        throw "the backup's copy of prod's appsettings.json, $backupAppSettings, is not there, so prod's appsettings.json was not brought back and may hold dev's settings"
+                    }
+                    Copy-Item -LiteralPath $backupAppSettings -Destination $prodAppSettings -Force -ErrorAction Stop
+                    if ((Get-FileHash -LiteralPath $backupAppSettings -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $prodAppSettings -Algorithm SHA256).Hash) {
+                        throw "prod's appsettings.json, $prodAppSettings, does not match the backup's copy, $backupAppSettings, after it was copied back, so it may hold dev's settings"
+                    }
                 }
                 $rollbackCopySucceeded = $true
             }
@@ -731,6 +776,13 @@ if ($promotionFailed) {
         # What this run is known to have done to prod's folder, and so whether a copy by hand is needed.
         $folderSaid = if ($rollbackCopySucceeded) {
             "The rollback's copy completed, so the old build was restored to prod's folder $prod, but its appsettings.json is $(if ($settingsMissingAtEnd) { 'missing' } else { 'unverified' })."
+        } elseif ($rollbackMirrorSucceeded) {
+            # Only the copy back of prod's appsettings.json failed. A mirror by hand could skip that
+            # file again, so it is named to be copied on its own.
+            $backupSettings = "$backup\appsettings.json"
+            $backupSettingsState = Get-RecoveryPathState -Path $backupSettings -PathType Leaf
+            $restoreBy = if ($backupSettingsState -eq 'is there') { "copy $backupSettings over it by name (a plain copy, not a mirror, which can skip it again)" } else { "$backupSettings $backupSettingsState, so put it back from the latest known-good production file" }
+            "The rollback's mirror completed, so the old build was restored to prod's folder $prod, but prod's appsettings.json, $prodAppSettings, could not be brought back from the backup and may hold dev's settings: $restoreBy, then recycle app pool '$ProdAppPoolName' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown."
         } elseif ($mirrorNotLaunched -and -not $rollbackCopyAnswered) {
             "This run changed nothing in prod's folder ${prod}: the mirror's copy could not be launched, and no rollback copy ran. Nothing needs to be copied back."
         } else {

@@ -2562,10 +2562,17 @@ real run makes before it stops anything are made and their answers printed - the
 and pool lookups, which pool serves the folder (`Assert-AppPoolServesPath`), the other applications
 the pool serves, the config database's path and the db tool's folder check (the app folder, what is
 in it, and every folder above it up to the drive root: `docs/ConfigDbOperations.md`, "Who can change
-the app folder"). A refusal one of those
-checks would make - a read that fails included, such as the pool's identity or an `appsettings.json`
-that cannot be parsed - is printed, marked `!` and counted, and the plan goes on; nothing is published, backed up, configured,
-stopped, copied or written. `deploy-pipeline.ps1 -Dev -PlanOnly` runs `deploy.ps1 -PlanOnly`; the
+the app folder"). In `deploy.ps1` a refusal one
+of those checks would make - a read that fails included, such as the pool's identity or an
+`appsettings.json` that cannot be parsed, and a config database the mirror would delete - is
+printed, marked `!` and counted, and the plan goes on; a refusal of the checks it makes before its
+plan begins (among them the `-PublishPath` spelling, whether the run would move the IIS
+application, an existing application whose folder has no `appsettings.json`) ends it, as it ends a
+real run. The promotion's dry run prints the refusals of its IIS checks before the stop and
+goes on, but, like the installer's plan, it ends, as a real run does, at a refusal about the config
+database: an `appsettings.json` that cannot be read, a `ConfigStore:Path` naming a missing
+database, a database the mirror would delete. Either way nothing is published, backed up,
+configured, stopped, copied or written. `deploy-pipeline.ps1 -Dev -PlanOnly` runs `deploy.ps1 -PlanOnly`; the
 promotion's dry run makes its IIS checks before the stop; a cutover plan on a host already cut over
 prints the shared database check's answer and still makes the IIS checks. Run plans elevated:
 without elevation, or without the IIS: drive, a plan says which IIS checks it did not run.
@@ -2620,10 +2627,14 @@ The promotion rolls back only once the mirror has started, by mirroring its back
 prod's, never `logs` or `config`. Prod's settings files (`appsettings*.json`) are left as they are,
 so an edit made after the backup survives - except when the run was started with
 `-CopyAppSettings` and had reached its settings step: it was told to replace prod's settings with
-dev's, so the rollback mirror then includes them, and robocopy's own comparison of size and time
-decides which it copies back from the backup (one the copy created where prod had none is removed).
+dev's, so the rollback mirror then includes them (one the copy created where prod had none is
+removed), and when prod had one at the start the backup's `appsettings.json` is then copied over
+prod's by name and compared byte for byte, because robocopy skips a file whose size and time match
+and dev's copy keeps dev's time. A backup copy that is not there, a copy back that fails or bytes
+that differ leave the rollback not complete.
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
-is excluded by its full path, so the rollback never copies it into the site folder. The rollback is
+is excluded by its full path as a file and as a folder, so the rollback copies nothing from that
+path into the site folder, whatever stands there. The rollback is
 complete only if its robocopy exits 0 to 7 and an `appsettings.json` that was there at the start is
 still a file; a check that cannot be made counts as not complete. Prod is always started: once the
 promotion has asked prod's pool to stop, it starts it again at the end however the promotion and
@@ -2633,8 +2644,10 @@ settings step failed on prod's own `appsettings.json` without `-CopyAppSettings`
 as it is, so prod will not start until it is corrected if it is not valid. After one that did not
 complete, the error says what the script knows of prod's folder: that this run changed nothing in
 it (neither copy could be launched); that the rollback's copy restored the old build and only the
-settings file is missing or unverified; or that it may be a mixture of new and old files (a copy
-may have partly run). When the start was confirmed it says IIS reports the pool started, which does
+settings file is missing or unverified; that the rollback's mirror restored the old build but
+prod's `appsettings.json` could not be brought back and may hold dev's settings, so the backup's
+copy is to be copied over it by name, not mirrored; or that it may be a mixture of new and old files
+(a copy may have partly run). When the start was confirmed it says IIS reports the pool started, which does
 not show that the application loads. For a possible mixture it says how to put the folder right by
 hand: make sure the pool is stopped before the copy, make prod's folder
 match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
@@ -2679,6 +2692,14 @@ What this means day to day:
 - If `ConfigStore:Path` names a file that does not exist, the app refuses to start and
   the deploy/promote scripts stop before changing anything. Nothing ever creates the
   shared database silently.
+- The deploy, promotion and installer refuse, before changing anything, when the database
+  an instance opens - and, for a promotion with `-CopyAppSettings`, the one dev's settings
+  will name once copied to prod - is inside the folder they mirror over but outside its `config\` and
+  `logs\` folders, as spelled or on disk (through a junction or a short name): the mirror
+  removes every file the new build lacks, so it would delete it. Keep the database outside
+  the site folder, or under its `config\`. `deploy.ps1` also refuses a `-PublishPath` that
+  is, on disk, the folder holding it or one above it, where its staging folder would land
+  inside the folder it replaces.
 - The bulk-job database (`config\exchangeadmin-jobs.db`) stays per instance.
 
 A single instance without `ConfigStore:Path` keeps using its own `config\exchangeadmin.db`,
