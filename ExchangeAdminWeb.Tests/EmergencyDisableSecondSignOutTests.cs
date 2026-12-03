@@ -5148,6 +5148,9 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     private ClaimsPrincipal? _pageOperator;
     private readonly ExchangeAdminWeb.Authorization.CircuitRevocation _pageRevocation = new();
 
+    // The page's circuit's client info: its own address is the one the page read when it opened, unless a test says otherwise.
+    private readonly ClientInfoService _pageClientInfo = new() { IpAddress = "10.0.0.5" };
+
     /// <summary>Sign out again as the page sends its confirmed run: what the check showed is what is confirmed.</summary>
     private async Task<SecondSignOutResult> SignOutAsShown(
         ResolvedDirectoryPrincipal account, EmergencyDisableService? with = null, string ticket = Ticket, ClaimsPrincipal? actingUser = null)
@@ -5178,6 +5181,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Set(page, "Logger", NullLogger<Page>.Instance);
         Set(page, "ModuleConfig", _h.ModuleConfig);
         Set(page, "Revocation", _pageRevocation);
+        Set(page, "ClientInfo", _pageClientInfo);
         SetField(page, "authChecked", true);
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", "10.0.0.5");

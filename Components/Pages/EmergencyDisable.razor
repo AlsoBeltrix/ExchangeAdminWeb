@@ -620,22 +620,25 @@
         // Whether the service was reached: until it is, a refusal or an error here is the page's own, and the
         // page records it - the service records everything from its first line on.
         var handedToTheService = false;
+        // The account every row and notice of this run names, and the address beside it: the page's own until the
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // What the disable needs of its operator, asked here before anything is read on their behalf, and handed to
             // the service, which asks it again - with the account's servicer grant - as the last step before each write.
             var permission = DisablePermission();
             var asked = await permission.AskOperatorAsync();
+            actor = asked.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(asked.AccountRead);
             if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordDisableRefused(
-                    principal, ticket, asked.AccountRead ?? "Unknown", clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                    principal, ticket, actor, actorAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
                 operationResult = (false, asked.Refusal.Message);
                 return;
             }
-
-            // The run is recorded under the account the ask read.
-            var performedBy = asked.Operator.Identity?.Name ?? currentUser;
 
             // A multi-step write across AD and the session stores, so the operator needs to see
             // it is still going rather than clicking a second time on an account disable.
@@ -643,7 +646,7 @@
                 "Emergency Disable", $"Disabling {principal.DisplayName}", ActivitySize.Unknown);
 
             handedToTheService = true;
-            disableResult = await DisableService.DisableAsync(principal, ticket, performedBy, clientIpAddress, permission, confirmedCloud, moveToLockdown);
+            disableResult = await DisableService.DisableAsync(principal, ticket, actor, actorAddress, permission, confirmedCloud, moveToLockdown);
 
             // The account as the run left it. A lockdown move gives it a new distinguished name, and what the
             // page holds is what Sign out again is run on - its protection check reads group and OU rules from
@@ -726,7 +729,7 @@
             if (!handedToTheService)
             {
                 RecordRefusal(() => DisableService.RecordDisableRefused(
-                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
+                    principal, ticket, actor, actorAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
             }
         }
         finally
@@ -787,14 +790,19 @@
         await Task.Yield();
 
         var handedToTheService = false;
+        // The account and address this check's rows name: see ExecuteDisable.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             var permission = DisablePermission();
             var asked = await permission.AskOperatorAsync();
+            actor = asked.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(asked.AccountRead);
             if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, asked.AccountRead ?? "Unknown", clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                    principal, ticket, actor, actorAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
                 operationResult = (false, asked.Refusal.Message);
                 return;
             }
@@ -803,7 +811,7 @@
                 "Emergency Disable", $"Checking {principal.DisplayName} before signing out", ActivitySize.Unknown);
 
             handedToTheService = true;
-            var check = await DisableService.CheckSignOutAgainAsync(principal, ticket, asked.Operator.Identity?.Name ?? currentUser, clientIpAddress, permission);
+            var check = await DisableService.CheckSignOutAgainAsync(principal, ticket, actor, actorAddress, permission);
             var confirmable = check.Outcome == SecondSignOutOutcome.AwaitingConfirmation;
             activity.Complete(confirmable, confirmable ? null : check.Message);
 
@@ -824,7 +832,7 @@
             if (!handedToTheService)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
+                    principal, ticket, actor, actorAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
             }
         }
         finally
@@ -871,15 +879,20 @@
         await Task.Yield();
 
         var handedToTheService = false;
+        // The account and address this sign-out's rows and notice name: see ExecuteDisable.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // Asked here, and again by the service as the last step before the revoke.
             var permission = DisablePermission();
             var asked = await permission.AskOperatorAsync();
+            actor = asked.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(asked.AccountRead);
             if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, asked.AccountRead ?? "Unknown", clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                    principal, ticket, actor, actorAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
                 operationResult = (false, asked.Refusal.Message);
                 return;
             }
@@ -892,7 +905,7 @@
             // handed that object, so its row and its notice say which obligation the revoke settled, as the page does.
             var owedFor = disableResult is { } run && SecondSignOutText.OwedHere(run.SecondSignOut) ? run : null;
             handedToTheService = true;
-            var result = await DisableService.SignOutAgainAsync(principal, ticket, asked.Operator.Identity?.Name ?? currentUser, clientIpAddress, permission, confirmedCloud,
+            var result = await DisableService.SignOutAgainAsync(principal, ticket, actor, actorAddress, permission, confirmedCloud,
                 owedFor is { CloudObjectId: { } owedObject } ? (owedObject, owedFor.CloudTenant) : null);
             activity.Complete(result.SessionsRevoked, result.Message);
 
@@ -933,7 +946,7 @@
             if (!handedToTheService)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, currentUser, clientIpAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
+                    principal, ticket, actor, actorAddress, EmergencyDisableService.AuthorizationStep, ex.Message));
             }
         }
         finally
