@@ -3114,11 +3114,14 @@ All operations are logged as JSON Lines (.jsonl). Business audit records and dia
 share one root: see [Shared log root](#shared-log-root-dev-and-prod-on-one-server).)
 
 **Common audit fields:** `eventType`, `operationId`, `ts`, `user`, `ip`, `action`, `category`, `result`, `ticket`.
-Every row, mail and alert a click causes - its refusals, its writes, its failures - names in `user` the account that
-click's first permission check read, or `Unknown` when it read none, and carries in `ip` that account's address: the
-browser session's own, or, when the session has none, the address last seen for that account. A queued job's rows name
-the job's owner; a row no click's check stands behind (a page opened, a search, a ticket refused before the check) names the account
-that opened the page.
+Every audit row a click causes - its refusals, its writes, its failures, and a list or search the write runs again
+afterwards - names in `user` the account that click's first permission check read, or `Unknown` when it read none, and
+carries in `ip` that account's address: the browser session's own, or, when the session has none, the address last seen
+for that account. An administrator alert or mail that says who did it names that same account. A notice to the
+affected person carries what it always did: some name the operator, none carries an address, and a mail that delivers a
+credential names no operator. A queued job's rows name the job's owner. A row no check stands behind (a page opened, a
+search or list asked for, a ticket refused before the check) names the account the page last knew - the one that opened
+it or, after a click, the one that click's check read - with that account's address.
 
 **Category-specific fields:**
 - MailboxPermission: `target`, `affectedUser`, `permissionType`, `autoMapping`

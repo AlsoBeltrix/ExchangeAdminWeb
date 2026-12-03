@@ -313,6 +313,59 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
     }
 
+    // The retire is accepted under the account that clicked; the circuit then comes to hold another account, which holds
+    // the Entra removal's own permission: the removal is held to the click's account, so it is refused as the account
+    // changed and the Entra object stays. The screen, the rows and the mail say the two apart: the retire accepted and
+    // mailed under the account that clicked, the removal refused, with its own row and no mail of its own.
+    [Fact]
+    public async Task AnotherAccountOnTheCircuitAfterTheIntuneWrite_RemovesNoEntraObject_AndSaysBothApart()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.Graph.OnRequest = sent =>
+        {
+            if (sent == Retire)
+                _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+        };
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal([Retire], _h.Graph.Requests);
+        const string said = AuthorizationRecheck.AccountChanged
+            + " The Entra ID device object was not removed; the Intune action above was unaffected.";
+        var rows = _h.AuditRows();
+        Assert.Equal("Success", Text(rows.Single(r => Text(r, "action") == "IntuneDevices_Retire"), "result"));
+        var entra = rows.Single(r => Text(r, "action") == "IntuneDevices_EntraDelete");
+        Assert.Equal("Failed", Text(entra, "result"));
+        Assert.Equal(said, Text(entra, "error"));
+        AssertRefusalRow(entra, WriteRefusal.AccountChangedStep, foundAtRecheck: false);
+        Assert.Equal(said, EntraShown(page));
+        Assert.True(Shown(page).Success);
+        Assert.Equal(1, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // The action's completion log line names the account that clicked, never the account that opened the page.
+    [Fact]
+    public async Task TheCompletionLogLine_NamesTheAccountThatClicked()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        var logger = Substitute.For<Microsoft.Extensions.Logging.ILogger<Page>>();
+        SetProperty(page, "Logger", logger);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Contains(Retire, _h.Graph.Requests);
+        var completion = logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == "Log")
+            .Select(call => call.GetArguments()[2]?.ToString() ?? "")
+            .Single(line => line.Contains(" ran IntuneDevices_Retire against ", StringComparison.Ordinal));
+        Assert.StartsWith($"User {ClickActorCases.Clicker} ran", completion, StringComparison.Ordinal);
+    }
+
     // With no circuit address, each account with an address of its own: the rows, allowed or refused, carry the address
     // of the account that clicked; with no account read, Unknown, never the page-opener's.
     [Theory]

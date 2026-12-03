@@ -446,6 +446,9 @@ public class SelfServiceGroupService
             return MembershipChangeResult.From(PermissionResult.Fail(
                 "Your identity could not be read, so group permissions cannot be evaluated. Reload the page and try again."));
 
+        if (NotTheActingUsersSid(callerSid, actingUser) is { } notTheirs)
+            return notTheirs;
+
         var callerGroupSids = ExchangeAdminWeb.Authorization.GroupMembershipChecker.ExtractGroupClaims(actingUser);
         var denyOnlySids = ExchangeAdminWeb.Authorization.GroupMembershipChecker.ExtractDenyOnlyGroupClaims(actingUser);
 
@@ -798,6 +801,9 @@ public class SelfServiceGroupService
         if (actingUser is null)
             return MembershipChangeResult.From(PermissionResult.Fail(
                 "Your identity could not be read, so group permissions cannot be evaluated. Reload the page and try again."));
+
+        if (NotTheActingUsersSid(callerSid, actingUser) is { } notTheirs)
+            return notTheirs;
 
         var lookup = await LookupCredentialsAsync("on-prem AD self-service membership change");
         var creds = lookup.Credentials;
@@ -1639,6 +1645,37 @@ public class SelfServiceGroupService
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// The account SID of <paramref name="principal"/> - its one primary SID claim - when it is a usable account SID;
+    /// otherwise null. A membership write's caller SID is this SID of the principal the click's check read, so the
+    /// caller's own SID and the group SIDs its eligibility is decided on come from one account.
+    /// </summary>
+    internal static string? WriterSidOf(ClaimsPrincipal? principal)
+    {
+        if (principal is null)
+            return null;
+        try
+        {
+            var sid = ExchangeAdminWeb.Authorization.OperatorAccessCheck.AccountSidOf(principal);
+            return ExchangeAdminWeb.Authorization.OperatorAccessCheck.IsAccountSid(sid) ? sid : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    // A write's eligibility is decided on one account: its own SID and its groups. A caller SID that is not the acting
+    // principal's own would mix one account's SID with another's groups, so it is refused before anything is read.
+    private MembershipChangeResult? NotTheActingUsersSid(string callerSid, ClaimsPrincipal actingUser)
+    {
+        if (WriterSidOf(actingUser) is { } own && string.Equals(own, callerSid, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        _logger.LogWarning("Self-service membership change refused: the caller SID is not the acting principal's own");
+        return MembershipChangeResult.From(PermissionResult.Fail("You are no longer permitted to manage this group's membership."));
     }
 
     private async Task<T> ThrottledAdAsync<T>(Func<Task<T>> operation)

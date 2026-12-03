@@ -536,6 +536,104 @@ public sealed class AuthorizationRecheckTests
         Assert.Equal(WriteRefusal.AccountChangedStep, refusal.RefusedAt);
     }
 
+    // A second permission asked within one operation, held to the account the operation's first ask read: asked while
+    // the circuit still holds that account - in a new principal object, as a revalidation hands it - it holds, and its
+    // first ask is its own first, not a re-check.
+    [Fact]
+    public async Task APermissionHeldToAnEarliersAccount_HoldsForThatAccount_AsItsOwnFirstAsk()
+    {
+        var circuit = new Circuit();
+        var first = PermissionOn(circuit);
+        Assert.True((await first.AskOperatorAsync()).Granted);
+        Assert.Null(await first.ForTarget(TargetProtection.NotProtected).AskAsync());
+
+        circuit.Principal = SignedIn(RecheckBeforeWriteHarness.OperatorSid, "CONTOSO\\operator");
+        var second = PermissionOn(circuit).HeldToTheAccountOf(first);
+        var asked = await second.AskOperatorAsync();
+        var sends = 0;
+        var sent = await AuthorizationRecheck.SendAsync(second.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(++sends));
+
+        Assert.True(asked.Granted);
+        Assert.Null(sent.Refusal);
+        Assert.Equal(1, sends);
+    }
+
+    // The circuit comes to hold another account - one that holds every permission - after the operation's first ask and
+    // before the second permission is asked: its very first ask, and the ask before its send, refuse as the account
+    // changed, and nothing is sent.
+    [Fact]
+    public async Task APermissionHeldToAnEarliersAccount_AskedUnderAnotherAccount_IsRefusedAsTheAccountChanged()
+    {
+        var circuit = new Circuit();
+        var first = PermissionOn(circuit);
+        Assert.True((await first.AskOperatorAsync()).Granted);
+
+        circuit.Principal = SignedIn(OtherAccountSid);
+        var second = PermissionOn(circuit).HeldToTheAccountOf(first);
+        var asked = await second.AskOperatorAsync();
+        var sends = 0;
+        var sent = await AuthorizationRecheck.SendAsync(second.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(++sends));
+
+        Assert.False(asked.Granted);
+        Assert.Equal(AuthorizationRecheck.AccountChanged, asked.Refusal.Message);
+        Assert.Equal(WriteRefusal.AccountChangedStep, asked.Refusal.RefusedAt);
+        Assert.False(asked.Refusal.AtRecheck);
+        Assert.False(asked.Refusal.CouldNotBeMade);
+        Assert.Equal(0, sends);
+        Assert.NotNull(sent.Refusal);
+        Assert.Equal(WriteRefusal.AccountChangedStep, sent.Refusal.RefusedAt);
+    }
+
+    // The earlier permission was never asked of a signed-in account, so there is no account to hold the second to: every
+    // ask of it - a page's ask, a write's, a question of the operator - is a check that could not be made, never a grant.
+    [Fact]
+    public async Task APermissionHeldToAnEarlierThatReadNoAccount_CannotBeAsked()
+    {
+        var circuit = new Circuit();
+        var first = PermissionOn(circuit);
+        var second = PermissionOn(circuit).HeldToTheAccountOf(first);
+
+        var asked = await second.AskOperatorAsync();
+        var authority = await second.ForTarget(TargetProtection.NotProtected).AskAsync();
+        var (answer, question) = await second.AskOfOperatorAsync(_ => Task.FromResult(42));
+
+        Assert.False(asked.Granted);
+        Assert.True(asked.Refusal.CouldNotBeMade);
+        Assert.NotNull(authority);
+        Assert.True(authority.CouldNotBeMade);
+        Assert.Equal(0, answer);
+        Assert.NotNull(question);
+        Assert.True(question.CouldNotBeMade);
+    }
+
+    // The held permission keeps its own count and its own claim of a write: the earlier permission's asks do not make the
+    // held one's first ask a re-check, and its asks do not make the earlier's next one anything other than a re-check.
+    [Fact]
+    public async Task APermissionHeldToAnEarliersAccount_SharesNeitherItsCountNorItsWriteClaim()
+    {
+        var circuit = new Circuit();
+        var first = PermissionOn(circuit);
+        Assert.True((await first.AskOperatorAsync()).Granted);
+        var sentFirst = await AuthorizationRecheck.SendAsync(first.ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(1));
+        Assert.Null(sentFirst.Refusal);
+
+        circuit.Principal = SignedIn(OtherAccountSid);
+        var refusedFirstAsk = (await PermissionOn(circuit).HeldToTheAccountOf(first).AskOperatorAsync()).Refusal;
+        // A check that could not be made by the held permission, after a write of the EARLIER one was claimed: said in
+        // the words for a check with nothing written, since no write of the held permission was claimed.
+        circuit.Principal = SignedIn(null);
+        var unreadable = (await PermissionOn(circuit).HeldToTheAccountOf(first).AskOperatorAsync()).Refusal;
+
+        Assert.NotNull(refusedFirstAsk);
+        Assert.False(refusedFirstAsk.AtRecheck);
+        Assert.NotNull(unreadable);
+        Assert.True(unreadable.CouldNotBeMade);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, unreadable.Message);
+    }
+
     // The binding lives in the permission a click builds: a new permission, for the next click by the account the circuit
     // now holds, starts fresh and is not refused because of the last.
     [Fact]

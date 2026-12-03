@@ -132,26 +132,36 @@ public class ProtectedPrincipalServicerService
                     moduleId, groups.Length - usable.Count, groups.Length);
             }
 
-            foreach (var group in usable)
-            {
-                // IsInRole against a stored SID, matching how every other section-access check
-                // compares. The Windows token carries group SIDs, so this needs no directory call.
-                if (user.IsInRole(group))
-                {
-                    _logger.LogInformation(
-                        "Protected-principal servicing authorised for {User} in {Module} by {Group}",
-                        user.Identity?.Name, moduleId, group);
-                    return ServicerDecision.Allow(group);
-                }
-            }
+            // IsInRole against a stored SID, matching how every other section-access check
+            // compares. The Windows token carries group SIDs, so this needs no directory call.
+            var granting = usable.FirstOrDefault(user.IsInRole);
+            if (granting is null)
+                return ServicerDecision.Deny();
 
-            return ServicerDecision.Deny();
+            // Decided: nothing read for the log line below can change it.
+            LogServicingAuthorised(user, moduleId, granting);
+            return ServicerDecision.Allow(granting);
         }
         catch (Exception ex)
         {
             // Fail closed: an unreadable section-access store says nothing about membership.
             _logger.LogWarning(ex, "Servicer check failed for {Module} - denying", moduleId);
             return ServicerDecision.Unreadable();
+        }
+    }
+
+    // The account a servicing grant was decided for, named by its primary SID claim - already in memory - never by a name
+    // read from the identity, which can throw or stall. A log line that fails is dropped: it decides nothing.
+    private void LogServicingAuthorised(ClaimsPrincipal user, string moduleId, string group)
+    {
+        try
+        {
+            _logger.LogInformation(
+                "Protected-principal servicing authorised for account {AccountSid} in {Module} by {Group}",
+                user.FindFirst(ClaimTypes.PrimarySid)?.Value ?? "(no account SID)", moduleId, group);
+        }
+        catch (Exception)
+        {
         }
     }
 

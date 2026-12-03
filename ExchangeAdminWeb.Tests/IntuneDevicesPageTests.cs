@@ -840,8 +840,8 @@ public class IntuneDevicesPageTests
             "private WritePermission EntraRemovalPermission() => new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "
             + "\"an Entra ID device removal\") .Requiring(PolicyFor(IntuneDeviceAction.EntraDelete),",
             page);
-        // The same primary user, stated for the removal with the removal's own refusal.
-        Assert.Contains("var entraAuthority = EntraRemovalPermission().ForTarget(entraPrimaryUser);", page);
+        // The same primary user, stated for the removal with the removal's own refusal, held to the click's account.
+        Assert.Contains("var entraAuthority = EntraRemovalPermission().HeldToTheAccountOf(permission).ForTarget(entraPrimaryUser);", page);
     }
 
     [Fact]

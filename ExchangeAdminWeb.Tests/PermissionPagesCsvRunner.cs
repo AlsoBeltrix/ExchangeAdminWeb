@@ -41,8 +41,14 @@ internal static class PermissionPagesCsvRunner
     /// <param name="service">A <see cref="MailboxPermissionService"/> runs the Mailbox Permissions page, a <see cref="CalendarPermissionService"/> the Calendar Permissions page.</param>
     /// <param name="grant">Add (or Set) when true, Remove when false.</param>
     /// <param name="holds">Whether the operator holds a policy, given its name and how many times it has been asked before.</param>
+    /// <param name="opened">
+    /// The page as another account opened it: that account's name, the address the page read for it, and the client info
+    /// the page asks for a click's address. Null, the default, opens the page under the harness's operator with
+    /// <paramref name="ip"/> as the circuit's own address.
+    /// </param>
     public static async Task<Run> ProcessBulkAsync(ExchangeWriteHarness h, ExchangeServiceBase service, PermissionValidator validator, EmailService email,
-        bool grant, Func<string, int, bool> holds, string csv, string ip = "10.0.0.5", string ticket = "INC100")
+        bool grant, Func<string, int, bool> holds, string csv, string ip = "10.0.0.5", string ticket = "INC100",
+        (string By, string Address, ClientInfoService ClientInfo)? opened = null)
     {
         var mailbox = service is MailboxPermissionService;
         var asked = new List<string>();
@@ -78,13 +84,13 @@ internal static class PermissionPagesCsvRunner
         Set("Audit", h.Audit);
         Set("Email", email);
         // The circuit's own address is the one the page read when it opened.
-        Set("ClientInfo", new ClientInfoService { IpAddress = ip });
+        Set("ClientInfo", opened?.ClientInfo ?? new ClientInfoService { IpAddress = ip });
         Set("Logger", mailbox ? NullLogger<MailboxPermissions>.Instance : NullLogger<CalendarPermissions>.Instance);
         Set("Progress", new ActivityProgressService());
         Set(mailbox ? "MailboxService" : "CalendarService", service);
-        SetField("currentUser", ExchangeWriteHarness.OperatorLogonName);
+        SetField("currentUser", opened?.By ?? ExchangeWriteHarness.OperatorLogonName);
         SetField("authChecked", true); // the page's own check passed when it opened; the run is what is driven
-        SetField("clientIpAddress", ip);
+        SetField("clientIpAddress", opened?.Address ?? ip);
         SetField(mailbox ? "bulkIsAdd" : "bulkIsSet", grant);
         SetField("bulkTicketNumber", ticket);
         SetField("csvFile", file);

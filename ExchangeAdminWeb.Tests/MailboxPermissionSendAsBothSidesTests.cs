@@ -3079,7 +3079,7 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, actor, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, actor, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
-        Assert.Contains("Audit, Email, ipAddress, ticket, recheck.Operator!, permission)", page, StringComparison.Ordinal);
+        Assert.Contains("Audit, Email, ipAddress, ticket, recheck.Operator!, permission, firstAsk.AccountRead)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", page, StringComparison.Ordinal);
     }

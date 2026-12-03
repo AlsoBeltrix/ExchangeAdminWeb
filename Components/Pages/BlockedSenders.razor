@@ -137,6 +137,11 @@
     private string currentUser = string.Empty;
     private string clientIpAddress = "Unknown";
 
+    // The account and address of the click whose successful write asks for the list refresh: set immediately before
+    // that call and taken by the refresh at its entry, so its row is that click's. Null for the page's own load and the
+    // Refresh button, whose row names the page's own account.
+    private (string Actor, string Address)? refreshForTheClick;
+
     private List<BlockedSenderInfo> blockedSenders = new();
     private string? loadError;
     private PermissionResult? result;
@@ -182,6 +187,8 @@
 
     private async Task LoadBlockedSenders()
     {
+        var (actor, actorAddress) = refreshForTheClick ?? (currentUser, clientIpAddress);
+        refreshForTheClick = null;
         isLoading = true;
         loadError = null;
         await Task.Yield();
@@ -197,7 +204,7 @@
 
             try
             {
-                Audit.LogLookupAction(currentUser, clientIpAddress, "ListBlockedSenders",
+                Audit.LogLookupAction(actor, actorAddress, "ListBlockedSenders",
                     $"{blockedSenders.Count} sender(s)", success: true);
             }
             catch (Exception ex)
@@ -663,6 +670,7 @@
             confirmAddress = null;
             ticketNumber = string.Empty;
             reason = string.Empty;
+            refreshForTheClick = (actor, actorAddress);
             await LoadBlockedSenders();
         }
     }

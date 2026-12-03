@@ -266,7 +266,7 @@ public class GroupMemberNestingProtectionTests
         var text = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Components", "Pages", "SelfServiceGroups.razor"));
 
-        Assert.Contains("RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid", text, StringComparison.Ordinal);
+        Assert.Contains("RemoveListedMemberAsync(writerSid, group.ObjectGuid, member.ObjectGuid", text, StringComparison.Ordinal);
         // D2's warning text: one-way removal, re-adding needs a ticket.
         Assert.Contains("re-adding it will require an IT Support Desk ticket", text, StringComparison.Ordinal);
 
@@ -485,7 +485,7 @@ public class GroupMemberNestingProtectionTests
         var page = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile(
             "Components", "Pages", "SelfServiceGroups.razor"));
         Assert.Contains(
-            "RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission)",
+            "RemoveListedMemberAsync(writerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission)",
             page, StringComparison.Ordinal);
     }
 

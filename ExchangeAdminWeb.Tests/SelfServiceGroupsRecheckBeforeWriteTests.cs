@@ -59,12 +59,16 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     ];
 
     private readonly RecheckBeforeWriteHarness _h = new();
-    private readonly MembershipDirectoryStandIn _dir = new(CallerSid);
-    private readonly StandInSelfService _service;
+    private MembershipDirectoryStandIn _dir = null!;
+    private StandInSelfService _service = null!;
     private readonly ExchangeAdminWeb.Services.Progress.ActivityProgressService _progress = new();
 
-    public SelfServiceGroupsRecheckBeforeWriteTests()
+    public SelfServiceGroupsRecheckBeforeWriteTests() => UseADirectoryGranting(CallerSid);
+
+    // The stand-in directory, whose groups grant member-write to the account sid alone. Called before the page is made.
+    private void UseADirectoryGranting(string sid)
     {
+        _dir = new MembershipDirectoryStandIn(sid);
         _service = new StandInSelfService(_h.Protection, _h.Servicers, _dir);
         _dir.Add(GroupGuid, GroupDn, isGroup: true);
         foreach (var person in People)
@@ -163,11 +167,13 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     };
 
     // The page opened under one account and the click - one member, a listed row or a batch - made under another, who is
-    // allowed: every row, the administrators' mail and the affected member's notice name the account that clicked.
+    // allowed by the page's policy and holds the group's member-write right in the directory: the write goes, and every
+    // row, the administrators' mail and the affected member's notice name the account that clicked.
     [Theory]
     [MemberData(nameof(WritesSingleAndBatch))]
     public async Task AnAllowedWrite_ClickedUnderAnotherAccount_IsRecordedAndNoticedUnderTheAccountThatClicked(string write, bool batch)
     {
+        UseADirectoryGranting(ClickActorCases.ClickerSid);
         var page = batch ? BatchPageFor(write) : PageFor(write);
         ClickActorCases.OpenedByAnotherAccount(_h, page);
 
@@ -177,6 +183,53 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(1, _h.AdminNotifications());
         ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
         AssertEveryMemberNoticeNames(ClickActorCases.Clicker);
+    }
+
+    // Only the account that opened the page holds the group's member-write right in the directory; the account that
+    // clicked is allowed by the page's policy but holds no such right: nothing is written - the right is read for the
+    // account that clicked, its own SID with its own groups - and every row names the account that clicked.
+    [Theory]
+    [MemberData(nameof(WritesSingleAndBatch))]
+    public async Task AWriteClickedUnderAnAccountWithoutTheGroupsRight_WhileThePageOpenerHoldsIt_WritesNothing(string write, bool batch)
+    {
+        _dir.OtherAccounts[ClickActorCases.ClickerSid] = "CN=Clicked,OU=Users,DC=contoso,DC=test";
+        var page = batch ? BatchPageFor(write) : PageFor(write);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await (batch ? RunBatch(page, write) : Run(page, write));
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        Assert.Equal(write != "Add", _dir.HasMember(GroupGuid, Id(0)));
+        var members = _h.AuditRows().Where(r => Text(r, "action") == ActionOf(write)).ToList();
+        Assert.Equal(batch ? People.Length : 1, members.Count);
+        Assert.All(members, row =>
+        {
+            Assert.Equal("Failed", Text(row, "result"));
+            Assert.Equal("You are no longer permitted to manage this group's membership.", Text(row, "error"));
+        });
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+        Assert.Contains("You are no longer permitted to manage this group's membership.", RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // The service decides a write on one account: a caller SID that is not the acting principal's own is refused before
+    // the credential, the member or the directory is read, whichever entry point is called.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheService_RefusesACallerSidThatIsNotTheActingPrincipals_BeforeAnythingIsRead(bool listed)
+    {
+        var clicker = SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid);
+        _dir.AddMember(GroupGuid, Id(0));
+
+        var outcome = listed
+            ? await _service.RemoveListedMemberAsync(CallerSid, GroupGuid.ToString(), People[0].Guid, clicker, People[0].Dn)
+            : await _service.ChangeMemberAsync(CallerSid, GroupGuid.ToString(), People[0].Upn, MembershipOperation.Remove, clicker);
+
+        Assert.False(outcome.Result.Success);
+        Assert.Equal("You are no longer permitted to manage this group's membership.", outcome.Result.Message);
+        Assert.Empty(_dir.Calls);
+        Assert.Equal(0, _service.MemberLookups);
+        Assert.True(_dir.HasMember(GroupGuid, Id(0)));
     }
 
     // With no circuit address, each account with an address of its own: the click's rows, allowed or refused, carry the
@@ -190,6 +243,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     [InlineData("Remove", true, false, true)]
     public async Task AWriteWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string write, bool batch, bool allowed, bool readNoAccount)
     {
+        UseADirectoryGranting(ClickActorCases.ClickerSid);
         var page = batch ? BatchPageFor(write) : PageFor(write);
         ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
         if (readNoAccount)
@@ -214,6 +268,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     [InlineData("Remove", true, true)]
     public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string write, bool batch, bool byRevokingTheCircuit)
     {
+        UseADirectoryGranting(ClickActorCases.ClickerSid);
         var page = batch ? BatchPageFor(write) : PageFor(write);
         ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
         Action change = byRevokingTheCircuit ? _h.RevokeTheCircuit : () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
@@ -248,6 +303,7 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
     [MemberData(nameof(WritesSingleAndBatch))]
     public async Task AnAccountWhoseNameThrows_WritesAsItWouldHave_AndNamesNoAccount(string write, bool batch)
     {
+        UseADirectoryGranting(ClickActorCases.ClickerSid);
         var page = batch ? BatchPageFor(write) : PageFor(write);
         ClickActorCases.OpenedByAnotherAccount(_h, page);
         _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);

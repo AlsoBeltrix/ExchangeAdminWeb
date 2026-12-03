@@ -1013,7 +1013,7 @@
                 extra: OutcomeExtra(servicedAuditDetail, applied.OutcomeUnknown)));
 
             Logger.LogInformation("User {Admin} applied {Action} to risky user {Target} (ticket {Ticket}): {Result}",
-                currentUser, auditAction, upn, ticket, applied.Message);
+                actor, auditAction, upn, ticket, applied.Message);
         }
         catch (Exception ex)
         {

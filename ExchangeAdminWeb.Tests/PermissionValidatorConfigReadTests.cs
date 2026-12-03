@@ -207,7 +207,7 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
         var validator = ValidatorOver(new FailsAfterReadsStore(TestConfigStore.Create(_h.Dir), answered: 0),
             preventSelfGrant: "false");
 
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
     }
 
     [Theory]
@@ -232,7 +232,7 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
         var validator = ValidatorOver(TestConfigStore.Create(_h.Dir), preventSelfGrant: appsettings);
 
         var expected = refused ? SelfGrantRefusal : null;
-        Assert.Equal(expected, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(expected, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
     }
 
     [Fact]
@@ -243,7 +243,7 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
         var logger = new CapturingLogger();
         var validator = ValidatorOver(new FailsAfterReadsStore(TestConfigStore.Create(_h.Dir), answered: 0), logger: logger);
 
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
 
         var error = Assert.Single(logger.Errors);
         Assert.Contains(SettingsStoreText.ServiceModuleConfig(ModuleId), error, StringComparison.Ordinal);
@@ -259,7 +259,7 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
         var logger = new CapturingLogger();
         var validator = ValidatorOver(TestConfigStore.Create(_h.Dir), preventSelfGrant: value, logger: logger);
 
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
 
         var warning = Assert.Single(logger.Warnings, w => w.Contains("Security:PreventSelfGrant", StringComparison.Ordinal));
         Assert.Contains($"'{value}'", warning, StringComparison.Ordinal);
@@ -277,9 +277,9 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
         var validator = ValidatorOver(TestConfigStore.Create(_h.Dir), preventSelfGrant: value, logger: first);
         var another = ValidatorOver(TestConfigStore.Create(_h.Dir), preventSelfGrant: value, logger: second);
 
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
-        Assert.Equal(SelfGrantRefusal, await another.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await another.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
 
         Assert.Single(first.Warnings, w => w.Contains("Security:PreventSelfGrant", StringComparison.Ordinal));
         Assert.DoesNotContain(second.Warnings, w => w.Contains("Security:PreventSelfGrant", StringComparison.Ordinal));
@@ -299,9 +299,9 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
         var validator = ValidatorOver(TestConfigStore.Create(_h.Dir), logger: first);
         var another = ValidatorOver(TestConfigStore.Create(_h.Dir), logger: second);
 
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
-        Assert.Equal(SelfGrantRefusal, await another.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await another.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
 
         var warning = Assert.Single(first.Warnings, w => w.Contains(Named, StringComparison.Ordinal));
         Assert.Contains($"'{value}'", warning, StringComparison.Ordinal);
@@ -309,8 +309,8 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
 
         var next = "perhaps-" + Guid.NewGuid().ToString("N");
         SeedMailboxPermissions("PreventSelfGrant", next);
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
-        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
+        Assert.Equal(SelfGrantRefusal, await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAddress));
         Assert.Single(first.Warnings, w => w.Contains($"'{next}'", StringComparison.Ordinal));
     }
 
@@ -325,7 +325,7 @@ public sealed class PermissionValidatorConfigReadTests : IDisposable
             resolverFor: (pool, config) =>
                 new ExchangeIdentityResolver(pool, _delinea, NullLogger<ExchangeIdentityResolver>.Instance, config));
 
-        var result = await validator.ValidateSelfGrantAsync(_self, SelfAlias);
+        var result = await validator.ValidateSelfGrantAsync(_self, _self.Identity?.Name, SelfAlias);
 
         Assert.Equal(
             $"Access denied: The self-grant check could not be completed: Exchange Online could not resolve '{SelfAddress}'; nothing was written. Contact your administrator.",

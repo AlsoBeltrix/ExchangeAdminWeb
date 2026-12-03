@@ -424,6 +424,22 @@ public sealed class WritePermission
         private string? _account;
         private int _writeClaimed;
 
+        public AskCounter()
+        {
+        }
+
+        // A count that starts held to an account another operation's first ask read; null when that ask read none, and
+        // then no ask of this count can be made (see HeldToTheAccountOf).
+        public AskCounter(string? heldTo)
+        {
+            _account = heldTo;
+            HeldToNoAccount = heldTo is null;
+        }
+
+        public bool HeldToNoAccount { get; }
+
+        public string? Account => Volatile.Read(ref _account);
+
         public bool NextIsARecheck() => Interlocked.Increment(ref _count) > 1;
 
         public void NoteAWriteClaimed() => Volatile.Write(ref _writeClaimed, 1);
@@ -508,6 +524,21 @@ public sealed class WritePermission
             _policies.Add(new Policy(policy, denied, auditDetail, otherwise)), _also, _asks, Bound);
     }
 
+    /// <summary>
+    /// This permission, for a second write made within the operation <paramref name="earlier"/> was asked for, held to
+    /// the signed-in account that operation's first ask read: an ask of it that reads another account is refused as
+    /// <see cref="AuthorizationRecheck.AccountChanged"/>. It keeps its own policies, its own count of asks (its first ask
+    /// is not a re-check) and its own claim of a write. Where <paramref name="earlier"/> has read no account yet, no ask
+    /// of it can be made: each is refused as a check that could not be made, so it never runs on an account nobody
+    /// checked.
+    /// </summary>
+    /// <param name="earlier">The permission the operation's first ask was made of; its account is taken now, once.</param>
+    public WritePermission HeldToTheAccountOf(WritePermission earlier)
+    {
+        ArgumentNullException.ThrowIfNull(earlier);
+        return new(_authState, _authorization, _revocation, _logger, _write, _policies, _also, new AskCounter(earlier._asks.Account), Bound);
+    }
+
     // Whether the operator holds a requirement: its policy, or - for a requirement of RequiringEither - its policy or its
     // alternative. Held when the policy is held or the alternative grants; not held when the policy is refused and the
     // alternative refuses; and a throw - the ask could not be made - when a part could not be read and the other does not
@@ -579,6 +610,8 @@ public sealed class WritePermission
     {
         var (made, answer) = await AuthorizationRecheck.AskAsync(async () =>
         {
+            if (_asks.HeldToNoAccount)
+                throw new InvalidOperationException("A write permission held to an earlier ask's account, which read none, cannot be asked.");
             if (_revocation.IsRevoked)
                 return (false, default(T), (string?)null);
 
@@ -652,6 +685,8 @@ public sealed class WritePermission
     {
         if (_policies.IsEmpty)
             throw new InvalidOperationException("A write permission that names no policy cannot be asked.");
+        if (_asks.HeldToNoAccount)
+            throw new InvalidOperationException("A write permission held to an earlier ask's account, which read none, cannot be asked.");
 
         // A circuit marked revoked keeps its principal until the revocation has been logged and audited. The mark is
         // read first, and again last for a revocation that lands while this ask runs.

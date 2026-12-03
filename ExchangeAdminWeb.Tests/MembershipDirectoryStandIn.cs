@@ -58,6 +58,12 @@ public sealed class MembershipDirectoryStandIn
 
     public string CallerDn { get; } = "CN=Owner,OU=Users,DC=contoso,DC=test";
 
+    /// <summary>
+    /// Other accounts a read of the caller finds, by SID, each with its own distinguished name. No DACL grants them
+    /// member-write: they are accounts that exist in the directory and hold no right on its groups.
+    /// </summary>
+    public Dictionary<string, string> OtherAccounts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The locator's failure, as its command's error; null, the default, names <see cref="Controller"/>.</summary>
     public string? LocatorFailure { get; set; }
 
@@ -92,6 +98,15 @@ public sealed class MembershipDirectoryStandIn
     {
         lock (_lock)
             _objects[id] = new Entry(dn, isGroup, grantsCaller);
+    }
+
+    private readonly Dictionary<Guid, (string Mail, string DisplayName)> _mailboxes = [];
+
+    /// <summary>Gives an object a mailbox: a read of it then carries its mail address and display name as well.</summary>
+    public void AddMailbox(Guid id, string mail, string displayName)
+    {
+        lock (_lock)
+            _mailboxes[id] = (mail, displayName);
     }
 
     public string DnOf(Guid id)
@@ -175,7 +190,7 @@ public sealed class MembershipDirectoryStandIn
             var found = Find(identity);
             if (found is not { } hit || !hit.Entry.Readable)
                 return null;
-            return new Hashtable
+            var read = new Hashtable
             {
                 ["DistinguishedName"] = hit.Entry.Dn,
                 ["ObjectGUID"] = hit.Id.ToString(),
@@ -183,6 +198,12 @@ public sealed class MembershipDirectoryStandIn
                 ["Name"] = ProtectedPrincipalService.ExtractCnFromDn(hit.Entry.Dn) ?? hit.Entry.Dn,
                 ["GroupCategory"] = "Security",
             };
+            if (_mailboxes.TryGetValue(hit.Id, out var mailbox))
+            {
+                read["mail"] = mailbox.Mail;
+                read["displayName"] = mailbox.DisplayName;
+            }
+            return read;
         }
     }
 
@@ -314,6 +335,7 @@ public sealed class MembershipDirectoryStandIn
             [CmdletBinding()] param($Identity, $Credential, $Server)
             $global:Dir.Record('{{CallerReadCall}}', $Server)
             if ("$Identity" -eq $global:Dir.CallerSid) { [pscustomobject]@{ DistinguishedName = $global:Dir.CallerDn } }
+            elseif ($global:Dir.OtherAccounts.ContainsKey("$Identity")) { [pscustomobject]@{ DistinguishedName = $global:Dir.OtherAccounts["$Identity"] } }
             """));
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADObject", $$"""
             [CmdletBinding()] param($Identity, $LDAPFilter, $SearchBase, $SearchScope, $Credential, $Server, $Properties)

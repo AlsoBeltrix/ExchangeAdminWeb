@@ -180,6 +180,25 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(FinderRows(), _r.Email, null, ClickActorCases.CircuitAddress);
     }
 
+    // Opened under one account with no circuit address, a set-up completed under another: a ticket refusal made
+    // afterwards, before any check, names the account that clicked, at that account's own address.
+    [Fact]
+    public async Task ATicketRefusalAfterASetUpUnderAnotherAccount_NamesTheClicker_AtTheClickersAddress()
+    {
+        ClickActorCases.OpenedByAnotherAccount(_r, _page.Value, noCircuitAddress: true);
+        var banner = await SetUpTheRoom();
+        Assert.True(banner.Success, banner.Message);
+        var before = FinderRows().Count;
+
+        RecheckBeforeWriteHarness.SetField(_page.Value, "ticketNumber", "");
+        var refused = await SetUpTheRoom();
+
+        Assert.False(refused.Success);
+        var row = Assert.Single(FinderRows().Skip(before));
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), RecheckBeforeWriteHarness.Text(row, "user"));
+        Assert.Equal(ClickActorCases.ClickerAddress, RecheckBeforeWriteHarness.Text(row, "ip"));
+    }
+
     // ---- Room Finder: a write after the first ----
 
     [Theory]

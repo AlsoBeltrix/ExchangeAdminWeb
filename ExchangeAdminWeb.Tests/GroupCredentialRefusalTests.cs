@@ -146,8 +146,9 @@ public sealed class GroupCredentialRefusalTests : IDisposable
         }
     }
 
+    // The caller whose SID the writes are handed: a membership write refuses a caller SID that is not its principal's own.
     private static ClaimsPrincipal Operator() =>
-        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"EXAMPLE\operator")], "test"));
+        new(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"EXAMPLE\operator"), new Claim(ClaimTypes.PrimarySid, CallerSid)], "test"));
 
     private OfflineLookup CreateOffline(string module, string configured)
     {

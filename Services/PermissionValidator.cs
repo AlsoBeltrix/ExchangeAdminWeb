@@ -1104,29 +1104,37 @@ public class PermissionValidator
     /// protected-principal directory-read credential, and one neither Exchange nor the directory holds is refused. aud-a70
     /// (6), owner ruling 2026-10-26: while that credential cannot be had, every grant is refused, not only one to a group.
     /// </remarks>
-    public Task<string?> ValidateSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser) =>
-        ValidateSelfGrantAsync(actingUser, affectedUser, new SelfGrantRun());
+    /// <param name="actingUser">The principal the click's check read: its SID, UPN claim and groups decide the check.</param>
+    /// <param name="accountRead">
+    /// The name of the account the click's check read (<see cref="OperatorRecheck.AccountRead"/>), null when it read none.
+    /// It is the only name the check uses - for the string match and for its wording - and no name is read from
+    /// <paramref name="actingUser"/>. With none, the string match is skipped and the directory check decides.
+    /// </param>
+    /// <param name="affectedUser">The grantee.</param>
+    public Task<string?> ValidateSelfGrantAsync(ClaimsPrincipal? actingUser, string? accountRead, string affectedUser) =>
+        ValidateSelfGrantAsync(actingUser, accountRead, affectedUser, new SelfGrantRun());
 
     /// <summary>
-    /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string)"/> for a calendar permission. A calendar has two
+    /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string, string)"/> for a calendar permission. A calendar has two
     /// built-in entries, Default and Anonymous (<see cref="CalendarPermissionService.BuiltInEntry"/>), which are no
     /// accounts: a grant to one is not put to the self-grant check, whatever the setting, and nothing is looked up for
     /// it (owner ruling 2026-12-01). Every other grantee is checked as a mailbox right's is.
     /// </summary>
-    public Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser) =>
-        ValidateCalendarSelfGrantAsync(actingUser, affectedUser, new SelfGrantRun());
+    public Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string? accountRead, string affectedUser) =>
+        ValidateCalendarSelfGrantAsync(actingUser, accountRead, affectedUser, new SelfGrantRun());
 
-    /// <summary><see cref="ValidateCalendarSelfGrantAsync(ClaimsPrincipal, string)"/> within <paramref name="run"/>, as a bulk file's rows share one.</summary>
-    internal Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser, SelfGrantRun run) =>
+    /// <summary><see cref="ValidateCalendarSelfGrantAsync(ClaimsPrincipal, string, string)"/> within <paramref name="run"/>, as a bulk file's rows share one.</summary>
+    internal Task<string?> ValidateCalendarSelfGrantAsync(ClaimsPrincipal? actingUser, string? accountRead, string affectedUser, SelfGrantRun run) =>
         CalendarPermissionService.BuiltInEntry(affectedUser) is null
-            ? ValidateSelfGrantAsync(actingUser, affectedUser, run)
+            ? ValidateSelfGrantAsync(actingUser, accountRead, affectedUser, run)
             : Task.FromResult<string?>(null);
 
     /// <summary>
-    /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string)"/> within <paramref name="run"/> (aud-a61): a bulk file's
-    /// rows share one run, so a group several of them name is read once - and a read that failed is that failure for each.
+    /// <see cref="ValidateSelfGrantAsync(ClaimsPrincipal, string, string)"/> within <paramref name="run"/> (aud-a61): a bulk
+    /// file's rows share one run, so a group several of them name is read once - and a read that failed is that failure for
+    /// each.
     /// </summary>
-    internal async Task<string?> ValidateSelfGrantAsync(ClaimsPrincipal? actingUser, string affectedUser, SelfGrantRun run)
+    internal async Task<string?> ValidateSelfGrantAsync(ClaimsPrincipal? actingUser, string? accountRead, string affectedUser, SelfGrantRun run)
     {
         ArgumentNullException.ThrowIfNull(run);
 
@@ -1160,8 +1168,9 @@ public class PermissionValidator
             return MalformedGrantee(affectedUser);
         }
 
-        // Refusal-only and before any read: a grantee the logon name matches as a string is refused outright.
-        var logonName = actingUser.Identity.Name;
+        // Refusal-only and before any read: a grantee the logon name the click's check read matches as a string is refused
+        // outright. No name is read from the principal here.
+        var logonName = accountRead;
         if (!string.IsNullOrWhiteSpace(logonName) && LogonNameIsTheGrantee(logonName, affectedUser))
         {
             _logger.LogWarning("User {User} attempted to grant permissions to themselves ({Affected})", logonName, affectedUser);
@@ -1189,7 +1198,7 @@ public class PermissionValidator
             var upnLookup = ClaimValue(actingUser, ClaimTypes.PrimarySid) is null && UpnClaim(actingUser) is not null
                 ? await run.DirectoryReadCredentialAsync(DirectoryReadCredentialAsync)
                 : default;
-            var (account, exchangeIdentity, problem) = await Task.Run(() => EstablishOperator(directory, actingUser, upnLookup));
+            var (account, exchangeIdentity, problem) = await Task.Run(() => EstablishOperator(directory, actingUser, accountRead, upnLookup));
             if (problem is not null)
                 return SelfGrantCheckIncompleteBecause(problem);
 
@@ -1241,9 +1250,10 @@ public class PermissionValidator
     /// on-premises group is asked about; without the credential it refuses, naming why.
     /// </remarks>
     private (SelfGrantDirectoryObject? account, string? exchangeIdentity, string? problem) EstablishOperator(
-        SelfGrantDirectory directory, ClaimsPrincipal actingUser, (PSCredential? Credential, string? Problem) upnLookup)
+        SelfGrantDirectory directory, ClaimsPrincipal actingUser, string? accountRead, (PSCredential? Credential, string? Problem) upnLookup)
     {
-        var name = actingUser.Identity?.Name;
+        // The name the click's check read, for the wording only; none is read from the principal.
+        var name = accountRead;
         var who = string.IsNullOrWhiteSpace(name) ? "the signed-in operator" : $"the signed-in operator '{name}'";
         var upnClaim = UpnClaim(actingUser);
         var sid = ClaimValue(actingUser, ClaimTypes.PrimarySid);

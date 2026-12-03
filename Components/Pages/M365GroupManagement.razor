@@ -352,6 +352,11 @@
 
     private string searchTerm = "";
     private bool hasSearched;
+
+    // The account and address of the click whose successful save or delete runs the last search again: set immediately
+    // before that call and taken by the search at its entry, so its row is that click's. Null for a search the
+    // administrator asks for, whose row names the page's own account.
+    private (string Actor, string Address)? searchForTheClick;
     private List<M365Group> groups = new();
     private M365Group? selectedGroup;
     private List<M365GroupMember>? members;
@@ -400,6 +405,9 @@
 
     private async Task SearchGroups()
     {
+        var (actor, actorAddress) = searchForTheClick ?? (currentUser, clientIpAddress);
+        searchForTheClick = null;
+
         // The box binds on oninput and the browser's copy of its disabled attribute is one round
         // trip stale, so the term that is searched for and the term written into the lookup audit
         // row must both be the one that was on screen when the click - or the Enter - was taken.
@@ -424,7 +432,7 @@
             activity.Complete(true, $"{groups.Count:N0} group(s)");
             hasSearched = true;
 
-            try { Audit.LogLookupAction(currentUser, clientIpAddress, "M365GroupManagement_Search", term, true); }
+            try { Audit.LogLookupAction(actor, actorAddress, "M365GroupManagement_Search", term, true); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365 group search"); }
         }
         catch (Exception ex)
@@ -432,7 +440,7 @@
             searchError = ex.Message;
             Logger.LogError(ex, "Failed to search M365 groups");
 
-            try { Audit.LogLookupAction(currentUser, clientIpAddress, "M365GroupManagement_Search", term, false, ex.Message); }
+            try { Audit.LogLookupAction(actor, actorAddress, "M365GroupManagement_Search", term, false, ex.Message); }
             catch { }
         }
         finally
@@ -651,7 +659,10 @@
                 editingGroup = null;
                 confirmDelete = null;
                 if (hasSearched)
+                {
+                    searchForTheClick = (actor, actorAddress);
                     await SearchGroups();
+                }
             }
         }
         catch (Exception ex)
@@ -770,7 +781,10 @@
                 owners = null;
                 confirmDelete = null;
                 if (hasSearched)
+                {
+                    searchForTheClick = (actor, actorAddress);
                     await SearchGroups();
+                }
             }
         }
         catch (Exception ex)

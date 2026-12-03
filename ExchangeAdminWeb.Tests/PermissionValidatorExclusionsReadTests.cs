@@ -222,7 +222,7 @@ public sealed class PermissionValidatorExclusionsReadTests : IDisposable
         var cloudSide = await validator.BindGranteeOnPremAsync(Shared);
         var bothSides = await validator.BindGranteeOnBothSidesAsync(Shared);
         var mailbox = await validator.BindMailboxOnPremAsync(Shared, ExchangeWriteHarness.Validated(VipMailbox, synced: true));
-        var selfGrant = await validator.ValidateSelfGrantAsync(_h.Operator, Shared);
+        var selfGrant = await validator.ValidateSelfGrantAsync(_h.Operator, _h.Operator.Identity?.Name, Shared);
 
         const string said = "'shared-name' matches 2 recipients in Exchange Online";
         Assert.Equal(said, cloudSide.Problem);
