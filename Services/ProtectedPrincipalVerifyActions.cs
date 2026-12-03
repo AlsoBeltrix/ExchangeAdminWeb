@@ -8,6 +8,12 @@ namespace ExchangeAdminWeb.Services;
 internal sealed record VerifyActionResult(bool Succeeded, string Message, VerifyWriteOutcome? Outcome = null);
 
 /// <summary>
+/// What became of a Verify press's record: refused, with nothing written; or written, with whether its summary - the pane's
+/// last-verified line - was saved. Its audit row is written either way once the press is allowed.
+/// </summary>
+internal readonly record struct VerifyPressRecord(WriteRefusal? Refusal, bool SummarySaved);
+
+/// <summary>
 /// docs/DirectoryObjectVerify-Plan.md C.2. The Fix, Remove and Ignore actions of the Admin Settings Protected Principals
 /// pane's Verify results (A1/A2), each a direct primitive - none goes through the pane's whole-store save.
 /// </summary>
@@ -28,7 +34,8 @@ internal sealed record VerifyActionResult(bool Succeeded, string Message, Verify
 /// <para><b>Audit, success and refusal separately.</b> A landed action writes <see cref="AuditService.LogSettingsChange"/> under
 /// <see cref="Section"/> with the rows it changed and <c>{finding, observed, action}</c>; a refusal writes
 /// <see cref="SettingsSaveAudit.LogSettingsSaveRefused"/>, a failure <see cref="SettingsSaveAudit.LogSettingsSaveException"/>.
-/// A Verify press writes one <see cref="AuditService.LogSettingsChange"/> row with its counts.</para>
+/// A Verify press writes one <see cref="AuditService.LogSettingsChange"/> row with its counts, and whether its last-verified
+/// line was saved.</para>
 /// </remarks>
 internal sealed class ProtectedPrincipalVerifyActions
 {
@@ -43,6 +50,13 @@ internal sealed class ProtectedPrincipalVerifyActions
 
     /// <summary>What a press refused at its record says after the refusal: what it read is not shown, and it is not recorded.</summary>
     public const string PressNotRecorded = " Verify's findings are not shown, and this press was not recorded.";
+
+    /// <summary>What a press whose findings are shown says when its summary, the pane's last-verified line, could not be saved.</summary>
+    public const string SummaryNotSaved =
+        "Verify ran and its findings are shown, but its summary could not be saved: the last-verified line stored before this press still stands.";
+
+    /// <summary>The field of a press's audit row that says whether its summary, the last-verified line, was saved.</summary>
+    public const string SummarySavedKey = "summarySaved";
 
     private readonly ProtectedPrincipalService _service;
     private readonly AuditService _audit;
@@ -115,26 +129,38 @@ internal sealed class ProtectedPrincipalVerifyActions
 
     /// <summary>
     /// Records a completed press - one success audit row with the counts, and the store's <c>verify_last</c> (plain set,
-    /// display-only) - once <paramref name="authority"/> allows it, asked as the last step before the record is written. Null
-    /// when it was written; otherwise the refusal, recorded as one, and nothing else written.
+    /// display-only) - once <paramref name="authority"/> allows it, asked as the last step before the record is written: the line
+    /// first, then the row, which says whether the line was saved. Refused, the refusal is recorded as one and nothing else is
+    /// written.
     /// </summary>
-    public async Task<WriteRefusal?> RecordPressAsync(WriteAuthority authority, string performedBy, string ip, VerifyReport report)
+    public async Task<VerifyPressRecord> RecordPressAsync(WriteAuthority authority, string performedBy, string ip, VerifyReport report)
     {
-        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record", () =>
-        {
-            RecordPress(performedBy, ip, report);
-            return true;
-        });
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record",
+            () => RecordPress(performedBy, ip, report));
         if (sent.Refusal is not { } refused)
-            return null;
+            return new VerifyPressRecord(null, sent.Result);
 
         _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, refused);
-        return refused;
+        return new VerifyPressRecord(refused, SummarySaved: false);
     }
 
-    // One success audit row with the counts, and the store's last-verified line. Never throws.
-    private void RecordPress(string performedBy, string ip, VerifyReport report)
+    // The store's last-verified line, then one success audit row with the counts that says whether that line was saved.
+    // True when the line was saved. Never throws.
+    private bool RecordPress(string performedBy, string ip, VerifyReport report)
     {
+        var summarySaved = false;
+        try
+        {
+            _service.WriteVerifyLast(VerifyIgnoreList.ProtectedPrincipalsStore, new VerifyLastEntry(
+                report.At.UtcDateTime.ToString("O"), performedBy, report.Total, report.Findings, report.Ignored, report.Unreadable));
+            summarySaved = true;
+        }
+        catch (Exception ex)
+        {
+            // The press still verified; the line stored before it stands, and the row and the page say so.
+            _logger.LogWarning(ex, "The last-verified line of the protected principals could not be stored");
+        }
+
         try
         {
             _audit.LogSettingsChange(performedBy, ip, Section, [], [], new Dictionary<string, object?>
@@ -145,20 +171,12 @@ internal sealed class ProtectedPrincipalVerifyActions
                 ["findings"] = report.Findings,
                 ["ignored"] = report.Ignored,
                 ["unreadable"] = report.Unreadable,
+                [SummarySavedKey] = summarySaved,
             });
         }
         catch (Exception ex) { _logger.LogError(ex, "Audit failed for a Verify press of the protected principals"); }
 
-        try
-        {
-            _service.WriteVerifyLast(VerifyIgnoreList.ProtectedPrincipalsStore, new VerifyLastEntry(
-                report.At.UtcDateTime.ToString("O"), performedBy, report.Total, report.Findings, report.Ignored, report.Unreadable));
-        }
-        catch (Exception ex)
-        {
-            // Display-only: a press whose line could not be stored still verified.
-            _logger.LogWarning(ex, "The last-verified line of the protected principals could not be stored");
-        }
+        return summarySaved;
     }
 
     // The page asked the click's permission first; this is its write. Each attempt is asked again as its last step.
