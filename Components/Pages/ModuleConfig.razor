@@ -2644,12 +2644,13 @@
 
     // Known Failure Class 5: what each button does and what it does not.
     internal const string AccessVerifyButtonTip =
-        "Reads only: checks this tab's access and Protection servicer groups against Active Directory and marks each; global "
-        + "admins only, not offered with unsaved changes or before section access is configured.";
+        "Checks this tab's access and Protection servicer groups against Active Directory and marks each, changing no grant (a "
+        + "press saves only its summary and an audit row); global admins only, not offered with unsaved changes or before "
+        + "section access is configured.";
 
     internal const string AdminsVerifyButtonTip =
-        "Reads only: checks this module's admin groups against Active Directory and marks each; global admins only, not "
-        + "offered with unsaved changes.";
+        "Checks this module's admin groups against Active Directory and marks each, changing no grant (a press saves only its "
+        + "summary and an audit row); global admins only, not offered with unsaved changes.";
 
     private const string GroupVerifyNoteCommon =
         "Verify checks each group against Active Directory and marks what it found, with actions beside each finding. Each "
@@ -3091,8 +3092,8 @@
 
     // Known Failure Class 5: what the button does and what it does not.
     internal const string ConfigVerifyButtonTip =
-        "Reads only: checks every setting on this pane that names a directory object, each list entry on its own, and marks "
-        + "each; not offered while this pane has unsaved changes.";
+        "Checks every setting on this pane that names a directory object, each list entry on its own, and marks each, changing "
+        + "no setting (a press saves only its summary and an audit row); not offered while this pane has unsaved changes.";
 
     /// <summary>The pane note: what Verify does, and this module's one caveat (help: Known Failure Class 5).</summary>
     internal static string ConfigVerifyPaneNote(string moduleId)

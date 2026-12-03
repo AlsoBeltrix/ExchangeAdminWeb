@@ -575,8 +575,8 @@ public sealed class ModuleGroupVerifyStoreTests : IDisposable
         foreach (var action in Enum.GetValues<VerifyAction>())
             Assert.Contains("audited", ModuleConfigPage.GroupVerifyActionTip(action, new VerifyItemResult(item, VerifyFinding.LabelDrift("X"))), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("never who is granted anything", ModuleConfigPage.GroupVerifyActionTip(VerifyAction.Ignore, new VerifyItemResult(item, VerifyFinding.Missing())));
-        Assert.Contains("Reads only", ModuleConfigPage.AccessVerifyButtonTip);
-        Assert.Contains("Reads only", ModuleConfigPage.AdminsVerifyButtonTip);
+        Assert.Contains("changing no grant (a press saves only its summary and an audit row)", ModuleConfigPage.AccessVerifyButtonTip);
+        Assert.Contains("changing no grant (a press saves only its summary and an audit row)", ModuleConfigPage.AdminsVerifyButtonTip);
         Assert.True(ModuleConfigPage.AccessVerifyPaneNote.Length < 350, "the Access tab's Verify note is over the help limit");
         Assert.True(ModuleConfigPage.AdminsVerifyPaneNote.Length < 350, "the Admins tab's Verify note is over the help limit");
     }
