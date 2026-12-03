@@ -106,7 +106,8 @@
         + "stays changed.\n"
         + "- A bulk job is not affected, because it never depended on this page.";
 
-    internal const string WillNotStop = "Leaving will not stop the operation in progress; it will complete and be recorded.";
+    internal const string WillNotStop =
+        "Leaving will not stop the operation in progress: it carries on, any change it makes is recorded as usual, and a lookup's result is simply not shown.";
 
     private static string ForegroundMessage(IReadOnlyList<ProgressActivity> foreground, IReadOnlyList<BulkJob> background)
     {

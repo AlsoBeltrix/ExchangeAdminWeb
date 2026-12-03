@@ -140,10 +140,11 @@ public class BulkOperationResultTests
     [Fact]
     public void TheAdministratorMail_ShowsADetailOfSeveralLines_OneUnderAnother_Encoded()
     {
-        var (subject, body) = ExchangeAdminWeb.Services.EmailService.AdminNotificationMail(@"CONTOSO\operator", "10.0.0.5", "BulkAdd_UNCONFIRMED", "Bulk Operation",
-            "rows.csv", "3 rows", false, "INC100", "2 of 3 row(s) failed.\nFAILED - row 2: a<b@co.com / user@co.com (SendAs): refused");
+        var (subject, body) = ExchangeAdminWeb.Services.EmailService.ModuleNotificationMail(@"CONTOSO\operator", "10.0.0.5", "BulkAdd_UNCONFIRMED", false,
+            "INC100", ExchangeAdminWeb.Services.PermissionChangeNotifier.AdminMailRows("Bulk Operation", "rows.csv", "3 rows"),
+            "2 of 3 row(s) failed.\nFAILED - row 2: a<b@co.com / user@co.com (SendAs): refused");
 
-        Assert.Equal("[Exchange Admin] BulkAdd_UNCONFIRMED - FAILED - Ticket #INC100", subject);
+        Assert.Equal("[Admin] BulkAdd_UNCONFIRMED - FAILED - Ticket #INC100", subject);
         Assert.Contains("<tr><td>Error</td><td style=\"color: red;\">2 of 3 row(s) failed.<br>FAILED - row 2: a&lt;b@co.com / user@co.com (SendAs): refused</td></tr>", body, StringComparison.Ordinal);
         Assert.Contains("<tr><td>Permission Type</td><td>3 rows</td></tr>", body, StringComparison.Ordinal);
     }

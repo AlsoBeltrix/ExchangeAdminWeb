@@ -162,9 +162,12 @@ public class InFlightWorkGuardTests
         + "- A bulk job is not affected, because it never depended on this page.\n\n"
         + "OK to leave and cancel, or Cancel to stay.";
 
-    /// <summary>kd-58 3.8a (the supervisor's ruling, 2026-10-28): the prompt for work that does not take the cancel.</summary>
+    /// <summary>
+    /// kd-58 3.8a: the prompt for work that does not take the cancel - true of a change, which is recorded as it always is,
+    /// and of a lookup, which records nothing and whose result is not shown once the page is left.
+    /// </summary>
     internal const string LeavePromptsNoStop =
-        "Leaving will not stop the operation in progress; it will complete and be recorded.\n\n"
+        "Leaving will not stop the operation in progress: it carries on, any change it makes is recorded as usual, and a lookup's result is simply not shown.\n\n"
         + "OK to leave, or Cancel to stay.";
 
     /// <summary>

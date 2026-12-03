@@ -39,7 +39,8 @@ public sealed record ActivitySize
     /// <summary>
     /// kd-58 (docs/CancellationDepth-Plan.md 3.8a). Whether the activity's work takes the operator's cancel - work still
     /// waiting its turn is cancelled, a command already sent finishes - so that the navigation guard's prompt can say so.
-    /// False, the default, is work that leaving does not stop: the prompt says it will complete and be recorded. A page
+    /// False, the default, is work that leaving does not stop: the prompt says it carries on, that a change it makes is
+    /// recorded as usual, and that a lookup's result is simply not shown. A page
     /// declares it (<see cref="TakingTheCancel"/>) only once that work honours its activity's token that far; a test pins
     /// which do (InFlightWorkGuardTests).
     /// </summary>

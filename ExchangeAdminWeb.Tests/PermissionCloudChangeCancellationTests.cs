@@ -622,8 +622,8 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
 
         var record = Assert.Single(_h.AuditRows());
         Assert.Equal("jdoe", Text(record, "user")); // the record keeps the account's name without its domain
-        await _email!.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<string?>());
+        await _email!.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
+            Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>());
     }
 
     /// <summary>Every mail the page asked to send: to the administrators, to the user, to the mailbox owner.</summary>
