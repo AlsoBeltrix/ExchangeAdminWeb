@@ -270,6 +270,30 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         return (string?)outcome.GetType().GetProperty("EntraMessage")!.GetValue(outcome);
     }
 
+    // The page opened under another account and the action refused at its first ask: the refusal row names the account
+    // the ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        else
+            _h.Permitted = false;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("IntuneDevices_Retire", Text(row, "action"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
     // afresh can see.
     [Theory]
