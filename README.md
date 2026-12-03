@@ -3248,9 +3248,11 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
 **Admin Notifications (always sent):**
 - Every permission operation (success or failure)
 - Includes full details: who, what, when, IP address, ticket number
-- Migration and Out of Office mails carry rows named for what they hold (Mailbox, Batch, CSV File, Eligibility,
-  Mailboxes, Options, Succeeded) under a subject starting `[Admin]`. The mailbox-permission mail (`[Exchange Admin]`,
-  with Target Mailbox, Affected User and Permission Type rows) is sent by the permission modules only
+- Every administrator mail has one shape: a subject `[Admin] <action> - <outcome> - Ticket #<ticket>`, the action as
+  its heading, and rows named for what they hold (Migration: Mailbox, Batch, CSV File, Eligibility, Mailboxes, Options,
+  Succeeded; Out of Office: Mailbox). Mailbox and Calendar Permissions send Target Mailbox, Affected User and Permission
+  Type (for a CSV run: "Bulk Operation", the file and its row count); a change whose outcome is not known is sent as
+  `<action>_UNCONFIRMED` under FAILED
 
 **User Notifications (optional):**
 - Set `NotifyUsersOnPermissionGrant: true` to enable

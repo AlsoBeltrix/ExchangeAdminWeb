@@ -89,90 +89,6 @@ public class EmailService
         string performedBy,
         string ipAddress,
         string action,
-        string targetMailbox,
-        string affectedUser,
-        string permissionType,
-        bool success,
-        string ticketNumber,
-        string? errorDetail = null)
-    {
-        if (string.IsNullOrWhiteSpace(_adminEmail))
-        {
-            _logger.LogWarning("Admin notification email not configured, skipping notification");
-            return;
-        }
-
-        var (subject, body) = AdminNotificationMail(performedBy, ipAddress, action, targetMailbox, affectedUser, permissionType, success, ticketNumber, errorDetail);
-
-        // Several admin addresses, comma- or semicolon-separated (sweep-d item 32).
-        foreach (var email in SplitAddresses(_adminEmail))
-        {
-            await SendEmailAsync(email, subject, body);
-        }
-    }
-
-    /// <summary>
-    /// The administrator notification of a permission change as it is sent: its subject and its body. An
-    /// <paramref name="errorDetail"/> of several lines - a CSV run's failed rows - is shown one line under another.
-    /// </summary>
-    internal static (string Subject, string Body) AdminNotificationMail(
-        string performedBy,
-        string ipAddress,
-        string action,
-        string targetMailbox,
-        string affectedUser,
-        string permissionType,
-        bool success,
-        string ticketNumber,
-        string? errorDetail = null)
-    {
-        var isMigration = action.Contains("Migration", StringComparison.OrdinalIgnoreCase);
-        var headerText = isMigration
-            ? (success ? "✓" : "✗") + " Migration Notification"
-            : (success ? "✓" : "✗") + " Permission Change Notification";
-
-        var subject = $"[Exchange Admin] {action} - {(success ? "SUCCESS" : "FAILED")} - Ticket #{ticketNumber}";
-        var h = (string s) => WebUtility.HtmlEncode(s ?? "");
-        var body = $@"<!DOCTYPE html>
-<html>
-<head>
-    <style>
-        body {{ font-family: Arial, sans-serif; }}
-        .header {{ background: {(success ? "#28a745" : "#dc3545")}; color: white; padding: 10px; }}
-        .content {{ padding: 20px; }}
-        table {{ border-collapse: collapse; width: 100%; }}
-        td {{ padding: 8px; border-bottom: 1px solid #ddd; }}
-        td:first-child {{ font-weight: bold; width: 150px; }}
-    </style>
-</head>
-<body>
-    <div class=""header"">
-        <h2>{h(headerText)}</h2>
-    </div>
-    <div class=""content"">
-        <table>
-            <tr><td>Ticket Number</td><td><strong>{h(ticketNumber)}</strong></td></tr>
-            <tr><td>Action</td><td>{h(action)}</td></tr>
-            <tr><td>Status</td><td>{(success ? "SUCCESS" : "FAILED")}</td></tr>
-            <tr><td>Target Mailbox</td><td>{h(targetMailbox)}</td></tr>
-            <tr><td>Affected User</td><td>{h(affectedUser)}</td></tr>
-            <tr><td>Permission Type</td><td>{h(permissionType)}</td></tr>
-            <tr><td>Performed By</td><td>{h(performedBy)}</td></tr>
-            <tr><td>IP Address</td><td>{h(ipAddress)}</td></tr>
-            <tr><td>Timestamp (UTC)</td><td>{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}</td></tr>
-            {(string.IsNullOrWhiteSpace(errorDetail) ? "" : $"<tr><td>Error</td><td style=\"color: red;\">{h(errorDetail).Replace("\n", "<br>")}</td></tr>")}
-        </table>
-    </div>
-</body>
-</html>";
-
-        return (subject, body);
-    }
-
-    public virtual async Task SendAdminNotificationAsync(
-        string performedBy,
-        string ipAddress,
-        string action,
         bool success,
         string ticketNumber,
         IReadOnlyDictionary<string, string> details,
@@ -277,7 +193,8 @@ public class EmailService
 
     /// <summary>
     /// The one shape both are: <paramref name="status"/> is the stated outcome, <paramref name="headerHtml"/> the
-    /// header line, already encoded.
+    /// header line, already encoded. An <paramref name="errorDetail"/> of several lines - a CSV run's failed rows - is
+    /// shown one line under another.
     /// </summary>
     private static (string Subject, string Body) BuildModuleNotificationMail(
         string performedBy,
@@ -321,7 +238,7 @@ public class EmailService
             <tr><td>Performed By</td><td>{h(performedBy)}</td></tr>
             <tr><td>IP Address</td><td>{h(ipAddress)}</td></tr>
             <tr><td>Timestamp (UTC)</td><td>{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}</td></tr>
-            {(string.IsNullOrWhiteSpace(errorDetail) ? "" : $"<tr><td>Error</td><td style=\"color: red;\">{h(errorDetail)}</td></tr>")}
+            {(string.IsNullOrWhiteSpace(errorDetail) ? "" : $"<tr><td>Error</td><td style=\"color: red;\">{h(errorDetail).Replace("\n", "<br>")}</td></tr>")}
         </table>
     </div>
 </body>

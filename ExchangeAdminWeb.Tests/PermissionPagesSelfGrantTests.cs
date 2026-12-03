@@ -725,8 +725,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var email = Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>());
         var refused = Task.FromException(new InvalidOperationException("the mail relay refused the message - payload-a53"));
         if (which == "admin")
-            email.SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-                Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<string?>()).Returns(refused);
+            email.SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>()).Returns(refused);
         if (which == "user")
             email.SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
                 .Returns(refused);
@@ -739,8 +739,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     /// <summary>The three notifications <paramref name="email"/> was asked to send, each counted.</summary>
     private static void AssertEveryNotificationWasSent(EmailService email)
     {
-        email.Received(1).SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(), Arg.Any<string?>());
+        email.Received(1).SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(),
+            Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>());
         email.Received(1).SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
         email.Received(1).SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
     }
@@ -1919,9 +1919,10 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     {
         email.DidNotReceiveWithAnyArgs().SendUserNotificationAsync(default!, default!, default!, default!, default);
         email.Received(1).SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
-        email.Received(1).SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-            Arg.Is<string>(permission => permission.EndsWith($"(No grantee was notified: '{entry}' is a built-in entry of the calendar, not a person.)", StringComparison.Ordinal)),
-            true, Arg.Any<string>(), Arg.Any<string?>());
+        email.Received(1).SendAdminNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), true, Arg.Any<string>(),
+            PermissionAdminMail.Rows(null, null,
+                permission => permission.EndsWith($"(No grantee was notified: '{entry}' is a built-in entry of the calendar, not a person.)", StringComparison.Ordinal)),
+            Arg.Any<string?>(), false);
     }
 
     [Fact]
@@ -2021,8 +2022,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         await Call(page, "SubmitSingle");
 
         Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
-        await email.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), "RemoveCalendar_UNCONFIRMED", Target, Other, "Remove",
-            false, "INC100", WriteNotConfirmed);
+        await email.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), "RemoveCalendar_UNCONFIRMED", false, "INC100",
+            PermissionAdminMail.Rows(Target, Other, "Remove"), WriteNotConfirmed, false);
         Assert.Single(AdminActions(email));
         await email.DidNotReceive().SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
         await email.DidNotReceive().SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
@@ -2085,7 +2086,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Empty(AdminActions(email));
 
         await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, email, Logon, "10.0.0.5", "AddFullAccess", Target, Other, "FullAccess", "INC100", "the banner", logger);
-        await email.Received(1).SendAdminNotificationAsync(Logon, "10.0.0.5", "AddFullAccess_UNCONFIRMED", Target, Other, "FullAccess", false, "INC100", "the banner");
+        await email.Received(1).SendAdminNotificationAsync(Logon, "10.0.0.5", "AddFullAccess_UNCONFIRMED", false, "INC100",
+            PermissionAdminMail.Rows(Target, Other, "FullAccess"), "the banner", false);
         AssertOnlyTheAdministratorsWereTold(email); // kd-44 reversed: the user and the owner are not told
         Assert.Empty(logger.Warnings);
 
@@ -2095,6 +2097,106 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Contains("payload-a53", exception!.Message, StringComparison.Ordinal);
         Assert.Contains(Target, message, StringComparison.Ordinal);
         AssertOnlyTheAdministratorsWereTold(adminRefused); // nor are they told in its place when the administrators' notice fails
+    }
+
+    // ---- the administrators' mail of a permission change: one shape, its subject "[Admin] ..." and its heading the action ----
+
+    public static TheoryData<string, string, string> PagesCallersAndOutcomes()
+    {
+        var data = new TheoryData<string, string, string>();
+        foreach (var page in new[] { MailboxPage, CalendarPage })
+            foreach (var caller in new[] { "cloud", "onprem", "csv" })
+                foreach (var outcome in new[] { "success", "failure", "unknown" })
+                    data.Add(page, caller, outcome);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(PagesCallersAndOutcomes))]
+    public async Task TheAdministratorsMail_OfAPermissionChange_SaysWhoWhatWhereTheOutcomeAndTheTicket(string page, string caller, string outcome)
+    {
+        if (outcome == "failure")
+            foreach (var write in new[] { "Add-MailboxPermission", "Set-MailboxFolderPermission", "Add-MailboxFolderPermission" })
+                _h.Failures[write] = ExchangeWriteHarness.Refused("Access is denied for the stand-in.");
+        if (outcome == "unknown")
+        {
+            if (caller == "onprem")
+                _h.OnPremTransportFailures[TheWrite(page)] = "Processing data from remote server failed";
+            else
+                foreach (var write in new[] { "Add-MailboxPermission", "Set-MailboxFolderPermission", "Add-MailboxFolderPermission" })
+                    _h.Failures[write] = "the session to Exchange Online was lost";
+        }
+        var email = EmailWhere(null);
+
+        string? banner;
+        if (caller == "csv")
+        {
+            var (_, bulk, _, _) = await ProcessBulkGrant(page, email: email);
+            banner = bulk!.AdminMailDetail();
+        }
+        else
+        {
+            var (result, _) = caller == "cloud"
+                ? await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, email: email)
+                : await ConfirmOnPrem(page, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, email);
+            Assert.Equal(outcome == "success", result.Success);
+            Assert.Equal(outcome == "unknown", result.Unconfirmed);
+            banner = result.Success ? null : result.Message;
+        }
+
+        var action = (caller, page == MailboxPage) switch
+        {
+            ("csv", true) => "BulkAdd",
+            ("csv", false) => "BulkSetCalendar",
+            ("onprem", true) => "OnPrem_AddFullAccess",
+            ("onprem", false) => "OnPrem_SetCalendar",
+            (_, true) => "AddFullAccess",
+            _ => "SetCalendar",
+        } + (outcome == "unknown" ? PermissionChangeNotifier.UnconfirmedSuffix : "");
+        var status = outcome == "success" ? "SUCCESS" : "FAILED";
+        var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
+
+        Assert.Equal($"[Admin] {action} - {status} - Ticket #INC100", subject);
+        Assert.Contains($"<h2>{(outcome == "success" ? "✓" : "✗")} {action}</h2>", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Permission Change Notification", body, StringComparison.Ordinal);
+        Assert.Contains("<tr><td>Ticket Number</td><td><strong>INC100</strong></td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Action</td><td>{action}</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Status</td><td>{status}</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Performed By</td><td>{System.Net.WebUtility.HtmlEncode(Logon)}</td></tr>", body, StringComparison.Ordinal);
+        if (caller == "csv")
+        {
+            Assert.Contains("<tr><td>Target Mailbox</td><td>Bulk Operation</td></tr>", body, StringComparison.Ordinal);
+            Assert.Contains("<tr><td>Affected User</td><td>grants.csv</td></tr>", body, StringComparison.Ordinal);
+            Assert.Contains("<tr><td>Permission Type</td><td>1 rows</td></tr>", body, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains($"<tr><td>Target Mailbox</td><td>{Target}</td></tr>", body, StringComparison.Ordinal);
+            Assert.Contains($"<tr><td>Affected User</td><td>{Other}</td></tr>", body, StringComparison.Ordinal);
+            Assert.Contains($"<tr><td>Permission Type</td><td>{(page == MailboxPage ? "FullAccess" : "Reviewer")}</td></tr>", body, StringComparison.Ordinal);
+        }
+        if (banner is null)
+            Assert.DoesNotContain("<tr><td>Error</td>", body, StringComparison.Ordinal);
+        else
+            Assert.Contains($"<tr><td>Error</td><td style=\"color: red;\">{System.Net.WebUtility.HtmlEncode(banner).Replace("\n", "<br>")}</td></tr>",
+                body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheAdministratorsMail_OfAChangeWhoseOutcomeIsUnknown_FromTheNotifier_IsTheSameShape()
+    {
+        var email = EmailWhere(null);
+
+        await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, email, Logon, "10.0.0.5", "RemoveCalendar",
+            Target, Other, "Remove", "INC100", "the <banner>", NullLogger.Instance);
+
+        var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
+        Assert.Equal("[Admin] RemoveCalendar_UNCONFIRMED - FAILED - Ticket #INC100", subject);
+        Assert.Contains("<h2>✗ RemoveCalendar_UNCONFIRMED</h2>", body, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Target Mailbox</td><td>{Target}</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Affected User</td><td>{Other}</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains("<tr><td>Permission Type</td><td>Remove</td></tr>", body, StringComparison.Ordinal);
+        Assert.Contains("<tr><td>Error</td><td style=\"color: red;\">the &lt;banner&gt;</td></tr>", body, StringComparison.Ordinal);
     }
 
     // ---- kd-44, reversed (owner 2026-10-27: "remove to affected target, keep to admin"): a write whose outcome is unknown ---
