@@ -1066,8 +1066,9 @@ Reset user MFA authentication methods via Microsoft Graph API.
   failed reset. A delete that fails with no answer from Graph, or a Graph sign-in that cannot be renewed between
   deletes, stops the reset part-way the same way, with the cause. A delete Graph answers with a server or gateway
   error or a timeout (500, 502, 503, 504, 408), or with a success other than 204 or 200 (202 Accepted among them), is
-  neither a refusal nor a removal - the answer does not say whether the delete was applied - and the reset goes on to
-  the next method. A reset with any method whose delete was sent and whose outcome
+  not a refusal, and does not confirm the removal: the answer does not say whether the delete was applied. When that
+  answer arrives whole, the reset goes on to the next method; one that breaks off before it is complete is a delete
+  with no answer, and the reset stops there. A reset with any method whose delete was sent and whose outcome
   is not known could not be confirmed, and is not a failed one: the page says so, with the advice to list the methods
   again, its audit record is filed Undetermined, and the administrators' mail is sent NOT CONFIRMED - subject and
   Status row - with an Outcome row saying so. The count is of confirmed removals. The confirmation step gives the
@@ -3431,7 +3432,8 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
   Mailbox, Batch, CSV File, Eligibility, Mailboxes, Options, Succeeded; Out of Office: Mailbox). Mailbox and Calendar
   Permissions send Target Mailbox, Affected User and Permission Type (for a CSV run: "Bulk Operation", the file and its
   row count). A change or run whose only outcomes not done are not known is NOT CONFIRMED under its own action; one with
-  a failure beside them is FAILED as `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a
+  a failure beside them is FAILED as `<action>_UNCONFIRMED` - except MFA Reset, whose reset with any method not
+  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not. A Mailbox Permissions change in which Exchange answered a
   right as already as asked adds a Changes row: "No change was made" when that is every right, otherwise which rights
   were changed and which were not
 - One administrator mail keeps its own subject: the Send As follow-up, sent when only one side of a Send As change on a

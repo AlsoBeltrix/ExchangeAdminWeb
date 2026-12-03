@@ -20,10 +20,10 @@ at the tip.
 
 - Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13764 passed and Pester 752 passed, 0 failed (from a fresh shell),
-  both SUPERVISOR-RUN on `166b3730` (package BB's review repairs with master merged in; merged as `13452261`,
-  merged tree equal to that tip); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean
-  (same tip).
+- Last gates, as of the commits named: xUnit 13777 passed, AGENT-RUN on `c4a4fda4` (package AA's review repairs
+  with master merged in; merged as `639bde12`, merged tree equal to that tip); Release build 17 warnings, 0
+  errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+  fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
   No entry records a deployment since; the entries of 2026-12-01 say nothing was deployed by the session.
@@ -419,6 +419,9 @@ Packages X, Z, V and V2:
      row names the account that opened the page.
 111. [same] an MFA reset where Graph answers a delete 202 (cannot be produced on demand): shown and mailed NOT
      CONFIRMED.
+113. [package AA's review repairs, `639bde12`] Downloadable Reports: a refused Refresh shows no "No detail
+     exports have been produced yet." sentence; a click refused while an earlier download is still out hands
+     over no file.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -965,9 +968,9 @@ As of `ef66da3b`.
   answered 202 or 203 is not confirmed rather than removed, and a failed audit write no longer fails a reset
   (the phone ordering was already right). Its ONE blind review (general `qaa` and the write pass `qaa-writes`,
   range `a0981a6e..80638b4c`) returned NOT CLEAN (`.agents/review/queue-aa-codex-2026-12-03.md`; triage in
-  `reviewer-comparison.md`, "PACKAGE AA"): seven repairs are with the same agent on `fix/queue-aa-repairs`
-  (worktree `qaa2`), one of them the supervisor's own brief error (a check that read no account must name
-  `Unknown`, not the page opener); no further pass after them.
+  `reviewer-comparison.md`, "PACKAGE AA"): its seven repairs MERGED as `639bde12` (Delegation Report 1.1.6, Message
+  Analysis 1.9.10, Event Log 1.5.15, MFA Reset 1.6.23; UNREVIEWED - gates and guard proofs only), one of them
+  the supervisor's own brief error (a check that read no account names `Unknown`, not the page opener).
 - IN FLIGHT (dispatched 2026-12-03 from `397df362`, one Opus agent): package EE, `fix/queue-ee-small-pages`
   (worktree `qee`, `brief-qee.md`) - Out of Office (the shared time-zone read; the rows after its second ask;
   a missing test), Named Locations (logging inside the success closures; the display-name box), Defender's
@@ -1237,7 +1240,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `166b3730` (merged as `13452261`): 13764 xUnit passed (SUPERVISOR-RUN); Release build 0
+- Full suite as of `c4a4fda4` (merged as `639bde12`): 13777 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
