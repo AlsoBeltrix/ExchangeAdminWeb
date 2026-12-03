@@ -553,6 +553,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<LicPage>.Instance);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", Ticket);

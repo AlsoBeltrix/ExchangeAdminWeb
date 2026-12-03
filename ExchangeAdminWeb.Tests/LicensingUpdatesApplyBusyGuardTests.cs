@@ -165,6 +165,7 @@ public sealed class LicensingUpdatesApplyBusyGuardTests : IDisposable
         Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "Logger", NullLogger<Page>.Instance);
+        Set(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", @"CONTOSO\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", "INC0001");

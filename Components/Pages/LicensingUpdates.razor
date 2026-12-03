@@ -395,10 +395,14 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a licence attribute write")
                 .Requiring("LicensingUpdates", "Authorization denied.", "Authorization denied");
             var firstAsk = await permission.AskOperatorAsync();
+            // The account every row and mail of this run names - the service's per-account rows included - and its
+            // address: the one the ask read (Unknown when it read none), never the one that opened the page.
+            var actor = firstAsk.AccountRead ?? "Unknown";
+            var actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 operationResult = (false, firstAsk.Refusal.Message);
-                RecordRefusal(preview, ticket, firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RecordRefusal(preview, ticket, firstAsk.Refusal, actor, actorAddress);
                 return;
             }
 
@@ -408,7 +412,7 @@
                 "Licensing Updates", "Applying licence changes",
                 ActivitySize.Items(preview.Rows.Count));
 
-            var applied = await LicenseService.ApplyCsvAsync(preview, ticket, currentUser, clientIpAddress, firstAsk.Operator, permission);
+            var applied = await LicenseService.ApplyCsvAsync(preview, ticket, actor, actorAddress, firstAsk.Operator, permission);
             applyResult = applied;
             activity.Report(applied.TotalRows);
             activity.Complete(applied.Success, applied.Success
@@ -437,7 +441,7 @@
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "LicensingUpdates_BulkApply",
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "LicensingUpdates_BulkApply",
                     applied.Success, ticket,
                     new Dictionary<string, string>
                     {
@@ -465,14 +469,14 @@
 
     /// <summary>
     /// The refusal of the page's own ask, before anything was looked up or written: recorded under the run's per-row
-    /// action as the ticket refusal is, by what refused, and announced to nobody. It names
-    /// <paramref name="refusedAccount"/>, the account that ask read, not the one that opened the page.
+    /// action as the ticket refusal is, by what refused, and announced to nobody. It names <paramref name="actor"/>, the
+    /// account that ask read, at <paramref name="actorAddress"/>, not the one that opened the page.
     /// </summary>
-    private void RecordRefusal(LicensePreviewResult preview, string ticket, WriteRefusal refusal, string refusedAccount)
+    private void RecordRefusal(LicensePreviewResult preview, string ticket, WriteRefusal refusal, string actor, string actorAddress)
     {
         try
         {
-            Audit.LogModuleAction(refusedAccount, clientIpAddress, "LicensingUpdates_Update", "LicensingUpdates",
+            Audit.LogModuleAction(actor, actorAddress, "LicensingUpdates_Update", "LicensingUpdates",
                 $"(bulk) {preview.Rows.Count} rows", false, ticket, refusal.Recorded, refusal.Extra());
         }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for the authorization refusal of a licensing apply"); }
