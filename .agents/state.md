@@ -902,6 +902,20 @@ apart (they collide on the harness's config file, (bo)).
 
 As of `ef66da3b`.
 
+- IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
+  scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
+  and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
+  check, MFA Reset's three open points. Package BB, `fix/queue-bb-conference-rooms` (worktree `qbb`,
+  `brief-qbb.md`) - Conference Rooms' open findings of section 5 (the stored blank mail tip, the "already
+  exists" answer, notices, the rights reader, the five LOW, three agent-noticed points, the sync sentence).
+  Package CC, `fix/queue-cc-ops-scripts` (worktree `qcc`, `brief-qcc.md`, PowerShell only) - the deploy
+  script's plan line, a publish path ending in a separator, a folder where the database backup file was, a
+  settings file robocopy may skip, a config database inside the site folder; NOT the rollback or the
+  stopped-pool paths (owner decision 2). Each is a new change: AA and BB get one blind review after merging (BB
+  the narrow write pass too); CC is reviewed on its branch before it merges. NEXT, no agent yet: Out of Office
+  (shared time-zone read; its second ask's rows), Named Locations, Defender's sentence, the Verify separator
+  (go-item 13), Comms-10k's CSV banner and sync sentence; the test-and-document items; the servicer grant on
+  the directory's answer; one shared domain-controller locator.
 - DONE 2026-12-03, NOTHING IN FLIGHT: the repairs below merged as `8ebdbc07`, app 2.37.81 (`ef66da3b`); both
   branches and worktrees removed after the content check. What was in flight, kept for the reader: package V2
   merged `1252bbb8` (app 2.37.80); its ONE review
