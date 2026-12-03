@@ -2411,3 +2411,61 @@ piece). Gates on the merged tree at da6349df (13093 xUnit), MERGED a9e0758a, app
 OUTCOME, package Y review (2026-12-03): the eight admitted items repaired, none disputed. Gates on the merged
 tree at 0c4202db (13118 xUnit), MERGED aaebf99c, app 2.37.73. No further Codex pass (spend rule): recorded
 UNREVIEWED, not clean.
+
+## Package X, merge 65e99fbc - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 87381a1a .. head
+65e99fbc; 2026-12-03; a general pass (G) and a narrow write pass (W); capability proof passed in both.
+Verbatim: `.agents/review/queue-x-codex-2026-12-03.md`.
+
+Result: no CRITICAL. General: 7 HIGH, 4 MEDIUM, 3 LOW (one more MEDIUM on README). Write pass: 2 HIGH, 2
+MEDIUM, 1 LOW. Found sound: the job-store calls of Admin Bulk Jobs and Comms-10k are inside the shared send
+with no await between the claim and the write, the owner and snapshot come from the final ask, no operator
+can control another's Comms-10k job; the three empty-snapshot refusals come before the enqueue; Migration's
+zone conversion direction, its refusal of skipped and repeated times and of a zone that cannot be read; the
+nine refusal rows keep their action, result, error and own fields; the Comms-10k exemption is untouched.
+Triage by the supervisor (2026-12-03):
+
+THE CATALOG SEARCHES (the package's item 4, the owner's go-item 20) - REVERTED, NOT REPAIRED IN PLACE. Sending
+an empty search base to the global catalog makes objects in the forest's OTHER trees reachable, and six
+findings are what then goes wrong in the code that uses the result - four of them fail-open where the old,
+narrower search failed closed:
+- G2 (HIGH): Migration reads `memberOf` on the user's own controller; a direct membership in a domain-local
+  group of another domain, and the primary group, are not there - an excluded mailbox is judged eligible
+  where the old search answered "undetermined".
+- G3 (HIGH): Migration re-reads the user by distinguished name and takes whatever object now has it.
+- G5 (HIGH): AD Group Management's nesting-cycle check asks a controller of the TARGET's domain, which does
+  not hold a remote universal group's member links - a cycle across trees passes.
+- G6 (HIGH): a protected-user entry written `DOMAIN\name` is searched by the name alone across the forest -
+  a namesake in another tree is stored as the protected account.
+- G1 / W2 (HIGH): Conference Rooms can add a room to an unrelated group in another tree that now carries the
+  list's address.
+- G8 (MEDIUM): two groups of the same name in different trees show identical rows and Manage buttons.
+The four widening commits (24127464, fbfd1436, 7ac5c73a, 73858754) are taken back out; the item stays owed
+and is redone on a plan that hardens each consumer first.
+
+REPAIRED FORWARD (older in kind than the widening, or independent of it) - one Opus agent
+(`brief-qx-repairs.md`):
+- G4 / W1 (HIGH): AD Group Management's bulk add hands the previewed member's distinguished name, not its
+  objectGUID, to the add; an account moved after the preview with its name reused is added in its place.
+- W2 (HIGH), the same-domain half of G1: Conference Rooms resolves the room list's group twice, at preflight
+  and again at the write; the group bound at preflight is the group written, or the row is a partial.
+- W3 (MEDIUM): the on-premises room-list add whose read-back fails is filed failed, not outcome unknown.
+- W4 (MEDIUM): AD Group Management reports "added" when its own write errored and the read-back shows the
+  member present (another administrator's write) - and notifies the group's manager.
+- G7 (MEDIUM): the name-based group resolver walks on to its next candidate after an ambiguous match.
+- G11 (MEDIUM): Migration reads the browser's zone once per page; a zone changed while the tab is open.
+- G13 / W5 (README): the "search that misses nothing" misses an incomplete Comms-10k replacement and a
+  self-nesting refusal; `foundAtRecheck` is promised for a control refused at its first ask.
+- G14, G15 (LOW): the Conference Rooms stand-in returns the forest when no base is sent; two assertions that
+  accept what they guard against; source-position checks of "inside the send".
+GIVEN TO THE AGENT ALREADY IN `Components/Pages/Comms10k.razor` (package Z):
+- G9 (HIGH): a Comms-10k job control whose page is left during the final ask still cancels or deletes the
+  job and then skips its audit row because the component is disposed.
+- G12 (LOW): an ordinary job-control denial's audit error text changed from "Job unavailable or this action
+  is no longer allowed." to "Authorization denied.".
+QUEUED AS ITS OWN SMALL PIECE (it has now been found three times - the admin pages, Comms-10k, Migration's
+export): G10 - a click refused at its first ask is recorded under the account that opened the page, because
+the shared piece returns no operator on a refusal.
+
+Repairs verified by gates and guard proofs; no further Codex pass (spend rule): UNREVIEWED, not clean.
