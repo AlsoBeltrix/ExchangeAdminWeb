@@ -2604,6 +2604,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   supervisor's: the revert commit's message was set with `git commit --amend` on the commit just made (not
   pushed, message only) - an amend needs the owner's authority under AGENTS.md; do not do it again (use
   `git revert --no-commit` and commit with the message).
+  (dy) TWO PLANS IN WORK, NEITHER MERGED NOR APPROVED. (1) THE PHASE 4 PLAN, REVISION 2
+  (`docs/OperationRunner-Plan.md` on branch `plan/operation-runner`, c5cd8a3a; the planner accepted all 15
+  findings of the first review, each checked at its lines): one order - permission, then ticket, with the
+  permission asked again immediately before any page looks a target up; ONE new audit action name,
+  `CheckFailedBeforeWrite`, for a check that fails unexpectedly before the click's first hand-over (a fixed
+  message, no error text; nothing existing renamed; where a page already handles a particular check failing,
+  that stays); a lifecycle rule for trace scopes (the "completed" line after the audit line); then a small
+  runner for five handlers behind six actions that are the same code today (DHCP authorise and remove; M365
+  group create, edit and delete; Named Locations delete) - no protected-target step, no trace scope of its
+  own; eight slices; slices 2 to 5 start only after packages X and Y merge. Two defects it will fix in scope:
+  Comms-10k records and mails "RefusedBeforeAnyChange" after its job was queued; Cloud Password Reset files
+  "NotAttempted" after the password was changed. ITS ONE QUESTION FOR THE OWNER: does any alert, dashboard or
+  mailbox rule outside the app depend on today's failure-mail subject, an audit action name, or where a
+  trace's "completed" line falls? The planner's own read: five handlers is above the threshold of three, and
+  marginal. Its SECOND Codex plan review is running; the exec summary goes to the owner after it, one question
+  at a time. (2) THE DEPLOY-BACKUP PLAN (`docs/DeployBinariesBackup-Plan.md`, branch
+  `plan/deploy-binaries-backup`, a Fable planner, `brief-pw.md`): in work.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
