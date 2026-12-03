@@ -341,7 +341,8 @@ public sealed class AccountLockoutRemediationService
                 return (ask.Refusal.Message, context);
             }
 
-            context = context with { Principal = ask.Operator, DisplayName = ask.Operator.Identity?.Name ?? context.DisplayName };
+            // The account the ask read, as it read it within its time limit: the operator's name is not read again here.
+            context = context with { Principal = ask.Operator, DisplayName = ask.AccountRead ?? "Unknown" };
         }
         else
         {

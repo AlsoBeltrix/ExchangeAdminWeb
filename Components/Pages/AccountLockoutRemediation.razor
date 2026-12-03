@@ -325,7 +325,16 @@
                     .Requiring("AccountLockoutRemediationLogoff", "You are not authorized to log users off.", "Authorization denied before remote logoff.")
                 : null;
             var firstAsk = permission is null ? (OperatorRecheck?)null : await permission.AskOperatorAsync();
-            var context = new AccountLockoutOperatorContext(authState.User, currentUser, clientIpAddress, permission, firstAsk);
+            // An execute request's rows and mail name the account its first ask read (Unknown when it read none) and carry
+            // that account's address; a dry run, which asks nothing here, the page's own.
+            var actor = currentUser;
+            var actorAddress = clientIpAddress;
+            if (firstAsk is { } asked)
+            {
+                actor = asked.AccountRead ?? "Unknown";
+                actorAddress = ClientInfo.AuditAddressFor(asked.AccountRead);
+            }
+            var context = new AccountLockoutOperatorContext(authState.User, actor, actorAddress, permission, firstAsk);
             var result = await work(context);
             lastSucceeded = result.success;
             statusMessage = result.message;
