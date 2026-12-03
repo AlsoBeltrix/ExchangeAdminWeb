@@ -331,6 +331,10 @@ public sealed class AccountLockoutRemediationService
                 : new OperatorRecheck(null, WriteRefusal.NotMade(atRecheck: false));
             if (!ask.Granted)
             {
+                // A refusal of the page's ask is recorded under the account that ask read - the one that clicked - or
+                // Unknown when it read none; never under the account that opened the page.
+                if (context.Permission is not null && context.FirstAsk is not null)
+                    context = context with { DisplayName = ask.AccountRead ?? "Unknown" };
                 var extra = ask.Refusal.Extra();
                 extra["execute"] = true;
                 AuditLogoff(context, action, "(multiple)", false, ticketNumber, ask.Refusal.Recorded, extra);
