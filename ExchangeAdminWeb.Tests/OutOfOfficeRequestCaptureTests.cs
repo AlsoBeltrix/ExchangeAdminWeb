@@ -722,6 +722,31 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(AuditRows(), email, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
     }
 
+    // Opened under one account, clicked under another, and the permission withdrawn before a later ask: at the ask after
+    // the target check (2), or at the service's own ask immediately before the command (4). Nothing is written, and the
+    // refusal row names the account that clicked, at that account's address - never the page-opener.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task ARefusalAtALaterAsk_ClickedUnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(int refusedAsk)
+    {
+        var (page, email) = BuildPage("none");
+        OpenedByAnotherAccount(page, noCircuitAddress: true, Clicker);
+        var asks = 0;
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(_ => Interlocked.Increment(ref asks) < refusedAsk ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        SetProperty(page, "AuthorizationService", authorization);
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        Assert.Equal(refusedAsk, asks);
+        var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, "Authorization", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(AuditRows(), email, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
     // A signed-in account whose name throws when read: the set completes as it would have, nothing escapes the handler, and
     // its row and mail name no account rather than the page-opener.
     [Fact]
