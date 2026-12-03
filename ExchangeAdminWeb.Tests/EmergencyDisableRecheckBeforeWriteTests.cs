@@ -554,6 +554,31 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Empty(Mails());
     }
 
+    // A password reset whose answer was lost, then a refusal at the move: the closing row's detail is the refusal, and each
+    // step's outcome - the reset NOT CONFIRMED among them - is in the row's own fields.
+    [Fact]
+    public void AResetNotConfirmed_ThenARefusalAtTheMove_TheClosingRowKeepsEveryStepsOutcome()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _passwordResetIsNotAnswered = true;
+        var page = SixWriteDisable(circuit);
+        _atStep = next =>
+        {
+            if (next == "LockdownMove")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var closing = ClosingRow();
+        Assert.Contains("stopped among its writes", Text(closing, "error"), StringComparison.Ordinal);
+        var outcomes = closing.GetProperty(EmergencyDisableService.StepOutcomesKey);
+        Assert.Equal("OK", outcomes.GetProperty("DisableAD").GetString());
+        Assert.Equal(ReadBackText.NotConfirmed, outcomes.GetProperty("ResetPassword").GetString());
+        Assert.Equal(EmergencyDisableService.NotMadeStatus, outcomes.GetProperty("LockdownMove").GetString());
+        Assert.Equal(EmergencyDisableService.NotMadeStatus, outcomes.GetProperty("RevokeEntraSessions").GetString());
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]

@@ -4479,6 +4479,9 @@ public class EmergencyDisableService
     /// <summary>The closing row's field naming every servicer grant a run's writes were sent under, when there was more than one.</summary>
     internal const string ServicedNotesHeldKey = "protectedPrincipalServicedByEachGrant";
 
+    /// <summary>The closing row's field holding each reported step's outcome, by step.</summary>
+    internal const string StepOutcomesKey = "stepOutcomes";
+
     /// <returns>What became of the row, as the writer said.</returns>
     internal virtual JsonlWriteOutcome LogAudit(
         ResolvedDirectoryPrincipal target,
@@ -4510,6 +4513,12 @@ public class EmergencyDisableService
         // down" - the operator declined the protection, or it did not land - so the durable
         // record carries both the request and the outcome, on success as well as on failure.
         var extra = ProtectedPrincipalServicing.Extra(servicedNote) ?? new Dictionary<string, object?>();
+        // Each reported step's outcome in a field of its own, always: the error text may be a refusal, or null on success.
+        var outcomes = new Dictionary<string, string>();
+        foreach (var step in steps.Where(s => IsReportedStep(s.Step)))
+            outcomes[step.Step] = step.Status;
+        extra[StepOutcomesKey] = outcomes;
+
         // A grant that changed during the run: every one its writes were sent under, in order.
         if (servicedNotesHeld is { Count: > 1 })
             extra[ServicedNotesHeldKey] = servicedNotesHeld.ToArray();

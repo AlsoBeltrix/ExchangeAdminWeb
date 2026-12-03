@@ -1641,7 +1641,8 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
   begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
   the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,
-  each write not sent is `NOT MADE` with the cause, what is owed is decided on what the run last observed of each side
+  each write not sent is `NOT MADE` with the cause (every step's outcome is in the closing row's `stepOutcomes`, whatever
+  its error says), what is owed is decided on what the run last observed of each side
   (a cloud account read no longer synced is owed the direct disable no sync will make) and said, and the row (`refusedAt`, `foundAtRecheck`)
   and the notice are written. Each directory write is addressed to the account's object GUID, and on the worker that
   sends it the account is read again by that GUID immediately before it: an account that has moved or been renamed since
