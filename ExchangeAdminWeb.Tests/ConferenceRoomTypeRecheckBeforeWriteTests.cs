@@ -189,6 +189,105 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         AssertRecordedAsThePartialItIs(banner.Message);
     }
 
+    // ---- a removal sent, whatever it came to, before a refusal ----
+
+    private const string PreviousEditor = "previous.editor@contoso.test";
+
+    [Fact]
+    public async Task ARemovalExchangeRefused_ThenThePermissionWithdrawn_IsRecordedAsSent_AndMailed()
+    {
+        _h.FolderPermissionUsers.Add("second.editor@contoso.test");
+        _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{PreviousEditor}"] = ExchangeWriteHarness.Refused("The stand-in refuses the removal.");
+        _h.AtCall = command => { if (command == "Remove-MailboxFolderPermission") _r.Permitted = false; };
+
+        var banner = await ApplyTheType(synced: false, removeExisting: true);
+
+        Assert.Equal(["Remove-MailboxFolderPermission"], _h.Writes);
+        Assert.False(banner.Success);
+        Assert.Equal("The Exchange Online changes stopped at the removal of the existing calendar permissions: the re-check of your permission refused it (Authorization denied). "
+            + "Not written: the removal of 1 existing calendar permission(s). Not attempted: the removal of the other existing calendar permissions, the booking policy, "
+            + "the room type tag, the calendar permissions, the time zone, the working hours.", banner.Message);
+        // The refusal's own words are kept in the step list.
+        Assert.Contains(banner.Steps, s => !s.Success && s.Error?.Contains($"{PreviousEditor}: The stand-in refuses the removal.", StringComparison.Ordinal) == true);
+        AssertRecordedAsThePartialItIs(banner.Message);
+        AssertNotRecordedAsNothingSent();
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(MainRow(), "result"));
+    }
+
+    [Fact]
+    public async Task ARemovalAnsweredAlreadyGone_ThenThePermissionWithdrawn_IsRecordedAsSent_AndMailed()
+    {
+        _h.AtCall = command =>
+        {
+            if (command != "Remove-MailboxFolderPermission")
+                return;
+            TakeTheEntryAway(PreviousEditor);
+            _r.Permitted = false;
+        };
+
+        var banner = await ApplyTheType(synced: false, removeExisting: true);
+
+        Assert.Equal(["Remove-MailboxFolderPermission"], _h.Writes);
+        Assert.False(banner.Success);
+        Assert.StartsWith("The Exchange Online changes stopped at the booking policy: the re-check of your permission refused it (Authorization denied). "
+            + $"Exchange answered that it is already in place: no calendar permission of {PreviousEditor} (", banner.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Not attempted: the booking policy, the room type tag, the calendar permissions, the time zone, the working hours.", banner.Message, StringComparison.Ordinal);
+        AssertRecordedAsThePartialItIs(banner.Message);
+        AssertNotRecordedAsNothingSent();
+    }
+
+    [Fact]
+    public async Task ARemovalAnsweredNoEntry_WhoseFolderCannotBeListedAgain_IsNotKnown_AndStopsTheApply()
+    {
+        _h.AtCall = command =>
+        {
+            if (command != "Remove-MailboxFolderPermission")
+                return;
+            TakeTheEntryAway(PreviousEditor);
+            _h.Failures["Get-MailboxFolderPermission"] = ExchangeWriteHarness.ServiceError("The stand-in cannot list the folder.");
+        };
+
+        var banner = await ApplyTheType(synced: false, removeExisting: true);
+
+        Assert.Equal(["Remove-MailboxFolderPermission"], _h.Writes);
+        Assert.False(banner.Success);
+        Assert.False(banner.Partial);
+        Assert.True(banner.Undetermined);
+        Assert.Contains("The folder could not be listed again, so whether the entry is gone is not known.", banner.Message, StringComparison.Ordinal);
+        Assert.Contains($" Outcome not known: the removal of the existing calendar permission of {PreviousEditor}.", banner.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not written: the removal", banner.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" Check the room in Exchange Online before re-running.", banner.Message, StringComparison.Ordinal);
+        Assert.Contains(banner.Steps, s => !s.Success && s.Error?.Contains("whether the entry is gone is not known", StringComparison.Ordinal) == true);
+        var row = MainRow();
+        Assert.Equal("Undetermined", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal(banner.Message, RecheckBeforeWriteHarness.Text(row, "error"));
+        Assert.Equal(banner.Message, Assert.Single(_r.AdminNotices()).Error);
+        Assert.Contains("NOT CONFIRMED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
+    // A row of an apply that sent a command is never the refusal of one that sent nothing.
+    private void AssertNotRecordedAsNothingSent()
+    {
+        var row = MainRow();
+        Assert.False(row.TryGetProperty("mutationAttempted", out var attempted) && attempted.ValueKind == JsonValueKind.False);
+        Assert.Equal(1, _r.AdminNotifications());
+    }
+
+    // Takes a user's entry away from every calendar folder the stand-ins keep, as another change in Exchange would.
+    private void TakeTheEntryAway(string user)
+    {
+        static object? Unwrapped(object? value) => value is System.Management.Automation.PSObject wrapped ? wrapped.BaseObject : value;
+        foreach (var value in _h.FolderPermissionFolders.Values.Cast<object>().ToList())
+        {
+            var users = (IList)Unwrapped(((IDictionary)Unwrapped(value)!)["Users"])!;
+            for (var i = users.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(Unwrapped(users[i])?.ToString(), user, StringComparison.OrdinalIgnoreCase))
+                    users.RemoveAt(i);
+            }
+        }
+    }
+
     [Fact]
     public async Task AStoreThatCannotBeReadBetweenTwoWrites_IsSaidAsThat()
     {

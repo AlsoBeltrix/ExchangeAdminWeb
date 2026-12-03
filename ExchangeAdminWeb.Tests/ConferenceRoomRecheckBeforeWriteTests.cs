@@ -190,7 +190,7 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
 
         Assert.Contains("New-DistributionGroup", Sent());
         Assert.DoesNotContain("Add-DistributionGroupMember", Sent());
-        AssertThePartial(banner, $"Partial: room metadata was set and room list '{List}' was created, but the room was not added to it: "
+        AssertThePartial(banner, $"Partial: room metadata was set and room list '{List}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid}), but the room was not added to it: "
             + "Not attempted: the re-check of your permission refused it (Authorization denied).");
     }
 
@@ -303,7 +303,22 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         var rendered = RenderedText();
         Assert.Contains(said, rendered);
         Assert.Contains($"? {stage}", System.Text.RegularExpressions.Regex.Replace(rendered, @"\s+", " "));
+        Assert.Contains("This step was sent and its outcome could not be confirmed - check the room before re-running.", RenderedTitles());
     }
+
+#pragma warning disable BL0006 // the render tree is read as the renderer reads it
+    // The hover tips (title attributes) the page renders.
+    private List<string> RenderedTitles()
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_page.Value, [builder]);
+        var frames = builder.GetFrames();
+        return frames.Array.Take(frames.Count)
+            .Where(frame => frame.FrameType == Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Attribute && frame.AttributeName == "title")
+            .Select(frame => frame.AttributeValue?.ToString() ?? "")
+            .ToList();
+    }
+#pragma warning restore BL0006
 
     [Theory]
     [InlineData("Set-Place", "Set-ADUser")]
@@ -398,6 +413,183 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
+    // Set-Place's read-back confirms only what the place reports, compared as each property's type: a Building the answer
+    // omits does not confirm a clear, a floor typed "02" is the floor 2 reported, and a reported null confirms a clear.
+    [Theory]
+    [InlineData("building omitted", false)]
+    [InlineData("floor as a number", true)]
+    [InlineData("building null", true)]
+    public async Task ASetPlaceWhoseReplyIsLost_IsConfirmedOnlyByWhatThePlaceReports(string answer, bool confirmed)
+    {
+        _h.Failures["Set-Place"] = new TaskCanceledException(LostReply);
+        if (answer == "floor as a number")
+            RecheckBeforeWriteHarness.SetField(_page.Value, "floor", "02");
+        _h.AtCall = command =>
+        {
+            if (command != "Set-Place")
+                return;
+            _h.ReadAnswers["Get-Place"] = answer switch
+            {
+                "building omitted" => new Hashtable { ["Capacity"] = 8, ["Floor"] = 2, [ExchangeWriteHarness.OmittedProperties] = new[] { "Building" } },
+                "floor as a number" => new Hashtable { ["Building"] = "", ["Capacity"] = 8, ["Floor"] = 2 },
+                _ => new Hashtable { ["Building"] = null, ["Capacity"] = 8, ["Floor"] = 2 },
+            };
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Equal(confirmed, banner.Success);
+        Assert.Equal(!confirmed, banner.Undetermined);
+        if (confirmed)
+        {
+            Assert.Contains("Set-ADUser", Sent());
+        }
+        else
+        {
+            Assert.DoesNotContain("Set-ADUser", Sent());
+            Assert.Contains("Read back, the room's place does not show the values sent.", banner.Message, StringComparison.Ordinal);
+        }
+    }
+
+    // A read-back that finds the session broken says so to the pool - the flag that discards the connection - and decides
+    // nothing else: the read shows nothing, so the write it followed stays not confirmed, and the run is not marked for
+    // the retry that would send the write again.
+    [Theory]
+    [InlineData("PlaceReadBack")]
+    [InlineData("TimeZoneReadBack")]
+    public void AReadBackThatFindsTheSessionBroken_FlagsTheRunsConnection_AndConfirmsNothing(string readBack)
+    {
+        using var runspace = RunspaceFactory.CreateRunspace();
+        runspace.Open();
+        runspace.Close(); // the session gone: the read cannot be made on it
+        using var ps = System.Management.Automation.PowerShell.Create();
+        ps.Runspace = runspace;
+        var run = new ExchangeServiceBase.ConnectionErrorTracker();
+        object?[] arguments = readBack == "PlaceReadBack"
+            ? [ps, run, Typed, "", 8, "2", "", "", ""]
+            : [ps, run, Typed, "GMT Standard Time"];
+
+        var said = (string?)typeof(ConferenceRoomService).GetMethod(readBack, BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, arguments);
+
+        Assert.NotNull(said);
+        Assert.Contains("could not be read back", said, StringComparison.Ordinal);
+        Assert.True(run.HasConnectionError);
+        Assert.False(run.HasRetriablePrecheckError);
+    }
+
+    // Each write is read by its own failure: a time zone whose reply was lost and that read back as set does not make
+    // Exchange's refusal of the working hours after it read as not known.
+    [Fact]
+    public async Task ATimeZoneLostThenConfirmed_ThenTheWorkingHoursRefused_IsAFailureOfTheWorkingHours()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = new TaskCanceledException(LostReply);
+        _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The stand-in refuses the working hours.");
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxRegionalConfiguration")
+                _h.ReadAnswers["Get-MailboxRegionalConfiguration"] = new Hashtable { ["TimeZone"] = "GMT Standard Time" };
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.False(banner.Undetermined);
+        Assert.Equal("Partial: metadata, City/State/Country and the time zone were set, but the working hours failed: The stand-in refuses the working hours. Re-run this row after fixing the cause.", banner.Message);
+        Assert.Contains(banner.Steps, s => s.Success && s.Error == $"Set-MailboxRegionalConfiguration was sent, and {NotKnown} Read back, the room's time zone is the one sent.");
+        Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
+    // Exchange Online's words for an add of a recipient that is not a room mailbox, which the row answers with advice on
+    // the room's AD attributes.
+    private const string NotARoomMailbox = "NonRoomMailboxAddToRoomList: the recipient isn't a room mailbox.";
+
+    [Fact]
+    public async Task AnAddWhoseReplyIsLost_WithTheNotARoomMailboxWords_IsNotConfirmed_AndGivesNoAttributeAdvice()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException($"{LostReply} {NotARoomMailbox}");
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Undetermined);
+        Assert.False(banner.AdAttributeFixRequired);
+        Assert.DoesNotContain(banner.Steps, s => s.Stage == "AD attribute check");
+        Assert.StartsWith($"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: ", banner.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("msExchRemoteRecipientType", RenderedText(), StringComparison.Ordinal);
+        Assert.Equal("Undetermined", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+    }
+
+    [Fact]
+    public async Task AnAddWhoseReplyIsLost_OnAListThatCannotBeReadAgain_SaysThat_NotThatTheListLacksTheRoom()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException(LostReply);
+        _h.AtCall = command =>
+        {
+            if (command == "Add-DistributionGroupMember")
+                _h.Failures["Get-DistributionGroupMember"] = ExchangeWriteHarness.ServiceError("The stand-in cannot read the list.");
+        };
+
+        var banner = await SetUpTheRoom();
+
+        var said = $"Partial: room metadata was set, but whether the room was added to room list '{List}' is not known: {NotKnown} "
+            + "The list could not be read again, so whether it holds the room is not known. Check the room in Exchange Online before re-running.";
+        Assert.True(banner.Undetermined);
+        Assert.Equal(said, banner.Message);
+        Assert.DoesNotContain("did not show the room", banner.Message, StringComparison.Ordinal);
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "error"));
+        Assert.Contains(said, RenderedText());
+    }
+
+    [Fact]
+    public async Task AListCreated_ThenAnAddWhoseReplyIsLost_SaysTheCreationAndItsIdentity()
+    {
+        WithTheRoomList("no list yet");
+        _h.Failures["Add-DistributionGroupMember"] = new TaskCanceledException(LostReply);
+
+        var banner = await SetUpTheRoom();
+
+        var said = $"Partial: room metadata was set and room list '{List}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid}), "
+            + $"but whether the room was added to room list '{List}' is not known: {NotKnown} Read again, the list did not show the room. "
+            + "Check the room in Exchange Online before re-running.";
+        Assert.True(banner.Undetermined);
+        Assert.Equal(said, banner.Message);
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "error"));
+        Assert.Equal(said, Assert.Single(_r.AdminNotices()).Error);
+    }
+
+    [Fact]
+    public async Task AListCreated_ThenAnAddExchangeRefuses_SaysTheCreationAndItsIdentity()
+    {
+        WithTheRoomList("no list yet");
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused("The stand-in refuses the change.");
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Undetermined);
+        Assert.StartsWith($"Partial: room metadata was set and room list '{List}' was created (identity {ExchangeWriteHarness.DefaultCreatedListGuid}), "
+            + "but adding the room to it failed: ", banner.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnAddExchangeRefusesAsNotARoomMailbox_StillGivesTheAttributeAdvice()
+    {
+        WithTheRoomList("cloud list");
+        _h.Failures["Add-DistributionGroupMember"] = ExchangeWriteHarness.Refused(NotARoomMailbox);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.False(banner.Undetermined);
+        Assert.True(banner.AdAttributeFixRequired);
+        Assert.Contains(banner.Steps, s => s.Stage == "AD attribute check");
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+    }
+
     [Theory]
     [InlineData("Set-Place")]
     [InlineData("Set-MailboxRegionalConfiguration")]
@@ -449,7 +641,7 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     {
         var page = new Page();
         _r.Inject(page, checksPrincipals: false);
-        RecheckBeforeWriteHarness.SetProperty(page, "RoomService", new Service(_h));
+        RecheckBeforeWriteHarness.SetProperty(page, "RoomService", new Service(_h, _trace));
         RecheckBeforeWriteHarness.SetProperty(page, "OpTrace", _h.Trace);
         RecheckBeforeWriteHarness.SetProperty(page, "RoomBinder", Binder());
         RecheckBeforeWriteHarness.SetField(page, "roomEmail", Typed);
@@ -492,9 +684,127 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     }
 #pragma warning restore BL0006
 
+    // ---- what a partial says was set ----
+
+    // With City, State and Country blank no Set-ADUser is sent, and a partial result claims none.
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("lost")]
+    public async Task APartialWithNoLocationAskedFor_ClaimsNoCityStateOrCountry(string how)
+    {
+        RecheckBeforeWriteHarness.SetField(_page.Value, "city", "");
+        if (how == "refused")
+            _h.AtCall = command => { if (command == "Set-Place") _r.Permitted = false; };
+        else
+            _h.Failures["Set-MailboxRegionalConfiguration"] = new TaskCanceledException(LostReply);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Set-ADUser", Sent());
+        var said = how == "refused"
+            ? "Partial: metadata was set, but the time zone and working hours were not written: Not attempted: the re-check of your permission refused it (Authorization denied)."
+            : $"Partial: metadata was set, but whether the time zone was set is not known: {NotKnown} Read back, the room's time zone is not the one sent."
+                + " Not attempted after it: the working hours. Check the room in Exchange Online before re-running.";
+        Assert.Equal(said, banner.Message);
+        Assert.DoesNotContain("City/State/Country", banner.Message, StringComparison.Ordinal);
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "error"));
+        Assert.Equal(said, Assert.Single(_r.AdminNotices()).Error);
+    }
+
+    // ---- the actor of an operation ----
+
+    // An apply held at its first write while the circuit, reconnected under another account, uses a job control: that
+    // click's ask reads the other account, and the apply's row, trace and mail still name the account that started it.
+    [Fact]
+    public async Task AJobControlClickedByAnotherAccountMidApply_DoesNotRenameTheApplysActor()
+    {
+        const string Intruder = @"CONTOSO\intruder";
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new ManualResetEventSlim();
+        _h.AtCall = command =>
+        {
+            if (command != "Set-Place")
+                return;
+            reached.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        var apply = RecheckBeforeWriteHarness.Call(_page.Value, "SetupSingleRoom");
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        typeof(RecheckBeforeWriteHarness).GetProperty(nameof(RecheckBeforeWriteHarness.CurrentOperator))!
+            .SetValue(_r, RecheckBeforeWriteHarness.SignedIn(Intruder, "S-1-5-21-1000-2000-3000-1009"));
+        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+        {
+            Id = "j1",
+            ModuleId = "ConferenceRooms",
+            JobType = "SetMetadata_Bulk",
+            Ticket = RecheckBeforeWriteHarness.Ticket,
+            SubmittedBy = RecheckBeforeWriteHarness.Operator,
+            SubmittedIp = "10.0.0.5",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
+        };
+        // No job store is handed to this page: the control's ask is what matters here, and its store call then fails.
+        await Assert.ThrowsAnyAsync<Exception>(() => RecheckBeforeWriteHarness.Call(_page.Value, "CancelJob", job));
+        release.Set();
+        await apply.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Set-Place", Sent());
+        var row = Assert.Single(FinderRows());
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+        var mail = Assert.Single(_r.Email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+        Assert.Equal(RecheckBeforeWriteHarness.Operator, mail.GetArguments()[0]);
+        // The job control's own row is the other account's.
+        Assert.Equal("intruder", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows(), r => RecheckBeforeWriteHarness.Text(r, "action") == "ConferenceRooms_CancelBulkJob"), "user"));
+    }
+
+    // ---- the claim after the trace ----
+
+    // The trace step a write writes before it is sent is a file write under a lock, and may wait: a circuit revoked while
+    // it is written refuses the write, which is claimed after it.
+    [Theory]
+    [InlineData("SetPlace", "Set-Place")]
+    [InlineData("SetTimezone", "Set-MailboxRegionalConfiguration")]
+    public async Task ACircuitRevokedWhileTheWritesTraceIsWritten_SendsNotTheWrite(string stage, string write)
+    {
+        _trace = new MarkingTrace(_h, stage, _r.MarkTheCircuitRevoked);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain(write, Sent());
+        Assert.False(banner.Success);
+        if (write == "Set-Place")
+        {
+            Assert.Empty(Writes());
+            Assert.Equal("Authorization denied.", banner.Message);
+            RecheckBeforeWriteHarness.AssertRefusalRow(Assert.Single(FinderRows()), WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        }
+        else
+        {
+            Assert.DoesNotContain("Set-MailboxCalendarConfiguration", Sent());
+            Assert.True(banner.Partial);
+            Assert.Equal("Partial: metadata and City/State/Country were set, but the time zone and working hours were not written: "
+                + "Not attempted: the re-check of your permission refused it (Authorization denied).", banner.Message);
+        }
+    }
+
+    private OperationTraceService? _trace;
+
+    /// <summary>The harness's trace, marking the circuit revoked as the named step is written.</summary>
+    private sealed class MarkingTrace(ExchangeWriteHarness h, string stage, Action mark) : OperationTraceService(h.Config, h.Jsonl)
+    {
+        public override void Step(string stage1, string result = "Success", string? backend = null, string? command = null, string? target = null,
+            IReadOnlyDictionary<string, object?>? details = null, Exception? exception = null)
+        {
+            if (stage1 == stage)
+                mark();
+            base.Step(stage1, result, backend, command, target, details, exception);
+        }
+    }
+
     /// <summary>The room service with its credential and directory runspace replaced by the harness.</summary>
-    private sealed class Service(ExchangeWriteHarness h)
-        : ConferenceRoomService(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance)
+    private sealed class Service(ExchangeWriteHarness h, OperationTraceService? trace = null)
+        : ConferenceRoomService(h.Pool, null!, h.ModuleConfig, null!, trace ?? h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance)
     {
         protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken) =>
             Task.FromResult<(string username, string password, string domain)?>(("svc", "secret", "CONTOSO"));

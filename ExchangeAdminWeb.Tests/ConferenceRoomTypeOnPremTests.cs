@@ -519,10 +519,11 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     }
 
     [Fact]
-    public async Task ARemovalAnsweredNoEntry_OnAFolderThatCannotBeListedAgain_IsARemovalThatFailed_NotOneKnownToBeGone()
+    public async Task ARemovalAnsweredNoEntry_OnAFolderThatCannotBeListedAgain_IsNotKnown_NotOneKnownToBeGone()
     {
         // Exchange Online answers that the user holds no entry, and the folder cannot be listed again: whether the entry
-        // is gone is not known, so it is not told as gone.
+        // is gone is not known, so it is not told as gone, nor as a removal that failed - its own outcome, which stops
+        // the apply as a removal not answered does.
         const string Answered = "There is no existing permission entry found for user: Previous Editor.";
         _h.FolderPermissionRefusals[$"Remove-MailboxFolderPermission|{PreviousEditor}"] = ExchangeWriteHarness.RecordedRefusal(Answered);
         _h.AtCall = command =>
@@ -534,10 +535,12 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), CloudOnly(), RoomType.CEO);
 
         Assert.False(result.Success);
-        Assert.True(result.Partial);
+        Assert.False(result.Partial);
+        Assert.True(result.Undetermined);
         var removal = Assert.Single(result.Steps, s => s.Stage == "Remove existing permissions");
         Assert.False(removal.Success);
         Assert.Equal($"{PreviousEditor}: ||{Answered} The folder could not be listed again, so whether the entry is gone is not known.", removal.Error);
+        Assert.Contains($"Outcome not known: the removal of the existing calendar permission of {PreviousEditor}.", result.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(AlreadyInPlace, result.Message, StringComparison.Ordinal);
     }
 
