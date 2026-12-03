@@ -2517,6 +2517,11 @@ at a6eaae20 (13194 xUnit), MERGED 53755d24, app 2.37.76. No further Codex pass (
 UNREVIEWED, not clean. General 9 and 12 went to package Z's agent (9 done there; 12 dropped - a permission
 refusal); general 10 is queued as its own piece.
 
+OUTCOME, package Z review (2026-12-03): six items repaired on `fix/queue-z-repairs` (3f7e2275, 7fcf203b,
+6997d866, 923f630c, 7e4f878a, b539229d), none disputed. Gated by the agent on the branch with master merged
+(13210 xUnit; master's code unmoved since), MERGED e6a82451, app 2.37.77. No further Codex pass (spend rule):
+recorded UNREVIEWED, not clean.
+
 ## Package U, the ops scripts' robocopy exit-code test (branch, before merge) - cross-family (Codex)
 
 Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 55c568d3 .. head

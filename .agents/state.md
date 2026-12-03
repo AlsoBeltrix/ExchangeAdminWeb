@@ -2974,6 +2974,36 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   where a crashed rollback used to be reported as restored; the installer - the pool left stopped. LEFT: the
   plan-mode line of `deploy.ps1` still prints "(exit 8 or more fails the deploy)". REVIEW RUNNING: Codex
   general pass on 55c568d3..b1611ae3.
+  (et) PACKAGE Z'S REVIEW REPAIRS MERGED (merge e6a82451, version commit 262e4e0d, app 2.37.77; branch
+  `fix/queue-z-repairs`, tip 8729c971; one Opus agent). Six items, one commit each: (1) the job queue's
+  change event cannot throw (a subscriber's throw, and a logger that throws while reporting it, are both
+  contained), so a queued, cancelled or deleted job always reaches its caller as what was committed - Comms-10k,
+  Conference Rooms, Message Analysis, Migration and the admin job page no longer show a failure for a job that
+  is in the store; (2) a Comms-10k submission of unknown outcome retires the upload, validation and preview
+  and names the job id, and a failed Preview is shown in the member card instead of replacing that notice;
+  (3) the recovered "submitted" notice is shown only while the page's jobs are still the submitter's;
+  (4) a Migration mailbox action that was sent and then threw is mailed and shown NOT CONFIRMED (never-sent
+  stays FAILED); (5) Out of Office checks the target for the account its ask returned and shows the
+  protected-target answer only after the next ask passes; (6) Mailbox and Calendar Permissions ask again at
+  the old SID-compare point and validate / self-grant-check / hand the CSV the returned operator, a refusal
+  there recorded with the refusal fields. Module versions: Comms-10k 1.4.33, Migration 1.27.28, Out of Office
+  1.2.8, Mailbox Permissions 1.9.12, Calendar Permissions 1.5.12. GATE: the agent's, on the branch with master
+  merged - build 17 warnings, xUnit 13210 (13194 + 16, none removed), format, diff-check, ASCII; master's code
+  had not moved since (checked: no difference outside `.agents`) and the merged tree equals the gated tip.
+  No further Codex pass (a repair): UNREVIEWED, not clean. EXISTING EXPECTATIONS CHANGED: the queue test that
+  expected a throw now expects the id; the permission CSV ask counts rise by one (the added ask). NOTED: a
+  test-only seam `BulkJobService.AfterTheInsert` (internal; nothing in the app sets it - grep). LEFT:
+  Comms-10k's Download CSV failure still replaces the result banner (two tests pin it). FOR THE OWNER'S DEV
+  CHECK: the Comms-10k unconfirmed submission and failed Preview; Migration's NOT CONFIRMED subject; a servicer
+  group added or removed mid-session honoured at the target check (rests on real Windows token claims).
+  Migration no longer waits on anything of package Z. PACKAGE U'S REVIEW RETURNED (verbatim
+  `.agents/review/robocopy-exit-codex-2026-12-03.md`): all five exit tests correct; it also found four older
+  defects in how `tools/promote-dev-to-prod.ps1` recovers from a failed copy (the rollback puts an earlier
+  `appsettings.json` back; a rollback that did not complete still starts prod's pool; the database backup is
+  mirrored into prod's folder; the message can name a database backup that does not exist). They are PACKAGE T
+  (`brief-qt.md`), reviewed on its branch before it merges, TO BE REPAIRED BEFORE THE OWNER NEXT PROMOTES TO
+  PROD; they do not touch a dev deployment. Package U merges after master is merged into its branch and the
+  gate re-run. PACKAGE V (`brief-qv.md`) STARTED on `fix/queue-v-row-actor`.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -3040,7 +3070,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.76). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.77). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
