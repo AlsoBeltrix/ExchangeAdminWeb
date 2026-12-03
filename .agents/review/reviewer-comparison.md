@@ -2744,3 +2744,25 @@ its fix undone. Supervisor read the final script against each finding: borne out
 `97458486` (master's code had not moved; merged tree equals the gated tip). No further pass: the repairs are
 UNREVIEWED. Left: the stop flag before the existence probe; the completed-promotion start errors are pinned by
 source tests only; the settings-file put-back does not say to stop the pool first (one file, not a mirror).
+
+PACKAGE V2 - OUTCOME OF THE REPAIRS (2026-12-03), merged `8ebdbc07`, app 2.37.81 (`ef66da3b`)
+R1 `fix/queue-v2-repairs-authz` (Opus): HIGH 1 Self-Service Groups `2f537d40` - the write takes the SID of the
+principal the click's check read, and the service refuses a caller SID that is not the acting principal's own
+before anything is read; HIGH 2 Intune `f27c2da1` - one additive member on the shared permission
+(`HeldToTheAccountOf`) holds the Entra removal to the account the retire or wipe was allowed on, fail-closed when
+that ask read no account, and the completion log line names the clicker; MEDIUM 3 Message Trace `fedabdd9` - with
+no name read, the job is queued under the page's name only when the checked SID is the page's, else nothing is
+queued; MEDIUM 4 with finding 8 and LOW 11 `37d6ca60` - the self-grant check reads no name from the principal
+and takes the click's, and both permission pages adopt the address with the name; MEDIUM 5 `fb73dc25` - the
+servicer decision is made before its log line, which names the account by SID and cannot change it.
+R2 `fix/queue-v2-repairs-rows` (Opus): MEDIUM 7 `3ae048d1` + `c27c3a5c` - the refresh a write triggers is
+recorded under the click's account (a one-shot page field, so the pinned method names stay); MEDIUM 8
+`84a27036` - four pages adopt the address with the name, and a queued job's submitted address stays the
+page's; MEDIUM 9 `27540235` - three click log lines name the clicker; LOW 10 `1c00bd1e` and the Migration batch
+action cases `a5d53296` - test gaps closed; LOW 12 `88c48f0a` - README's Audit Logging rewritten.
+Supervisor read the two HIGH repairs, the shared permission member and the one-shot field against the code:
+borne out. One build warning the repairs added (a nullable argument in a new test) removed by the supervisor
+(`cd99a75c`). Combined with master and gated by the supervisor on `cd99a75c`: build 17 warnings, xUnit 13712
+(13671 + 24 + 17), format, diff-check, ASCII clean; Pester 734 on the commit before. Each new test was shown by
+its agent to fail with its fix undone. No further pass: the repairs are UNREVIEWED. LEFT: finding 6. One commit
+message says M365 Group Management 1.9.16; the catalog, which is right, says 1.9.15.

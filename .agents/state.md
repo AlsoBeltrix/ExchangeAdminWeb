@@ -18,12 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.80 since `12171853` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13671 passed, AGENT-RUN on the tip merged as `1252bbb8`
-  (package V2); Release build 17 warnings, 0 errors (same tip); format, diff-check and ASCII clean (same tip);
-  Pester 734 passed, 0 failed, AGENT-RUN from a fresh shell on the promotion-fix tip `56ec39af` (merged as
-  `97458486`; master's code had not moved under it, and the merged tree equals that tip).
+- Last gates, as of the commits named: xUnit 13712 passed, SUPERVISOR-RUN on `cd99a75c` (the package V2 review
+  repairs with master merged in; merged as `8ebdbc07`, merged tree equal to that tip); Release build 17
+  warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 734 passed, 0 failed, supervisor-run
+  from a fresh shell on `469dac15`, one C# test line before that tip (no PowerShell file differs).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
   No entry records a deployment since; the entries of 2026-12-01 say nothing was deployed by the session.
@@ -33,8 +33,8 @@ at the tip.
   of `.agents/review/recheck-survey-2026-11-17.md` now asks the shared permission at its write), session-check
   slices 1 to 3, the test temp-folder fix, and packages U, T, X, Y, Z, V and V2, each with its review repairs.
   `git log --first-parent 337aaccd..master` lists the merges; the archive section says what each did. As of
-  `6f472a01` no entry holds a module from the dev deployment, except that package V2's one review (`qv2`) is
-  still running and its findings are not yet triaged.
+  `ef66da3b` no entry holds a module from the dev deployment: package V2's one review is triaged and its
+  confirmed findings repaired and merged (`8ebdbc07`; the repairs are UNREVIEWED).
 - Dev deployments are the owner's, and he does ONE dev deployment when all phases are done
   (`.agents/decisions.md` 2026-11-10, two entries; "I deploy when I want to", 2026-12-01). The supervisor
   reports what is on master and what is in flight; it does not ask when to deploy.
@@ -396,6 +396,14 @@ Packages X, Z, V and V2:
     token claims).
 98. [(ex), package V] a denied click made after another account signs in on the same browser session names that
     second account.
+101. [package V2 review repairs, `8ebdbc07`] Self-Service Groups: open the page under one account, click a
+     membership change under another that lacks the group's right - refused "no longer permitted", recorded
+     under the clicker, nothing written.
+102. [same] Intune Devices: the signed-in account changes after a retire or wipe and before the Entra device
+     removal - the removal is refused as account-changed and reported apart; the retire or wipe still shows as
+     accepted.
+103. [same] the list or search row written after a Blocked Senders unblock or an M365 group save/delete names
+     the clicking account, where the account changed between opening the page and clicking.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -652,14 +660,20 @@ Deploy and promotion scripts:
 - Today's mirror would delete a config database kept inside the site folder outside `config\` (follows from the
   documented purge; not observed; (ed)). The promotion's retention selects folders by name pattern ((ed);
   package T left retention untouched - `unverified` whether that is still a defect).
-- The promotion leaves prod stopped after an incomplete rollback, against the owner's 2026-12-01 ruling - see
-  section 3, older questions.
 
 Shared pieces and the audit trail:
-- A queued job's `SubmittedIp` is still the page-load address (Message Trace, Migration's report export; (ff)).
-- The self-grant check in `Services/PermissionValidator.cs` reads the operator's name from the live identity
-  after the click's check, on Calendar and Mailbox Permissions grants; how a throw there ends is `unverified`
-  ((fe), (ff); handed to the `qv2` review).
+- A queued job's `SubmittedIp` is still the page-load address (Message Trace, Migration's report export,
+  Conference Rooms' queued job; (ff); kept so by the V2 review repairs, which read it from the address the
+  page was opened from).
+- Left from the package V2 review (`.agents/review/queue-v2-codex-2026-12-03.md`), after its repairs
+  (`8ebdbc07`, UNREVIEWED): its finding 6 - Comms-10k's owned-jobs refresh and Account Lockout's own policy
+  checks read the operator's name outside a bound (LEFT by the supervisor). A Blocked Senders or M365 refresh
+  takes the click's account through a one-shot page field set just before the call (chosen so the method names
+  the page guards pin stay). Each "adopts the clicker's address" page has ONE later no-check row tested, not
+  every such row. An ask that reads no account at all is not refused as account-changed (the policies then
+  decide; as before). On Self-Service Groups a person who clicks without having opened the page still sees the
+  lists loaded under the opener; their writes are decided on their own account. Cloud Password Reset's two
+  lookup log lines name the page's account (a lookup, with no check before it).
 - Admin Event Log reads the name from the auth state BEFORE its check for the pre-check refusal rows (a name
   that throws there is recorded "unknown") ((fe)).
 - Delegation Report's and Message Trace Reports' own read refusals still name the page-load account ((ex)); Out
@@ -739,7 +753,6 @@ Mailbox, Calendar and Send As permissions:
   does not reach the prompt even under the mutation; (eo)).
 
 Migration:
-- Migration's batch action has no click-actor test of its own ((ff)).
 - The single-action path files a not-confirmed result as Failed ((cu)).
 - A create that throws before any write leaves no audit row or mail (slice 6, `unverified`).
 - The Migration README says of a refused create "with no batch made" (lost-answer follow-ups, `unverified`).
@@ -845,7 +858,7 @@ Documents, tests and tooling:
   reach a directory. No action owed.
 
 Review coverage: every repair round since the 2026-12-01 spend rule merged on gates and guard proofs and is
-recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) is running. The blind review of the phase
+recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned not clean; its confirmed findings are repaired (`8ebdbc07`), UNREVIEWED. The blind review of the phase
 3 merges since `e359aa12` (2026-11-12) has no recorded result (`unverified`).
 
 - Scripts that can leave a stopped pool (read, not run, by the promotion-fix agent 2026-12-03 at `9b2ddc83`;
@@ -887,9 +900,11 @@ apart (they collide on the harness's config file, (bo)).
 
 ### 8. In progress and queued
 
-As of `6f472a01`.
+As of `ef66da3b`.
 
-- IN FLIGHT (2026-12-03, after this file was cut): package V2 merged `1252bbb8` (app 2.37.80); its ONE review
+- DONE 2026-12-03, NOTHING IN FLIGHT: the repairs below merged as `8ebdbc07`, app 2.37.81 (`ef66da3b`); both
+  branches and worktrees removed after the content check. What was in flight, kept for the reader: package V2
+  merged `1252bbb8` (app 2.37.80); its ONE review
   returned NOT CLEAN - 2 HIGH, 7 MEDIUM, 3 LOW (`.agents/review/queue-v2-codex-2026-12-03.md`; the triage of
   each against the code is the last block of `.agents/review/reviewer-comparison.md`). Both HIGH are older
   than the package: Self-Service Groups decides a write on the page-opener's own right; Intune's Entra device
@@ -1137,7 +1152,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of the package V2 tip merged as `1252bbb8`: 13671 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `cd99a75c` (merged as `8ebdbc07`): 13712 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 734 passed, 0 failed, AGENT-RUN from a fresh shell on the promotion-fix tip `56ec39af` (merged as
   `97458486` with no code change on master in between). PSScriptAnalyzer counts on the two changed files equal
