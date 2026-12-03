@@ -2407,3 +2407,7 @@ OUTCOME, family H review, the admin pages (2026-12-03): the eleven admitted item
 (item 7's second half - naming the account read on a refusal at the first ask - left: it needs the shared
 piece). Gates on the merged tree at da6349df (13093 xUnit), MERGED a9e0758a, app 2.37.72. No further Codex pass
 (spend rule): recorded UNREVIEWED, not clean.
+
+OUTCOME, package Y review (2026-12-03): the eight admitted items repaired, none disputed. Gates on the merged
+tree at 0c4202db (13118 xUnit), MERGED aaebf99c, app 2.37.73. No further Codex pass (spend rule): recorded
+UNREVIEWED, not clean.
