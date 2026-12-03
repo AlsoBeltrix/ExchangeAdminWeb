@@ -305,16 +305,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module enablement save")
                 .Requiring("AdminSettings", "Authorization check failed.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // Every row of this save names the account that ask read (Unknown when it read none) and carries that
+            // account's address; every later ask of the save is held to the same account.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a28j. This save had no corrupt-store refusal: over a store that read as corrupt it wrote the
             // all-disabled fallback back for every module. The second check says the toggle came from the store.
@@ -465,16 +467,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a connection settings save")
                 .Requiring("AdminSettings", "Authorization check failed.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // Every row of this save and of the drain after it names the account that ask read (Unknown when it read
+            // none) and carries that account's address; every later ask of the save is held to the same account.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a28j. The fields are this page's load: blank when it could not read the connection, and three
             // blank fields pass validation as "clear the configuration". The disabled button was the only guard.

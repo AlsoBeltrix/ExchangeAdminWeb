@@ -367,6 +367,10 @@
         // fail-closed protection outcome, or exception) — but not on the trivial
         // ticket-invalid / auth-denied pre-gates. Set once those gates pass.
         var notifyAdmins = false;
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
 
         // One Graph delete per registered method, and the method count is known from the list the
         // operator is looking at. Opened HERE, above the try, rather than at the Graph call it used
@@ -402,11 +406,10 @@
             // it was refused and that nothing was attempted. A protected user's is an attempt against that user and is
             // announced to administrators; a refused permission, or one that could not be checked - which says so, in
             // the shared piece's words - is announced to nobody.
-            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
-            void RefusePermission(WriteRefusal refusal, string? refusedAccount = null)
+            void RefusePermission(WriteRefusal refusal)
             {
                 result = new MfaResetResult { Success = false, Message = refusal.Message };
-                Audit.LogMfaResetAction(refusedAccount ?? currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
+                Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, false, ticket,
                     errorDetail: refusal.Recorded,
                     methodTypes: refusal.OfTheTarget ? methodTypesBeforeReset : null,
                     extra: refusal.Extra());
@@ -416,9 +419,11 @@
             // Asked here first, so an operator who may not reset is refused before the user is looked up on their behalf
             // and they are told whether it is protected.
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                RefusePermission(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RefusePermission(firstAsk.Refusal);
                 return;
             }
 
@@ -459,7 +464,7 @@
                         _ => "Protection check unavailable.",
                     };
                     result = new MfaResetResult { Success = false, Message = reason };
-                    Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
+                    Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, false, ticket,
                         errorDetail: protection.Refusal switch
                         {
                             ProtectedPrincipalServicing.CloudUserRefusal.CheckFailed or ProtectedPrincipalServicing.CloudUserRefusal.NotFound => reason,
@@ -475,7 +480,7 @@
             {
                 Logger.LogWarning(ex, "Protected principal check failed for {Upn} — blocking as precaution", upn);
                 result = new MfaResetResult { Success = false, Message = $"Protection check error: {ex.Message}" };
-                Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
+                Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, false, ticket,
                     errorDetail: $"Protection check exception: {ex.Message}",
                     methodTypes: methodTypesBeforeReset);
                 return;
@@ -509,7 +514,7 @@
             // when it matters. A reset that did not remove every method - stopped part-way, or refused
             // a delete by Graph - is recorded as the failed reset it is, with what became of each method; one with a
             // method whose outcome is not known is filed Undetermined instead (OutcomeExtra).
-            Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, reset.Success, ticket,
+            Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, reset.Success, ticket,
                 errorDetail: reset.Success ? null : reset.Message,
                 removedCount: reset.RemovedCount,
                 totalMethods: reset.TotalMethods,
@@ -522,7 +527,7 @@
         catch (Exception ex)
         {
             result = new MfaResetResult { Success = false, Message = ex.Message };
-            Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
+            Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, false, ticket,
                 errorDetail: ex.Message,
                 methodTypes: methodTypesBeforeReset);
         }
@@ -554,7 +559,7 @@
                     if (couldNotBeConfirmed)
                         details["Outcome"] = "Could not be confirmed - a method may or may not have been removed";
 
-                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "MfaReset_Execute",
+                    await Email.SendAdminNotificationAsync(actor, actorAddress, "MfaReset_Execute",
                         completedOk, ticket, details,
                         completedOk ? null : completed?.Message,
                         outcomeUnknown: couldNotBeConfirmed);

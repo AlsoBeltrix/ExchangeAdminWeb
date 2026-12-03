@@ -517,6 +517,78 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         Assert.Contains("Nothing was written.", shown, StringComparison.Ordinal);
     }
 
+    // ---- every row and mail of a run names the account its first ask read, with that account's address -------------
+
+    // The page opened under one account and the run clicked under another, who is allowed: every account's row and the
+    // administrators' mail name the account that clicked.
+    [Fact]
+    public async Task AnAllowedRun_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        var page = PageFor(2);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "RunApply");
+
+        Assert.Equal(2, _dir.Calls.Count(call => call == StandInDirectory.WriteCall));
+        Assert.Equal(1, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the run's rows, allowed or refused, carry the
+    // address of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ARunWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        var page = PageFor(2);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Call(page, "RunApply");
+
+        Assert.Equal(allowed, _dir.Calls.Contains(StandInDirectory.WriteCall));
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The service's ask before the second account's write refuses after the circuit came to hold yet another account,
+    // or was revoked: the first account's row and the refusal both name the account that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(Withdrawals))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(bool byRevokingTheCircuit)
+    {
+        var page = PageFor(2);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        AtTheReRead(2, byRevokingTheCircuit ? _h.RevokeTheCircuit : () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid));
+
+        await Call(page, "RunApply");
+
+        Assert.Equal(1, _dir.Calls.Count(call => call == StandInDirectory.WriteCall));
+        var refused = _h.AuditRows().Single(row => Text(row, "result") == "Failed");
+        AssertRefusalRow(refused, byRevokingTheCircuit ? "Authorization" : WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the run writes as it would have, nothing escapes the handler, and
+    // its rows and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_WritesAsItWouldHave_AndNamesNoAccount()
+    {
+        var page = PageFor(2);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Call(page, "RunApply");
+
+        Assert.Equal(2, _dir.Calls.Count(call => call == StandInDirectory.WriteCall));
+        Assert.Equal(1, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
     // ---- the page --------------------------------------------------------------------------------------------------
 
     // Runs once, at the n-th re-read of an account.

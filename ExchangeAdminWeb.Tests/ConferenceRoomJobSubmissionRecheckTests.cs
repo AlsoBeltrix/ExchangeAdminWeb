@@ -274,6 +274,57 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         await RecheckBeforeWriteHarness.Call(_page!, control, job).WaitAsync(TimeSpan.FromSeconds(60));
     }
 
+    // ---- every row of a click names the account its first ask read, with that account's address ----
+
+    private const string OperatorAddress = "10.0.0.61";
+
+    // The page was opened under another account; the circuit has no address of its own, and each account has the address
+    // last seen for it.
+    private void NoCircuitAddress()
+    {
+        _r.ClientInfo.IpAddress = "Unknown";
+        _r.ClientInfo.StoreForUser(Name, OperatorAddress, "agent");
+        _r.ClientInfo.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+    }
+
+    // A job control or a bulk submission refused at its first ask carries the address of the account that ask read, not the
+    // page-opener's.
+    [Theory]
+    [InlineData("CancelJob")]
+    [InlineData("RemoveJob")]
+    [InlineData("ApplyFinderCsv")]
+    [InlineData("ApplyTypeCsv")]
+    public async Task ARefusalAtTheFirstAsk_WithNoCircuitAddress_CarriesTheAddressOfTheAccountTheAskRead(string click)
+    {
+        _stores.RemoveAccess();
+        NoCircuitAddress();
+
+        if (click is "CancelJob" or "RemoveJob")
+            await ControlTheJob(click, AJob(finished: click == "RemoveJob"), pageLoadName: ClickActorCases.Opener);
+        else
+            await Submit(click, pageLoadName: ClickActorCases.Opener);
+
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+        Assert.Equal(OperatorAddress, RecheckBeforeWriteHarness.Text(row, "ip"));
+    }
+
+    // A job control that is done is recorded under the account its first ask read, with that account's address.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AnAllowedJobControl_WithNoCircuitAddress_CarriesTheAddressOfTheAccountThatClicked(string control)
+    {
+        NoCircuitAddress();
+
+        await ControlTheJob(control, AJob(finished: control == "RemoveJob"), pageLoadName: ClickActorCases.Opener);
+
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+        Assert.Equal(OperatorAddress, RecheckBeforeWriteHarness.Text(row, "ip"));
+    }
+
     // ---- the harness ----
 
     private void AssertRefused(string apply, string said)

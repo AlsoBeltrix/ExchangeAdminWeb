@@ -189,6 +189,7 @@ public sealed class ConferenceRoomTicketPresenceTests : IDisposable
             RecheckBeforeWriteHarness.SignedIn(Operator, RecheckBeforeWriteHarness.OperatorSid)));
 
         SetProperty(page, "Audit", _audit);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetProperty(page, "Tickets", new TicketGate(serviceNow));
         SetProperty(page, "AuthStateProvider", authState);
         SetProperty(page, "AuthorizationService", _authorization);

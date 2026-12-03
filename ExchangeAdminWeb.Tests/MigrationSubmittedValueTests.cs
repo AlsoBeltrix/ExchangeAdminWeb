@@ -179,6 +179,7 @@ public sealed class MigrationSubmittedValueTests : IDisposable
     private RenderableMigration PageFor()
     {
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Email", _email);
         Set(page, "Progress", new RecordingProgress());
         return page;

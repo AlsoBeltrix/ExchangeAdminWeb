@@ -300,6 +300,112 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Unknown", Text(row, "user"));
     }
 
+    // ---- every row and mail of a click names the account its first ask read, with that account's address -----------
+
+    private const string ClickerSid = "S-1-5-21-1000-2000-3000-4004";
+
+    /// <summary>The unblock's own row: not the list refresh that follows a success.</summary>
+    private JsonElement UnblockRow() =>
+        Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders" && Text(r, "action") != "ListBlockedSenders");
+
+    // The page opened under one account and the unblock clicked under another, who is allowed: the row and the mail of
+    // the unblock name the account that clicked.
+    [Fact]
+    public async Task AnAllowedUnblock_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        _operator = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\clicked", ClickerSid);
+
+        await ConfirmUnblock(page);
+
+        Assert.True(UnblockWasSent(), "an allowed unblock was not sent");
+        var row = UnblockRow();
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("clicked", Text(row, "user"));
+        var mail = Assert.Single(_email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+        Assert.Equal("CONTOSO\\clicked", mail.GetArguments()[0]);
+    }
+
+    // With no circuit address, each of the two accounts with an address of its own: the unblock's row and mail, allowed or
+    // refused, carry the address of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AClickWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress);
+        _clientInfo.IpAddress = "Unknown";
+        _clientInfo.StoreForUser("CONTOSO\\opened-the-page", "10.0.0.7", "agent");
+        _clientInfo.StoreForUser("CONTOSO\\clicked", "10.0.0.8", "agent");
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        SetField(page, "clientIpAddress", "10.0.0.7");
+        _operator = readNoAccount
+            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\clicked")], "Negotiate"))
+            : RecheckBeforeWriteHarness.SignedIn("CONTOSO\\clicked", ClickerSid);
+        _mayUnblock = allowed;
+
+        await ConfirmUnblock(page);
+
+        Assert.Equal(allowed, UnblockWasSent());
+        var expected = readNoAccount ? "Unknown" : "10.0.0.8";
+        Assert.Equal(expected, Text(UnblockRow(), "ip"));
+        if (allowed)
+        {
+            var mail = Assert.Single(_email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+            Assert.Equal(expected, mail.GetArguments()[1]);
+        }
+    }
+
+    // A later ask of the same click refuses after the circuit came to hold yet another account: the refusal row names the
+    // account that clicked, with its address.
+    [Fact]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress, duringTheProtectionCheck: () =>
+        {
+            _operator = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\someone-else", "S-1-5-21-1000-2000-3000-5005");
+            _mayUnblock = false;
+        });
+        _clientInfo.IpAddress = "Unknown";
+        _clientInfo.StoreForUser("CONTOSO\\clicked", "10.0.0.8", "agent");
+        _clientInfo.StoreForUser("CONTOSO\\someone-else", "10.0.0.9", "agent");
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        _operator = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\clicked", ClickerSid);
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "an unblock was sent after the account changed");
+        var row = UnblockRow();
+        Assert.Equal("UnblockSender_Denied", Text(row, "action"));
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, "AccountChanged", foundAtRecheck: true);
+        Assert.Equal("clicked", Text(row, "user"));
+        Assert.Equal("10.0.0.8", Text(row, "ip"));
+    }
+
+    // A signed-in account whose name throws when read: the unblock completes as it would have, nothing escapes the
+    // handler, and its row names no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_UnblocksAsItWouldHave_AndTheRowNamesNoAccount()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        _operator = RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickerSid);
+
+        await ConfirmUnblock(page);
+
+        Assert.True(UnblockWasSent(), "an allowed unblock was not sent");
+        var row = UnblockRow();
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("Unknown", Text(row, "user"));
+        Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
+    }
+
     // ---- a protected sender, unblocked only by an operator who may service it ------------------------------------
 
     // The grant that let the unblock begin is an entry in the section-access store, read at every evaluation. An
@@ -571,12 +677,16 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Set(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         Set(page, "OperationTrace", _exchange.Trace);
         Set(page, "Logger", NullLogger<Page>.Instance);
+        Set(page, "ClientInfo", _clientInfo);
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "confirmAddress", Sender);
         SetField(page, "ticketNumber", Ticket);
         return page;
     }
+
+    /// <summary>The circuit's client info: its own address is the one the page read when it opened, unless a test says otherwise.</summary>
+    private readonly ClientInfoService _clientInfo = new() { IpAddress = "10.0.0.5" };
 
     private static void Set(Page page, string property, object? value) =>
         typeof(Page).GetProperty(property, PrivateInstance)!.SetValue(page, value);

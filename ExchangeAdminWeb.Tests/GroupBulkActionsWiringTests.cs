@@ -52,7 +52,7 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("GroupService.RemoveMemberAsync(", Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync("), StringComparison.Ordinal);
 
         Assert.Contains("await RemoveOneAsync(group, listed, ticket, sendAdminEmail: true,", Body(page, "private async Task RemoveMember(GroupMemberInfo listed)"), StringComparison.Ordinal);
-        Assert.Contains("RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup, (actor, actorAddress))", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -85,10 +85,10 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("const string action = \"GroupManagement_BulkRemoveMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
         // The detail is the summary's, or - for a batch the permission stopped part-way - what was written and what was not.
-        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(actor, actorAddress, action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
         // Never a hard-coded success on the batch event.
-        Assert.DoesNotContain("AuditBatch(action, group, ticket, true,", bulk, StringComparison.Ordinal);
+        Assert.DoesNotContain("AuditBatch(actor, actorAddress, action, group, ticket, true,", bulk, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("await AddOneAsync(group, memberLabel, selection?.DistinguishedName, ticket, sendAdminEmail: true,", Body(page, "private async Task AddMember()"), StringComparison.Ordinal);
         // The batch passes the resolution's DN exactly as the picker passes its held DN (AC8), and the objectGUID the
         // preview showed, which the add is bound to.
-        Assert.Contains("AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup, row.Match.ObjectGuid ?? \"\")", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup, row.Match.ObjectGuid ?? \"\",", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -195,9 +195,9 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"GroupManagement_BulkAddMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(actor, actorAddress, action, group, ticket, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
-        Assert.DoesNotContain("AuditBatch(action, group, ticket, true,", bulk, StringComparison.Ordinal);
+        Assert.DoesNotContain("AuditBatch(actor, actorAddress, action, group, ticket, true,", bulk, StringComparison.Ordinal);
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(bulk, "Email.SendAdminNotificationAsync("));
     }
@@ -250,7 +250,7 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("GroupService.RemoveListedMemberAsync(", Body(page, "private async Task<BulkRowOutcome> RemoveOneAsync("), StringComparison.Ordinal);
 
         Assert.Contains("await RemoveOneAsync(group, member, sendAdminEmail: true,", Body(page, "private async Task RemoveListedMember(GroupMember member)"), StringComparison.Ordinal);
-        Assert.Contains("RemoveOneAsync(group, row, sendAdminEmail: false, permission)", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("RemoveOneAsync(group, row, sendAdminEmail: false, permission, (actor, actorAddress))", Body(page, "private async Task RemoveSelectedAsync()"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -282,9 +282,9 @@ public class GroupBulkActionsWiringTests
         Assert.Contains("const string action = \"SelfServiceGroups_BulkRemoveMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
         // The detail is the summary's, or - for a batch the permission stopped part-way - what was written and what was not.
-        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(actor, actorAddress, action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
-        Assert.DoesNotContain("AuditBatch(action, group, true,", bulk, StringComparison.Ordinal);
+        Assert.DoesNotContain("AuditBatch(actor, actorAddress, action, group, true,", bulk, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public class GroupBulkActionsWiringTests
         // The affected-member notification is per row and NOT behind the admin-email flag: it
         // goes to a different recipient each time (plan D1).
         Assert.Contains("if (outcome.NotifyAffectedUser)", one, StringComparison.Ordinal);
-        Assert.Contains("Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, currentUser, false)", one, StringComparison.Ordinal);
+        Assert.Contains("Email.SendGroupMembershipUserNotificationAsync(outcome.AffectedMemberEmail!, group.Name, actor, false)", one, StringComparison.Ordinal);
         var iFlag = one.IndexOf("if (sendAdminEmail)", StringComparison.Ordinal);
         var iNotify = one.IndexOf("if (outcome.NotifyAffectedUser)", StringComparison.Ordinal);
         Assert.True(iNotify > iFlag, "The affected-user notification must follow the sendAdminEmail block.");
@@ -406,7 +406,7 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("await ChangeOneAsync(group, identity, operation, sendAdminEmail: true,", Body(page, "private async Task ChangeMember(MembershipOperation operation, string? explicitIdentity = null)"), StringComparison.Ordinal);
         // The batch commits by the resolved user's UPN (sAMAccountName fallback), Add only (AC8).
-        Assert.Contains("ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission)", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
+        Assert.Contains("ChangeOneAsync(group, IdentityOf(row.Match!), MembershipOperation.Add, sendAdminEmail: false, permission, (actor, actorAddress))", Body(page, "private async Task AddResolvedAsync()"), StringComparison.Ordinal);
         Assert.Contains("private static string IdentityOf(BulkIdentityList.Candidate match)", page, StringComparison.Ordinal);
         Assert.Contains("!string.IsNullOrWhiteSpace(match.UserPrincipalName) ? match.UserPrincipalName : (match.SamAccountName ?? \"\")", page, StringComparison.Ordinal);
     }
@@ -437,9 +437,9 @@ public class GroupBulkActionsWiringTests
 
         Assert.Contains("const string action = \"SelfServiceGroups_BulkAddMembers\";", bulk, StringComparison.Ordinal);
         Assert.Contains("var summary = BulkOutcomeSummary.Of(outcomes);", bulk, StringComparison.Ordinal);
-        Assert.Contains("AuditBatch(action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
+        Assert.Contains("AuditBatch(actor, actorAddress, action, group, summary.Success, errorDetail, summary.Requested, summary.Done, summary.NotDone, summary.MemberLines,", bulk, StringComparison.Ordinal);
         Assert.Contains("? summary.ErrorDetail", bulk, StringComparison.Ordinal);
-        Assert.DoesNotContain("AuditBatch(action, group, true,", bulk, StringComparison.Ordinal);
+        Assert.DoesNotContain("AuditBatch(actor, actorAddress, action, group, true,", bulk, StringComparison.Ordinal);
         Assert.Contains("sendAdminEmail: false", bulk, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(bulk, "Email.SendAdminNotificationAsync("));
 

@@ -513,6 +513,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         Inject(page, "Progress", _progress);
         var logger = typeof(NullLogger<>).MakeGenericType(page.GetType()).GetField("Instance")!.GetValue(null)!;
         Inject(page, "Logger", logger);
+        Inject(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", "10.0.0.5");
     }

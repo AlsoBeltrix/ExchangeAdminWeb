@@ -46,6 +46,9 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
     private readonly CircuitRevocation _revocation = new();
     private ClaimsPrincipal _current = Operator(JobAuthorizationStores.GroupSid);
 
+    // The circuit's client info, as the page is handed it: its own address is the one the page read when it opened.
+    private readonly ClientInfoService _clientInfo = new() { IpAddress = "10.0.0.5" };
+
     public MessageTraceDetailSubmissionRecheckTests()
     {
         var config = new ConfigurationBuilder()
@@ -300,6 +303,116 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         Assert.Equal("Success", Text(row, "result"));
     }
 
+    // ---- every row of a submission names the account its first ask read, with that account's address ----
+
+    private const string AsmithAddress = "10.0.0.41";
+    private const string JdoeAddress = "10.0.0.42";
+
+    // The circuit has no address of its own; each account has the address last seen for it.
+    private void NoCircuitAddress()
+    {
+        _clientInfo.IpAddress = "Unknown";
+        _clientInfo.StoreForUser("EXAMPLE\\asmith", AsmithAddress, "agent");
+        _clientInfo.StoreForUser("EXAMPLE\\jdoe", JdoeAddress, "agent");
+    }
+
+    private void AssertTheRowNames(string user, string address)
+    {
+        var row = Assert.Single(AuditRows());
+        Assert.Equal(user, Text(row, "user"));
+        Assert.Equal(address, Text(row, "ip"));
+    }
+
+    // The page opened under jdoe and the submission clicked under asmith, who is allowed: the row names asmith and
+    // carries the circuit's address, or, with none, the address last seen for asmith - never jdoe's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAllowedSubmission_ClickedUnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(bool noCircuitAddress)
+    {
+        var page = OpenedPage();
+        if (noCircuitAddress)
+            NoCircuitAddress();
+        _current = Operator(JobAuthorizationStores.GroupSid, "EXAMPLE\\asmith", OtherAccountSid);
+
+        await Submit(page);
+
+        Assert.Single(_repository.GetActive());
+        Assert.Equal("Success", Text(Assert.Single(AuditRows()), "result"));
+        AssertTheRowNames("asmith", noCircuitAddress ? AsmithAddress : "10.0.0.5");
+    }
+
+    // With no circuit address: a submission refused at its first ask carries the address of the account that ask read; one
+    // that read no account says Unknown - never the page-opener's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_WithNoCircuitAddress_CarriesTheAddressOfTheAccountTheAskRead(bool readNoAccount)
+    {
+        var page = OpenedPage();
+        NoCircuitAddress();
+        if (readNoAccount)
+        {
+            _current = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\asmith")], "Negotiate"));
+        }
+        else
+        {
+            _current = Operator(JobAuthorizationStores.GroupSid, "EXAMPLE\\asmith", OtherAccountSid);
+            _stores.Allow(Search, OtherSid);
+        }
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        AssertTheRowNames(readNoAccount ? "Unknown" : "asmith", readNoAccount ? "Unknown" : AsmithAddress);
+    }
+
+    // The send's ask refuses because the circuit came to hold another account once the first ask had read asmith: the
+    // refusal is recorded under asmith, with asmith's address, and nothing is queued.
+    [Fact]
+    public async Task ARefusalAtTheSend_AfterTheAccountChanged_IsRecordedUnderTheAccountThatClicked()
+    {
+        var page = OpenedPage();
+        NoCircuitAddress();
+        _current = Operator(JobAuthorizationStores.GroupSid, "EXAMPLE\\asmith", OtherAccountSid);
+        Set(page, "AuthorizationService", new AfterTheFirstAsk(_stores.Policies(),
+            () => _current = Operator(JobAuthorizationStores.GroupSid), firstAskPolicies: 0));
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        var row = Assert.Single(AuditRows());
+        Assert.Equal(WriteRefusal.AccountChangedStep, Text(row, "refusedAt"));
+        AssertTheRowNames("asmith", AsmithAddress);
+    }
+
+    // A signed-in account whose name throws when read: the submission completes as it would have, nothing escapes the
+    // handler, and its row names no account rather than the page-opener. Every policy is granted by a stand-in that reads
+    // nothing of the principal, since the application's own handler reads the operator's name itself, inside the ask.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_SubmitsAsItWouldHave_AndNamesNoAccount()
+    {
+        var page = OpenedPage();
+        _current = new ClaimsPrincipal(new NameThrowingIdentity(
+            [new Claim(ClaimTypes.PrimarySid, OtherAccountSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)]));
+        var granting = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        granting.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()));
+        Set(page, "AuthorizationService", granting);
+
+        await Submit(page);
+
+        Assert.Single(_repository.GetActive());
+        Assert.True(Field<bool>(page, "emailJobSubmitted"));
+        Assert.Equal("Success", Text(Assert.Single(AuditRows()), "result"));
+        AssertTheRowNames("Unknown", "10.0.0.5");
+    }
+
+    private sealed class NameThrowingIdentity(IEnumerable<Claim> claims) : ClaimsIdentity(claims, "test")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
     /// <summary>A progress channel whose activities throw when they are completed as a success; everything else is the real channel's.</summary>
     private sealed class CompletionThrowingProgress : IActivityProgress
     {
@@ -378,6 +491,7 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         Set(page, "BulkJobs", _queue);
         Set(page, "SectionAccess", _stores.Sections);
         Set(page, "Audit", _audit);
+        Set(page, "ClientInfo", _clientInfo);
         Set(page, "Progress", new ActivityProgressService());
         SetField(page, "operatorPrincipal", pageLoad ?? _current);
         SetField(page, "authChecked", true);

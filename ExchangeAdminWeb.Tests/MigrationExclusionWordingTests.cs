@@ -92,6 +92,7 @@ public sealed class MigrationExclusionWordingTests : IDisposable
     {
         var email = _exchange.Email();
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Email", email);
         Field("tabIndex").SetValue(page, 1);
         Field("bulkResult").SetValue(page, Eligible(Protected, Unverified, Clear));
@@ -118,6 +119,7 @@ public sealed class MigrationExclusionWordingTests : IDisposable
     {
         var email = _exchange.Email();
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Email", email);
         Field("singleResult").SetValue(page, new MigrationEligibilityResult { EmailAddress = Unverified, Status = MigrationStatus.Eligible });
         Field("singleTicketNumber").SetValue(page, "INC0007");
@@ -155,6 +157,7 @@ public sealed class MigrationExclusionWordingTests : IDisposable
         const string Batch = "Wave_12";
         _exchange.Failures["Get-MigrationUser"] = Refused("the mailbox query was refused");
         var page = _exchange.Page(_exchange.Service());
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Field("tabIndex").SetValue(page, 2);
         Field("batchesLoaded").SetValue(page, true);
         Field("canManage").SetValue(page, true);

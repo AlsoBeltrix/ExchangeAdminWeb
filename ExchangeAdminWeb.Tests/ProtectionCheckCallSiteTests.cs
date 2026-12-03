@@ -38,7 +38,7 @@ public sealed class ProtectionCheckCallSiteTests
             "_protectedPrincipals.BeginCheck(member)", "CheckProtectedAsync(member, actingUser)" },
         // S4c Group Management page: a confirmed batch's members, one operation.
         { "Components/Pages/GroupManagement.razor", "private async Task RemoveSelectedAsync()",
-            "DirectoryReadOperation.Begin()", "RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup)" },
+            "DirectoryReadOperation.Begin()", "RemoveOneAsync(group, row, ticket, sendAdminEmail: false, permission, boundGroup, (actor, actorAddress))" },
         { "Components/Pages/GroupManagement.razor", "private async Task AddResolvedAsync()",
             "DirectoryReadOperation.Begin()", "AddOneAsync(group, row.Line.Text, row.Match!.DistinguishedName, ticket, sendAdminEmail: false, permission, boundGroup, row.Match.ObjectGuid" },
         // S5 Emergency Disable: the lookup's resolution and its check (the disable's own re-check is one check of its own).

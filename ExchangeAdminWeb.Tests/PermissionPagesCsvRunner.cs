@@ -77,7 +77,8 @@ internal static class PermissionPagesCsvRunner
         Set("Validator", validator);
         Set("Audit", h.Audit);
         Set("Email", email);
-        Set("ClientInfo", new ClientInfoService());
+        // The circuit's own address is the one the page read when it opened.
+        Set("ClientInfo", new ClientInfoService { IpAddress = ip });
         Set("Logger", mailbox ? NullLogger<MailboxPermissions>.Instance : NullLogger<CalendarPermissions>.Instance);
         Set("Progress", new ActivityProgressService());
         Set(mailbox ? "MailboxService" : "CalendarService", service);

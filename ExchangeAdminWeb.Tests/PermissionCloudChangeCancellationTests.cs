@@ -626,6 +626,74 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
             Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>());
     }
 
+    // ---- every row and mail of a click names the account its first ask read, with that account's address ----
+
+    // The page opened under another account and the change clicked under jdoe, who is allowed: the record, the
+    // administrators' mail and the two notices name jdoe, and the record and the mail carry the circuit's address - or, with
+    // none, the address last seen for jdoe, never the page-opener's.
+    [Theory]
+    [InlineData(MailboxPage, false)]
+    [InlineData(MailboxPage, true)]
+    [InlineData(CalendarPage, false)]
+    [InlineData(CalendarPage, true)]
+    public async Task AnAllowedChange_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked(string page, bool noCircuitAddress)
+    {
+        if (page == CalendarPage)
+            _h.HoldsACalendarEntry(Other);
+        var component = SubmitPage(page, grant: true, new RecordingProgress(), CloudService(page, _h.Pool));
+        var expectedAddress = OpenedByAnotherAccount(component, noCircuitAddress);
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.True(Assert.IsType<PermissionResult>(GetField(component, "result")).Success);
+        ClickActorCases.AssertEveryRecordNames(_h.AuditRows(), _email!, Logon, expectedAddress);
+        await _email!.Received(1).SendUserNotificationAsync(Other, Arg.Any<string>(), Logon, Arg.Any<string>(), Arg.Any<bool>());
+        await _email!.Received(1).SendOwnerNotificationAsync(Target, Other, Logon, Arg.Any<string>(), Arg.Any<bool>());
+    }
+
+    // A signed-in account whose name throws when read: the change - a removal, which runs no self-grant check of the name -
+    // completes as it would have, nothing escapes the handler, and its record and mail name no account rather than the
+    // page-opener.
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public async Task AnAccountWhoseNameThrows_ChangesAsItWouldHave_AndNamesNoAccount(string page)
+    {
+        if (page == CalendarPage)
+            _h.HoldsACalendarEntry(Other);
+        var component = SubmitPage(page, grant: false, new RecordingProgress(), CloudService(page, _h.Pool));
+        var address = OpenedByAnotherAccount(component, noCircuitAddress: false);
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(
+            new ClaimsPrincipal(new NameThrowingIdentity(_jdoe.FindFirst(ClaimTypes.PrimarySid)!.Value))));
+        Set(component, "AuthStateProvider", auth);
+
+        await SubmitSingle(component).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        var shown = Assert.IsType<PermissionResult>(GetField(component, "result"));
+        Assert.True(shown.Success, shown.Message);
+        ClickActorCases.AssertEveryRecordNames(_h.AuditRows(), _email!, null, address);
+    }
+
+    // The page opened under another account; the circuit's address is its own, or it has none and each account has the
+    // address last seen for it. Answers the address a record of jdoe's click carries.
+    private static string OpenedByAnotherAccount(ComponentBase component, bool noCircuitAddress)
+    {
+        var info = new ClientInfoService { IpAddress = noCircuitAddress ? "Unknown" : ClickActorCases.CircuitAddress };
+        info.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+        info.StoreForUser(Logon, JdoeAddress, "agent");
+        Set(component, "ClientInfo", info);
+        SetField(component, "currentUser", ClickActorCases.Opener);
+        SetField(component, "clientIpAddress", noCircuitAddress ? ClickActorCases.OpenerAddress : ClickActorCases.CircuitAddress);
+        return noCircuitAddress ? JdoeAddress : ClickActorCases.CircuitAddress;
+    }
+
+    private const string JdoeAddress = "10.0.0.31";
+
+    private sealed class NameThrowingIdentity(string accountSid) : ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, accountSid)], "Negotiate")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
     /// <summary>Every mail the page asked to send: to the administrators, to the user, to the mailbox owner.</summary>
     private IReadOnlyList<string> Notifications() =>
         _email!.ReceivedCalls().Select(c => c.GetMethodInfo().Name)
@@ -675,6 +743,7 @@ public sealed class PermissionCloudChangeCancellationTests : IDisposable
         Set(component, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, Substitute.For<IHttpClientFactory>())));
         Set(component, "Validator", _h.NothingProtectedValidator(ExchangeKnowsTheTargetAndTheOperator()));
         Set(component, "Audit", _h.Audit);
+        Set(component, "ClientInfo", new ClientInfoService());
         Set(component, "Email", _email);
         Set(component, "Progress", progress);
         SetField(component, "currentUser", Logon);

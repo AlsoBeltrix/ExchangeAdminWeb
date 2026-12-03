@@ -222,6 +222,147 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Empty(Mails());
     }
 
+    // ---- every row and notice of a click names the account its first ask read, with that account's address -----------
+
+    /// <summary>
+    /// The page opened under one account, the circuit holding another now, as <see cref="ClickActorCases"/> sets them. Set
+    /// here, through the page's own type: the drawn page these tests use is a subclass, whose base's fields the shared
+    /// helper's lookup does not see.
+    /// </summary>
+    private void OpenedByAnotherAccount(Page page, bool noCircuitAddress = false)
+    {
+        SetField(page, "currentUser", ClickActorCases.Opener);
+        SetField(page, "clientIpAddress", noCircuitAddress ? ClickActorCases.OpenerAddress : ClickActorCases.CircuitAddress);
+        if (noCircuitAddress)
+        {
+            _pageClientInfo.IpAddress = "Unknown";
+            _pageClientInfo.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+            _pageClientInfo.StoreForUser(ClickActorCases.Clicker, ClickActorCases.ClickerAddress, "agent");
+            _pageClientInfo.StoreForUser(ClickActorCases.Other, ClickActorCases.OtherAddress, "agent");
+        }
+
+        _pageOperator = RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid);
+    }
+
+    /// <summary>There is a row, and every row and notice of the click names the account (Unknown when null) and carries the address.</summary>
+    private void AssertEveryRecordNames(string? account, string address)
+    {
+        var rows = AuditRows(_h.Root);
+        Assert.NotEmpty(rows);
+        foreach (var row in rows)
+        {
+            Assert.Equal(account is null ? "Unknown" : ClickActorCases.RowUser(account), Text(row, "user"));
+            Assert.Equal(address, Text(row, "ip"));
+        }
+
+        foreach (var notice in _email.ReceivedCalls().Where(call => call.GetMethodInfo().Name is nameof(EmailService.SendModuleNotificationAsync)
+                     or nameof(EmailService.SendAdminNotificationAsync)))
+        {
+            var arguments = notice.GetArguments();
+            var (named, at) = notice.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync) ? (1, 2) : (0, 1);
+            Assert.Equal(account ?? "Unknown", arguments[named]);
+            Assert.Equal(address, arguments[at]);
+        }
+    }
+
+    private void StageASignOut(Page page, string handler)
+    {
+        if (handler != "SignOutAgain")
+            return;
+        SetField(page, "signOutPlan", "what confirming will do");
+        SetField(page, "signOutShown", Field<CloudLookup>(page, "cloudShown"));
+    }
+
+    // The page opened under one account and each handler clicked under another, who is allowed: every row and notice
+    // names the account that clicked, with the circuit's address.
+    [Theory]
+    [InlineData("ExecuteDisable")]
+    [InlineData("CheckSignOutAgain")]
+    [InlineData("SignOutAgain")]
+    public void AnAllowedClick_UnderAnotherAccount_IsRecordedAndNoticedUnderTheAccountThatClicked(string handler)
+    {
+        var page = PageFor();
+        OpenedByAnotherAccount(page);
+        StageASignOut(page, handler);
+
+        RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
+
+        if (handler == "ExecuteDisable")
+        {
+            Assert.True(Field<EmergencyDisableResult>(page, "disableResult")!.DisabledOnPremises);
+            Assert.NotEmpty(Mails());
+        }
+
+        AssertEveryRecordNames(ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: a click, allowed or refused at its first ask,
+    // carries the address of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData("ExecuteDisable", true, false)]
+    [InlineData("CheckSignOutAgain", true, false)]
+    [InlineData("SignOutAgain", true, false)]
+    [InlineData("ExecuteDisable", false, false)]
+    [InlineData("SignOutAgain", false, true)]
+    public void AClickWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string handler, bool allowed, bool readNoAccount)
+    {
+        var page = PageFor(authorized: allowed);
+        OpenedByAnotherAccount(page, noCircuitAddress: true);
+        if (readNoAccount)
+            _pageOperator = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, ClickActorCases.Clicker)], "Negotiate"));
+        StageASignOut(page, handler);
+
+        RunWithChangeWhileSuspended(() => Call(page, handler), () => { });
+
+        Assert.Equal(allowed && handler == "ExecuteDisable", _directoryCalls.Any(call => call.StartsWith("Set-", StringComparison.Ordinal)));
+        AssertEveryRecordNames(readNoAccount ? null : ClickActorCases.Clicker, readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The ask before a later write of the disable refuses after the circuit came to hold yet another account, or was
+    // marked revoked: the run's rows and its notice name the account that clicked, with its address.
+    [Theory]
+    [InlineData(Withdrawal.AccountChanged)]
+    [InlineData(Withdrawal.CircuitMarked)]
+    public void ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(Withdrawal how)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = SixWriteDisable(circuit);
+        OpenedByAnotherAccount(page, noCircuitAddress: true);
+        _atStep = next =>
+        {
+            if (next != "LockdownMove")
+                return;
+            if (how == Withdrawal.AccountChanged)
+                _pageOperator = RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Other, ClickActorCases.OtherSid);
+            else
+                Withdraw(circuit, how);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Contains(result.Steps, row => row.Step == "LockdownMove" && row.Status == EmergencyDisableService.NotMadeStatus && row.Detail == CauseOf(how));
+        var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
+        Assert.Equal(RefusedAtOf(how), Text(closing, "refusedAt"));
+        AssertEveryRecordNames(ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the disable is made as it would have been, nothing escapes the
+    // handler, and its rows and notices name no account rather than the page-opener.
+    [Fact]
+    public void AnAccountWhoseNameThrows_DisablesAsItWouldHave_AndNamesNoAccount()
+    {
+        var page = PageFor();
+        OpenedByAnotherAccount(page);
+        _pageOperator = RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.True(Field<EmergencyDisableResult>(page, "disableResult")!.DisabledOnPremises);
+        Assert.NotEmpty(Mails());
+        AssertEveryRecordNames(null, ClickActorCases.CircuitAddress);
+    }
+
     // Withdrawn before the run goes on record: the ask before the begun row refuses. Nothing is written, no begun row is
     // left, and it is recorded and said as a disable refused before any write: its refusal row, no notice.
     [Fact]

@@ -96,6 +96,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
     private async Task Run(string handler, MigrationService service, params string[] batches)
     {
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", new RecordingProgress());
         switch (handler)
         {
@@ -182,6 +183,7 @@ public sealed class MigrationThrownWriteAuditTests : IDisposable
 
         var service = afterTheCommand ? _exchange.Service() : _exchange.Service(connects: false);
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", new RecordingProgress());
         var email = _exchange.Email();
         Set(page, "Email", email);

@@ -570,6 +570,10 @@
             $"Saving {changeCount} attribute change(s) for {saveTarget}",
             ActivitySize.Steps(2));
 
+        // The account every row and notice of this save names, and the address beside it: the page's own until the first
+        // ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // The ticket is checked here, behind the button: SaveAsync has no ticket step. A refusal comes before
@@ -594,13 +598,15 @@
                 .Requiring("ADAttributeEditor", "Authorization denied.");
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 operationResult = (false, firstAsk.Refusal.Message);
                 // This first check stays here because the page holds the principal, so the page records its
                 // refusal: SaveAsync is never reached. The row names the account this ask read, not the one that
                 // opened the page.
-                EditorService.LogSaveRefused(target, firstAsk.AccountRead ?? "Unknown", clientIpAddress, ticket, firstAsk.Refusal.RefusedAt, firstAsk.Refusal.Message);
+                EditorService.LogSaveRefused(target, actor, actorAddress, ticket, firstAsk.Refusal.RefusedAt, firstAsk.Refusal.Message);
                 return;
             }
 
@@ -615,7 +621,7 @@
             if (levelRefusal is not null)
             {
                 operationResult = (false, levelRefusal.Message);
-                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, levelRefusal.RefusedAt, levelRefusal.Message);
+                EditorService.LogSaveRefused(target, actor, actorAddress, ticket, levelRefusal.RefusedAt, levelRefusal.Message);
                 return;
             }
 
@@ -628,7 +634,7 @@
             // SaveAsync never returns. The one result it does not announce is its own refusal of the
             // permission re-check, which it records as the refusal above is recorded.
             activity.Step("writing the attributes to Active Directory and notifying administrators");
-            var result = await EditorService.SaveAsync(target, proposedValues, currentUser, clientIpAddress, ticket,
+            var result = await EditorService.SaveAsync(target, proposedValues, actor, actorAddress, ticket,
                 actingUser: editingOperator,
                 permission,
                 maxLevel: saveMaxLevel);
@@ -681,9 +687,9 @@
             // aud-a28g. The record for an exception SaveAsync did not return - it records every result
             // it does return, so this is never a second record for one attempt. Not a refusal: the
             // write may have been reached.
-            EditorService.LogSaveFailed(target, currentUser, clientIpAddress, ticket, ex.Message);
+            EditorService.LogSaveFailed(target, actor, actorAddress, ticket, ex.Message);
             // The page's one remaining notice: an exception, which SaveAsync never returns.
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "ADAttributeEditor_Update", false, ticket, new Dictionary<string, string> { ["Target"] = target.UserPrincipalName }, ex.Message); } catch { }
+            try { await Email.SendAdminNotificationAsync(actor, actorAddress, "ADAttributeEditor_Update", false, ticket, new Dictionary<string, string> { ["Target"] = target.UserPrincipalName }, ex.Message); } catch { }
         }
         finally
         {

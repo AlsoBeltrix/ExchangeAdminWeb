@@ -152,6 +152,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Logger", NullLogger<GmPage>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         await Invoke(page, "SelectGroup", Finance);
@@ -384,6 +385,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", NullLogger<SsgPage>.Instance);
         SetProperty(page, "Progress", _progress);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\owner");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "callerSid", "S-1-5-21-1000-2000-3000-1001");
@@ -484,6 +486,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Email", h.Email);
         SetProperty(page, "Logger", NullLogger<AePage>.Instance);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", @"EXAMPLE\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", Ticket);
@@ -551,6 +554,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<LicPage>.Instance);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "ticketNumber", Ticket);

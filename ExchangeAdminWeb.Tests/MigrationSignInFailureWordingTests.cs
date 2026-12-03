@@ -60,6 +60,7 @@ public sealed class MigrationSignInFailureWordingTests : IDisposable
     {
         var service = _exchange.Service(connects: false);
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", _progress);
         string shown;
         string? activity;

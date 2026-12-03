@@ -254,6 +254,121 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Equal(readNoAccount ? "Unknown" : "someone-else", Text(record, "user"));
     }
 
+    // ---- every record of an undo after its first ask names the account that ask read, with that account's address ----
+
+    /// <summary>
+    /// The click reads <see cref="ClickActorCases.Opener"/> first, and every read after it - the undo's first ask's and
+    /// the module's - the operator the circuit holds then, <see cref="ClickActorCases.Clicker"/> to begin with. With
+    /// <paramref name="noCircuitAddress"/>, the circuit has no address of its own and each account the address last seen
+    /// for it.
+    /// </summary>
+    private ClientInfoService ClickedUnderAnotherAccount(Page page, bool noCircuitAddress = false)
+    {
+        var clientInfo = new ClientInfoService { IpAddress = Ip };
+        if (noCircuitAddress)
+        {
+            clientInfo.IpAddress = "Unknown";
+            clientInfo.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+            clientInfo.StoreForUser(ClickActorCases.Clicker, ClickActorCases.ClickerAddress, "agent");
+            clientInfo.StoreForUser(ClickActorCases.Other, ClickActorCases.OtherAddress, "agent");
+        }
+
+        SetProperty(page, "ClientInfo", clientInfo);
+        _operator = SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid);
+        var reads = 0;
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(
+            Interlocked.Increment(ref reads) == 1 ? SignedIn(ClickActorCases.Opener, "S-1-5-21-1000-2000-3000-6006") : _operator)));
+        SetProperty(page, "AuthStateProvider", authState);
+        return clientInfo;
+    }
+
+    /// <summary>A signed-in principal of <paramref name="account"/> holding the module's access group, as the harness' operator does.</summary>
+    private static ClaimsPrincipal SignedIn(string account, string accountSid) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, account), new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.Role, AttributeEditorHarness.OperatorSid)],
+        "TestAuth"));
+
+    /// <summary>There is a record, and every record and notice names the account and carries the address.</summary>
+    private void AssertEveryRecordNames(string account, string address)
+    {
+        var records = _h.AuditEvents();
+        Assert.NotEmpty(records);
+        foreach (var record in records)
+        {
+            Assert.Equal(ClickActorCases.RowUser(account), Text(record, "user"));
+            Assert.Equal(address, Text(record, "ip"));
+        }
+
+        foreach (var notice in _h.Notices)
+        {
+            Assert.Equal(account, notice.PerformedBy);
+            Assert.Equal(address, notice.Ip);
+        }
+    }
+
+    // The click read one account and its first ask another, who is allowed: the reversal's record and notice name the
+    // account the ask read; with no circuit address, they carry that account's own address, never the first one's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAllowedUndo_IsRecordedAndAnnouncedUnderTheAccountItsFirstAskRead_WithThatAccountsAddress(bool noCircuitAddress)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        ClickedUnderAnotherAccount(page, noCircuitAddress);
+
+        await ExecuteUndo(page);
+
+        Assert.StartsWith("Undo completed successfully.", Field<string?>(page, "undoSuccess"), StringComparison.Ordinal);
+        Assert.Single(_h.Ad.Sets);
+        Assert.NotEmpty(_h.Notices);
+        AssertEveryRecordNames(ClickActorCases.Clicker, noCircuitAddress ? ClickActorCases.ClickerAddress : Ip);
+    }
+
+    // With no circuit address, an undo refused at its first ask carries the address of the account that ask read.
+    [Fact]
+    public async Task AnUndoRefusedAtItsFirstAsk_WithNoCircuitAddress_CarriesTheAddressOfTheAccountTheAskRead()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        ClickedUnderAnotherAccount(page, noCircuitAddress: true);
+        _denied.Add("UndoAuditedActions");
+
+        await ExecuteUndo(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("Authorization", Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
+        AssertEveryRecordNames(ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // The module's ask before the write refuses after the circuit came to hold yet another account, or was revoked: the
+    // refusal is recorded under the account the undo's first ask read, with its address.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheModulesAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountTheFirstAskRead(bool byRevokingTheCircuit)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        ClickedUnderAnotherAccount(page, noCircuitAddress: true);
+        var pin = _h.Ad.RootDseHost;
+        _h.Ad.RootDseHost = server =>
+        {
+            if (byRevokingTheCircuit)
+                RevokeTheCircuit();
+            else
+                _operator = SignedIn(ClickActorCases.Other, ClickActorCases.OtherSid);
+            return pin(server);
+        };
+
+        await ExecuteUndo(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        var undo = Assert.Single(_h.AuditEvents());
+        Assert.Equal(byRevokingTheCircuit ? WriteRefusal.AuthorizationStep : WriteRefusal.AccountChangedStep, Text(undo, "refusedAt"));
+        AssertEveryRecordNames(ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
     [Theory]
     [InlineData("EventLog")]
     [InlineData("UndoAuditedActions")]

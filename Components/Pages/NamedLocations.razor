@@ -386,6 +386,10 @@
         using var activity = Progress.Begin(
             "Named Locations", $"{action} {auditTarget}", ActivitySize.Unknown);
 
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // What the write is allowed on, stated once. Asked here first, so an operator without it is refused before
@@ -395,13 +399,12 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a named location write")
                 .Requiring("NamedLocations", "Authorization denied.", "Authorization denied");
 
-            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
-            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
+            void RefuseAs(WriteRefusal refusal)
             {
                 operationResult = new NamedLocationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket,
+                    Audit.LogModuleAction(actor, actorAddress, action, "NamedLocations", auditTarget, false, ticket,
                         refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -411,9 +414,11 @@
             }
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -421,7 +426,7 @@
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new NamedLocationResult { Success = false, Message = ticketRefusal };
-                AuditTicketRefusal(action, auditTarget, ticket, ticketRefusal);
+                AuditTicketRefusal(actor, actorAddress, action, auditTarget, ticket, ticketRefusal);
                 return;
             }
 
@@ -461,14 +466,14 @@
             // A write whose outcome is not known is filed and mailed as that - Undetermined, NOT CONFIRMED - never as failed.
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, result.Success, ticket,
+                Audit.LogModuleAction(actor, actorAddress, action, "NamedLocations", auditTarget, result.Success, ticket,
                     result.Success ? null : result.Message, filedAs: FiledAs(result));
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action}", action); }
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, result.Success, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, action, result.Success, ticket,
                     new Dictionary<string, string> { ["Location"] = auditTarget }, result.Success ? null : result.Message,
                     outcomeUnknown: result.OutcomeUnknown);
             }
@@ -488,13 +493,13 @@
             Logger.LogError(ex, "Failed to save named location");
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket, ex.Message);
+                Audit.LogModuleAction(actor, actorAddress, action, "NamedLocations", auditTarget, false, ticket, ex.Message);
             }
             catch (Exception auditEx)
             {
                 Logger.LogError(auditEx, "Audit failed for {Action}", action);
             }
-            try { await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket, new Dictionary<string, string> { ["Location"] = auditTarget }, ex.Message); } catch { }
+            try { await Email.SendAdminNotificationAsync(actor, actorAddress, action, false, ticket, new Dictionary<string, string> { ["Location"] = auditTarget }, ex.Message); } catch { }
         }
         finally
         {
@@ -526,6 +531,9 @@
         using var activity = Progress.Begin(
             "Named Locations", $"Deleting {target}", ActivitySize.Unknown);
 
+        // As SaveLocation: the account and address every row and mail of this click carry.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // As SaveLocation: stated once, asked before the ticket lookup, and again by the service immediately before
@@ -539,7 +547,7 @@
                 operationResult = new NamedLocationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
+                    Audit.LogModuleAction(actor, actorAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
                         refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -549,9 +557,11 @@
             }
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -559,7 +569,7 @@
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 operationResult = completed = new NamedLocationResult { Success = false, Message = ticketRefusal };
-                AuditTicketRefusal("NamedLocations_Delete", target, ticket, ticketRefusal);
+                AuditTicketRefusal(actor, actorAddress, "NamedLocations_Delete", target, ticket, ticketRefusal);
                 return;
             }
 
@@ -576,14 +586,14 @@
 
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, result.Success, ticket,
+                Audit.LogModuleAction(actor, actorAddress, "NamedLocations_Delete", "NamedLocations", target, result.Success, ticket,
                     result.Success ? null : result.Message, filedAs: FiledAs(result));
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for NamedLocations delete"); }
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", result.Success, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "NamedLocations_Delete", result.Success, ticket,
                     new Dictionary<string, string> { ["Location"] = target }, result.Success ? null : result.Message,
                     outcomeUnknown: result.OutcomeUnknown);
             }
@@ -603,7 +613,7 @@
             Logger.LogError(ex, "Failed to delete named location {Id}", loc.Id);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
+                Audit.LogModuleAction(actor, actorAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
                     ex.Message);
             }
             catch (Exception auditEx)
@@ -612,7 +622,7 @@
             }
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "NamedLocations_Delete", false, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "NamedLocations_Delete", false, ticket,
                     new Dictionary<string, string> { ["Location"] = target }, ex.Message);
             }
             catch
@@ -729,11 +739,11 @@
     /// No administrator email, as for the authorization denial beside each call: nothing reached
     /// the tenant's Conditional Access configuration.
     /// </summary>
-    private void AuditTicketRefusal(string action, string target, string ticket, string refusal)
+    private void AuditTicketRefusal(string actor, string actorAddress, string action, string target, string ticket, string refusal)
     {
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", target, false, ticket, refusal,
+            Audit.LogModuleAction(actor, actorAddress, action, "NamedLocations", target, false, ticket, refusal,
                 SelfGrantRefusalRecord.RefusalExtra("TicketValidation"));
         }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} ticket refusal", action); }

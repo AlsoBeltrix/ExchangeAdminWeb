@@ -65,6 +65,7 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
     {
         foreach (var runspace in _runspaces)
             runspace.Dispose();
+        _progress.Dispose();
         _vault.Dispose();
         _h.Dispose();
     }
@@ -398,6 +399,101 @@ public sealed class AccountLockoutRemediationRecheckBeforeWriteTests : IDisposab
     }
 
     // ---- driving it ------------------------------------------------------------------------------------------------
+
+    // ---- every row and mail of an execute click names the account its first ask read, with that account's address ----
+
+    private readonly ExchangeAdminWeb.Services.Progress.ActivityProgressService _progress = new();
+
+    /// <summary>
+    /// The page with an execute sweep of one named computer staged, over this test's service and circuit: the click's
+    /// own first ask is the page's, and the service's rows and mail are this harness's.
+    /// </summary>
+    private ExchangeAdminWeb.Components.Pages.AccountLockoutRemediation SweepPage()
+    {
+        var page = new ExchangeAdminWeb.Components.Pages.AccountLockoutRemediation();
+        SetProperty(page, "RemediationService", _service);
+        SetProperty(page, "AuthStateProvider", _h.AuthState);
+        SetProperty(page, "AuthorizationService", _h.Authorization);
+        SetProperty(page, "Revocation", _h.Revocation);
+        SetProperty(page, "Logger", NullLogger<ExchangeAdminWeb.Components.Pages.AccountLockoutRemediation>.Instance);
+        SetProperty(page, "ClientInfo", _h.ClientInfo);
+        SetProperty(page, "Progress", _progress);
+        SetField(page, "currentUser", Operator);
+        SetField(page, "clientIpAddress", "10.0.0.5");
+        SetField(page, "sweepUsers", "jdoe");
+        SetField(page, "extraComputers", "PC1.contoso.test");
+        SetField(page, "ticketNumber", Ticket);
+        SetField(page, "throttleLimit", 4);
+        return page;
+    }
+
+    // The page opened under one account and the execute sweep clicked under another, who is allowed: its rows and mail
+    // name the account that clicked.
+    [Fact]
+    public async Task AnAllowedSweep_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        var page = SweepPage();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteSweep");
+
+        Assert.Equal(1, _remote.Count);
+        Assert.NotEqual(0, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the sweep's rows, allowed or refused, carry the
+    // address of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ASweepWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        var page = SweepPage();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Call(page, "ExecuteSweep");
+
+        Assert.Equal(allowed ? 1 : 0, _remote.Count);
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The service's ask before the logoff refuses after the circuit came to hold yet another account, or was revoked:
+    // the refusal is recorded and mailed under the account that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(Withdrawals))]
+    public async Task ARefusalAtTheServicesAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(bool byRevokingTheCircuit)
+    {
+        var page = SweepPage();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        DuringTheSidRead = byRevokingTheCircuit ? _h.RevokeTheCircuit : () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+
+        await Call(page, "ExecuteSweep");
+
+        Assert.Equal(0, _remote.Count);
+        AssertRefusalRow(RefusalRow(), byRevokingTheCircuit ? "Authorization" : WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the logoff is sent as it would have been, nothing escapes the
+    // click, and its rows and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_LogsOffAsItWouldHave_AndNamesNoAccount()
+    {
+        var page = SweepPage();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Call(page, "ExecuteSweep");
+
+        Assert.Equal(1, _remote.Count);
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
 
     private readonly HashSet<string> _denied = new(StringComparer.Ordinal);
 

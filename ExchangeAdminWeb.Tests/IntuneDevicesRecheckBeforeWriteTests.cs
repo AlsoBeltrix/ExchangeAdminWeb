@@ -294,6 +294,80 @@ public sealed class IntuneDevicesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- every row and mail of an action names the account its first ask read, with that account's address ----------
+
+    // The page opened under one account and the retire with its Entra removal clicked under another, who is allowed: both
+    // rows and both mails name the account that clicked.
+    [Fact]
+    public async Task AnAllowedAction_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device, alsoRemoveTheEntraObject: true);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Contains(Retire, _h.Graph.Requests);
+        Assert.Contains(RemoveTheEntraObject, _h.Graph.Requests);
+        Assert.Equal(2, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the rows, allowed or refused, carry the address
+    // of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AnActionWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Equal(allowed, _h.Graph.Requests.Contains(Retire));
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // A later ask of the same click refuses after the circuit came to hold yet another account: the refusal is recorded
+    // under the account that clicked, with its address.
+    [Fact]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        _h.DuringTheProtectionCheck = () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.DoesNotContain(Retire, _h.Graph.Requests);
+        AssertRefusalRow(Assert.Single(_h.AuditRows()), "AccountChanged", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the action completes as it would have, nothing escapes the
+    // handler, and its rows and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_ActsAsItWouldHave_AndNamesNoAccount()
+    {
+        var device = Laptop();
+        var page = PageConfirmingRetire(device);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Call(page, "ExecuteActionAsync", device, IntuneDeviceAction.Retire);
+
+        Assert.Contains(Retire, _h.Graph.Requests);
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
     // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
     // afresh can see.
     [Theory]

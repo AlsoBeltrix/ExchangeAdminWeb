@@ -280,6 +280,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         SetProperty(page, "Logger", NullLogger<M365Page>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         return page;
@@ -297,6 +298,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         SetProperty(page, "Logger", NullLogger<GmPage>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         return page;

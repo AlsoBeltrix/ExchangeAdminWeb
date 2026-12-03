@@ -34,6 +34,7 @@ public sealed class MigrationVerdictAndWriteOutcomeTests : IDisposable
     private RenderableMigration Page(MigrationService service, RecordingEmail? email = null)
     {
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", _progress);
         if (email is not null)
             Set(page, "Email", email);

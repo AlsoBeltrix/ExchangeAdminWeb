@@ -115,6 +115,71 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Equal("operator", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "user"));
     }
 
+    // ---- every row and mail of a set-up names the account its first ask read, with that account's address ----
+
+    // The page opened under one account and the set-up clicked under another, who is allowed: the row and the mail name
+    // the account that clicked.
+    [Fact]
+    public async Task AnAllowedSetUp_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        ClickActorCases.OpenedByAnotherAccount(_r, _page.Value);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.Equal(1, _r.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(FinderRows(), _r.Email, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account has its own: the row, allowed or refused, carries the address of the account
+    // that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ASetUpWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        ClickActorCases.OpenedByAnotherAccount(_r, _page.Value, noCircuitAddress: true);
+        if (readNoAccount)
+            _r.SignInWithoutAnAccountSid();
+        _r.Permitted = allowed;
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Equal(allowed, banner.Success);
+        ClickActorCases.AssertEveryRecordNames(FinderRows(), _r.Email, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // Set-Place's ask refuses after the circuit came to hold yet another account while the room was read: the refusal is
+    // recorded under the account that clicked, with its address.
+    [Fact]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked()
+    {
+        ClickActorCases.OpenedByAnotherAccount(_r, _page.Value, noCircuitAddress: true);
+        _h.AtCall = command => { if (command == "Get-Mailbox") _r.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid); };
+
+        await SetUpTheRoom();
+
+        Assert.DoesNotContain("Set-Place", Sent());
+        RecheckBeforeWriteHarness.AssertRefusalRow(Assert.Single(FinderRows()), WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(FinderRows(), _r.Email, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the set-up completes as it would have, nothing escapes the handler,
+    // and its row and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_SetsUpAsItWouldHave_AndNamesNoAccount()
+    {
+        ClickActorCases.OpenedByAnotherAccount(_r, _page.Value);
+        _r.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.True(banner.Success, banner.Message);
+        ClickActorCases.AssertEveryRecordNames(FinderRows(), _r.Email, null, ClickActorCases.CircuitAddress);
+    }
+
     // ---- Room Finder: a write after the first ----
 
     [Theory]

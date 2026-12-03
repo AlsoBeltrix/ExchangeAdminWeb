@@ -127,6 +127,27 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// <summary>The circuit comes to hold another signed-in account, as a reconnect under another account does.</summary>
     public void SignInAs(string account, string accountSid) => CurrentOperator = SignedIn(account, accountSid);
 
+    /// <summary>
+    /// A signed-in principal of the account <paramref name="accountSid"/>, a member of both servicer groups, whose name
+    /// throws when it is read, as a Windows identity's name lookup can.
+    /// </summary>
+    public static ClaimsPrincipal SignedInWithANameThatThrows(string accountSid) => new(new NameThrowingIdentity(
+        [new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.Role, ServicerGroup), new Claim(ClaimTypes.Role, OtherServicerGroup)]));
+
+    /// <summary>The circuit comes to hold a signed-in account whose name throws when it is read.</summary>
+    public void SignInWithANameThatThrows(string accountSid) => CurrentOperator = SignedInWithANameThatThrows(accountSid);
+
+    private sealed class NameThrowingIdentity(IEnumerable<Claim> claims) : ClaimsIdentity(claims, "Negotiate")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
+    /// <summary>
+    /// The circuit's client info, as each page is handed it: its own address is the one the page read when it opened,
+    /// unless a test says otherwise.
+    /// </summary>
+    public ClientInfoService ClientInfo { get; } = new() { IpAddress = "10.0.0.5" };
+
     /// <summary>Run at each permission check, once it is recorded in <see cref="Asked"/> and before it is answered.</summary>
     public Action? OnEachAsk { get; set; }
 
@@ -237,6 +258,8 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             SetProperty(page, "Servicers", _servicers);
         }
 
+        if (page.GetType().GetProperty("ClientInfo", PrivateInstance) is not null)
+            SetProperty(page, "ClientInfo", ClientInfo);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Logger", typeof(NullLogger<>).MakeGenericType(page.GetType()).GetField("Instance")!.GetValue(null)!);
         SetField(page, "currentUser", Operator);

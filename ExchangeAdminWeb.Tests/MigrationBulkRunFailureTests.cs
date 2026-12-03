@@ -36,6 +36,7 @@ public sealed class MigrationBulkRunFailureTests : IDisposable
         _exchange.ConnectFailure = StopFailure(Failure);
         var service = _exchange.Service(connects: false);
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Progress", _progress);
 
         if (handler == "ExecuteBulkBatchAction")

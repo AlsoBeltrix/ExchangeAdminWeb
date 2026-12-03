@@ -214,7 +214,7 @@ public sealed class GroupManagerNoticeTests : IDisposable
 
     private static Task Notify(Page page, GroupInfo group) =>
         (Task)typeof(Page).GetMethod("NotifyGroupManagerAsync", PrivateInstance)!
-            .Invoke(page, [group, "GroupManagement_AddMember", "INC0042", "Added: Jo Doe", true])!;
+            .Invoke(page, [Operator, "10.0.0.5", group, "GroupManagement_AddMember", "INC0042", "Added: Jo Doe", true])!;
 
     private static void SetProperty(Page page, string name, object value) =>
         typeof(Page).GetProperty(name, PrivateInstance)!.SetValue(page, value);

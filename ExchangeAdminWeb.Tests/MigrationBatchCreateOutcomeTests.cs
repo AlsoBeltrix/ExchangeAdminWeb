@@ -1140,6 +1140,7 @@ public sealed class MigrationBatchCreateOutcomeTests : IDisposable
         if (clock is not null)
             service.UtcNow = clock;
         var page = _exchange.Page(service);
+        MigrationClickActor.GiveTheCircuitNoAddress(page);
         Set(page, "Email", email);
         Set(page, "Progress", progress);
         var eligible = new MigrationEligibilityResult { EmailAddress = First, Status = MigrationStatus.Eligible };
