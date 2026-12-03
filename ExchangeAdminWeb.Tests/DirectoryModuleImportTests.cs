@@ -408,12 +408,17 @@ public sealed class DirectoryModuleImportTests : IDisposable
         Source: "Test", DisplayName: "Alex Doe", UserPrincipalName: "alex.doe@example.test", SamAccountName: "adoe",
         PrimarySmtpAddress: "alex.doe@example.test", DistinguishedName: TargetDn, ObjectGuid: TargetGuid, EntraObjectId: null);
 
+    // Where the account is: where it was looked up, until a move has been sent - then in the lockdown OU.
+    private const string WhereTheAccountIs =
+        "$dn = if (@($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0) { 'CN=Alex Doe," + LockdownOu + "' } else { '" + TargetDn + "' }";
+
     internal static readonly (string Name, string Body)[] DisableDirectory =
     [
         ("Get-ADUser", $$"""
             [CmdletBinding()] param($Identity, $Properties, $Credential, $Server)
             $global:DirectoryCalls.Add("Get-ADUser|$Identity")
-            [pscustomobject]@{ DistinguishedName = '{{TargetDn}}'; ObjectGUID = [guid]'{{TargetGuid}}'; Enabled = $true; info = $null }
+            {{WhereTheAccountIs}}
+            [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{TargetGuid}}'; Enabled = $true; info = $null }
             """),
         ("Set-ADUser", """
             [CmdletBinding()] param($Identity, $Enabled, $Replace, $Credential, $Server)
@@ -474,7 +479,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
                 break;
             case "the disable":
                 Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
-                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADUser|{TargetDn}"], calls);
+                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}", $"Set-ADUser|{TargetGuid}"], calls);
                 break;
             case "the lockdown move":
                 var (steps, outcome, stamp) = await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true);
@@ -482,11 +487,11 @@ public sealed class DirectoryModuleImportTests : IDisposable
                 Assert.Equal(LockdownStampOutcome.Stamped, stamp);
                 Assert.Equal(["LockdownMove", "LockdownStamp"], steps.Select(s => s.Step));
                 Assert.All(steps, s => Assert.Equal("OK", s.Status));
-                Assert.Contains($"Move-ADObject|{TargetDn}|{LockdownOu}", calls);
+                Assert.Contains($"Move-ADObject|{TargetGuid}|{LockdownOu}", calls);
                 break;
             default:
                 Assert.Equal(new DisableStepResult("ResetPassword", "OK", null), await service.ExecuteResetPassword(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
-                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADAccountPassword|{TargetDn}"], calls);
+                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}", $"Set-ADAccountPassword|{TargetGuid}"], calls);
                 break;
         }
     }
@@ -528,7 +533,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
     }
 
     // ---- Emergency Disable's bound-object re-read (psl-10) ------------------------------------------------
-    // VerifyBoundObject re-reads the target by its DN before each write, and cleared only its commands, so a record the re-read
+    // The read at each write's issue re-reads the target by its GUID; it once cleared only its commands, so a record the re-read
     // wrote past Stop was the next check's: the disable and the password reset reported FAILED after their write had been
     // made, and the lockdown move refused as if its OU could not be read.
 
@@ -543,7 +548,8 @@ public sealed class DirectoryModuleImportTests : IDisposable
             [CmdletBinding()] param($Identity, $Properties, $Credential)
             $global:DirectoryCalls.Add("Get-ADUser|$Identity")
             if ($Properties -contains 'ObjectGUID') { Write-Error -Message '{{ReReadNoise}}' -ErrorAction Continue }
-            [pscustomobject]@{ DistinguishedName = '{{TargetDn}}'; ObjectGUID = [guid]'{{TargetGuid}}'; Enabled = $true; info = $null }
+            {{WhereTheAccountIs}}
+            [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{TargetGuid}}'; Enabled = $true; info = $null }
             """),
     ];
 
@@ -562,7 +568,7 @@ public sealed class DirectoryModuleImportTests : IDisposable
         {
             case "the disable":
                 Assert.Equal(new DisableStepResult("DisableAD", "OK", null), await service.ExecuteDisableAD(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
-                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADUser|{TargetDn}"], calls);
+                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}", $"Set-ADUser|{TargetGuid}"], calls);
                 break;
             case "the lockdown move":
                 var (steps, outcome, stamp) = await service.ExecuteMoveToLockdownOu(Target, Creds, LockdownOu, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true);
@@ -570,14 +576,16 @@ public sealed class DirectoryModuleImportTests : IDisposable
                 Assert.Equal(LockdownStampOutcome.Stamped, stamp);
                 Assert.Equal(["LockdownMove", "LockdownStamp"], steps.Select(s => s.Step));
                 Assert.All(steps, s => Assert.Equal("OK", s.Status));
+                // The destination read; the account read at the move's issue; the move; the Notes read, and the account read
+                // at the stamp's issue, under the name the move gave it; the stamp.
                 Assert.Equal([
-                    "Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Get-ADOrganizationalUnit|{LockdownOu}",
-                    $"Move-ADObject|{TargetDn}|{LockdownOu}", $"Get-ADUser|{TargetGuid}", $"Set-ADUser|{TargetGuid}",
+                    "Import-Module|ActiveDirectory", $"Get-ADOrganizationalUnit|{LockdownOu}", $"Get-ADUser|{TargetGuid}",
+                    $"Move-ADObject|{TargetGuid}|{LockdownOu}", $"Get-ADUser|{TargetGuid}", $"Get-ADUser|{TargetGuid}", $"Set-ADUser|{TargetGuid}",
                 ], calls);
                 break;
             default:
                 Assert.Equal(new DisableStepResult("ResetPassword", "OK", null), await service.ExecuteResetPassword(Target, Creds, EmergencyDisablePermission.GrantingRun(), adSlotHeld: true));
-                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetDn}", $"Set-ADAccountPassword|{TargetDn}"], calls);
+                Assert.Equal(["Import-Module|ActiveDirectory", $"Get-ADUser|{TargetGuid}", $"Set-ADAccountPassword|{TargetGuid}"], calls);
                 break;
         }
     }

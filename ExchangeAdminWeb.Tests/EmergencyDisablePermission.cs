@@ -15,7 +15,8 @@ internal static class EmergencyDisablePermission
 {
     public const string OperatorSid = "S-1-5-21-1000-2000-3000-1001";
 
-    public static WritePermission Granting(ClaimsPrincipal? asOperator = null)
+    /// <param name="atEachAsk">Run as each ask is answered: where a test changes what a write meets while its ask is held.</param>
+    public static WritePermission Granting(ClaimsPrincipal? asOperator = null, Action? atEachAsk = null)
     {
         var principal = WithAnAccount(asOperator
             ?? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"EXAMPLE\operator")], "Negotiate")));
@@ -23,7 +24,11 @@ internal static class EmergencyDisablePermission
         authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(principal)));
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(Task.FromResult(AuthorizationResult.Success()));
+            .Returns(_ =>
+            {
+                atEachAsk?.Invoke();
+                return Task.FromResult(AuthorizationResult.Success());
+            });
         return new WritePermission(authState, authorization, new ExchangeAdminWeb.Authorization.CircuitRevocation(),
             NullLogger.Instance, "an emergency disable").Requiring("EmergencyDisable", "Authorization denied.");
     }

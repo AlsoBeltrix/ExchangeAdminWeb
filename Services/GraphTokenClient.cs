@@ -323,9 +323,14 @@ public sealed class GraphTokenClient
         /// the request provably never left (<see cref="ProvablyNotSent(Exception)"/>), <see cref="GraphWriteStage.Unanswered"/>
         /// for any other failure of the send, and <see cref="GraphWriteStage.Answered"/> with the status, the body of a
         /// success and Graph's own error text for a failure. It does not throw for a failed write: the failure is the
-        /// attempt's.
+        /// attempt's. The body has the deadline <see cref="OptionalBodyDeadline"/>, as <see cref="SendForDocumentAsync(CancellationToken)"/>'s
+        /// has: past it the attempt is answered with its status and no body - which says nothing a body would have said.
         /// </summary>
-        public async Task<GraphWriteAttempt> AttemptAsync(CancellationToken cancellationToken = default)
+        public Task<GraphWriteAttempt> AttemptAsync(CancellationToken cancellationToken = default) =>
+            AttemptAsync(OptionalBodyDeadline, cancellationToken);
+
+        /// <summary><see cref="AttemptAsync(CancellationToken)"/> with the body's deadline given: a test seam.</summary>
+        internal async Task<GraphWriteAttempt> AttemptAsync(TimeSpan bodyDeadline, CancellationToken cancellationToken = default)
         {
             using var request = _request;
             HttpResponseMessage response;
@@ -340,28 +345,29 @@ public sealed class GraphTokenClient
 
             using (response)
             {
-                if (response.IsSuccessStatusCode)
+                // The status was received and is the answer; a body that cannot be read in time changes nothing about it.
+                string? body = null;
+                try
                 {
-                    string? answered = null;
-                    try
-                    {
-                        answered = await response.Content.ReadAsStringAsync(cancellationToken);
-                    }
-                    catch (Exception)
-                    {
-                    }
-
-                    return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null) { Body = answered };
+                    // WaitAsync as well as the token: a body read that does not honour its token still ends at the deadline.
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    deadline.CancelAfter(bodyDeadline);
+                    body = await response.Content.ReadAsStringAsync(deadline.Token).WaitAsync(deadline.Token);
                 }
+                catch (Exception)
+                {
+                }
+
+                if (response.IsSuccessStatusCode)
+                    return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, null, null) { Body = body };
 
                 string? error = null;
                 try
                 {
-                    error = ExtractGraphError(await response.Content.ReadAsStringAsync(cancellationToken));
+                    error = body is null ? null : ExtractGraphError(body);
                 }
                 catch (Exception)
                 {
-                    // The status was received; a body that cannot be read changes nothing about it.
                 }
 
                 return new GraphWriteAttempt(GraphWriteStage.Answered, response.StatusCode, error, null);

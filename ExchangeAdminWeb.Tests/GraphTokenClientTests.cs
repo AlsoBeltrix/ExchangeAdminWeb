@@ -314,6 +314,28 @@ public class GraphTokenClientTests
         Assert.Null(attempt.Status);
     }
 
+    // A prepared attempt whose body never ends completes at the body's deadline, answered with its status: a revoke whose
+    // value: true never arrived is not confirmed - never "revoked" - and a refusal's status still decides it.
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task APreparedAttemptWhoseBodyNeverEnds_IsAnsweredWithItsStatus_AtTheBodysDeadline(HttpStatusCode status)
+    {
+        var client = new GraphTokenClient("tenant", "client", "secret",
+            new HttpClient(new WriteHandler(_ => new HttpResponseMessage(status) { Content = new NeverEndingBody() })));
+        var token = await client.TakeTokenAsync(TestContext.Current.CancellationToken);
+
+        var attempt = await client.PreparePostNoContent("/users/x/revokeSignInSessions", null, token)
+            .AttemptAsync(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+
+        Assert.Equal(GraphWriteStage.Answered, attempt.Stage);
+        Assert.Equal(status, attempt.Status);
+        Assert.Null(attempt.Body);
+        Assert.Equal(status == HttpStatusCode.OK ? RevokeOutcome.Undetermined : RevokeOutcome.Refused,
+            EmergencyDisableService.ClassifyRevoke(attempt).Outcome);
+    }
+
     [Fact]
     public async Task DeleteWithStatusAsync_Success_ReturnsOk()
     {
