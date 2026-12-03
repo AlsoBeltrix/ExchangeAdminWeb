@@ -3010,6 +3010,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   fail a robocopy exit code outside 0 to 7. LEFT: the plan-mode line of `deploy.ps1` still prints "(exit 8 or
   more fails the deploy)". PACKAGE T STARTED (one Opus agent, branch `fix/queue-t-promotion-recovery`,
   `brief-qt.md`): the four promotion-recovery defects; NOT to merge before its Codex review on the branch.
+  (ev) PACKAGE V IS PART DONE ON ITS BRANCH (`fix/queue-v-row-actor`, tip 8938d973, NOT merged; the first Opus
+  agent handed back at a commit boundary, gates green on the branch with master merged: xUnit 13234 = 13210 +
+  24). DONE: the shared ask says which account it read, also on a refusal (`OperatorRecheck.AccountRead`,
+  additive; null when no signed-in account was read); a click refused at its first permission check is
+  recorded - and mailed, where a page mails - under the account that clicked ("Unknown" when none could be
+  read) on Admin Settings, Module Config, Exchange Online Config, Comms-10k, Migration (not its report
+  export), M365 Group Management and Named Locations. LEFT, with a SECOND Opus agent (`brief-qv2.md`): the
+  same on nineteen more pages and a check of the rest; Migration's report export; README. TWO SUPERVISOR
+  DECISIONS: (1) the report export has no first ask (its only ask is inside the shared send), so the shared
+  send's result gains one additive member naming the account that ask read - no ask is added and what is
+  asked does not change; (2) THE ADDRESS: the brief was wrong that pages look the row's address up by the
+  page-load name - every module page already takes the circuit's own address and uses the by-name lookup only
+  when the circuit has none. That fallback is intended and stays; no page changes; one tripwire pins that a
+  page never takes an audit address by name alone. Noted, low: the three admin pages take the circuit's
+  address with no fallback (since 41a2b9c7), so they record "Unknown" where a module page would fall back.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
