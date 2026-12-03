@@ -489,6 +489,7 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         Set(page, "OperationTrace", _exchange.Trace);
         Set(page, "Logger", NullLogger<Page>.Instance);
         // Email stays unset: the page's admin notification is caught and logged when it cannot be sent.
+        Set(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "confirmAddress", Sender);
