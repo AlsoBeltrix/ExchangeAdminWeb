@@ -1569,7 +1569,11 @@ Room mailbox metadata configuration and booking policy management.
     An `Add-MailboxFolderPermission` that Exchange Online refuses is read back: with the rights asked for in place the
     permission is listed apart ("the calendar permission of <user> (<Exchange's words>)") and its step, done, says
     "Add-MailboxFolderPermission was refused: ... Read back, the permission is in place: it is not counted as written
-    by this apply."; with anything else read back the refusal stands as before.
+    by this apply."; with anything else read back the refusal stands as before. An Add answered that the user already
+    holds an entry ("An existing permission entry was found for user: ...", recognised by the piece Calendar
+    Permissions uses, in whatever shape the answer comes) is always read back so: at other rights, or none, its step
+    fails ("... Nothing was written by this apply."); a read-back that fails leaves it not confirmed, and the apply
+    stops there, filed `Undetermined`.
   - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
     that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
     one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry

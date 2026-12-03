@@ -582,6 +582,93 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
             result.Message);
     }
 
+    /// <summary>Exchange Online's answer to an Add for a user who holds an entry, as the module reads it in the shape recorded from production.</summary>
+    private static string ExistsFor(string user) => $"||An existing permission entry was found for user: {user}.";
+
+    [Fact]
+    public async Task AnAddAnsweredThatTheEntryExists_InTheRecordedShape_ThatReadsBackAtTheLevelAsked_IsAlreadyInPlace_NotWritten()
+    {
+        // The entry appears between the Set and the Add; Exchange Online answers the Add that it exists, in the shape
+        // production gives, which names no refusal. Read back, the entry holds the rights asked for.
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(result.Undetermined);
+        Assert.Equal($"Configured as Standard. {AlreadyInPlace} the calendar permission of {Coordinators} ({ExistsFor(Coordinators).TrimEnd('.')}).", result.Message);
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal(
+            $"Add-MailboxFolderPermission was refused: {ExistsFor(Coordinators)} Read back, the permission is in place: it is not counted as written by this apply."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+    }
+
+    [Fact]
+    public async Task AnAddAnsweredThatTheEntryExists_ThatReadsBackAtAnotherLevel_IsNotWritten_AndNotASuccess()
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
+        _h.FolderPermissionReadBackRow.Add(CalendarAccessRightsReadingTests.Row("strings", "Reviewer"));
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.Equal(
+            $"Partially configured as Standard. 1 step(s) failed: Permission: {Coordinators} -> Editor. "
+            + "Written in Exchange Online: the booking policy, the room type tag, 5 of the 6 calendar permissions, the time zone, the working hours.",
+            result.Message);
+        var step = PermissionSteps(result)[^1];
+        Assert.False(step.Success);
+        Assert.Equal(
+            $"Add-MailboxFolderPermission answered that the user already holds an entry: {ExistsFor(Coordinators)} "
+            + "Read back afterwards, the user holds Reviewer on the folder, not Editor. Nothing was written by this apply."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+    }
+
+    [Fact]
+    public async Task AnAddAnsweredThatTheEntryExists_WhoseReadBackFails_IsNotConfirmed_AndTheApplyStopsThere()
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
+        _h.FolderPermissionRefusals[$"Get-MailboxFolderPermission|{Coordinators}"] = new HttpRequestException("The read was not answered.");
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        Assert.Contains($" Outcome not known: the calendar permission of {Coordinators}. Not written: the time zone, the working hours.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-MailboxRegionalConfiguration"));
+        var step = PermissionSteps(result)[^1];
+        Assert.False(step.Success);
+        Assert.Equal(
+            "Whether the permission is in place is not confirmed. "
+            + $"Add-MailboxFolderPermission answered that the user already holds an entry: {ExistsFor(Coordinators)} Reading the permission back failed too: The read was not answered."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+    }
+
+    [Fact]
+    public async Task AnAddThatGrants_AfterTheSetAnsweredNoEntry_IsWritten_AndIsNotReadBack()
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("Configured as Standard.", result.Message);
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal(GrantedByAdd, step.Error);
+        Assert.Equal("Editor", Folder[Coordinators]);
+        Assert.DoesNotContain(_h.CallsTo("Get-MailboxFolderPermission"), c => ExchangeWriteHarness.Bound(c, "User") is not null);
+    }
+
     [Fact]
     public async Task CalendarPermissionsOfWhichSomeWereSetAndSomeNot_AreCounted_OnBothSidesOfTheLedger()
     {
