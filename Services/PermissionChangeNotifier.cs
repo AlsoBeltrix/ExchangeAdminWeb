@@ -1,3 +1,5 @@
+using ExchangeAdminWeb.Models;
+
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>
@@ -12,10 +14,29 @@ namespace ExchangeAdminWeb.Services;
 public static class PermissionChangeNotifier
 {
     /// <summary>
-    /// aud-a70 (15). What an administrator notification's action carries when the change's outcome is unknown: the subject reads
-    /// "FAILED" for anything but a success, and this says the change may have been made all the same.
+    /// What an administrator notification's action carries when an outcome that is not known sits beside a failure: the
+    /// subject then reads FAILED, and this says part of the change may have been made all the same.
     /// </summary>
     public const string UnconfirmedSuffix = "_UNCONFIRMED";
+
+    /// <summary>
+    /// The action an administrator mail names, and whether its status is NOT CONFIRMED, for a change or a CSV run. When
+    /// some outcome is not known and nothing failed, the status says NOT CONFIRMED and the action is left as it is, so the
+    /// subject says it once. When a failure sits beside an outcome not known, the status is FAILED and the action is marked
+    /// <see cref="UnconfirmedSuffix"/>, so the mail still says part of it may have been made. With no outcome unknown, the
+    /// action as it is.
+    /// </summary>
+    public static (string Action, bool OutcomeUnknown) AdminMailOutcome(string action, bool anyNotKnown, bool anyFailed) =>
+        !anyNotKnown ? (action, false) : anyFailed ? (action + UnconfirmedSuffix, false) : (action, true);
+
+    /// <summary>
+    /// Whether any right of <paramref name="requested"/> failed outright in <paramref name="result"/>: neither applied nor
+    /// one whose outcome is not known. A success has none.
+    /// </summary>
+    public static bool AnyRightFailed(PermissionResult result, IEnumerable<string> requested) =>
+        !result.Success && requested.Any(right =>
+            result.AppliedRights?.Contains(right, StringComparer.OrdinalIgnoreCase) != true
+            && result.UnconfirmedRights?.Contains(right, StringComparer.OrdinalIgnoreCase) != true);
 
     /// <summary>
     /// The rows a permission change's administrator notification carries beside its action and status: the mailbox or
@@ -32,8 +53,8 @@ public static class PermissionChangeNotifier
 
     /// <summary>
     /// aud-a70 (15). The administrator notification of a single change its handler's catch files Undetermined - a write that
-    /// may have been made, and so a mutating action administrators are told of (Constitution, Notifications): its action
-    /// marked <see cref="UnconfirmedSuffix"/>, not a success, the banner as its detail. Sent only when <paramref name="filed"/>
+    /// may have been made, and so a mutating action administrators are told of (Constitution, Notifications): NOT CONFIRMED
+    /// under its own action, the banner as its detail. Sent only when <paramref name="filed"/>
     /// is Undetermined: a failure before the write, or at the connection, wrote nothing. No user or owner notification - they
     /// say access changed, which nobody can say here. A throw is logged against the target, and the result stands.
     /// kd-44 added a notice to the user and the owner that the change could not be confirmed; the owner's ruling of 2026-10-27
@@ -48,8 +69,8 @@ public static class PermissionChangeNotifier
 
         try
         {
-            await email.SendAdminNotificationAsync(performedBy, ipAddress, action + UnconfirmedSuffix, false, ticket,
-                AdminMailRows(target, user, permissionType), detail);
+            await email.SendAdminNotificationAsync(performedBy, ipAddress, action, false, ticket,
+                AdminMailRows(target, user, permissionType), detail, outcomeUnknown: true);
         }
         catch (Exception ex)
         {

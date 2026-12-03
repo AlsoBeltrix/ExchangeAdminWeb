@@ -2022,8 +2022,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         await Call(page, "SubmitSingle");
 
         Assert.Equal("Undetermined", Text(Assert.Single(_h.AuditRows()), "result"));
-        await email.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), "RemoveCalendar_UNCONFIRMED", false, "INC100",
-            PermissionAdminMail.Rows(Target, Other, "Remove"), WriteNotConfirmed, false);
+        await email.Received(1).SendAdminNotificationAsync(Logon, Arg.Any<string>(), "RemoveCalendar", false, "INC100",
+            PermissionAdminMail.Rows(Target, Other, "Remove"), WriteNotConfirmed, true);
         Assert.Single(AdminActions(email));
         await email.DidNotReceive().SendUserNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
         await email.DidNotReceive().SendOwnerNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
@@ -2044,7 +2044,9 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var (result, _) = await Submit(page, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, email: email);
 
         Assert.True(result.Unconfirmed);
-        Assert.Equal(new[] { (page == MailboxPage ? "AddFullAccess" : "SetCalendar") + PermissionChangeNotifier.UnconfirmedSuffix }, AdminActions(email));
+        var action = page == MailboxPage ? "AddFullAccess" : "SetCalendar";
+        Assert.Equal(new[] { action }, AdminActions(email));
+        Assert.Equal($"[Admin] {action} - NOT CONFIRMED - Ticket #INC100", Assert.Single(PermissionAdminMail.Sent(email)).Subject);
     }
 
     [Theory]
@@ -2057,7 +2059,9 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         var (result, _) = await ConfirmOnPrem(page, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, email);
 
         Assert.True(result.Unconfirmed);
-        Assert.Equal(new[] { (page == MailboxPage ? "OnPrem_AddFullAccess" : "OnPrem_SetCalendar") + PermissionChangeNotifier.UnconfirmedSuffix }, AdminActions(email));
+        var action = page == MailboxPage ? "OnPrem_AddFullAccess" : "OnPrem_SetCalendar";
+        Assert.Equal(new[] { action }, AdminActions(email));
+        Assert.Equal($"[Admin] {action} - NOT CONFIRMED - Ticket #INC100", Assert.Single(PermissionAdminMail.Sent(email)).Subject);
     }
 
     [Theory]
@@ -2086,8 +2090,8 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Empty(AdminActions(email));
 
         await PermissionChangeNotifier.NotifyAdminIfUnconfirmedAsync(AuditResult.Undetermined, email, Logon, "10.0.0.5", "AddFullAccess", Target, Other, "FullAccess", "INC100", "the banner", logger);
-        await email.Received(1).SendAdminNotificationAsync(Logon, "10.0.0.5", "AddFullAccess_UNCONFIRMED", false, "INC100",
-            PermissionAdminMail.Rows(Target, Other, "FullAccess"), "the banner", false);
+        await email.Received(1).SendAdminNotificationAsync(Logon, "10.0.0.5", "AddFullAccess", false, "INC100",
+            PermissionAdminMail.Rows(Target, Other, "FullAccess"), "the banner", true);
         AssertOnlyTheAdministratorsWereTold(email); // kd-44 reversed: the user and the owner are not told
         Assert.Empty(logger.Warnings);
 
@@ -2152,12 +2156,12 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
             ("onprem", false) => "OnPrem_SetCalendar",
             (_, true) => "AddFullAccess",
             _ => "SetCalendar",
-        } + (outcome == "unknown" ? PermissionChangeNotifier.UnconfirmedSuffix : "");
-        var status = outcome == "success" ? "SUCCESS" : "FAILED";
+        };
+        var status = outcome switch { "success" => "SUCCESS", "unknown" => "NOT CONFIRMED", _ => "FAILED" };
         var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
 
         Assert.Equal($"[Admin] {action} - {status} - Ticket #INC100", subject);
-        Assert.Contains($"<h2>{(char)(outcome == "success" ? 0x2713 : 0x2717)} {action}</h2>", body, StringComparison.Ordinal);
+        Assert.Contains($"<h2>{outcome switch { "success" => (char)0x2713, "unknown" => '?', _ => (char)0x2717 }} {action}</h2>", body, StringComparison.Ordinal);
         Assert.DoesNotContain("Permission Change Notification", body, StringComparison.Ordinal);
         Assert.Contains("<tr><td>Ticket Number</td><td><strong>INC100</strong></td></tr>", body, StringComparison.Ordinal);
         Assert.Contains($"<tr><td>Action</td><td>{action}</td></tr>", body, StringComparison.Ordinal);
@@ -2191,12 +2195,34 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
             Target, Other, "Remove", "INC100", "the <banner>", NullLogger.Instance);
 
         var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
-        Assert.Equal("[Admin] RemoveCalendar_UNCONFIRMED - FAILED - Ticket #INC100", subject);
-        Assert.Contains($"<h2>{(char)0x2717} RemoveCalendar_UNCONFIRMED</h2>", body, StringComparison.Ordinal);
+        Assert.Equal("[Admin] RemoveCalendar - NOT CONFIRMED - Ticket #INC100", subject);
+        Assert.Contains("<h2>? RemoveCalendar</h2>", body, StringComparison.Ordinal);
+        Assert.Contains("<tr><td>Status</td><td>NOT CONFIRMED</td></tr>", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(PermissionChangeNotifier.UnconfirmedSuffix, subject, StringComparison.Ordinal);
         Assert.Contains($"<tr><td>Target Mailbox</td><td>{Target}</td></tr>", body, StringComparison.Ordinal);
         Assert.Contains($"<tr><td>Affected User</td><td>{Other}</td></tr>", body, StringComparison.Ordinal);
         Assert.Contains("<tr><td>Permission Type</td><td>Remove</td></tr>", body, StringComparison.Ordinal);
         Assert.Contains("<tr><td>Error</td><td style=\"color: red;\">the &lt;banner&gt;</td></tr>", body, StringComparison.Ordinal);
+    }
+
+    // Only outcomes not known: NOT CONFIRMED under the action as it is. A right that failed beside one not known: FAILED,
+    // the action marked so the mail still says part of it may have been made.
+    [Fact]
+    public void TheAdministratorsMailOutcome_IsNotConfirmedOnlyWhenNothingFailed()
+    {
+        var fullAccessUnknown = new PermissionResult { Success = false, UnconfirmedRights = ["FullAccess"] };
+        var sendAsUnknownFullAccessApplied = new PermissionResult { Success = false, AppliedRights = ["FullAccess"], UnconfirmedRights = ["SendAs"] };
+        var sendAsUnknownFullAccessFailed = new PermissionResult { Success = false, UnconfirmedRights = ["SendAs"] };
+
+        Assert.False(PermissionChangeNotifier.AnyRightFailed(fullAccessUnknown, ["FullAccess"]));
+        Assert.False(PermissionChangeNotifier.AnyRightFailed(sendAsUnknownFullAccessApplied, ["FullAccess", "SendAs"]));
+        Assert.True(PermissionChangeNotifier.AnyRightFailed(sendAsUnknownFullAccessFailed, ["FullAccess", "SendAs"]));
+        Assert.False(PermissionChangeNotifier.AnyRightFailed(PermissionResult.Ok(), ["FullAccess"]));
+
+        Assert.Equal(("AddFullAccess", false), PermissionChangeNotifier.AdminMailOutcome("AddFullAccess", anyNotKnown: false, anyFailed: true));
+        Assert.Equal(("AddFullAccess", true), PermissionChangeNotifier.AdminMailOutcome("AddFullAccess", anyNotKnown: true, anyFailed: false));
+        Assert.Equal(("AddFullAccess" + PermissionChangeNotifier.UnconfirmedSuffix, false),
+            PermissionChangeNotifier.AdminMailOutcome("AddFullAccess", anyNotKnown: true, anyFailed: true));
     }
 
     // ---- kd-44, reversed (owner 2026-10-27: "remove to affected target, keep to admin"): a write whose outcome is unknown ---

@@ -26,6 +26,9 @@ public class BulkOperationResult
     /// <summary>Whether any row's outcome is unknown: its change was sent and may have been made.</summary>
     public bool AnyUnconfirmed => Entries.Any(entry => entry.Unconfirmed);
 
+    /// <summary>Whether any row failed outright: not done, and not one whose outcome is unknown.</summary>
+    public bool AnyFailedOutright => Entries.Any(entry => entry.Status != "SUCCESS" && !entry.Unconfirmed);
+
     /// <summary>
     /// What the run's one administrator mail says of its failed rows, or null when none failed - for a file refused
     /// whole, why it was refused (<see cref="Refused"/>): how many failed and how
