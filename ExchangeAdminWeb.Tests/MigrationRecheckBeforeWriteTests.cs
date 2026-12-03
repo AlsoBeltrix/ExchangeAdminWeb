@@ -218,6 +218,26 @@ public sealed class MigrationRecheckBeforeWriteTests : IDisposable
         AssertRendered(page, expected);
     }
 
+    // The page loaded under another account and the run refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARun_RefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool unreadable)
+    {
+        _granted = 0;
+        _unreadable = unreadable;
+        var service = _exchange.Service();
+        var page = Page(service);
+        Field("currentUser").SetValue(page, "CONTOSO\\opened-the-page");
+
+        await PauseAll(page, service, Alice, Bob);
+
+        Assert.Empty(Sent("Stop-MigrationUser"));
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("operator", row.GetProperty("user").GetString());
+    }
+
     [Fact]
     public async Task ARun_WhosePermissionHolds_SendsEveryWrite_AsBefore()
     {
