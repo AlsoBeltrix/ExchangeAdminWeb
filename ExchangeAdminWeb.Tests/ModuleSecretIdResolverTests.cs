@@ -131,7 +131,7 @@ public sealed class ModuleSecretIdResolverTests : IDisposable
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ListDevicesAsync());
         Assert.Equal(
             usable
-                ? "Cannot retrieve the Defender for Endpoint Devices app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it."
+                ? "Cannot retrieve the Defender for Endpoint Devices app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it."
                 : "Defender for Endpoint Devices is not configured. Set Graph App Delinea Secret ID in Module Config.",
             refusal.Message);
         Assert.Equal(usable ? [42] : [], _h.Network.SecretsRead);
