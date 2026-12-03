@@ -2637,3 +2637,29 @@ f4d237a7; one general pass (the range changes who a refusal is recorded under, n
 - 10 (LOW, NOT A DEFECT): the base version was bumped to 2.37.78 in the commit after the merge (3c6a7a3d),
   outside the reviewed range.
 Supervisor: one Opus repair agent on `fix/queue-v-repairs`; no further Codex pass (spend rule).
+
+THIRD AND LAST PASS, package T made simpler (2026-12-03; base 3ae3b5e3 .. head ac01cbda; verbatim
+`.agents/review/promotion-recovery-r3-codex-2026-12-03.md`). The reviewer finds the exit-code check, the
+exclusion arguments (none, one, both; a path with a space), the restart gate, the successful path, the
+refusal before the mirror and retention SOUND, and the tests real. Its eight findings are about what the
+script SAYS, one dry-run condition and one test filter - none about what the rollback does on disk or when
+the pool is started. Triage against the code:
+- 1 (reviewer HIGH; ADMITTED, rated MEDIUM by the supervisor): after a completed rollback the verdict says
+  "Prod has been restored from backup" although the settings files are deliberately left as they are; if
+  the settings step failed because prod's own `appsettings.json` does not parse, prod will not start and
+  the verdict does not say so. Master says the same words when the file was already broken before the
+  backup. Repair: the verdict says what was restored and what was left, and carries the settings step's
+  error. The pool is still started (stopped or started, prod is down until the file is corrected; nothing
+  of this run's is on disk).
+- 2 (reviewer HIGH; ADMITTED, rated MEDIUM): the by-hand instruction says "copy", which leaves files the
+  promotion added, and has no word for a settings file this run created where prod had none. Repair: it
+  says to make prod's folder match the backup (a mirror) with the named exceptions, and names that file.
+- 3 (MEDIUM, ADMITTED): when the blocker is the missing settings file the verdict says not to copy settings.
+- 4 (MEDIUM, NOT REPAIRED in code): robocopy may skip a settings file of equal size and equal last-write
+  time; as on master. README no longer promises more than "the mirror includes them".
+- 5 (LOW, ADMITTED): the dry run's skipped not-found check is scoped to a file a planned copy would supply.
+- 6, 7, 8 (LOW, ADMITTED): path type in the existence checks; one README sentence; the static guard's
+  filter for a quoted destination.
+Supervisor: no finding stands as HIGH after triage - the two so labelled are repaired as wording. The
+repair is verified by its gates and guard proofs and gets no fourth pass; the branch then merges after the
+supervisor's gate on it with master merged in. Recorded: three passes, the last repair UNREVIEWED.
