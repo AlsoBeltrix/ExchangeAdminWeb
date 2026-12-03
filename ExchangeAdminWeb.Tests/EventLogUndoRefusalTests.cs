@@ -291,6 +291,41 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         return clientInfo;
     }
 
+    // The page opened by an entitled account whose name throws when read, or is blank: the page opens all the same, and
+    // an undo refused before any check - here, for its ticket - is recorded under Unknown, at the circuit's address.
+    [Theory]
+    [InlineData("throws")]
+    [InlineData("blank")]
+    public async Task ThePageOpenedByAnAccountWhoseNameCannotBeRead_Opens_AndItsPreCheckRefusalNamesUnknown(string name)
+    {
+        using var logs = new TempDir();
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        _operator = name == "throws"
+            ? RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid)
+            : new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, "  "), new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid)], "TestAuth"));
+        var environment = Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+        environment.ContentRootPath.Returns(logs.Path);
+        using var extended = new ExtendedLogService(_h.Config, environment, TestConfigStore.CreateAppSettings(logs.Path),
+            NullLogger<ExtendedLogService>.Instance);
+        SetProperty(page, "JsonlLog", new JsonlLogService(_h.Config, NullLogger<JsonlLogService>.Instance));
+        SetProperty(page, "ExtendedLog", extended);
+        SetProperty(page, "Navigation", Substitute.For<NavigationManager>());
+
+        await _renderer.Dispatcher.InvokeAsync(() =>
+            (Task)typeof(Page).GetMethod("OnInitializedAsync", PrivateInstance)!.Invoke(page, null)!);
+
+        Assert.True(Field<bool>(page, "authChecked"));
+        Assert.Equal("Unknown", Field<string>(page, "currentUser"));
+        SetField(page, "undoTicket", "");
+        await ExecuteUndo(page);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("TicketValidation", Text(record, "refusedAt"));
+        Assert.Equal("Unknown", Text(record, "user"));
+        Assert.Equal(Ip, Text(record, "ip"));
+    }
+
     // An undo refused before any check - its ticket, or no module claiming the event - is recorded under the account the
     // page was opened under, at that account's address. The circuit's account is not read for it: another account signed
     // in since, one whose name throws when read, or a read that never answers changes nothing of the refusal or its record.

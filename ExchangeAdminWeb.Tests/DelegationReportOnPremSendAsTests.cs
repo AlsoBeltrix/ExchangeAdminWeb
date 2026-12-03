@@ -435,11 +435,22 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
                 "The groups allowed for DelegationReport could not be read.")])),
     });
 
-    /// <summary>The client info of a page opened under <see cref="ClickActorCases.Opener"/>, with or without a circuit address.</summary>
-    private static ExchangeAdminWeb.Services.ClientInfoService OpenedByTheOpener(Page page, bool noCircuitAddress)
+    /// <summary>
+    /// The circuit's client info of a page opened under <see cref="ClickActorCases.Opener"/>: with
+    /// <paramref name="noCircuitAddress"/>, no address of its own, and each account the address last seen for it.
+    /// </summary>
+    private static ExchangeAdminWeb.Services.ClientInfoService OpenedByTheOpener(bool noCircuitAddress)
     {
-        var clientInfo = new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = ClickActorCases.CircuitAddress };
-        ClickActorCases.OpenedByAnotherAccount(clientInfo, page, noCircuitAddress, () => { });
+        var clientInfo = new ExchangeAdminWeb.Services.ClientInfoService
+        {
+            IpAddress = noCircuitAddress ? "Unknown" : ClickActorCases.CircuitAddress,
+        };
+        if (noCircuitAddress)
+        {
+            clientInfo.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+            clientInfo.StoreForUser(ClickActorCases.Clicker, ClickActorCases.ClickerAddress, "agent");
+        }
+
         return clientInfo;
     }
 
@@ -456,7 +467,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     {
         var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
         var page = PageFor(service);
-        var clientInfo = OpenedByTheOpener(page, noCircuitAddress);
+        var clientInfo = OpenedByTheOpener(noCircuitAddress);
         DelegationReportPageAuthorization.Answer(page, AnswerOf(ask),
             () => Task.FromResult(new AuthenticationState(
                 RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid))),
@@ -482,7 +493,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     {
         var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
         var page = PageFor(service);
-        var clientInfo = OpenedByTheOpener(page, noCircuitAddress: true);
+        var clientInfo = OpenedByTheOpener(noCircuitAddress: true);
         DelegationReportPageAuthorization.Answer(page, AnswerOf(ask),
             () => Task.FromResult(new AuthenticationState(RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid))),
             clientInfo);
@@ -498,13 +509,15 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
     }
 
     // The ask throws before it read any account: refused as a check that could not be made, nothing read, and the row
-    // names the account the page was opened under, at that account's address.
-    [Fact]
-    public async Task AReportWhoseAskThrowsBeforeReadingAnAccount_IsRefused_AndRecordedUnderThePagesAccount()
+    // names Unknown - never the account that opened the page - at the circuit's address, or Unknown with none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReportWhoseAskThrowsBeforeReadingAnAccount_IsRefused_AndRecordedUnderNoAccount(bool noCircuitAddress)
     {
         var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
         var page = PageFor(service);
-        var clientInfo = OpenedByTheOpener(page, noCircuitAddress: true);
+        var clientInfo = OpenedByTheOpener(noCircuitAddress);
         DelegationReportPageAuthorization.Answer(page, AnswerOf("allowed"),
             () => Task.FromException<AuthenticationState>(new InvalidOperationException("the circuit's state could not be read")),
             clientInfo);
@@ -515,8 +528,48 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Equal(0, service.SessionsOpened);
         var row = Assert.Single(AuditRows(_temp.Path));
         Assert.Equal("Authorization", Text(row, "refusedAt"));
-        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Opener), Text(row, "user"));
-        Assert.Equal(ClickActorCases.OpenerAddress, Text(row, "ip"));
+        Assert.Equal("Unknown", Text(row, "user"));
+        Assert.Equal(noCircuitAddress ? "Unknown" : ClickActorCases.CircuitAddress, Text(row, "ip"));
+    }
+
+    // A refusal is on the page before the account's name is read: whatever the name read does, it cannot hold the
+    // refusal off the page. The name read sees the refusal already shown.
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("unreadable")]
+    public async Task ARefusedReport_IsShownBeforeTheAccountsNameIsRead(string ask)
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        string? shownAtTheNameRead = "(the name was never read)";
+        var reads = 0;
+        var clicker = new System.Security.Claims.ClaimsPrincipal(new ObservedNameIdentity(ClickActorCases.Clicker, () =>
+        {
+            if (reads++ == 0)
+                shownAtTheNameRead = Field<DelegationReportResult>(page, "result")?.Error;
+        }));
+        DelegationReportPageAuthorization.Answer(page, AnswerOf(ask),
+            () => Task.FromResult(new AuthenticationState(clicker)), OpenedByTheOpener(noCircuitAddress: false));
+
+        await Call(page, "RunReport");
+
+        var refusal = ask == "denied" ? Page.ReportDenied : Page.PermissionUnreadable;
+        Assert.Equal(refusal, shownAtTheNameRead);
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), Text(Assert.Single(AuditRows(_temp.Path)), "user"));
+    }
+
+    /// <summary>A signed-in account named <paramref name="name"/>, which runs <paramref name="atRead"/> whenever its name is read.</summary>
+    private sealed class ObservedNameIdentity(string name, Action atRead) : System.Security.Claims.ClaimsIdentity(
+        [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, ClickActorCases.ClickerSid)], "test")
+    {
+        public override string? Name
+        {
+            get
+            {
+                atRead();
+                return name;
+            }
+        }
     }
 
     private Page PageFor(DelegationReportService service)
@@ -527,8 +580,6 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Set(page, "DelegationService", service);
         Set(page, "Progress", new RecordingProgress());
         Set(page, "Audit", new AuditService(log, new OperationTraceService(config, log)));
-        SetField(page, "currentUser", @"CONTOSO\operator");
-        SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "emailAddress", Mailbox);
         return page;
     }
