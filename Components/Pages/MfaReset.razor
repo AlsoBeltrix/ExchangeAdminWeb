@@ -188,9 +188,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 
@@ -404,10 +402,11 @@
             // it was refused and that nothing was attempted. A protected user's is an attempt against that user and is
             // announced to administrators; a refused permission, or one that could not be checked - which says so, in
             // the shared piece's words - is announced to nobody.
-            void RefusePermission(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefusePermission(WriteRefusal refusal, string? refusedAccount = null)
             {
                 result = new MfaResetResult { Success = false, Message = refusal.Message };
-                Audit.LogMfaResetAction(currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
+                Audit.LogMfaResetAction(refusedAccount ?? currentUser, clientIpAddress, "MfaReset_Execute", upn, false, ticket,
                     errorDetail: refusal.Recorded,
                     methodTypes: refusal.OfTheTarget ? methodTypesBeforeReset : null,
                     extra: refusal.Extra());
@@ -419,7 +418,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefusePermission(firstAsk.Refusal);
+                RefusePermission(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 

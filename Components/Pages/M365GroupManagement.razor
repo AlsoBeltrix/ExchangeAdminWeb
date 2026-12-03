@@ -388,9 +388,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 
@@ -595,7 +593,8 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                await RefuseAsync(action, target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target });
+                await RefuseAsync(action, target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target },
+                    firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -707,7 +706,8 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                await RefuseAsync("M365GroupManagement_Delete", target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target });
+                await RefuseAsync("M365GroupManagement_Delete", target, ticket, firstAsk.Refusal, new Dictionary<string, string> { ["Group"] = target },
+                    firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -869,7 +869,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                await RefuseAsync(action, target, ticket, firstAsk.Refusal, mailDetails);
+                await RefuseAsync(action, target, ticket, firstAsk.Refusal, mailDetails, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -984,12 +984,16 @@
     /// when what refused is a protected member the operator may no longer service, as that member's refusal is at the
     /// first check; a refused permission, or one that could not be checked, is announced to nobody.
     /// </summary>
-    private async Task RefuseAsync(string action, string target, string ticket, WriteRefusal refusal, Dictionary<string, string> mailDetails)
+    /// <param name="refusedAccount">For a refusal at the click's first ask: the account that ask read, which the row and the
+    /// mail name instead of the account that opened the page.</param>
+    private async Task RefuseAsync(string action, string target, string ticket, WriteRefusal refusal, Dictionary<string, string> mailDetails,
+        string? refusedAccount = null)
     {
+        var actor = refusedAccount ?? currentUser;
         operationResult = new M365GroupResult { Success = false, Message = refusal.Message };
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "M365GroupManagement", target, false, ticket,
+            Audit.LogModuleAction(actor, clientIpAddress, action, "M365GroupManagement", target, false, ticket,
                 refusal.Recorded, refusal.Extra());
         }
         catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for {Action} refusal", action); }
@@ -999,7 +1003,7 @@
 
         try
         {
-            await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket, mailDetails, refusal.Message);
+            await Email.SendAdminNotificationAsync(actor, clientIpAddress, action, false, ticket, mailDetails, refusal.Message);
         }
         catch (Exception emailEx) { Logger.LogError(emailEx, "Email notification failed for {Action}", action); }
     }

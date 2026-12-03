@@ -291,9 +291,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 
@@ -599,9 +597,10 @@
             if (!firstAsk.Granted)
             {
                 operationResult = (false, firstAsk.Refusal.Message);
-                // aud-a28g. This first check stays here because the page holds the principal, so the
-                // page records its refusal: SaveAsync is never reached.
-                EditorService.LogSaveRefused(target, currentUser, clientIpAddress, ticket, firstAsk.Refusal.RefusedAt, firstAsk.Refusal.Message);
+                // This first check stays here because the page holds the principal, so the page records its
+                // refusal: SaveAsync is never reached. The row names the account this ask read, not the one that
+                // opened the page.
+                EditorService.LogSaveRefused(target, firstAsk.AccountRead ?? "Unknown", clientIpAddress, ticket, firstAsk.Refusal.RefusedAt, firstAsk.Refusal.Message);
                 return;
             }
 

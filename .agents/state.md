@@ -3010,6 +3010,131 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   fail a robocopy exit code outside 0 to 7. LEFT: the plan-mode line of `deploy.ps1` still prints "(exit 8 or
   more fails the deploy)". PACKAGE T STARTED (one Opus agent, branch `fix/queue-t-promotion-recovery`,
   `brief-qt.md`): the four promotion-recovery defects; NOT to merge before its Codex review on the branch.
+  (ev) PACKAGE V IS PART DONE ON ITS BRANCH (`fix/queue-v-row-actor`, tip 8938d973, NOT merged; the first Opus
+  agent handed back at a commit boundary, gates green on the branch with master merged: xUnit 13234 = 13210 +
+  24). DONE: the shared ask says which account it read, also on a refusal (`OperatorRecheck.AccountRead`,
+  additive; null when no signed-in account was read); a click refused at its first permission check is
+  recorded - and mailed, where a page mails - under the account that clicked ("Unknown" when none could be
+  read) on Admin Settings, Module Config, Exchange Online Config, Comms-10k, Migration (not its report
+  export), M365 Group Management and Named Locations. LEFT, with a SECOND Opus agent (`brief-qv2.md`): the
+  same on nineteen more pages and a check of the rest; Migration's report export; README. TWO SUPERVISOR
+  DECISIONS: (1) the report export has no first ask (its only ask is inside the shared send), so the shared
+  send's result gains one additive member naming the account that ask read - no ask is added and what is
+  asked does not change; (2) THE ADDRESS: the brief was wrong that pages look the row's address up by the
+  page-load name - every module page already takes the circuit's own address and uses the by-name lookup only
+  when the circuit has none. That fallback is intended and stays; no page changes; one tripwire pins that a
+  page never takes an audit address by name alone. Noted, low: the three admin pages take the circuit's
+  address with no fallback (since 41a2b9c7), so they record "Unknown" where a module page would fall back.
+  (ew) PACKAGE T IS DONE ON ITS BRANCH AND IS BEING REVIEWED BEFORE IT MERGES (`fix/queue-t-promotion-recovery`,
+  commits 704fe1df, 5aca650f, 4fbc14c7, 597a3b05, 22fb2abc; NOT merged; only `tools/promote-dev-to-prod.ps1`,
+  its Pester tests and README's promotion paragraph). No script was run: Pester on statements lifted from the
+  script, the real robocopy between `TestDrive:` folders only; whole suite 715 passed; ScriptAnalyzer counts
+  unchanged; ASCII; diff-check. WHAT A FAILED PROMOTION NOW DOES: the rollback restores the binaries and never
+  copies a settings file from the backup; prod's `appsettings.json` is put back only if this run's own settings
+  step had started AND the file now differs from what it was immediately before that step (held in memory;
+  written through a temporary file and a replace, or removed if there was none) - so an edit made on prod
+  after the backup survives; a rollback that did not complete (the mirror back failed, or the settings file
+  could not be put back) leaves prod's pool STOPPED and says so, naming the backup; the database backup is
+  written beside the binary backup folder, not inside it, and retention removes it with that folder; the
+  recovery message names a database backup only when one was taken. The supervisor sent the first hand-back
+  back once: it restored the backup's older settings file, which could still lose an edit made during the
+  promotion. EXISTING EXPECTATIONS CHANGED: the test that pinned a pool start after a failed rollback now
+  expects none; two source patterns follow the new statements. NOT SHOWN BY TESTS: Windows PowerShell 5.1
+  (tests ran under PowerShell 7); a real promotion (file locks, permissions on the backup root, backups of
+  the older layout). REVIEWED on the branch, Codex general pass on 3ae3b5e3..22fb2abc: NOT CLEAN - 5 HIGH, 9
+  MEDIUM, 3 LOW (verbatim `.agents/review/promotion-recovery-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`). THE BRANCH STAYS UNMERGED; `tools/promote-dev-to-prod.ps1` on master is as it
+  was after package U. REPAIR IN FLIGHT with the same agent (`brief-qt-repairs.md`): the database backup goes
+  back inside the binary backup folder and retention is untouched (the review found retention deleting a file
+  by a derived name - the class that sank the deploy-backup change), the rollback mirror excluding that one
+  file instead; the settings undo is gated on a write having been attempted, runs whether or not the mirror
+  back succeeded, and writes in place with a read-back (no temporary file); a rollback is not complete
+  without the settings file that was there; messages name only what exists; the dry run of `-CopyAppSettings`
+  with no prod settings file no longer fails. NOT REPAIRED, by decision: a robocopy that cannot be launched
+  leaves an untouched site stopped. THE REPAIRED BRANCH GETS ONE MORE CODEX PASS BEFORE IT MERGES (the prod
+  promotion; two of four items redone). If that pass is again not clean, the question goes to the owner
+  rather than a third round. REPAIRED ON THE BRANCH (tip 0c6d90b2, eight commits; Pester 721; ScriptAnalyzer
+  counts as master's; ASCII; the script parses under Windows PowerShell 5.1 with no errors - a parse only,
+  nothing executed); SECOND CODEX PASS RUNNING on 3ae3b5e3..0c6d90b2.
+  (ex) PACKAGE V MERGED (merge f4d237a7, version commit 3c6a7a3d, app 2.37.78; branch `fix/queue-v-row-actor`,
+  tip bf8d0363; two Opus agents). A click refused at its first permission check is recorded - and mailed or
+  alerted, where the page does - under the account that clicked, "Unknown" when no signed-in account could
+  be read, on every page that records such a refusal: the three admin settings pages, Admin Bulk Jobs, Admin
+  Event Log, AD Attribute Editor, Account Lockout Remediation, Blocked Senders, Calendar and Mailbox
+  Permissions, Cloud Password Reset (the actor only), Comms-10k, Conference Rooms, DHCP Authorization,
+  Emergency Disable, Group Management, Intune Devices, Licensing Updates, M365 Group Management, Message
+  Trace, MFA Reset, Migration (its report export through the shared send), Named Locations, Out of Office,
+  Risky Users, Self-Service Groups. SHARED PIECE, additive only: `OperatorRecheck.AccountRead` and
+  `SentWrite<T>.AccountRead`. One module patch bump per page changed. A tripwire keeps a page from taking an
+  audit address by user name alone (exceptions: none). GATE: the second agent's, on the branch with master
+  merged - build 17 warnings, xUnit 13299 (13210 + 89, none removed), format, diff-check, ASCII; master's
+  code had not moved since and the merged tree equals the gated tip. EXISTING EXPECTATIONS CHANGED: two
+  source pins follow the new call text; three module-version pins follow their bumps. LEFT, same class,
+  outside this package: Delegation Report's and Message Trace Reports' own read refusals still name the
+  page-load account; Out of Office's second ask; rows written after a refused send at the write. ONE RULE
+  BREAK REPORTED BY THE AGENT: edits made while a filtered test run was going; that run was discarded and
+  repeated. FOR THE OWNER'S DEV CHECK: a denied click made after another account signs in on the same
+  browser session names that second account. REVIEW RUNNING: Codex general pass on b25a5af6..f4d237a7 (one
+  pass: the range changes who a refusal is recorded under, not any write).
+  (ey) BOTH REVIEWS RETURNED, NEITHER CLEAN; TWO REPAIRS IN FLIGHT. PACKAGE V (merged, 2.37.78): 1 HIGH, 4
+  MEDIUM, 5 LOW (verbatim `.agents/review/queue-v-codex-2026-12-03.md`). THE HIGH ONE IS ON MASTER NOW: the
+  shared ask and send read the account's name from the live identity after the time-limited check has
+  returned, so a name read that throws escapes the check - in Cloud Password Reset, at the check before the
+  write, that is shown as "sent to Entra ID but no response came back" for a reset that was never sent.
+  Until the repair merges, a dev deployment would carry it. Repair agent on `fix/queue-v-repairs`
+  (`brief-qv-repairs.md`): the name taken inside the check, best-effort; only a FIRST-ask refusal takes the
+  new actor (Group Management and Self-Service Groups used it for a batch member's re-ask too); the audit
+  address through one method for the account the row names, and no page calls the by-name cache; README
+  exact; three low items. No further Codex pass after it (a repair). QUEUED FROM IT: which pages record a
+  SUCCESSFUL write under the name read when the page opened rather than the account the click's check read
+  (Cloud Password Reset does) - the repair hands back the table; changing those rows is its own package.
+  PACKAGE T (unmerged): second pass 2 HIGH, 6 MEDIUM, 3 LOW (verbatim
+  `.agents/review/promotion-recovery-r2-codex-2026-12-03.md`), all in the settings put-back the supervisor
+  had asked for. THAT MECHANISM IS REMOVED rather than patched a third time (`brief-qt3.md`, a fresh agent
+  on the same branch): one rollback mirror whose exclusions carry the rule - settings files excluded unless
+  the run was told to replace them (`-CopyAppSettings`) and had reached that step, in which case they come
+  back from the backup as on master; the database backup excluded by its full path; complete only if the
+  mirror succeeded and the settings file that was there is still a file; otherwise the pool left stopped;
+  the verdict in words. ONE LAST Codex pass follows; a finding that stands as HIGH leaves the branch
+  unmerged and puts the question to the owner (it would become item 6 of OPEN OWNER DECISIONS).
+  (ez) PACKAGE T, THE LAST PASS (branch tip ac01cbda, Pester 722; verbatim
+  `.agents/review/promotion-recovery-r3-codex-2026-12-03.md`): the reviewer finds the rollback's mechanism
+  SOUND - the exit-code check, the exclusions, when the pool is started, the successful path, retention -
+  and the tests real. Its eight findings are about what the script SAYS (two it labels HIGH: the verdict
+  "Prod has been restored from backup" after a rollback that deliberately leaves the settings files alone,
+  and a by-hand instruction that says "copy" where it must say "mirror"), one dry-run condition and one
+  test filter. Supervisor's triage: none stands as HIGH - nothing wrong is done on disk and the pool is not
+  started wrongly; they are repaired as wording by the same agent, verified by gates and guard proofs, NO
+  fourth pass. Then the supervisor gates the branch with master merged in and merges it. ONE BEHAVIOUR THE
+  OWNER SHOULD KNOW, following from "a deploy never overwrites runtime configuration": if prod's
+  `appsettings.json` is edited into something invalid while a promotion runs and the promotion then fails,
+  master put the older file back and prod came up; the branch leaves the edit, starts the pool, and says
+  that prod will not start until the file is corrected. NOT REPAIRED, recorded: robocopy may skip a settings
+  file of equal size and time (as on master); a robocopy that cannot be launched leaves the site stopped.
+  (fa) PACKAGE V'S REVIEW REPAIRS, FIRST PART, MERGED (merge 15221e88, version commit 3e0097b3, app 2.37.79;
+  branch `fix/queue-v-repairs`, tip 723e0eed; one Opus agent, handed back at a commit boundary). THE HIGH
+  FINDING IS CLOSED ON MASTER: the account's name is read once, as a string, inside the shared check's time
+  limit; a name that cannot be read is no name and decides nothing; nothing reads the live identity after
+  the check; the send names the account of its own ask. Also: a batch member's re-ask in Group Management
+  and Self-Service Groups is recorded under the batch's account again; a blank name is recorded as
+  "Unknown"; Event Log undo writes "Unknown"; `ClientInfoService.AuditAddressFor(account)` gives the audit
+  address (the circuit's, else that account's last seen, else "Unknown"), every page's load-time line calls
+  it, no page reads the by-name cache (tripwire, no exceptions), and Cloud Password Reset's first-ask
+  refusal carries the address of the account it names. GATE: the agent's, on the branch with master merged -
+  build 17 warnings, xUnit 13322 (13299 + 23, none removed), format, diff-check, ASCII; master's code
+  unmoved since; merged tree equals the gated tip. No Codex pass (a repair): UNREVIEWED, not clean. WHAT A
+  STALLED NAME READ DOES: it is inside the time limit, so the check answers "could not be made" at the
+  limit - as before package V, when a policy's own name read stalled the same way.
+  PACKAGE V2 STARTED (`brief-qv2click.md`, branch `fix/queue-v2-click-actor`, one Opus agent; a NEW change,
+  one blind review after its merge). It finishes what the review and the agent's tables left: ONE RULE FOR
+  EVERY WRITE PAGE - every row, mail and alert a click causes names the account the click's first ask read
+  and carries that account's audit address. Today a SUCCESSFUL write is still recorded under the account
+  that opened the page on Blocked Senders, Cloud Password Reset, DHCP Authorization, Group Management,
+  Intune Devices, M365 Group Management, MFA Reset, Named Locations, Risky Users, Self-Service Groups, AD
+  Attribute Editor, Licensing Updates and one Message Trace row (the agent's table, to be verified); a
+  refused click's address is still the page-opener's on every page but Cloud Password Reset; and several
+  pages read the live identity's name again after the check (it can throw there). Unchanged by it: a queued
+  job's rows (the job's owner, the owner's decision), rows with no click's ask, README made exact.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -3076,7 +3201,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.77). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.79). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

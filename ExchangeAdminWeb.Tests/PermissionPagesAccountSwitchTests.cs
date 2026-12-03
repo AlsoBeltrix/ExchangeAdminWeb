@@ -87,17 +87,48 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
         RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
     }
 
-    /// <summary>The page for <paramref name="handler"/>, its form filled as the operator left it, the circuit switching accounts after its first read.</summary>
-    private ComponentBase Page(bool mailbox, string handler)
+    // The page opened under one account and the click made under another, refused at the click's first ask: the refusal
+    // row names the account the ask read, not the page-load account; one that read no usable account says Unknown.
+    public static TheoryData<bool, string, bool> EveryPathReadingOrNot => new()
+    {
+        { true, "SubmitSingle", false }, { true, "ExecuteOnPrem", false }, { true, "ProcessBulk", false },
+        { false, "SubmitSingle", false }, { false, "ExecuteOnPrem", false }, { false, "ProcessBulk", false },
+        { true, "SubmitSingle", true }, { false, "ProcessBulk", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(EveryPathReadingOrNot))]
+    public async Task ARefusalAtTheClicksFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool mailbox, string handler, bool readNoAccount)
+    {
+        var clicker = readNoAccount
+            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\no-account-sid")], "Negotiate"))
+            : _second;
+        var page = Page(mailbox, handler, readAs: clicker, allowed: false);
+
+        await (Task)page.GetType().GetMethod(handler, Members)!.Invoke(page, null)!;
+
+        Assert.Empty(_exchange.ReceivedCalls());
+        Assert.Empty(_h.Writes);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(readNoAccount ? "Unknown" : "second", row.GetProperty("user").GetString());
+    }
+
+    /// <summary>
+    /// The page for <paramref name="handler"/>, its form filled as the operator left it, the circuit switching accounts
+    /// after its first read - or, with <paramref name="readAs"/>, holding that principal at every read - and every policy
+    /// held, or none when <paramref name="allowed"/> is false.
+    /// </summary>
+    private ComponentBase Page(bool mailbox, string handler, ClaimsPrincipal? readAs = null, bool allowed = true)
     {
         var reads = 0;
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(_ =>
-            Task.FromResult(new AuthenticationState(Interlocked.Increment(ref reads) == 1 ? _first : _second)));
+            Task.FromResult(new AuthenticationState(readAs ?? (Interlocked.Increment(ref reads) == 1 ? _first : _second))));
         // Both accounts hold every policy: only the account binding can refuse the second.
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(AuthorizationResult.Success());
+            .Returns(allowed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
 
         ComponentBase page = mailbox ? new MailboxPermissions() : new CalendarPermissions();
         Set(page, "AuthStateProvider", auth);

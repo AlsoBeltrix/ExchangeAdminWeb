@@ -159,6 +159,23 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal("10.0.0.9", Text(record, "ip"));
     }
 
+    // The page loaded under one account and the save clicked under another that is refused at the first ask: the refusal
+    // row names the account the ask read.
+    [Fact]
+    public async Task AConnectionSave_RefusedAtTheFirstAskUnderAnotherAccount_IsRecordedUnderThatAccount()
+    {
+        var page = ConnectionEntered();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+        _h.AdminAllowed = false;
+
+        await _h.RunAsync(page, "SaveExoConfig");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
     private ExchangeOnlineConfigPage StatusToggled()
     {
         var page = _h.OpenExchangeOnlineConfig();

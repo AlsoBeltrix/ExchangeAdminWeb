@@ -109,6 +109,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
         Set(Page, "Logger", NullLogger<Page>.Instance);
         Set(Page, "ProtectedPrincipalService", Protection);
         Set(Page, "Revocation", Revocation);
+        Set(Page, "ClientInfo", ClientInfo);
         SetField(Page, "currentUser", @"CONTOSO\operator");
         SetField(Page, "clientIpAddress", "10.0.0.5");
         SetField(Page, "authChecked", true);
@@ -117,6 +118,9 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
     public CloudPasswordResetHarness Backend { get; }
 
     public Page Page { get; }
+
+    /// <summary>The circuit's client info: its own address is the one the page read when it opened, unless a test says otherwise.</summary>
+    public ExchangeAdminWeb.Services.ClientInfoService ClientInfo { get; } = new() { IpAddress = "10.0.0.5" };
 
     public AuditService Audit { get; }
 

@@ -161,9 +161,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         // Show the page with its loading spinner immediately. The EXO list load is
         // deferred to OnAfterRenderAsync so it does not block prerender — calling it
@@ -417,11 +415,12 @@
             // it is asked, and sent to no administrator - this page announces no refusal. Its row says
             // where it was refused and that nothing was attempted. A re-check that could not be made at
             // all says so.
-            void RefusePermission(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefusePermission(WriteRefusal refusal, string? refusedAccount = null)
             {
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, "UnblockSender_Denied",
+                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "UnblockSender_Denied",
                         "BlockedSenders", address, success: false, ticketNumber: ticket,
                         errorDetail: refusal.Recorded,
                         extra: refusal.Extra());
@@ -434,14 +433,14 @@
                 isLoading = false;
             }
 
-            refusePermission = RefusePermission;
+            refusePermission = refusal => RefusePermission(refusal);
 
             // Asked here first, so an operator who may not unblock is refused before the protection
             // gate looks the sender up on their behalf and tells them whether it is protected.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefusePermission(firstAsk.Refusal);
+                RefusePermission(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 

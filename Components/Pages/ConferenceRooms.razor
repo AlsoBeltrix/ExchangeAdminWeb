@@ -726,9 +726,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         // Dispose can run DURING the awaits above, on a circuit that went away while
         // authentication was still resolving. Its -= would find nothing subscribed, unsubscribe
@@ -867,7 +865,8 @@
     }
     private async Task<OperationAsk?> JobControlAllowedAsync(string action, ExchangeAdminWeb.Services.Jobs.BulkJob job)
     {
-        return await FirstAskAsync(refusal => AuditJobControl(action, job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt));
+        return await FirstAskAsync((refusal, account) =>
+            AuditJobControl(action, job, success: false, refusal.Recorded, refusedAt: refusal.RefusedAt, actor: account));
     }
 
     // What a job's cancel or removal is allowed on: the module's permission, asked again by the shared send at the store's write.
@@ -1146,7 +1145,7 @@
 
             // The operation's first ask, before the room is bound: refused, nothing is read or written for this operator.
             // The service asks the same permission again immediately before each write it sends.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusal)) is not { } first) return;
+            if (await FirstAskAsync((refusal, account) => AuditPermissionRefusal("ConferenceRooms_SetMetadata", email, ticket, refusal, account)) is not { } first) return;
             actor = first.Actor;
             var authority = RoomAuthority(first.Permission);
 
@@ -1429,7 +1428,7 @@
             WriteRefusal? refused = null;
             // The operation's first ask, kept before the rows are counted so a refused operator is refused first, as before.
             // The submission asks the same permission again as its last step, immediately before the enqueue.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal)) is not { } first)
+            if (await FirstAskAsync((refusal, account) => AuditPermissionRefusal("ConferenceRooms_SetMetadata", "(bulk)", ticket, refused = refusal, account)) is not { } first)
             {
                 // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
                 completed = new RoomOperationResult { Success = false, Message = refused!.Message };
@@ -1575,7 +1574,7 @@
             // trap the local exists to avoid. The activity ends as a non-success with no message;
             // the banner carries the reason.
             // The service asks the same permission again immediately before each write it sends.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal)) is not { } first) return;
+            if (await FirstAskAsync((refusal, account) => AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusal, account)) is not { } first) return;
             actor = first.Actor;
             var authority = RoomAuthority(first.Permission);
 
@@ -1812,7 +1811,7 @@
             WriteRefusal? refused = null;
             // The operation's first ask, kept before the rows are counted so a refused operator is refused first, as before.
             // The submission asks the same permission again as its last step, immediately before the enqueue.
-            if (await FirstAskAsync(refusal => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal)) is not { } first)
+            if (await FirstAskAsync((refusal, account) => AuditPermissionRefusal("ConferenceRooms_SetType", "(bulk)", ticket, refused = refusal, account)) is not { } first)
             {
                 // FirstAskAsync has put this refusal in the banner; the bar takes the same words here, not from it.
                 completed = new RoomOperationResult { Success = false, Message = refused!.Message };
@@ -1965,10 +1964,11 @@
     /// circuit's revocation mark read, and a store that cannot be read told apart from a denial. Granted, it answers the
     /// permission every later ask of the operation is made of - each held to the account this ask read, whose name the
     /// operation's rows and mails carry; refused, it puts the refusal in the banner, hands it to
-    /// <paramref name="refused"/> to record, and answers null. Asked before the room is bound or anything is read on the
-    /// operator's behalf, so an operator who no longer holds the permission gets no lookup's result.
+    /// <paramref name="refused"/> to record with the account the ask read (Unknown when it read none - never the account
+    /// that opened the page), and answers null. Asked before the room is bound or anything is read on the operator's
+    /// behalf, so an operator who no longer holds the permission gets no lookup's result.
     /// </summary>
-    private async Task<OperationAsk?> FirstAskAsync(Action<WriteRefusal> refused)
+    private async Task<OperationAsk?> FirstAskAsync(Action<WriteRefusal, string> refused)
     {
         var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, ConferenceRoomService.RoomWrite)
             .Requiring("ConferenceRooms", "Authorization denied.");
@@ -1976,7 +1976,7 @@
         if (!ask.Granted)
         {
             result = new RoomOperationResult { Success = false, Message = ask.Refusal.Message };
-            refused(ask.Refusal);
+            refused(ask.Refusal, ask.AccountRead ?? "Unknown");
             return null;
         }
 

@@ -271,9 +271,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 
@@ -498,13 +496,14 @@
 
             // A refusal with nothing sent: shown and recorded by what refused, the same way wherever it is asked, and
             // mailed to no one. Its row says where it was refused, that nothing was attempted and, for one found after
-            // the first check had passed, that it was found at a re-check.
-            void RefusePermission(WriteRefusal refusal)
+            // the first check had passed, that it was found at a re-check. A refusal at the click's first ask names the
+            // account that ask read, not the one that opened the page.
+            void RefusePermission(WriteRefusal refusal, string? refusedAccount = null)
             {
                 setResult = PermissionResult.Fail(refusal.Message);
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress,
                         "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception ex)
@@ -519,12 +518,13 @@
             var askBeforeTheLookup = await permission.AskOperatorAsync();
             if (!askBeforeTheLookup.Granted && askBeforeTheLookup.Refusal.CouldNotBeMade)
             {
-                RefusePermission(askBeforeTheLookup.Refusal);
+                RefusePermission(askBeforeTheLookup.Refusal, askBeforeTheLookup.AccountRead ?? "Unknown");
                 return;
             }
             if (!askBeforeTheLookup.Granted)
             {
-                RefusePermission(askBeforeTheLookup.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" });
+                RefusePermission(askBeforeTheLookup.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" },
+                    askBeforeTheLookup.AccountRead ?? "Unknown");
                 return;
             }
 

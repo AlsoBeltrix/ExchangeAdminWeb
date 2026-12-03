@@ -838,7 +838,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, EnablementSection, firstAsk.Refusal, sections: EnablementSections(changes));
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, EnablementSection, firstAsk.Refusal, sections: EnablementSections(changes));
                 return;
             }
 
@@ -976,7 +976,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 
@@ -1341,7 +1341,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
                 ppVerifyMessage = ProtectedPrincipalVerifyActions.PressRefused(firstAsk.Refusal);
                 ppVerifyIsError = true;
                 return;
@@ -1595,7 +1595,7 @@
         if (firstAsk.Granted)
             return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser);
 
-        Audit.LogSettingsSaveRefused(Logger, currentUser, ClientInfo.IpAddress, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+        Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ClientInfo.IpAddress, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
         ppVerifyMessage = firstAsk.Refusal.Message;
         ppVerifyIsError = true;
         return null;
@@ -1742,7 +1742,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 

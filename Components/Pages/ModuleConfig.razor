@@ -1596,7 +1596,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 
@@ -1779,7 +1779,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 
@@ -1943,7 +1943,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal, sections: pending);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal, sections: pending);
                 return;
             }
 
@@ -2209,7 +2209,7 @@
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
                 return;
             }
 
@@ -2751,8 +2751,9 @@
         if (firstAsk.Granted)
             return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser, null);
 
-        Audit.LogSettingsSaveRefused(Logger, currentUser, ip, section, firstAsk.Refusal);
-        return (VerifyAuthority(permission), currentUser, firstAsk.Refusal);
+        var clicker = firstAsk.AccountRead ?? "Unknown";
+        Audit.LogSettingsSaveRefused(Logger, clicker, ip, section, firstAsk.Refusal);
+        return (VerifyAuthority(permission), clicker, firstAsk.Refusal);
     }
 
     private VerifyReport? GroupVerifyReportOf(string store) => store == AccessStore ? accessVerifyReport : adminsVerifyReport;
@@ -3601,7 +3602,7 @@
             {
                 if (Holds(started)) allowlistError = firstAsk.Refusal.Message;
                 else statusMessage = OnAnotherModule(saved, firstAsk.Refusal.Message);
-                AttrEditorService.LogAllowlistSaveRefused(currentUser, ip, firstAsk.Refusal);
+                AttrEditorService.LogAllowlistSaveRefused(firstAsk.AccountRead ?? "Unknown", ip, firstAsk.Refusal);
                 return;
             }
 

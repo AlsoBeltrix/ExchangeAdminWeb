@@ -47,6 +47,76 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         Assert.True(row.GetProperty(WriteRefusal.AtRecheckKey).GetBoolean());
     }
 
+    // ----- the page's own first ask -----
+
+    // The page opened under another account and the reset refused at its first ask: the refusal row and the alert name the
+    // account the ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refusal_at_the_first_ask_is_recorded_and_alerted_under_the_account_the_ask_read(bool readNoAccount)
+    {
+        using var run = PasswordOnly();
+        run.Preflight();
+        RecheckBeforeWriteHarness.SetField(run.Page, "currentUser", @"CONTOSO\opened-the-page");
+        if (readNoAccount)
+        {
+            run.CurrentOperator = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, @"CONTOSO\no-account-sid")], "Negotiate"));
+        }
+        else
+        {
+            run.ResetChecksAllowed = 0;
+        }
+
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        Assert.False(run.ResultSuccess);
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+
+        var alert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.Equal(readNoAccount ? "Unknown" : @"CONTOSO\operator", alert.Details["Performed by"]);
+        var mail = Assert.Single(run.AdminMails(ResetAlert));
+        Assert.DoesNotContain("opened-the-page", mail.Body, StringComparison.Ordinal);
+    }
+
+    // With no circuit address, the page opened under one account with its cached address and the reset clicked under
+    // another and refused at its first ask: the row and the alert carry the clicker's own cached address; and when the ask
+    // read no account, not the page-opener's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refusal_at_the_first_ask_carries_the_address_of_the_account_it_names(bool readNoAccount)
+    {
+        var opener = $@"CONTOSO\opener-{Guid.NewGuid():N}";
+        var clicker = $@"CONTOSO\clicker-{Guid.NewGuid():N}";
+        using var run = PasswordOnly();
+        run.Preflight();
+        run.ClientInfo.IpAddress = "Unknown";
+        run.ClientInfo.StoreForUser(opener, "10.0.0.7", "agent");
+        run.ClientInfo.StoreForUser(clicker, "10.0.0.8", "agent");
+        RecheckBeforeWriteHarness.SetField(run.Page, "currentUser", opener);
+        RecheckBeforeWriteHarness.SetField(run.Page, "clientIpAddress", "10.0.0.7");
+        run.CurrentOperator = readNoAccount
+            ? new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, clicker)], "Negotiate"))
+            : RecheckBeforeWriteHarness.SignedIn(clicker, "S-1-5-21-1000-2000-3000-4004");
+        run.ResetChecksAllowed = 0;
+
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        var expected = readNoAccount ? "Unknown" : "10.0.0.8";
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal(expected, Text(row, "ip"));
+        var alert = Assert.Single(NSubstitute.SubstituteExtensions.ReceivedCalls(run.Email), call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)
+            && Equals(call.GetArguments()[2], ResetAlert));
+        Assert.Equal(expected, alert.GetArguments()[1]);
+    }
+
     // ----- the password write, the only write of the click -----
 
     [Fact]

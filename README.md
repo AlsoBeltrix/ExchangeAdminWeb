@@ -3099,7 +3099,10 @@ All operations are logged as JSON Lines (.jsonl). Business audit records and dia
 (`Audit:LogRoot` is a required setting; see the configuration section above. Two instances may
 share one root: see [Shared log root](#shared-log-root-dev-and-prod-on-one-server).)
 
-**Common audit fields:** `eventType`, `operationId`, `ts`, `user`, `ip`, `action`, `category`, `result`, `ticket`
+**Common audit fields:** `eventType`, `operationId`, `ts`, `user`, `ip`, `action`, `category`, `result`, `ticket`.
+`user` is the account whose click the row records, as that click's permission check read it - a click refused at its
+first check included - or `Unknown` when no signed-in account could be read; `ip` is the address of the browser session
+the click was made in, and the account's last known address only when that session has none.
 
 **Category-specific fields:**
 - MailboxPermission: `target`, `affectedUser`, `permissionType`, `autoMapping`

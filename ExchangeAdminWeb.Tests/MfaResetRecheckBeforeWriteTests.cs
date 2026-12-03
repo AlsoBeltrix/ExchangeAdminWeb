@@ -82,6 +82,29 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
             foundAtRecheck: afterTheProtectionCheck);
     }
 
+    // The page opened under another account and the reset refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var page = PageWithMethodsListed();
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        else
+            _h.Permitted = false;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // ---- the reset's ask before each delete ----------------------------------------------------------
 
     // Each of the reset's asks reads the operator afresh too: withdrawn either way, by the permission or by the circuit.

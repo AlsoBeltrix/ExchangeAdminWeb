@@ -398,6 +398,21 @@ public sealed class SharedPieceTripwireTests
     }
 
     [Fact]
+    public void NoPage_ReadsTheAuditAddressCacheByUserName()
+    {
+        // A row's address is taken through one method, for the account the row names: the circuit's own address first, the
+        // cache keyed by user name only as its fallback. No page reads that cache itself - any mention of it outside a
+        // comment counts, however it is spelled.
+        AssertNoCopy(
+            new Regex(@"\bGetIpForUser\b"),
+            "the audit address cache read by user name on a page",
+            "ClientInfo.AuditAddressFor(account), for the account the row names (Services/ClientInfoService.cs)",
+            homes: ["Services/ClientInfoService.cs"],
+            allowed: [],
+            scope: InComponents);
+    }
+
+    [Fact]
     public void NoAdministratorMail_IsSentInTheMailboxShape()
     {
         // The mailbox-shaped administrator mail took the target, the user and the permission as three strings between

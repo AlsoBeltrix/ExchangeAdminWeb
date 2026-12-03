@@ -705,9 +705,7 @@
         // see docs/OperatorEmailResolution-Plan.md ("Why the SID"). Read it the same way
         // OnInitializedAsync in Components/Pages/SelfServiceGroups.razor does.
         operatorSid = user.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         authChecked = true;
     }
@@ -1448,7 +1446,8 @@
             if (!firstAsk.Granted)
             {
                 detailActionError = firstAsk.Refusal.Message;
-                Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
+                // Recorded under the account this ask read, not the one that opened the page.
+                Audit.LogLookupAction(firstAsk.AccountRead ?? "Unknown", clientIpAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
                     ticket, firstAsk.Refusal.Extra());
                 return;
             }

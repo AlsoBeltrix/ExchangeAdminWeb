@@ -226,6 +226,34 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Single(requests);
     }
 
+    // The circuit carries another account by the time the undo's first ask reads it, and that ask refuses: the refusal
+    // record names the account the ask read, not the one the click read first; one that read no usable account says
+    // Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUndoRefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
+        var askedAs = readNoAccount
+            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\no-account-sid")], "TestAuth"))
+            : RecheckBeforeWriteHarness.SignedIn("EXAMPLE\\someone-else", "S-1-5-21-1000-2000-3000-4004");
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(
+            Task.FromResult(new AuthenticationState(_operator)), Task.FromResult(new AuthenticationState(askedAs)));
+        SetProperty(page, "AuthStateProvider", authState);
+        _denied.Add("UndoAuditedActions");
+
+        await ExecuteUndo(page);
+
+        Assert.Null(Field<string?>(page, "undoSuccess"));
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEditor_Undo", Text(record, "action"));
+        Assert.Equal("Authorization", Text(record, "refusedAt"));
+        Assert.Equal(readNoAccount ? "Unknown" : "someone-else", Text(record, "user"));
+    }
+
     [Theory]
     [InlineData("EventLog")]
     [InlineData("UndoAuditedActions")]

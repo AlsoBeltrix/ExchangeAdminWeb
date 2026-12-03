@@ -63,6 +63,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
                 var policy = call.ArgAt<string>(2);
                 Asked.Add(policy);
                 Sequence.Add($"ask {policy}");
+                OnEachAsk?.Invoke();
                 if (PermissionUnreadable is { } unreadable)
                     throw new InvalidOperationException(unreadable);
                 if (PermissionStoreUnreadable)
@@ -115,6 +116,19 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// anonymous principal. The permission itself is untouched, so only a check that reads the operator afresh refuses.
     /// </summary>
     public void RevokeTheCircuit() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity());
+
+    /// <summary>
+    /// The circuit holds a signed-in principal that carries no account SID: an ask reads it but cannot hold it to an
+    /// account, so it names no account it read.
+    /// </summary>
+    public void SignInWithoutAnAccountSid() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, "CONTOSO\\no-account-sid")], "Negotiate"));
+
+    /// <summary>The circuit comes to hold another signed-in account, as a reconnect under another account does.</summary>
+    public void SignInAs(string account, string accountSid) => CurrentOperator = SignedIn(account, accountSid);
+
+    /// <summary>Run at each permission check, once it is recorded in <see cref="Asked"/> and before it is answered.</summary>
+    public Action? OnEachAsk { get; set; }
 
     /// <summary>The circuit's revocation mark, as each page is handed it.</summary>
     public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();

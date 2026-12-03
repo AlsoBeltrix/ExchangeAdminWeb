@@ -376,9 +376,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
         BulkJobs.JobChanged += OnOwnedJobChanged;
         await RefreshOwnedJobs();
@@ -810,6 +808,9 @@
             if (!ask.Granted || ask.Operator.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(submitter))
             {
                 var refusal = ask.Refusal ?? new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep);
+                // The refusal's row and mail name the account this ask read - the one that clicked - or Unknown when it
+                // read none; never the account that opened the page.
+                submissionActor = ask.AccountRead ?? "Unknown";
                 DenyOwnedJobs(refusal);
                 await RefuseReplaceAsync(refusal.Message, ticket, submissionActor, refusal);
                 return;
@@ -1334,7 +1335,11 @@
                 if (_disposed) return;
             }
             else
+            {
+                // The refusal's row names the account this ask read - the one that clicked - or Unknown when it read none.
+                actor = ask.AccountRead ?? "Unknown";
                 refused = ask.Refusal ?? new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep);
+            }
 
             if (refused is not null)
             {

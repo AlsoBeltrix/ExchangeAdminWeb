@@ -40,6 +40,18 @@ public class ClientInfoService
         return "Unknown";
     }
 
+    /// <summary>
+    /// The address an audit row records for the account it names: the circuit's own address when it has one; otherwise
+    /// the address last seen for <paramref name="account"/>, when a name is given; otherwise "Unknown". Never the address
+    /// of another account.
+    /// </summary>
+    public string AuditAddressFor(string? account)
+    {
+        if (IpAddress != "Unknown")
+            return IpAddress;
+        return string.IsNullOrWhiteSpace(account) ? "Unknown" : GetIpForUser(account);
+    }
+
     private class ClientInfo
     {
         public string IpAddress { get; set; } = string.Empty;

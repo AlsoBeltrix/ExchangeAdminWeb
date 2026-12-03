@@ -409,9 +409,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         // Read once. An unconfigured lockdown OU makes the step unavailable rather than
         // failing a checked run mid-disable; the service refuses independently, so this gate
@@ -631,7 +629,7 @@
             if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordDisableRefused(
-                    principal, ticket, currentUser, clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                    principal, ticket, asked.AccountRead ?? "Unknown", clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
                 operationResult = (false, asked.Refusal.Message);
                 return;
             }
@@ -796,7 +794,7 @@
             if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, currentUser, clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                    principal, ticket, asked.AccountRead ?? "Unknown", clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
                 operationResult = (false, asked.Refusal.Message);
                 return;
             }
@@ -881,7 +879,7 @@
             if (!asked.Granted)
             {
                 RecordRefusal(() => DisableService.RecordSignOutAgainRefused(
-                    principal, ticket, currentUser, clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
+                    principal, ticket, asked.AccountRead ?? "Unknown", clientIpAddress, asked.Refusal.RefusedAt, asked.Refusal.Recorded));
                 operationResult = (false, asked.Refusal.Message);
                 return;
             }

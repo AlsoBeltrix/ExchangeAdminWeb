@@ -151,6 +151,43 @@ public sealed partial class Comms10kRefusalTests
         Assert.False(row.TryGetProperty("refusedAt", out _));
     }
 
+    // ---- a refusal at the click's first ask, the page loaded under another account ----
+
+    // The submission's first ask refuses the account that clicked: its row and its mail name that account, not the one that
+    // opened the page.
+    [Fact]
+    public async Task ASubmissionRefusedAtItsFirstAsk_IsRecordedAndMailedUnderTheAccountTheAskRead()
+    {
+        using var stores = new JobAuthorizationStores("Comms10k", "Comms10k");
+        stores.RemoveAccess();
+        await RecheckSubmit(stores, null, out var fixture, out var page, out var repository);
+        using (fixture)
+        {
+            Assert.Empty(repository.GetActive());
+            Assert.Equal("Authorization denied.", C5Field<Comms10kUpdateResult>(page, "result").Message);
+            fixture.AssertAudit("Authorization denied.", Comms10kOutcome.RefusedBeforeAnyChange, actor: "operator");
+            fixture.AssertNotification("Authorization denied.", Comms10kOutcome.RefusedBeforeAnyChange, actor: RecheckOwner);
+        }
+    }
+
+    // A job control's first ask refuses the account that clicked: its row names that account, not the one that opened the page.
+    [Theory]
+    [MemberData(nameof(RecheckControls))]
+    public async Task AControlRefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(string control)
+    {
+        using var stores = new JobAuthorizationStores("Comms10k", "Comms10k");
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (_, repository) = await RecheckControl(fixture, progress, stores, control, null,
+            pageLoadName: "OTHER\\page-load", beforeTheClick: stores.RemoveAccess);
+
+        RecheckAssertUntouched(repository, control);
+        var row = Assert.Single(fixture.C5ControlAudits());
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(RecheckOwner, row.GetProperty("Actor").GetString());
+        RefusalRowConventionTests.AssertRefusalShape(row, WriteRefusal.AuthorizationStep, foundAtRecheck: false);
+    }
+
     // The enqueue and each job-store write are made inside the shared send, with nothing awaited between it and the call.
     [Theory]
     [InlineData("BulkJobs.Enqueue(job!)", "a Comms-10k replace submission")]
@@ -213,7 +250,7 @@ public sealed partial class Comms10kRefusalTests
     }
 
     private static async Task<(Page Page, BulkJobRepository Repository)> RecheckControl(Fixture fixture, IActivityProgress progress,
-        JobAuthorizationStores stores, string control, Action? afterTheFirstAsk, string pageLoadName = RecheckOwner)
+        JobAuthorizationStores stores, string control, Action? afterTheFirstAsk, string pageLoadName = RecheckOwner, Action? beforeTheClick = null)
     {
         var (page, repository) = C5Page(fixture, progress);
         repository.Insert(C5Job("recheck-active"));
@@ -224,6 +261,7 @@ public sealed partial class Comms10kRefusalTests
         Assert.Equal(2, C5Field<IReadOnlyList<BulkJob>>(page, "activeOwnedJobs").Count + C5Field<IReadOnlyList<BulkJob>>(page, "finishedOwnedJobs").Count);
         SetField(page, "currentUser", pageLoadName);
         SetPageProperty(page, "AuthorizationService", new AfterTheFirstAsk(stores.Policies(), afterTheFirstAsk ?? (() => { })));
+        beforeTheClick?.Invoke();
         await C5Invoke(page, control, control == "CancelOwnedJob" ? "recheck-active" : "recheck-finished").WaitAsync(TimeSpan.FromSeconds(60));
         return (page, repository);
     }

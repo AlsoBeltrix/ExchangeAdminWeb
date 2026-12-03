@@ -141,6 +141,23 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         Assert.Empty(_r.AuditRows());
     }
 
+    // The page was opened under another name and the submission refused at its first ask: the refusal row names the
+    // account the ask read, not the page-load name.
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task ASubmissionRefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(string apply)
+    {
+        _stores.RemoveAccess();
+
+        await Submit(apply, pageLoadName: "CONTOSO\\opened-the-page");
+
+        Assert.Empty(_repository.GetActive());
+        Assert.Equal("Authorization denied.", Banner().Message);
+        var row = Assert.Single(_r.AuditRows());
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: false);
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+    }
+
     // The job is queued, and the queue's change event then fails twice over: a subscriber throws and the queue's log of it
     // throws too. The fault enters inside the queue's Enqueue, after the job's row is committed. The submission is the
     // queued one - its banner a success, the file consumed so Apply is not offered again - and no failed row is filed.
@@ -197,6 +214,23 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         Assert.Equal("Authorization denied.", Banner().Message);
     }
 
+    // The page was opened under another name and the job control refused at its first ask: the row names the account the
+    // ask read, not the page-load name.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AJobControlRefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+        _stores.RemoveAccess();
+
+        await ControlTheJob(control, job, pageLoadName: "CONTOSO\\opened-the-page");
+
+        Assert.Equal(control == "RemoveJob" ? BulkJobStatus.Completed : BulkJobStatus.Queued, _repository.Get(job.Id)!.Status);
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+    }
+
     [Theory]
     [MemberData(nameof(JobControls))]
     public async Task AJobControlWhosePermissionHolds_IsDone(string control)
@@ -234,9 +268,9 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         return _repository.Get(job.Id)!;
     }
 
-    private async Task ControlTheJob(string control, BulkJob job, Action? afterTheFirstAsk = null)
+    private async Task ControlTheJob(string control, BulkJob job, Action? afterTheFirstAsk = null, string pageLoadName = Name)
     {
-        BuildPage(afterTheFirstAsk, null, Name);
+        BuildPage(afterTheFirstAsk, null, pageLoadName);
         await RecheckBeforeWriteHarness.Call(_page!, control, job).WaitAsync(TimeSpan.FromSeconds(60));
     }
 

@@ -57,17 +57,24 @@ public static class AuthorizationRecheck
     /// <param name="authority">Everything the write was allowed on, from the page that holds the operator.</param>
     /// <param name="logger">Where an authority that was not handed over is logged.</param>
     /// <param name="write">What is about to be written, as the log line names it: "an unblock".</param>
-    public static async Task<WriteRefusal?> RefusalAsync(WriteAuthority? authority, ILogger logger, string write)
+    public static async Task<WriteRefusal?> RefusalAsync(WriteAuthority? authority, ILogger logger, string write) =>
+        (await RefusalNamingTheAccountAsync(authority, logger, write)).Refusal;
+
+    // The same, with the name of the signed-in account this one ask read (null when it read none), handed back with its
+    // answer: the send records the account of its own ask, whatever a later ask of the same authority reads.
+    private static async Task<(WriteRefusal? Refusal, string? AccountRead)> RefusalNamingTheAccountAsync(
+        WriteAuthority? authority, ILogger logger, string write)
     {
         if (authority is null)
         {
             Report(() => logger.LogWarning("No authorization re-check was handed over before {Write} - refusing", write));
-            return WriteRefusal.NotMade(atRecheck: true);
+            return (WriteRefusal.NotMade(atRecheck: true), null);
         }
 
         // A service's ask is the re-check whatever was asked before it: the write's first check was made by whoever
         // called the service.
-        return await authority.AskAsync() is { } refusal ? refusal with { AtRecheck = true } : null;
+        var (refusal, accountRead) = await authority.AskNamingTheAccountAsync();
+        return (refusal is null ? null : refusal with { AtRecheck = true }, accountRead);
     }
 
     /// <summary>
@@ -89,14 +96,15 @@ public static class AuthorizationRecheck
     /// </remarks>
     public static async Task<SentWrite<T>> SendAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<Task<T>> send)
     {
-        if (await RefusalAsync(authority, logger, write) is { } refusal)
-            return SentWrite<T>.Refused(refusal);
+        var (refusal, accountRead) = await RefusalNamingTheAccountAsync(authority, logger, write);
+        if (refusal is not null)
+            return SentWrite<T>.Refused(refusal) with { AccountRead = accountRead };
 
         // From here to the request, nothing is awaited and nothing is built.
         if (authority!.RefusalAtIssue() is { } revoked)
-            return RevokedAtIssue<T>(revoked, logger, write);
+            return RevokedAtIssue<T>(revoked, logger, write) with { AccountRead = accountRead };
 
-        return SentWrite<T>.Sent(await send());
+        return SentWrite<T>.Sent(await send()) with { AccountRead = accountRead };
     }
 
     /// <summary>
@@ -114,16 +122,17 @@ public static class AuthorizationRecheck
     /// </remarks>
     public static async Task<SentWrite<T>> SendOnPoolAsync<T>(WriteAuthority? authority, ILogger logger, string write, Func<T> issue)
     {
-        if (await RefusalAsync(authority, logger, write) is { } refusal)
-            return SentWrite<T>.Refused(refusal);
+        var (refusal, accountRead) = await RefusalNamingTheAccountAsync(authority, logger, write);
+        if (refusal is not null)
+            return SentWrite<T>.Refused(refusal) with { AccountRead = accountRead };
 
         return await Task.Run(() =>
         {
             // On the worker, queued and not yet issued: the claim is made here, never before the queueing.
             WorkerQueuedBeforeTheClaim.Value?.Invoke();
             return authority!.RefusalAtIssue() is { } revoked
-                ? RevokedAtIssue<T>(revoked, logger, write)
-                : SentWrite<T>.Sent(issue());
+                ? RevokedAtIssue<T>(revoked, logger, write) with { AccountRead = accountRead }
+                : SentWrite<T>.Sent(issue()) with { AccountRead = accountRead };
         });
     }
 
@@ -161,7 +170,9 @@ public static class AuthorizationRecheck
     }
 
     /// <summary>The answer, or that it could not be had: the ask threw, or the bound ran out.</summary>
-    internal static async Task<(bool Made, T? Answer)> AskAsync<T>(Func<Task<T>> ask, ILogger logger, string write, TimeSpan bound)
+    /// <param name="whenLost">Called first when the bound runs out, before anything else is done: what the ask goes on to do after that is not taken.</param>
+    internal static async Task<(bool Made, T? Answer)> AskAsync<T>(
+        Func<Task<T>> ask, ILogger logger, string write, TimeSpan bound, Action? whenLost = null)
     {
         // On the pool, never inline. Run inline, an ask that stalls before its first await - a store read that blocks -
         // never hands back a task for the bound to apply to, and holds its caller for as long as the stall lasts.
@@ -172,6 +183,7 @@ public static class AuthorizationRecheck
         }
         catch (TimeoutException) when (!asking.IsCompleted)
         {
+            whenLost?.Invoke();
             // The check runs on behind the refusal; what it ends with is nobody's to act on, and must not go unobserved.
             _ = asking.ContinueWith(late => _ = late.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -207,6 +219,12 @@ public static class AuthorizationRecheck
 /// <param name="Result">What sending the write returned; the default when it was refused.</param>
 public readonly record struct SentWrite<T>(WriteRefusal? Refusal, T? Result)
 {
+    /// <summary>
+    /// The name of the signed-in account this send's own ask read: given on a refusal made after the read and when the
+    /// write was sent, null when that ask read no name - as <see cref="OperatorRecheck.AccountRead"/>, with the same cases.
+    /// </summary>
+    public string? AccountRead { get; init; }
+
     internal static SentWrite<T> Refused(WriteRefusal refusal) => new(refusal, default);
 
     internal static SentWrite<T> Sent(T result) => new(null, result);
@@ -323,6 +341,50 @@ public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRe
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Operator))]
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(false, nameof(Refusal))]
     public bool Granted => Operator is not null && Refusal is null;
+
+    /// <summary>
+    /// The name of the signed-in account this ask read, granted or refused - so a refusal can be recorded under the account
+    /// that made the click. It is taken once, inside the ask's bound, as soon as the principal and its account SID have been
+    /// read, so an ask that then refused, or could not decide, or ran out of time still names it. Null when no name was
+    /// taken: the circuit was marked revoked before the read; the read itself failed, or had not answered when the ask ran
+    /// out of time; the principal read carries no usable account SID, or was not signed in; or reading its name threw or
+    /// gave an empty or blank name.
+    /// </summary>
+    public string? AccountRead { get; init; }
+
+    // Best effort: a name that cannot be read is no name, and decides nothing about the ask.
+    internal static string? NameOf(ClaimsPrincipal? read)
+    {
+        try
+        {
+            return read?.Identity is { IsAuthenticated: true, Name: { } name } && !string.IsNullOrWhiteSpace(name) ? name : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// The name of the signed-in account one ask read, taken once by the ask and kept by the caller that waited for it. When
+/// the caller stops waiting it closes the note, and a name the abandoned ask reads afterwards is not taken.
+/// </summary>
+internal sealed class AccountNameNote
+{
+    private static readonly object Closed = new();
+    private object? _state;
+
+    /// <summary>The name taken; null when none was, or it came after the note was closed.</summary>
+    public string? Name => Volatile.Read(ref _state) as string;
+
+    public void Note(string? name)
+    {
+        if (name is not null)
+            Interlocked.CompareExchange(ref _state, name, null);
+    }
+
+    public void Close() => Interlocked.CompareExchange(ref _state, Closed, null);
 }
 
 /// <summary>What a requirement added with <see cref="WritePermission.Also"/> is asked with: the operator as read for this ask.</summary>
@@ -494,13 +556,16 @@ public sealed class WritePermission
     public async Task<OperatorRecheck> AskOperatorAsync()
     {
         var atRecheck = _asks.NextIsARecheck();
-        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null), _logger, _write, Bound);
+        // The account's name is noted by the ask as soon as it is read, so an ask that then could not be decided still names it.
+        var name = new AccountNameNote();
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(null, name), _logger, _write, Bound, name.Close);
+        var accountRead = name.Name;
         if (!made)
-            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck)));
+            return new OperatorRecheck(null, AfterAnyWrite(WriteRefusal.NotMade(atRecheck))) { AccountRead = accountRead };
 
         return (AccountChangedRefusal(answer.Account) ?? answer.Refusal) is { } refusal
-            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck })
-            : new OperatorRecheck(answer.Operator, null);
+            ? new OperatorRecheck(null, AfterAnyWrite(refusal) with { AtRecheck = atRecheck }) { AccountRead = accountRead }
+            : new OperatorRecheck(answer.Operator, null) { AccountRead = accountRead };
     }
 
     /// <summary>
@@ -544,10 +609,11 @@ public sealed class WritePermission
         return new(this, target);
     }
 
-    internal async Task<(bool Made, Decision Answer, bool AtRecheck)> AskAsync(TargetProtection target)
+    /// <param name="name">Given, it is noted the name of the account the ask read, as soon as it is read, and closed if the ask runs out of time.</param>
+    internal async Task<(bool Made, Decision Answer, bool AtRecheck)> AskAsync(TargetProtection target, AccountNameNote? name = null)
     {
         var atRecheck = _asks.NextIsARecheck();
-        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(target), _logger, _write, Bound);
+        var (made, answer) = await AuthorizationRecheck.AskAsync(() => DecideAsync(target, name), _logger, _write, Bound, name is null ? null : name.Close);
         if (made && AccountChangedRefusal(answer.Account) is { } changed)
             answer = new Decision(null, null, changed);
         return (made, answer, atRecheck);
@@ -582,7 +648,7 @@ public sealed class WritePermission
     }
 
     // One ask, all of it, of the operator as read here. Reads only: it may be abandoned at the bound and finish late.
-    private async Task<Decision> DecideAsync(TargetProtection? target)
+    private async Task<Decision> DecideAsync(TargetProtection? target, AccountNameNote? name = null)
     {
         if (_policies.IsEmpty)
             throw new InvalidOperationException("A write permission that names no policy cannot be asked.");
@@ -595,6 +661,10 @@ public sealed class WritePermission
 
         var operatorNow = (await _authState.GetAuthenticationStateAsync()).User;
         account = AccountOf(operatorNow);
+        // The name is read here, once, as an immutable string, and never again from the live identity. Best effort: a
+        // name that throws is no name, and the ask goes on as it would have. It is read inside the ask's bound, so a name
+        // read that stalls holds the ask as a policy's own read of the name does.
+        name?.Note(OperatorRecheck.NameOf(operatorNow));
         foreach (var policy in _policies)
         {
             if (!await HoldsAsync(operatorNow, policy))
@@ -748,17 +818,24 @@ public sealed class WriteAuthority
     public string? ServicedNote { get; private set; }
 
     /// <summary>Null when the write may go, otherwise the refusal. Fail closed: an ask that could not be made refuses.</summary>
-    public async Task<WriteRefusal?> AskAsync()
+    public async Task<WriteRefusal?> AskAsync() => (await AskNamingTheAccountAsync()).Refusal;
+
+    /// <summary>
+    /// <see cref="AskAsync"/>, with the name of the signed-in account this one ask read, handed back with its answer:
+    /// null when it read none - with the same meaning and the same cases as <see cref="OperatorRecheck.AccountRead"/>.
+    /// </summary>
+    internal async Task<(WriteRefusal? Refusal, string? AccountRead)> AskNamingTheAccountAsync()
     {
-        var (made, answer, atRecheck) = await _permission.AskAsync(_target);
+        var name = new AccountNameNote();
+        var (made, answer, atRecheck) = await _permission.AskAsync(_target, name);
         if (!made)
-            return _permission.AfterAnyWrite(WriteRefusal.NotMade(atRecheck));
+            return (_permission.AfterAnyWrite(WriteRefusal.NotMade(atRecheck)), name.Name);
         if (answer.Refusal is { } refusal)
-            return _permission.AfterAnyWrite(refusal) with { AtRecheck = atRecheck };
+            return (_permission.AfterAnyWrite(refusal) with { AtRecheck = atRecheck }, name.Name);
 
         // Taken here, by the caller that waited, never by the ask itself: one abandoned at the bound must not set it late.
         ServicedNote = answer.ServicedNote;
-        return null;
+        return (null, name.Name);
     }
 
     /// <summary>

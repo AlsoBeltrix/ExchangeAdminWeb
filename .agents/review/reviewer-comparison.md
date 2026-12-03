@@ -2551,3 +2551,123 @@ success). The four promotion-recovery defects become their own package (T), revi
 merges - they concern the PROD promotion and are to be repaired before the owner next promotes.
 
 OUTCOME, package U (2026-12-03): MERGED 9660660b as reviewed (no repair; the review's verdict on the range was 'all five exit-code checks are correct'). Supervisor-gated on the branch with master merged, f0f21a76: build 17 warnings, xUnit 13210, format, diff-check, ASCII, Pester 707 passed. No app version change (scripts and their Pester tests only). The four older promotion-recovery defects are package T.
+
+## Package T, the promotion's recovery from a failed copy (branch, before merge) - cross-family (Codex)
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 3ae3b5e3 .. head
+22fb2abc; one general pass (the range writes to prod's site folder, not to AD, Exchange, Graph or the vault;
+the prompt asked for misreported success and half-written state). Verbatim:
+`.agents/review/promotion-recovery-codex-2026-12-03.md`. NOT CLEAN: 5 HIGH, 9 MEDIUM, 3 LOW. Triage, each
+checked against the code at 22fb2abc; the branch stays unmerged:
+- 1 (HIGH, ADMITTED, narrow): the settings file gone when the snapshot is read - the rollback is called
+  complete and prod restarted with no settings file. Repair: a rollback is complete only if the settings file
+  that existed when the promotion started is still a file.
+- 2 (HIGH, ADMITTED as hardening) and 6 (MEDIUM, ADMITTED - the supervisor's own instruction caused it): the
+  put-back through a temporary file and a move accepts a directory as its destination, replaces the file's
+  permissions, and can leave a copy of the settings in the site folder. Repair: written in place, read back
+  and compared before anything is called put back; no temporary file.
+- 3 (HIGH, ADMITTED): the undo is gated on the settings step having started, which is before its first
+  read - a step that wrote nothing can still overwrite an edit made meanwhile. Repair: gated on a write to
+  the file having been attempted by this run. LEFT, recorded: an attempted write that failed whole, with an
+  edit landing during the rollback, is still put back.
+- 4 (HIGH, ADMITTED): a failed mirror back skips the settings undo and the in-memory copy is lost. Repair:
+  the undo is attempted on its own; the rollback is complete only if both succeeded.
+- 5 (MEDIUM, NOT REPAIRED): robocopy that cannot be launched leaves an untouched site stopped. Left as it
+  is: robocopy has just run for the backup, and stopped is the safe side when the script cannot tell.
+- 7 (MEDIUM, ADMITTED): two messages can name a copy that does not exist. Repair: built from what is there.
+- 8 (HIGH), 9, 10 (MEDIUM), all ADMITTED - the class that sank the deploy-backup change: retention deletes a
+  database backup found by a derived name. Repair: item 3 is REDONE - the database backup stays inside the
+  binary backup folder as on master, retention is untouched, and the rollback mirror excludes that one file
+  by name. The three findings go with the relocation.
+- 11 (MEDIUM, ADMITTED, older than the range): `-PlanOnly -CopyAppSettings` with no prod settings file fails
+  in the settings step before it prints its plan. Repair in this package.
+- Tests (3 MEDIUM, 2 LOW) and README (LOW): all ADMITTED - a stub that writes the file the test says the copy
+  made; assertions that cannot see a leftover file or a byte-level change; a fixture that omits a variable;
+  equal-size fixtures robocopy may skip; path patterns that break on a space; two backup locations in README.
+Supervisor: repairs go to the same agent. Because this is the PROD promotion and the repair redoes two of
+the four items, the repaired branch gets ONE more Codex pass before it merges (an exception to the spend
+rule, which would record a repair unreviewed).
+
+SECOND PASS, package T repaired (2026-12-03; base 3ae3b5e3 .. head 0c6d90b2; verbatim
+`.agents/review/promotion-recovery-r2-codex-2026-12-03.md`). NOT CLEAN: 2 HIGH, 6 MEDIUM, 3 LOW. The four
+original defects and the first pass's findings are reported sound; what is new sits in the settings undo the
+supervisor asked for and in the printed manual command:
+- HIGH (ADMITTED): the settings undo sits inside the "backup folder exists" branch, so a backup folder gone
+  mid-run leaves dev's settings on prod though the original bytes were in memory.
+- HIGH (ADMITTED): the manual robocopy command printed in the verdict is not safe to paste for a path
+  holding `$` or an apostrophe, and lacks the bounded retries.
+- MEDIUM (ADMITTED): the write-attempted flag is set before a copy that can return without copying; two
+  probes outside any catch can lose the verdict; the database exclusion by leaf name matches a same-named
+  file anywhere in the tree; a stale static guard (`$verifiedDb`) and a test that supplies the decision it
+  claims to verify. MEDIUM (NOT REPAIRED, second time raised): a robocopy that cannot be launched.
+- LOW (ADMITTED): messages can name an artifact that has since gone; the dry-run line and README inexact.
+Supervisor: every finding of both passes is in code that exists only because prod's settings file is put
+back from memory. THE DESIGN IS REPLACED, not patched a third time: no in-memory copy, no undo block, no
+flag in the writers. The rollback is one mirror whose exclusions say everything - the settings files are
+excluded unless this run was told to replace them (`-CopyAppSettings`) and had reached that step, in which
+case they come back from the backup as on master; the database backup excluded by its full path; complete
+only if the mirror succeeded and the settings file that was there is still a file; the verdict in words, no
+command to paste. One fresh agent, then ONE last Codex pass. If that pass has a finding that stands as
+HIGH, the branch stays unmerged and the question goes to the owner (`.agents/state.md`, open decisions).
+
+## Package V, merge f4d237a7 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base b25a5af6 .. head
+f4d237a7; one general pass (the range changes who a refusal is recorded under, not any write). Verbatim:
+`.agents/review/queue-v-codex-2026-12-03.md`. 1 HIGH, 4 MEDIUM, 5 LOW. Triage against the code:
+- 1 (HIGH, ADMITTED): the account's name is read from the live identity AFTER the bounded ask returns, in
+  the shared ask and the shared send. A name read that throws (a Windows identity can) now escapes the check;
+  at Cloud Password Reset's re-check before the write that is reported as "sent to Entra ID but no response
+  came back" for a write never sent. A name read that blocks is outside the ask's time limit.
+- 2 (MEDIUM, ADMITTED): Group Management and Self-Service Groups use the new actor also for a batch
+  member's RE-ask, so a member row can name an account that never clicked (or "Unknown") while the batch
+  row names the clicker. Only a first-ask refusal takes the new actor.
+- 3 (MEDIUM, ADMITTED as LOW in effect): a read that answers during the timeout's log call can still
+  supply the name. The name would be the true one; repaired if contained, else the comment made exact.
+- 4 (MEDIUM, ADMITTED) and 9 (LOW, ADMITTED): with no circuit address, a refusal row pairs the clicker's
+  name with the page-opener's cached address; and the tripwire's pattern can be dodged and fails a
+  legitimate spelling. Repair: one method on the client-info service gives the audit address for an
+  account; pages call it and never the by-name cache; the tripwire becomes "no page calls the cache".
+- 5 (MEDIUM, ADMITTED): README says every row's user is the account the click's check read; a SUCCESSFUL
+  row on Cloud Password Reset (and possibly other pages) still names the account that opened the page.
+  README made exact; the success rows are their own queued item, not changed here.
+- 6 (LOW, ADMITTED): the send reads the account from a property on the authority that a second ask can
+  overwrite. 7 (LOW, ADMITTED): a whitespace-only name is recorded as a blank actor. 8 (LOW, ADMITTED):
+  Event Log undo writes "unknown" where README documents "Unknown".
+- 10 (LOW, NOT A DEFECT): the base version was bumped to 2.37.78 in the commit after the merge (3c6a7a3d),
+  outside the reviewed range.
+Supervisor: one Opus repair agent on `fix/queue-v-repairs`; no further Codex pass (spend rule).
+
+THIRD AND LAST PASS, package T made simpler (2026-12-03; base 3ae3b5e3 .. head ac01cbda; verbatim
+`.agents/review/promotion-recovery-r3-codex-2026-12-03.md`). The reviewer finds the exit-code check, the
+exclusion arguments (none, one, both; a path with a space), the restart gate, the successful path, the
+refusal before the mirror and retention SOUND, and the tests real. Its eight findings are about what the
+script SAYS, one dry-run condition and one test filter - none about what the rollback does on disk or when
+the pool is started. Triage against the code:
+- 1 (reviewer HIGH; ADMITTED, rated MEDIUM by the supervisor): after a completed rollback the verdict says
+  "Prod has been restored from backup" although the settings files are deliberately left as they are; if
+  the settings step failed because prod's own `appsettings.json` does not parse, prod will not start and
+  the verdict does not say so. Master says the same words when the file was already broken before the
+  backup. Repair: the verdict says what was restored and what was left, and carries the settings step's
+  error. The pool is still started (stopped or started, prod is down until the file is corrected; nothing
+  of this run's is on disk).
+- 2 (reviewer HIGH; ADMITTED, rated MEDIUM): the by-hand instruction says "copy", which leaves files the
+  promotion added, and has no word for a settings file this run created where prod had none. Repair: it
+  says to make prod's folder match the backup (a mirror) with the named exceptions, and names that file.
+- 3 (MEDIUM, ADMITTED): when the blocker is the missing settings file the verdict says not to copy settings.
+- 4 (MEDIUM, NOT REPAIRED in code): robocopy may skip a settings file of equal size and equal last-write
+  time; as on master. README no longer promises more than "the mirror includes them".
+- 5 (LOW, ADMITTED): the dry run's skipped not-found check is scoped to a file a planned copy would supply.
+- 6, 7, 8 (LOW, ADMITTED): path type in the existence checks; one README sentence; the static guard's
+  filter for a quoted destination.
+Supervisor: no finding stands as HIGH after triage - the two so labelled are repaired as wording. The
+repair is verified by its gates and guard proofs and gets no fourth pass; the branch then merges after the
+supervisor's gate on it with master merged in. Recorded: three passes, the last repair UNREVIEWED.
+
+OUTCOME, package V review (2026-12-03), FIRST PART: findings 1, 2, 3, 6, 7, 8 repaired on
+`fix/queue-v-repairs` (35e1d4cc, 89551eb1, d348bccc, db25a482), finding 9 by a new tripwire and finding 4
+for Cloud Password Reset (3d2cd602, 6970dd81); none disputed. Gated by the agent on the branch with master
+merged (13322 xUnit; master's code unmoved since), MERGED 15221e88, app 2.37.79. No further Codex pass
+(spend rule): recorded UNREVIEWED, not clean. STILL OPEN from this review: finding 4 on the other pages and
+finding 5 (README; success rows under the page-load account) - both go into package V2, a new change with
+its own review, which makes every row of a click name the account that clicked.

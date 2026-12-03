@@ -172,6 +172,34 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         AssertRefused(page, "Authorization denied.", "Authorization denied");
     }
 
+    // The page opened under one account and the export clicked under another that is denied: the refusal row names the
+    // account the send's ask read, not the page-load account; one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExportRefusedUnderAnotherAccount_IsRecordedUnderTheAccountTheSendsAskRead(bool readNoAccount)
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        if (readNoAccount)
+        {
+            _current = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, "EXAMPLE\\asmith"), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+        }
+        else
+        {
+            _current = Operator("EXAMPLE\\asmith", JobAuthorizationStores.GroupSid);
+            _stores.RemoveAccess();
+        }
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        var row = Assert.Single(_exchange.AuditEvents());
+        Assert.Equal("ExportUserReports", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(readNoAccount ? "Unknown" : "asmith", Text(row, "user"));
+    }
+
     // An account the ask read that gives no usable name: the job's owner cannot come from it, and the page-load name is
     // not used in its place - refused as a check that could not be made.
     [Fact]
@@ -184,6 +212,20 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         await Submit(page);
 
         AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    // An account the ask read whose name is only blanks is an account with no name: refused, and recorded as Unknown,
+    // never under the blanks.
+    [Fact]
+    public async Task AnAskedAccountWhoseNameIsBlank_IsRecordedAsUnknown()
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        _current = Operator("   ", JobAuthorizationStores.GroupSid);
+
+        await Submit(page);
+
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+        Assert.Equal("Unknown", Text(Assert.Single(_exchange.AuditEvents()), "user"));
     }
 
     // The job is of the operator the submission's ask read: the principal the page was opened with is in no group and

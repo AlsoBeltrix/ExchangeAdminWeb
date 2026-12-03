@@ -175,9 +175,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
 
         await LoadServers();
@@ -325,12 +323,13 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a DHCP server authorization")
                 .Requiring("DhcpAuthorization", "Authorization denied.", "Authorization denied");
 
-            void RefuseAs(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
+                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
                         ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -342,7 +341,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal);
+                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -463,12 +462,13 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a DHCP server deauthorization")
                 .Requiring("DhcpAuthorization", "Authorization denied.", "Authorization denied");
 
-            void RefuseAs(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
                         $"{server.DnsName} ({server.IpAddress})", false, ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -480,7 +480,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal);
+                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 

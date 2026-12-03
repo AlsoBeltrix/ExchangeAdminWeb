@@ -276,9 +276,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
 
         await LoadLocations();
@@ -397,12 +395,13 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a named location write")
                 .Requiring("NamedLocations", "Authorization denied.", "Authorization denied");
 
-            void RefuseAs(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
             {
                 operationResult = new NamedLocationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket,
+                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, action, "NamedLocations", auditTarget, false, ticket,
                         refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -414,7 +413,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal);
+                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -534,12 +533,13 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a named location delete")
                 .Requiring("NamedLocations", "Authorization denied.", "Authorization denied");
 
-            void RefuseAs(WriteRefusal refusal)
+            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
+            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
             {
                 operationResult = new NamedLocationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
+                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "NamedLocations_Delete", "NamedLocations", target, false, ticket,
                         refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -551,7 +551,7 @@
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal);
+                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
