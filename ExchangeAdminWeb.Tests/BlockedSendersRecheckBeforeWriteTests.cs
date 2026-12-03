@@ -219,6 +219,38 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(Sender, Text(row, "target"));
     }
 
+    // The unblock's trace operation ends once its write, audit row and mail are done. The list refresh that follows a
+    // successful unblock runs after it, so no trace record the refresh writes - the pool's steps as it borrows a
+    // connection for the list read - carries the unblock's operation id, and the unblock's own records still end with
+    // its completion.
+    [Fact]
+    public async Task TheListRefreshAfterASuccessfulUnblock_IsNotTracedUnderTheUnblocksOperation()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress);
+
+        await ConfirmUnblock(page);
+
+        Assert.True(UnblockWasSent(), "an operator who kept the permission did not unblock the sender");
+        var unblock = Assert.Single(_exchange.AuditEvents(), r => Text(r, "action") == "UnblockSender");
+        Assert.Equal("Success", Text(unblock, "result"));
+        var unblockId = Text(unblock, "operationId");
+        Assert.False(string.IsNullOrEmpty(unblockId));
+
+        // The refresh ran: the stand-in Exchange has no list command, so the read it made is shown as failed.
+        Assert.StartsWith("Could not load blocked senders",
+            (string?)typeof(Page).GetField("loadError", PrivateInstance)!.GetValue(page) ?? "");
+
+        var traced = _exchange.TraceEvents().Where(e => Text(e, "operationId") == unblockId).ToList();
+        Assert.Contains(traced, e => Text(e, "stage") == "BackendWrite" && Text(e, "command") == "Remove-BlockedSenderAddress");
+        // The unblock's own records, in order: its write's pool borrow, its completion, and the audit row it writes after
+        // it. A second borrow - the refresh's - would follow here.
+        Assert.Equal(
+            ["Start", "Reauthorized", "BackendWrite", "ExoPoolSlotRequested", "ExoPoolSlotAcquired", "ExoConnectionReturned", "Complete", "AuditWritten"],
+            traced.Select(e => Text(e, "stage")));
+        Assert.Equal("Success", Text(Assert.Single(traced, e => Text(e, "eventType") == "operation.complete"), "result"));
+    }
+
     [Fact]
     public async Task APermissionThatCannotBeReadBeforeTheWrite_SendsNoUnblock_AndRecordsTheRefusal()
     {
