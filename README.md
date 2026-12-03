@@ -1617,7 +1617,9 @@ Room mailbox metadata configuration and booking policy management.
   on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written).
   The add writes to the group proven then, by its objectGUID: if the list's address leads to another group by the time
   of the add, or to none, the add is not made and the row is the partial "room metadata was set, but the room was not
-  added to room list '<list>': <why>". The add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
+  added to room list '<list>': <why>". An add sent whose read-back cannot be made is an outcome not known (audited
+  `Undetermined`, mailed NOT CONFIRMED), and the row asks for the list's on-premises membership to be checked before
+  re-running. The add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members

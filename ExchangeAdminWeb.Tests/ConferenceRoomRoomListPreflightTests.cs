@@ -1767,6 +1767,30 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         }
     }
 
+    // The on-premises add is sent and its read-back cannot be made: the room may be on the list, so the row is neither
+    // failed nor done - its outcome is not known, which the audit files Undetermined and the mail says NOT CONFIRMED (both
+    // read it from the row). The metadata written before it is said, and the administrator is told to check the list's
+    // membership before re-running, not to re-run it.
+    [Fact]
+    public async Task AnOnPremRoomListAddWhoseReadBackCannotBeMade_IsNotKnown_NeverFailed()
+    {
+        SyncedListTheRoomIsNotOnInExchange();
+        _h.MemberReadBackFailure = Injected;
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.Single(_h.CallsTo("Set-ADGroup"));
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.StartsWith($"Partial: room metadata was set, but whether the room was added to on-prem room list '{List}' is not known: ",
+            result.Message, StringComparison.Ordinal);
+        Assert.EndsWith($"Check the membership of room list '{List}' on-premises before re-running.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed: Adding", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Re-run this row", result.Message, StringComparison.Ordinal);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == $"Add to '{List}' (on-prem)").NotConfirmed);
+    }
+
     [Fact]
     public void TheHarness_FailuresAfterSetPlace_AndTheMemberReadKey_FailOnlyWhatTheyName()
     {

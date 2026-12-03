@@ -1041,7 +1041,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Success = false;
                 result.Partial = true;
                 result.Undetermined = true;
-                result.Message = $"Partial: room metadata was set{(createdList ? $" and {listCreated}" : "")}, but {listResult.Message} {CheckBeforeReRunning}";
+                result.Message = $"Partial: room metadata was set{(createdList ? $" and {listCreated}" : "")}, but {listResult.Message} {listResult.NotKnownCheck ?? CheckBeforeReRunning}";
                 return result;
             }
             if (!listResult.Success)
@@ -1472,6 +1472,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Message = adWritten is not null
                     ? BuildRoomListAddedMessage(roomListName, viaOnPrem: true)
                     : BuildOnPremRoomListNotWrittenMessage(roomListName, confirmedAfterWrite: adConfirmed is not null);
+                return result;
+            }
+
+            // The write was sent and could not be read back: it may have landed, so it is neither done nor failed.
+            if (adEnd == OnPremListAddEnd.NotKnown)
+            {
+                result.Success = false;
+                result.Undetermined = true;
+                result.WriteSent = true;
+                result.Message = $"whether the room was added to on-prem room list '{roomListName}' is not known: {Sentence(adError)}";
+                result.NotKnownCheck = $"Check the membership of room list '{roomListName}' on-premises before re-running.";
+                result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}' (on-prem)", Success = false, NotConfirmed = true, Error = adError });
                 return result;
             }
 
@@ -4553,7 +4565,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return ($"Adding {roomEmail} to on-prem room list '{roomListName}' could not be confirmed: reading its group {groupDn} back from {groupServer} failed: {readError}"
                         + (writeError is null ? ""
                             : refusedAsPresent ? $" Before that, Active Directory refused the add as a value already there ({writeError.Message})."
-                            : $" Before that, Set-ADGroup reported an error ({writeError.Message})."), null, null, OnPremListAddEnd.AsSaid);
+                            : $" Before that, Set-ADGroup reported an error ({writeError.Message})."), null, null, OnPremListAddEnd.NotKnown);
                 }
                 if (!present)
                 {
