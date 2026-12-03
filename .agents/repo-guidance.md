@@ -145,7 +145,7 @@ only the new module's own version is set (Constitution "Deployment And Versionin
    `Write-Plan`).
 5. PowerShell error model: `$ErrorActionPreference = "Stop"`; failures go through
    `Write-Fail` (throw). Native exe results must be converted to throws by checking
-   `$LASTEXITCODE` (robocopy: ≥8 is failure; 0–7 are success variants).
+   `$LASTEXITCODE` (robocopy: ≥8 or a negative code is failure; 0–7 are success variants).
 6. PowerShell scripts read by Windows PowerShell 5.1 (e.g. `deploy.ps1`, and any
    module it imports) must be pure ASCII unless saved with a BOM: 5.1 reads BOM-less
    files as ANSI and mangles non-ASCII characters into parse errors. PS7 is unaffected,

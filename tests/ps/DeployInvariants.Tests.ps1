@@ -645,6 +645,66 @@ Describe 'deploy.ps1' {
             Should -BeGreaterOrEqual $invocations.Count
     }
 
+    It 'normalises -PublishPath once, before its first use, so the staging folder is always a sibling of the site folder' {
+        # The script-level statements that assign $PublishPath, run as the script runs them.
+        $assignments = @($s.Ast.EndBlock.Statements | Where-Object {
+                $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$PublishPath'
+            })
+        $assignments.Count | Should -Be 1
+        $firstUse = @($s.Ast.EndBlock.Statements | Where-Object {
+                -not [object]::ReferenceEquals($_, $assignments[0]) -and
+                -not ($_ -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and
+                $_.Find({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'PublishPath' }, $true)
+            })[0]
+        $assignments[0].Extent.StartOffset | Should -BeLessThan $firstUse.Extent.StartOffset -Because 'every later use must see the one spelling'
+        foreach ($name in 'Write-Fail', 'ConvertTo-DeployFolderPath') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        Import-Module (Join-Path $RepoRoot 'tools/SqliteConfigBackup.psm1') -Force
+        Import-Module (Join-Path $RepoRoot 'tools/AppPoolControl.psm1') -Force
+        $normalise = [scriptblock]::Create($assignments[0].Extent.Text + '; $PublishPath')
+        $site = Join-Path $TestDrive 'site'
+        $stagingDerivations = @([regex]::Matches($s.Text, '(?m)^\s*\$\w*[Ss]tagingPath = "\$PublishPath\.staging\.\$timestamp"\r?$'))
+        $stagingDerivations.Count | Should -Be 2 -Because 'the plan and the real run derive the staging folder from the normalised $PublishPath'
+        Push-Location -LiteralPath $TestDrive
+        try {
+            foreach ($spelling in "$site\", "$site/", "$site\.", "$site\\", "$TestDrive\other\..\site\", 'site\.', '.\site') {
+                $PublishPath = $spelling
+                $null = $PublishPath
+                $normalised = & $normalise 6>$null
+                $normalised | Should -BeExactly $site -Because "'$spelling' names the site folder"
+                $staging = "$normalised.staging.20261203000000"
+                Split-Path -Parent $staging | Should -BeExactly $TestDrive -Because "the staging folder for '$spelling' must sit beside the site folder, not inside it"
+            }
+        } finally {
+            Pop-Location
+        }
+        $root = [System.IO.Path]::GetPathRoot($TestDrive)
+        $PublishPath = $root
+        { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
+        $PublishPath = "$root."
+        { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
+        foreach ($other in 'HKLM:\Software\Example', 'Env:\Example', 'Variable:\Example') {
+            $PublishPath = $other
+            { & $normalise 6>$null } | Should -Throw -ExpectedMessage "-PublishPath '$other' is not a folder on disk*Nothing was deployed." -Because "$other is not a FileSystem path"
+        }
+
+        # On disk: a site folder that is a junction to the folder holding it puts staging inside it.
+        $holder = Join-Path $TestDrive 'junction holder'
+        New-Item -ItemType Directory -Path $holder -Force | Out-Null
+        $loop = Join-Path $holder 'site'
+        New-Item -ItemType Junction -Path $loop -Target $holder | Out-Null
+        try {
+            $PublishPath = $loop
+            { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is, on disk, the folder that holds it or a folder above it*would be inside the folder the mirror replaces*"
+            $PublishPath = Join-Path $holder 'real site'
+            & $normalise 6>$null | Should -BeExactly (Join-Path $holder 'real site') -Because 'an ordinary folder, existing or not, is a sibling of its staging folder on disk too'
+        } finally {
+            [System.IO.Directory]::Delete($loop)
+            Remove-Module AppPoolControl -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'fails on dotnet publish errors' {
         $s.Text | Should -Match 'dotnet publish failed'
     }
@@ -1084,6 +1144,9 @@ Describe 'deploy.ps1' {
             ${function:Get-ChildItem} = { param([Parameter(Position = 0)]$Path) $script:cdt42Calls.Add("certs($Path)") }
             ${function:New-Item} = { $script:cdt42Calls.Add('New-Item') }
             ${function:Set-AclChecked} = { param([Parameter(Position = 0)]$Path, [Parameter(Position = 1)]$Identity, [Parameter(Position = 2)]$Rights) $script:cdt42Calls.Add("grant($Path|$Identity|$Rights)") }
+            # The config-database path check between the plan block and the backups: the database is under config\.
+            ${function:Resolve-ConfigDbPath} = { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
+            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder, $PhysicalPath) $null = $DbPath, $SiteFolder, $PhysicalPath }
 
             $run = {
                 param([string]$Iis, [bool]$Allow)
@@ -1168,6 +1231,9 @@ Describe 'deploy.ps1' {
             ${function:Test-Path} = { param([Parameter(Position = 0)]$Path, $LiteralPath) $asked = "$Path$LiteralPath"; $script:cdt45Calls.Add("exists($asked)"); $asked -like '*appsettings.json' }
             ${function:New-Item} = { param($ItemType, $Path, [switch]$Force) $null = $ItemType, $Force; $script:cdt45Calls.Add("New-Item($Path)") }
             ${function:Copy-Item} = { param([Parameter(Position = 0)]$Path, [Parameter(Position = 1)]$Destination) $script:cdt45Calls.Add("Copy-Item($Path|$Destination)") }
+            # The config-database path check between the plan block and the backups: the database is under config\.
+            ${function:Resolve-ConfigDbPath} = { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
+            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder, $PhysicalPath) $null = $DbPath, $SiteFolder, $PhysicalPath }
 
             $run = {
                 param([string]$Iis)
@@ -1332,6 +1398,8 @@ Describe 'deploy.ps1' {
         $configDirs[0].Right.Extent.Text | Should -BeExactly 'Join-Path $servingFolder "config"' -Because 'the live configuration directory is the serving folder''s (cdt-44)'
 
         Import-Module (Join-Path $RepoRoot 'tools/SqliteConfigBackup.psm1') -Force
+        # The resolver the re-read database check is handed.
+        Import-Module (Join-Path $RepoRoot 'tools/AppPoolControl.psm1') -Force
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ('cdt44b_' + [guid]::NewGuid().ToString('N'))
         try {
             ${function:Write-Host} = { param([Parameter(Position = 0)]$Object, $ForegroundColor) $null = $Object, $ForegroundColor }
@@ -1853,6 +1921,8 @@ Describe 'deploy.ps1' {
         $region = ($branch[$from[0]..$to[0]] | ForEach-Object { $_.Extent.Text }) -join "`n"
 
         Import-Module (Join-Path $RepoRoot 'tools/SqliteConfigBackup.psm1') -Force
+        # The resolver the re-read database check is handed.
+        Import-Module (Join-Path $RepoRoot 'tools/AppPoolControl.psm1') -Force
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ('cdt51b_' + [guid]::NewGuid().ToString('N'))
         try {
             ${function:Write-Host} = { param([Parameter(Position = 0)]$Object, $ForegroundColor) $null = $Object, $ForegroundColor }
@@ -2788,6 +2858,9 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
 
     Context 'a run of the plan block, with every writer and read stubbed' {
         BeforeAll {
+            # The real path check and the resolver it is handed; every other config-database helper is stood in below.
+            Import-Module (Join-Path $RepoRoot 'tools\SqliteConfigBackup.psm1') -Force
+            Import-Module (Join-Path $RepoRoot 'tools\AppPoolControl.psm1') -Force
             foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning') {
                 . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
             }
@@ -2799,8 +2872,11 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
                     # rev-f3: the pool-identity read, the config-store read and the tool lookup, each replaceable by a failing one.
                     [scriptblock]$PoolRead = { [pscustomobject]@{ userName = 'DOMAIN\svc'; identityType = 'SpecificUser' } },
                     [scriptblock]$StoreRead = { $null },
-                    [scriptblock]$ToolRead = { param($AppPath) @{ Summary = "dotnet $AppPath\ExchangeAdminWeb.dll db"; AclSummary = 'App folder permissions: ok' } }
+                    [scriptblock]$ToolRead = { param($AppPath) @{ Summary = "dotnet $AppPath\ExchangeAdminWeb.dll db"; AclSummary = 'App folder permissions: ok' } },
+                    # The config database the resolver answers; empty, the instance's own config\exchangeadmin.db.
+                    [string]$DbAt = ''
                 )
+                $script:planDbAt = $DbAt
                 $script:poolReadBlock = $PoolRead
                 $script:storeReadBlock = $StoreRead
                 $script:toolReadBlock = $ToolRead
@@ -2813,7 +2889,7 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
                 Set-Item -Path function:Get-ItemProperty -Value { $script:planEvents.Add('read pool'); & $script:poolReadBlock }
                 function Resolve-ConfigDbTool { param($AppPath, [switch]$PlanOnly) $script:planEvents.Add("tool PlanOnly=$PlanOnly"); & $script:toolReadBlock $AppPath }
                 function Get-ConfigStorePathSetting { $script:planEvents.Add('read store'); & $script:storeReadBlock }
-                function Resolve-ConfigDbPath { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
+                function Resolve-ConfigDbPath { param($PublishPath) if ($script:planDbAt) { $script:planDbAt } else { "$PublishPath\config\exchangeadmin.db" } }
                 function Test-IsSqliteConfigDbPresent { $true }
                 function Assert-NoActiveBulkJobsBeforeRecycle { param($ConfigDir, $AppPath, [switch]$PlanOnly) $null = $AppPath; $script:planEvents.Add("jobs $ConfigDir PlanOnly=$PlanOnly"); 0 }
                 function Write-AppPoolSharingReport { param($AppPoolName, $PublishPath, $StagingPath, [switch]$PlanOnly) $null = $AppPoolName, $PublishPath, $StagingPath; $script:planEvents.Add("sharing PlanOnly=$PlanOnly") }
@@ -2854,6 +2930,23 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
                 $r.Out | Should -Match ([regex]::Escape($step))
             }
             $r.Out | Should -Match 'Plan complete \(UPGRADE\).*0 refusal'
+        }
+
+        It 'the plan''s mirror line states the exit-code rule the real mirror applies: a negative code fails too' {
+            $r = & $RunPlan @{ poolExists = $true }
+            $line = "PLAN robocopy $TestDrive\publish.staging.20261109000000 $TestDrive\publish /MIR /XF appsettings*.json /XD logs config (exit codes 0 to 7 succeed; 8 or more, or a negative code from a robocopy that crashed, fail the deploy)"
+            @($r.Out -split "`r?`n") | Should -Contain $line
+            $r.Out | Should -Not -Match 'exit 8 or more fails' -Because 'the real run fails a negative code as well'
+        }
+
+        It 'a config database inside the site folder outside config\ is a counted refusal, and every later step still prints' {
+            $r = & $RunPlan @{ poolExists = $true } -DbAt "$TestDrive\publish\data\exchangeadmin.db"
+            @($r.Events | Where-Object { $_ -like 'WRITE *' }) | Should -BeNullOrEmpty
+            $r.Out | Should -Match ([regex]::Escape("REFUSES here: The config database '$TestDrive\publish\data\exchangeadmin.db' is inside '$TestDrive\publish' and outside its config and logs folders"))
+            foreach ($step in 'Stop app pool ExamplePool', 'robocopy', 'Post-deploy checks') {
+                $r.Out | Should -Match ([regex]::Escape($step))
+            }
+            $r.Out | Should -Match 'Plan complete \(UPGRADE\).*1 refusal'
         }
 
         It 'prints the refusals a real run would make, and still writes nothing' {
@@ -3154,13 +3247,15 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         # exchangeadmin.*.db anywhere, and tells the operator where the backup is.
         $rollbackBlock = [regex]::Match($s.Text, '(?s)Rolling back prod binaries from backup.*?Rolled back prod binaries').Value
         $rollbackBlock | Should -Not -BeNullOrEmpty
-        $rollbackBlock | Should -Match "'/XD' 'logs' 'config'" `
+        $rollbackBlock | Should -Match "\`$rollbackXd = @\('/XD', 'logs', 'config'\)" `
             -Because 'the rollback mirror must leave config\ alone'
         $rollbackBlock | Should -Match "if \(-not \(\`$CopyAppSettings -and \`$settingsStepReached\)\) \{ \`$rollbackExcludes \+= 'appsettings\*\.json' \}" `
             -Because 'the rollback mirror leaves the settings files alone, as the forward mirror does, unless this run replaced them with dev''s'
         $rollbackBlock | Should -Match 'if \(\$prodDbBackup\) \{ \$rollbackExcludes \+= \$prodDbBackup \}' `
             -Because 'the database backup is excluded by the full path the backup helper returned'
-        $rollbackBlock | Should -Match "& robocopy \`$backup \`$prod '/MIR' @rollbackXf '/XD' 'logs' 'config'"
+        $rollbackBlock | Should -Match 'if \(\$prodDbBackup\) \{ \$rollbackXd \+= \$prodDbBackup \}' `
+            -Because '/XF matches only files: the same path is excluded as a folder too'
+        $rollbackBlock | Should -Match "& robocopy \`$backup \`$prod '/MIR' @rollbackXf @rollbackXd"
         $rollbackBlock | Should -Not -Match 'Test-SqliteConfigDbIntegrity' `
             -Because 'nothing is restored, so nothing is re-checked'
         $rollbackBlock | Should -Match 'NOT restored by the rollback.*A verified pre-promotion backup is at \$prodDbBackup' `
@@ -3175,7 +3270,7 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         # assigned to a variable. Anything else - a method argument, a copy or write of any kind, a
         # string holding nothing but the path - fails. Nothing names a database backup as a source of
         # a copy or move either.
-        $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb')
+        $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb', 'Get-ConfigDbMirrorRefusal')
         $messages = @('Write-Host', 'Write-Warn', 'Write-Ok', 'Write-Plan', 'Write-Fail', 'Write-Step')
         $uses = @($s.Ast.FindAll({
                     param($n)
@@ -4013,5 +4108,261 @@ Describe 'tools/deploy-pipeline.ps1: dev is stale only when its build inputs dif
     It 'is what the -Prod branch calls when HEAD differs from the manifest' {
         $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'tools/deploy-pipeline.ps1') -Raw
         $text | Should -Match '(?s)\} elseif \(\$currentCommit -ne \$manifest\.gitCommit\) \{.*?Assert-DevBuildCurrent -RepoRoot \$repoRoot -DevCommit \$manifest\.gitCommit -SourceCommit \$currentCommit .*?-PlanOnly:\$PlanOnly\s*\} else \{'
+    }
+}
+
+Describe 'a config database inside the folder a mirror replaces, outside config\ and logs\, is refused before anything changes' {
+    BeforeAll {
+        Import-Module (Join-Path $RepoRoot 'tools\SqliteConfigBackup.psm1') -Force
+        Import-Module (Join-Path $RepoRoot 'tools\AppPoolControl.psm1') -Force
+        $script:Site = Join-Path $TestDrive 'site'
+        $script:OnDisk = ${function:Resolve-FinalPhysicalPath}
+
+        function Get-ScriptLevelStatement {
+            # The one script-level statement whose text starts with $Prefix, and its index.
+            param($Script, [string]$Prefix)
+            $statements = @($Script.Ast.EndBlock.Statements)
+            $found = @(for ($i = 0; $i -lt $statements.Count; $i++) { if ($statements[$i].Extent.Text.StartsWith($Prefix)) { $i } })
+            $found.Count | Should -Be 1 -Because "exactly one script-level statement starts with $Prefix"
+            [pscustomobject]@{ Index = $found[0]; Statement = $statements[$found[0]]; All = $statements }
+        }
+
+        function Invoke-LiftedRefusal {
+            # The script's own check and the refusal that follows it, run with the database the
+            # resolver answers; the script's Write-Fail throws.
+            param($Script, [string]$DbPath, [hashtable]$Vars)
+            $check = Get-ScriptLevelStatement $Script '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+            $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
+            . ([scriptblock]::Create((Find-FunctionDefinition $Script 'Write-Fail').Extent.Text))
+            $script:LiftedDb = $DbPath
+            function Resolve-ConfigDbPath { param($PublishPath) $null = $PublishPath; $script:LiftedDb }
+            foreach ($k in $Vars.Keys) { Set-Variable -Name $k -Value $Vars[$k] }
+            $thrown = $null
+            try { . $block 6>$null } catch { $thrown = $_.Exception.Message }
+            $thrown
+        }
+    }
+
+    It 'the one reader takes ConfigStore:Path in either spelling the app''s JSON configuration accepts, and refuses both at once' {
+        $cases = [ordered]@{
+            '{"ConfigStore":{"Path":"D:/shared/a.db"}}' = 'D:\shared\a.db'
+            '{"ConfigStore:Path":"D:/shared/b.db"}'     = 'D:\shared\b.db'
+            '{"configstore:PATH":"D:/shared/c.db"}'     = 'D:\shared\c.db'
+            '{"configStore":{"path":"D:/shared/d.db"}}' = 'D:\shared\d.db'
+            '{"ConfigStore:Path":null}'                 = $null
+            '{"ConfigStore":{},"Other:Path":"D:/x.db"}' = $null
+        }
+        $i = 0
+        foreach ($json in $cases.Keys) {
+            $folder = Join-Path $TestDrive "reader$i"; $i++
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $folder 'appsettings.json') -Value $json
+            Get-ConfigStorePathSetting -PublishPath $folder | Should -Be $cases[$json] -Because $json
+        }
+        foreach ($json in '{"ConfigStore":{"Path":"D:/a.db"},"ConfigStore:Path":"D:/b.db"}', '{"ConfigStore":{"Path":"D:/a.db"},"configstore:path":"D:/a.db"}') {
+            $folder = Join-Path $TestDrive "reader$i"; $i++
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $folder 'appsettings.json') -Value $json
+            { Get-ConfigStorePathSetting -PublishPath $folder } | Should -Throw -ExpectedMessage '*names ConfigStore:Path more than once*The app refuses a duplicate configuration key*' -Because $json
+            { Resolve-ConfigDbPath -PublishPath $folder } | Should -Throw -ExpectedMessage '*more than once*'
+        }
+    }
+
+    It 'deploy.ps1''s check, driven through the real reader, refuses a top-level ConfigStore:Path inside the site folder' {
+        $s = Get-ScriptUnderTest 'deploy.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
+        . ([scriptblock]::Create((Find-FunctionDefinition $s 'Write-Fail').Extent.Text))
+        $site = Join-Path $TestDrive 'real reader site'
+        New-Item -ItemType Directory -Path $site -Force | Out-Null
+        $db = Join-Path $site 'data\live.db'
+        Set-Content -LiteralPath (Join-Path $site 'appsettings.json') -Value (@{ 'ConfigStore:Path' = $db } | ConvertTo-Json)
+        $servingFolder = $site; $PublishPath = $site
+        $null = $servingFolder, $PublishPath
+        { . $block 6>$null } | Should -Throw -ExpectedMessage "The config database '$db' is inside '$site'*Nothing was deployed."
+    }
+
+    It 'Get-ConfigDbMirrorRefusal refuses a database the mirror would purge, and only that' {
+        foreach ($inside in "$Site\exchangeadmin.db", "$Site\data\exchangeadmin.db", "$Site/data/x.db", "$Site\app\..\data\x.db", "$Site\configs\x.db") {
+            Get-ConfigDbMirrorRefusal -DbPath $inside -SiteFolder "$Site\" -PhysicalPath $OnDisk | Should -Match "is inside '.*site\\' and outside its config and logs folders" -Because "'$inside' would be purged"
+        }
+        foreach ($safe in "$Site\config\exchangeadmin.db", "$Site\CONFIG\x.db", "$Site\logs\x.db", "$Site\sub\config\x.db", "$TestDrive\shared\exchangeadmin.db", "$($Site)Dev\exchangeadmin.db", "$TestDrive\site.db") {
+            Get-ConfigDbMirrorRefusal -DbPath $safe -SiteFolder $Site -PhysicalPath $OnDisk | Should -BeNullOrEmpty -Because "the mirror cannot reach '$safe'"
+        }
+        $message = Get-ConfigDbMirrorRefusal -DbPath "$Site\data\exchangeadmin.db" -SiteFolder $Site -PhysicalPath $OnDisk
+        $message | Should -BeExactly "The config database '$Site\data\exchangeadmin.db' is inside '$Site' and outside its config and logs folders, and the mirror that replaces that folder's files removes every file the new build lacks, so it would delete the database. Move the database outside the site folder, or under '$Site\config', and point ConfigStore:Path at it, then re-run."
+        { Get-ConfigDbMirrorRefusal -DbPath "$Site\da`0ta\x.db" -SiteFolder $Site -PhysicalPath $OnDisk } | Should -Throw -ExpectedMessage "Cannot tell whether the config database*Refusing to mirror over a folder that may hold it*"
+    }
+
+    It 'compares on disk too: a database reached through a junction or a short name that lands inside the site folder is refused' {
+        $site = Join-Path $TestDrive 'physical site with a long name'
+        New-Item -ItemType Directory -Path (Join-Path $site 'data') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $site 'config') -Force | Out-Null
+        $alias = Join-Path $TestDrive 'shared alias'
+        New-Item -ItemType Junction -Path $alias -Target (Join-Path $site 'data') | Out-Null
+        $outside = Join-Path $TestDrive 'outside'
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        $configAlias = Join-Path $TestDrive 'config alias'
+        New-Item -ItemType Junction -Path $configAlias -Target (Join-Path $site 'config') | Out-Null
+        try {
+            Get-ConfigDbMirrorRefusal -DbPath "$alias\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -Match "The config database '.*shared alias\\live\.db' is inside" -Because 'the junction lands in the site folder''s data folder'
+            Get-ConfigDbMirrorRefusal -DbPath "$alias\new\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -Not -BeNullOrEmpty -Because 'a folder not made yet is placed through its nearest existing ancestor'
+            Get-ConfigDbMirrorRefusal -DbPath "$configAlias\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -BeNullOrEmpty -Because 'on disk it is under the site folder''s config folder'
+            Get-ConfigDbMirrorRefusal -DbPath "$outside\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -BeNullOrEmpty
+            Get-ConfigDbMirrorRefusal -DbPath "$site\data\live.db" -SiteFolder $alias -PhysicalPath { $null } | Should -BeNullOrEmpty -Because 'a resolver that answers nothing leaves the spelled comparison'
+            $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($site).ShortPath
+            if ($short -ne $site) {
+                Get-ConfigDbMirrorRefusal -DbPath "$short\data\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -Not -BeNullOrEmpty -Because "the short name $short is the site folder"
+                Get-ConfigDbMirrorRefusal -DbPath "$site\data\live.db" -SiteFolder $short -PhysicalPath $OnDisk | Should -Not -BeNullOrEmpty
+            }
+        } finally {
+            [System.IO.Directory]::Delete($alias)
+            [System.IO.Directory]::Delete($configAlias)
+        }
+    }
+
+    It 'deploy.ps1 refuses after the plan block and before its first write, with the database the backup step reads' {
+        $s = Get-ScriptUnderTest 'deploy.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}'
+        $planAt = (Get-ScriptLevelStatement $s 'if ($PlanOnly) {').Index
+        $backupDirAt = (Get-ScriptLevelStatement $s '$BackupDir = Join-Path $LogRoot').Index
+        $check.Index | Should -BeGreaterThan $planAt
+        $check.Index | Should -Be ($backupDirAt - 2) -Because 'the refusal is the statement right after the check, and the backup folder is the first write'
+        $thrown = Invoke-LiftedRefusal -Script $s -DbPath "$Site\data\exchangeadmin.db" -Vars @{ servingFolder = $Site; PublishPath = $Site }
+        $thrown | Should -BeLike "The config database '$Site\data\exchangeadmin.db' is inside '$Site'*Nothing was deployed."
+        Invoke-LiftedRefusal -Script $s -DbPath "$Site\config\exchangeadmin.db" -Vars @{ servingFolder = $Site; PublishPath = $Site } | Should -BeNullOrEmpty
+    }
+
+    It 'the promotion refuses before it backs up, stops or mirrors anything, in a dry run too' {
+        $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}'
+        $check.Index | Should -BeLessThan (Get-ScriptLevelStatement $s 'Invoke-RobocopyChecked -Description "Backing up prod publish folder"').Index
+        $check.All[$check.Index + 1].Extent.Text | Should -Match '^if \(\$mirrorRefusal\) \{ Write-Fail ' -Because 'not gated on -Apply: the dry run refuses as the real run does'
+        $thrown = Invoke-LiftedRefusal -Script $s -DbPath "$Site\exchangeadmin.db" -Vars @{ prod = $Site }
+        $thrown | Should -BeLike "The config database '$Site\exchangeadmin.db' is inside '$Site'*Nothing was promoted; prod is unchanged."
+        Invoke-LiftedRefusal -Script $s -DbPath "$TestDrive\shared\exchangeadmin.db" -Vars @{ prod = $Site } | Should -BeNullOrEmpty
+    }
+
+    It 'the promotion refuses before its first write: a backup root that does not exist is not created' {
+        $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $rootWrite = Get-ScriptLevelStatement $s 'if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {'
+        $check.Index | Should -BeLessThan $rootWrite.Index -Because 'the backup root is the first thing a real promotion writes'
+        $from = (Get-ScriptLevelStatement $s '$dev = Resolve-ExistingDirectory').Index
+        $region = [scriptblock]::Create(($check.All[$from..$rootWrite.Index] | ForEach-Object { $_.Extent.Text }) -join "`n")
+        foreach ($name in 'Resolve-ExistingDirectory', 'Assert-SafeDeploymentPath', 'Assert-DevProdPaths', 'Write-Fail', 'Write-Plan') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        $root = Join-Path $TestDrive 'first write'
+        $DevPath = Join-Path $root 'AppDev'; $ProdPath = Join-Path $root 'App'
+        foreach ($dir in $DevPath, $ProdPath) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        Set-Content -LiteralPath (Join-Path $ProdPath 'appsettings.json') -Value (@{ 'ConfigStore:Path' = (Join-Path $ProdPath 'data\live.db') } | ConvertTo-Json)
+        $BackupRoot = Join-Path $root 'backups'
+        $Apply = $true; $IUnderstandThisOverwritesProd = $true
+        $null = $DevPath, $ProdPath, $BackupRoot, $Apply, $IUnderstandThisOverwritesProd
+        { . $region 6>$null } | Should -Throw -ExpectedMessage "The config database '*App\data\live.db' is inside*Nothing was promoted; prod is unchanged."
+        Test-Path -LiteralPath $BackupRoot | Should -BeFalse -Because 'a refused promotion writes nothing'
+    }
+
+    It 'the database path read last before the mirror - for the backup - is checked again, before the pool is asked to stop' {
+        $site = Join-Path $TestDrive 'reread site'
+        New-Item -ItemType Directory -Path $site -Force | Out-Null
+        # The settings as an administrator left them while the run published or backed up.
+        Set-Content -LiteralPath (Join-Path $site 'appsettings.json') -Value (@{ 'ConfigStore:Path' = (Join-Path $site 'data\live.db') } | ConvertTo-Json)
+        foreach ($case in @(
+                @{ Script = 'deploy.ps1'; Count = 2; Stop = 'Stop-AppPoolVerified'; Vars = @{ PublishPath = $site; servingFolder = $site; configPath = "$site\appsettings.json"; servingConfigPath = "$site\appsettings.json" }; Says = 'Nothing was deployed.' }
+                @{ Script = 'tools/promote-dev-to-prod.ps1'; Count = 1; Stop = 'Stop-AppPoolChecked'; Vars = @{ prod = $site; dev = $site; CopyAppSettings = $false }; Says = 'Nothing was promoted; prod''s files are unchanged.' })) {
+            $s = Get-ScriptUnderTest $case.Script
+            . ([scriptblock]::Create((Find-FunctionDefinition $s 'Write-Fail').Extent.Text))
+            $checks = @($s.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$backupMirrorRefusal' -and $n.Right.Extent.Text -like 'Get-ConfigDbMirrorRefusal -DbPath $*ConfigDbPath *' }, $true))
+            $checks.Count | Should -Be $case.Count -Because "$($case.Script) re-reads the path once per mode"
+            foreach ($check in $checks) {
+                $block = @($check.Parent.Statements)
+                $at = [array]::IndexOf($block, $check)
+                $block[$at - 1].Extent.Text | Should -Match '^\$(prod)?[cC]onfigDbPath = Resolve-ConfigDbPath -PublishPath \$' -Because 'the check follows the read it checks'
+                $after = $s.Text.Substring($check.Extent.EndOffset)
+                $after.IndexOf('Backup-SqliteConfigDb -DbPath') | Should -BeLessThan $after.IndexOf($case.Stop) -Because 'the backup, and before it the check, come before the stop'
+                $after.IndexOf('Backup-SqliteConfigDb -DbPath') | Should -BeGreaterThan 0
+                $lifted = [scriptblock]::Create((@($block[$at - 1], $check) + @($block[($at + 1)..($block.Count - 1)] | Where-Object { $_.Extent.Text -like 'if (*$backupMirrorRefusal*' }) | ForEach-Object { $_.Extent.Text }) -join "`n")
+                foreach ($k in $case.Vars.Keys) { Set-Variable -Name $k -Value $case.Vars[$k] }
+                { . $lifted 6>$null } | Should -Throw -ExpectedMessage "The config database '$site\data\live.db' is inside '$site'*$($case.Says)" -Because "$($case.Script), line $($check.Extent.StartLineNumber)"
+                if ($case.Script -like '*promote*') {
+                    # Prod's own settings now name a safe database; dev's, which -CopyAppSettings installs, do not.
+                    $devSide = Join-Path $TestDrive 'reread dev'
+                    New-Item -ItemType Directory -Path $devSide -Force | Out-Null
+                    Copy-Item -LiteralPath (Join-Path $site 'appsettings.json') -Destination (Join-Path $devSide 'appsettings.json') -Force
+                    Set-Content -LiteralPath (Join-Path $site 'appsettings.json') -Value (@{ 'ConfigStore:Path' = (Join-Path $TestDrive 'shared\live.db') } | ConvertTo-Json)
+                    $dev = $devSide
+                    $CopyAppSettings = $false
+                    { . $lifted 6>$null } | Should -Not -Throw
+                    $CopyAppSettings = $true
+                    $null = $dev, $CopyAppSettings
+                    { . $lifted 6>$null } | Should -Throw -ExpectedMessage "The config database '$site\data\live.db' is inside '$site'*$($case.Says)" -Because 'with -CopyAppSettings dev''s settings are checked again too'
+                }
+            }
+        }
+    }
+
+    It 'with -CopyAppSettings the promotion also refuses the database dev''s settings will name in prod, before its first write' {
+        $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
+        $from = (Get-ScriptLevelStatement $s '$dev = Resolve-ExistingDirectory').Index
+        $rootWrite = Get-ScriptLevelStatement $s 'if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {'
+        $region = [scriptblock]::Create(($rootWrite.All[$from..$rootWrite.Index] | ForEach-Object { $_.Extent.Text }) -join "`n")
+        foreach ($name in 'Resolve-ExistingDirectory', 'Assert-SafeDeploymentPath', 'Assert-DevProdPaths', 'Write-Fail', 'Write-Plan') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        $root = Join-Path $TestDrive 'incoming settings'
+        $DevPath = Join-Path $root 'AppDev'; $ProdPath = Join-Path $root 'App'
+        foreach ($dir in $DevPath, $ProdPath) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        Set-Content -LiteralPath (Join-Path $ProdPath 'appsettings.json') -Value (@{ ConfigStore = @{ Path = (Join-Path $root 'shared\live.db') } } | ConvertTo-Json)
+        $devSettings = Join-Path $DevPath 'appsettings.json'
+        $Apply = $true; $IUnderstandThisOverwritesProd = $true
+        $null = $DevPath, $ProdPath, $Apply, $IUnderstandThisOverwritesProd
+        $cases = @(
+            @{ Dev = @{ 'ConfigStore:Path' = (Join-Path $ProdPath 'data\live.db') }; Copy = $true; Refused = $true; Why = 'dev names a database inside prod''s folder' }
+            @{ Dev = @{ 'ConfigStore:Path' = (Join-Path $ProdPath 'data\live.db') }; Copy = $false; Refused = $false; Why = 'without -CopyAppSettings prod keeps its own settings' }
+            @{ Dev = @{ Application = @{ PathBase = '/AppDev' } }; Copy = $true; Refused = $false; Why = 'no key: prod''s own config\exchangeadmin.db, which the mirror excludes' }
+            @{ Dev = @{ 'ConfigStore:Path' = (Join-Path $root 'shared\live.db') }; Copy = $true; Refused = $false; Why = 'dev names the shared database outside prod' }
+        )
+        $i = 0
+        foreach ($c in $cases) {
+            Set-Content -LiteralPath $devSettings -Value ($c.Dev | ConvertTo-Json)
+            $CopyAppSettings = [switch]$c.Copy
+            $BackupRoot = Join-Path $root "backups$i"; $i++
+            $null = $CopyAppSettings, $BackupRoot
+            if (-not $c.Dev.ContainsKey('ConfigStore:Path')) {
+                Resolve-ConfigDbPath -PublishPath $ProdPath -SettingsFolder $DevPath | Should -BeExactly (Join-Path $ProdPath 'config\exchangeadmin.db') -Because 'an absent key resolves against prod''s folder, where the app will run'
+            }
+            if ($c.Refused) {
+                { . $region 6>$null } | Should -Throw -ExpectedMessage "With -CopyAppSettings prod will run on dev's $devSettings*The config database '*App\data\live.db' is inside '$ProdPath'*Nothing was promoted; prod is unchanged." -Because $c.Why
+                Test-Path -LiteralPath $BackupRoot | Should -BeFalse
+            } else {
+                { . $region 6>$null } | Should -Not -Throw -Because $c.Why
+            }
+        }
+    }
+
+    It 'the installer refuses the database it decided on, in plan and apply mode, before anything is written' {
+        $s = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}'
+        $check.Index | Should -BeGreaterThan (Get-ScriptLevelStatement $s '$configStorePlan = Resolve-ConfigStorePlan').Index -Because 'it checks the database the run decided on'
+        $check.Index | Should -Be ((Get-ScriptLevelStatement $s 'Import-Module (Join-Path $PSScriptRoot ''AppPoolControl.psm1'')').Index + 1) -Because 'right after the module whose resolver it is handed'
+        $iisStep = @(for ($i = 0; $i -lt $check.All.Count; $i++) { if ($check.All[$i].Extent.Text -like 'if ($PlanOnly) {*Write-Plan "Import WebAdministration*') { $i } })
+        $iisStep.Count | Should -Be 1
+        $check.Index | Should -BeLessThan $iisStep[0] -Because 'before the first IIS step and every change'
+        $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
+        foreach ($name in 'Write-Fail', 'Write-Plan') { . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text)) }
+        $PublishPath = $Site
+        foreach ($mode in $true, $false) {
+            $PlanOnly = $mode
+            $configStorePlan = [pscustomobject]@{ DbPath = "$Site\db\exchangeadmin.db" }
+            $null = $PlanOnly, $configStorePlan, $PublishPath
+            { . $block 6>$null } | Should -Throw -ExpectedMessage "The config database '$Site\db\exchangeadmin.db' is inside '$Site'*Nothing was changed." -Because "PlanOnly=$mode"
+            $configStorePlan = [pscustomobject]@{ DbPath = "$Site\config\exchangeadmin.db" }
+            { . $block 6>$null } | Should -Not -Throw
+        }
     }
 }
