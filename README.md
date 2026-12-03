@@ -2548,10 +2548,16 @@ real run makes before it stops anything are made and their answers printed - the
 and pool lookups, which pool serves the folder (`Assert-AppPoolServesPath`), the other applications
 the pool serves, the config database's path and the db tool's folder check (the app folder, what is
 in it, and every folder above it up to the drive root: `docs/ConfigDbOperations.md`, "Who can change
-the app folder"). A refusal one of those
-checks would make - a read that fails included, such as the pool's identity or an `appsettings.json`
-that cannot be parsed - is printed, marked `!` and counted, and the plan goes on; nothing is published, backed up, configured,
-stopped, copied or written. `deploy-pipeline.ps1 -Dev -PlanOnly` runs `deploy.ps1 -PlanOnly`; the
+the app folder"). In `deploy.ps1` a refusal one
+of those checks would make - a read that fails included, such as the pool's identity or an
+`appsettings.json` that cannot be parsed, and a config database the mirror would delete - is
+printed, marked `!` and counted, and the plan goes on; the checks it makes before its plan begins
+(the `-PublishPath` spelling, and whether the run would move the IIS application) end it, as they
+end a real run. The promotion's dry run prints the refusals of its IIS checks before the stop and
+goes on, but, like the installer's plan, it ends, as a real run does, at a refusal about the config
+database: an `appsettings.json` that cannot be read, a `ConfigStore:Path` naming a missing
+database, a database the mirror would delete. Either way nothing is published, backed up,
+configured, stopped, copied or written. `deploy-pipeline.ps1 -Dev -PlanOnly` runs `deploy.ps1 -PlanOnly`; the
 promotion's dry run makes its IIS checks before the stop; a cutover plan on a host already cut over
 prints the shared database check's answer and still makes the IIS checks. Run plans elevated:
 without elevation, or without the IIS: drive, a plan says which IIS checks it did not run.
