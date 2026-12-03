@@ -2297,8 +2297,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var notAttempted = sent.NotAttempted.Count > 0 ? $" Not attempted: {WriteLedger.Listed(sent.NotAttempted)}." : "";
             var notWritten = (sent.Refused.Count > 0 ? $" Not written: {WriteLedger.Listed(sent.Refused)}." : "") + notAttempted;
             // A stop at a write whose outcome is not known is marked as that, not as a failure; it names what it left unsent.
-            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true,
-                Error = notAttempted.Length == 0 ? error : error + notAttempted });
+            var stopError = notAttempted.Length == 0 ? error : error + notAttempted;
+            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true, Error = stopError });
             result.Message = $"{(result.Partial ? "Partial: the" : "The")} Exchange Online changes stopped at {stoppedAt}: {failure}"
                 + (sent.Written.Count > 0 ? $" Written before that: {WriteLedger.Listed(sent.Written)}." : "")
                 + (sent.AlreadyInPlaceSaid is { } inPlaceAlready ? $" {inPlaceAlready}" : "")
