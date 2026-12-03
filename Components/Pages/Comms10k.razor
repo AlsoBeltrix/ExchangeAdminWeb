@@ -632,6 +632,7 @@
         rejectedBeforeLookup = new();
         duplicateRows = new();
         resolveResult = null;
+        rejectionsExportError = null;
         confirmation = null;
         confirmPending = false;
         result = null;
@@ -789,6 +790,7 @@
                 || !string.Equals(sourceFileName, uploadedFileName, StringComparison.Ordinal))
                 return;
             resolveResult = resolved;
+            rejectionsExportError = null;
             if (!parseRejected && resolved.Success && resolved.ResolvedMembers.Count > 0 && AllRejections.Count == 0)
                 confirmation = new Comms10kConfirmation(emails, sourceFileName, trimmedTicket, resolved.ResolvedMembers);
             resolving.Report(resolveResult.ResolvedDns.Count);
@@ -950,6 +952,8 @@
         duplicateRows = new();
         preview = null;
         previewError = null;
+        memberExportError = null;
+        rejectionsExportError = null;
     }
 
     internal const string SubmissionOutcomeUnknown =

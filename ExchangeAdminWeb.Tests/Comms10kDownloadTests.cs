@@ -176,6 +176,51 @@ public sealed partial class Comms10kRefusalTests
         Assert.Single(handle.ReceivedCalls(), call => call.GetMethodInfo().Name == "Dispose");
     }
 
+    private static string ShownText(Page page)
+    {
+        SetField(page, "authChecked", true); // the page's own check, which this fixture does not run, passed when it opened
+        return System.Text.RegularExpressions.Regex.Replace(SubmissionRenderText(page), @"\s+", " ");
+    }
+
+    // An errors-CSV download fails for one file; another file is uploaded: the failure was about rejections that are gone,
+    // so it goes with them - the page does not show it beside a report the new file does not have.
+    [Fact]
+    public async Task AFailedErrorsDownload_IsNotShownOnceAnotherFileIsUploaded()
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, _, js) = C7Page(fixture, progress);
+        C8SetExportRows(page, fixture, "DownloadRejections", [["not-an-address", "Not an email address"]]);
+        js.BeforeTransfer = () => Task.FromException(new JSException("Browser delivery unavailable."));
+        await InvokePage(page, "DownloadRejections");
+        Assert.Contains("Could not download the errors CSV: Browser delivery unavailable.", ShownText(page), StringComparison.Ordinal);
+
+        await C7InvokeOwner(page, "HandleFileUpload", new C7File("second.csv", new MemoryStream(Encoding.UTF8.GetBytes("Email\r\n" + Address + "\r\n"))));
+
+        Assert.Null(C5Field<string?>(page, "rejectionsExportError"));
+        Assert.DoesNotContain("Could not download the errors CSV", ShownText(page), StringComparison.Ordinal);
+    }
+
+    // A member-list download fails; then a replace is submitted, which retires the upload and the member list shown: the
+    // failure was about a member list that is no longer the one the page shows, so it goes with it.
+    [Fact]
+    public async Task AFailedMemberDownload_IsNotShownOnceARunRetiresTheUpload()
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, _, _) = C7Page(fixture, progress);
+        fixture.BeforeCredentialResponse = () => throw new InvalidOperationException("Credential read unavailable.");
+        await InvokePage(page, "DownloadFull");
+        fixture.BeforeCredentialResponse = null;
+        Assert.Contains("Could not download the member list: Cannot connect to AD: credentials unavailable.", ShownText(page), StringComparison.Ordinal);
+
+        await InvokeReplace(page);
+
+        Assert.NotNull(C5Field<string?>(page, "submittedNotice"));
+        Assert.Null(C5Field<string?>(page, "memberExportError"));
+        Assert.DoesNotContain("Could not download the member list", ShownText(page), StringComparison.Ordinal);
+    }
+
     // A run that replaced the membership says when the cloud shows it without naming an interval or assuming a sync exists.
     [Theory]
     [InlineData(Comms10kOutcome.Succeeded)]
