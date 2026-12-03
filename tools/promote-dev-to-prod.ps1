@@ -632,26 +632,30 @@ if ($promotionFailed) {
         }
         "Promotion failed and was rolled back: prod's binaries were restored from the backup folder $backup.$settingsSaid"
     } else {
-        # What a recovery by hand must and must not copy: what the rollback itself would have.
+        # What a recovery by hand must and must not mirror: what the rollback itself would have.
         # Each file and folder named is checked as this is written; Get-RecoveryPathState never throws.
+        $settingsReplaced = $CopyAppSettings -and $settingsStepReached
         $backupState = Get-RecoveryPathState -Path $backup -PathType Container
+        $devSettingsNote = if ($settingsReplaced) { " Prod's appsettings.json may hold dev's settings: this run had begun to replace it with dev's." } else { '' }
         $howToRecover = if ($backupState -eq 'is not there now') {
-            "There is no backup folder at $backup to restore prod's files from."
+            "There is no backup folder at $backup to restore prod's files from.$devSettingsNote"
         } elseif ($backupState -eq 'could not be checked') {
-            "The backup folder $backup could not be checked, so whether prod's files can be restored from it is not known."
+            "The backup folder $backup could not be checked, so whether prod's files can be restored from it is not known.$devSettingsNote"
         } else {
-            $dbNote = if (-not $prodDbBackup) {
+            # A mirror, as the rollback's own: what differs is copied and what only the new build has is
+            # removed, with the rollback's exclusions.
+            $dbLeftOut = if (-not $prodDbBackup) {
                 ' (no config database backup was taken)'
             } else {
                 $dbState = Get-RecoveryPathState -Path $prodDbBackup -PathType Leaf
-                " or the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
+                ", and the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
             }
-            $settingsNote = if ($CopyAppSettings -and $settingsStepReached) {
-                "Copy its appsettings*.json files too: this run had begun to replace prod's settings with dev's."
+            $settingsNote = if ($settingsReplaced) {
+                "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's.$(if (-not $settingsFileAtStart) { " Prod had no appsettings.json when this promotion started: remove the one this run created, $prodAppSettings." })"
             } else {
-                "Do not copy its appsettings*.json files: this run did not change prod's, which may be newer."
+                "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer."
             }
-            "To put prod right by hand, copy the binaries from the backup folder $backup, which is there, into $prod. Do not copy its logs or config folders$dbNote. $settingsNote"
+            "To put prod right by hand, make prod's folder $prod match the backup folder $backup, which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$dbLeftOut. $settingsNote"
         }
         $why = if ($rollbackError) { ": $rollbackError" } else { '' }
         $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder; start it by hand once prod's files are right." } else { '' }

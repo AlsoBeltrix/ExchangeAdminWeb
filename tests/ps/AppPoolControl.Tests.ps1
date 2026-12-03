@@ -2181,7 +2181,7 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because "a rollback that exited $exit left a part-restored folder, so the pool is not started over it"
             $r.Thrown | Should -Match 'automatic rollback did not complete' -Because "a rollback that exited $exit did not restore prod"
             $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
-            $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand, copy the binaries from the backup folder $(Join-Path $TestDrive 'backup'), which is there, into $(Join-Path $TestDrive 'prod')."))
+            $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand, make prod's folder $(Join-Path $TestDrive 'prod') match the backup folder $(Join-Path $TestDrive 'backup'), which is there, as a mirror does: copy what differs and remove the files this promotion added."))
             $r.Thrown | Should -Not -Match 'restored from backup'
         }
         foreach ($exit in 0, 1, 3, 7) {
@@ -2432,9 +2432,12 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
 
         function Get-TIncompleteVerdict {
             # The verdict of a rollback that did not complete, built from a run's own paths.
-            param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings)
-            $settingsNote = if ($CopySettings) { "Copy its appsettings*.json files too: this run had begun to replace prod's settings with dev's." } else { "Do not copy its appsettings*.json files: this run did not change prod's, which may be newer." }
-            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, copy the binaries from the backup folder $($Run.Backup), which is there, into $($Run.Prod). Do not copy its logs or config folders$DbNote. $settingsNote$script:TLeftStopped"
+            param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings, [switch]$NoSettingsAtStart, [string]$SettingsNote)
+            if (-not $SettingsNote) {
+                $SettingsNote = if ($CopySettings) { "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's." } else { "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer." }
+                if ($NoSettingsAtStart) { $SettingsNote += " Prod had no appsettings.json when this promotion started: remove the one this run created, $($Run.ProdSettings)." }
+            }
+            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote$script:TLeftStopped"
         }
     }
 
@@ -2499,7 +2502,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit $exit
             $r.Prod | Should -BeLike "*$script:TOddName*"
             $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because "a rollback that exited $exit left a part-restored folder, so the pool is not started over it"
-            $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code $exit, so prod's binaries may be part old, part new" -DbNote " or the config database backup $($r.DbBackup), which is there")
+            $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code $exit, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which is there")
             $r.Thrown | Should -Not -Match 'was rolled back|has been restored'
             $r.Output | Should -Not -Match 'Rolled back prod binaries'
         }
@@ -2510,14 +2513,14 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.SettingsPresent | Should -BeFalse
         $r.Binary | Should -BeExactly 'old build'
         $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because 'prod would start with no settings file'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote " or the config database backup $($r.DbBackup), which is there")
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there")
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 
     It 'a check of the settings file that itself fails counts as not complete, and its error is in the verdict' {
         $r = Invoke-TPromotion -Mirror 'fails' -ProbeFails 'settings'
         $r.Events | Should -BeExactly 'stop,mirror,rollback'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -DbNote " or the config database backup $($r.DbBackup), which is there")
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -DbNote ", and the config database backup $($r.DbBackup), which is there")
     }
 
     It 'after a rollback no database backup is under prod, the live database keeps what was written after the backup, and the backup is named where it is' {
@@ -2557,13 +2560,18 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
 
     It 'the verdict of an incomplete rollback says what to copy by hand, from what is there' {
         $r = Invoke-TPromotion -CopyAppSettings $true -Step 'fails' -RollbackExit 8
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -CopySettings -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote " or the config database backup $($r.DbBackup), which is there")
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -CopySettings -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which is there")
         $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -ConfigDb $false
         $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote ' (no config database backup was taken)')
         $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -DbBackupVanish $true
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote " or the config database backup $($r.DbBackup), which was taken and is not there now")
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which was taken and is not there now")
         $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -ProbeFails 'dbBackup'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote " or the config database backup $($r.DbBackup), which was taken and could not be checked")
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which was taken and could not be checked")
+        $r = Invoke-TPromotion -NoProdSettings $true -CopyAppSettings $true -Step 'fails' -RollbackExit 8
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -CopySettings -NoSettingsAtStart -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which is there")
+        $r.SettingsPresent | Should -BeTrue -Because 'the rollback did not run, so the file the copy created is still there for the administrator to remove'
+        $r = Invoke-TPromotion -CopyAppSettings $true -Step 'fails' -RollbackExit 8 -BackupDuringRollback 'gone'
+        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from. Prod's appsettings.json may hold dev's settings: this run had begun to replace it with dev's.$script:TLeftStopped"
         $r = Invoke-TPromotion -Mirror 'fails' -NoBackupFolder $true
         $r.Events | Should -BeExactly 'stop,mirror' -Because 'nothing was restored, so nothing is started'
         $r.Output | Should -Match 'No backup available for automatic rollback'
