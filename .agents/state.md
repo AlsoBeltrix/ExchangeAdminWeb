@@ -2331,6 +2331,75 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   with advice to change AD attributes; a partial message can say City/State/Country "were set" when none were
   sent. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2d-repairs`, worktree `d2dr`,
   `brief-d2d-repairs.md`, twelve items. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
+  (dh) RE-CHECK BATCH 2, FAMILY H STARTED - the last family: the admin pages (Admin Settings, Module Config,
+  Exchange Online Config; the Verify actions; the pool drain). One Opus agent, branch
+  `fix/recheck-before-write-2h`, worktree `d2h`, `brief-d2h.md`. Its one review (general; these are writes to
+  the app's own stores, so no narrow directory pass) after the merge. IN FLIGHT NOW, four agents: Emergency
+  Disable's repairs (`d2er`), Conference Rooms' repairs (`d2dr`), session check slice 3 (`sca3`), family H
+  (`d2h`).
+  (di) FAMILY H, FIRST HAND-BACK (branch tip 97d10432, NOT merged): Exchange Online Config (3f0e4c92) and Admin
+  Settings' saves (b416ca84) brought to the rule - the first ask through the shared permission
+  (`.Requiring("AdminSettings", "Authorization check failed.")`), every write through `SendOnPoolAsync` with its
+  payload built first, the pool drain and the two Secret ID writes each with their own ask (a refusal after the
+  first write says what was saved and what was not), refusals recorded through a new overload of
+  `SettingsSaveAudit.LogSettingsSaveRefused`. Its gates green at 12815, but ITS COUNT DOES NOT RECONCILE BY 2
+  (it counted 45 added over master's 12772) - the next agent establishes exactly what was added, changed and
+  removed before anything else. A SECOND Opus agent (`brief-d2h2.md`) has Module Config's five saves, the three
+  Verify services and README. SUPERVISOR'S DECISION: one ADDITIVE member in `Services/AuthorizationRecheck.cs`,
+  `WritePermission.RequiringEither` (the policy OR an alternative - Module Config's delegated grant; any part
+  unreadable without the other granting is "could not be made"), with its own tests; no existing member
+  changed. Also found: Admin Settings' Verify Replace runs a directory lookup before any authorization check -
+  in the second agent's list.
+  (dj) SESSION CHECK ON ACTION, SLICE 3 MERGED 4555a33f (app 2.37.66 at 960c6f5e; no module version). The
+  agent's gate stands (it merged master, whose code did not move after): build 17 warnings; 12791 xUnit =
+  12772 + 19; format; diff-check; ASCII; merged tree identical outside `.agents`. Built as the plan's section
+  10 states. `CircuitRevocationGate`'s inbound handler: an ended tab drops; the switch on and a provider that
+  is not this app's drops (one warning); a tab not yet opened is held as before (untouched); the switch off, or
+  a FRESH tab with nothing waiting, passes with no wait and no allocation; otherwise one batch per tab waits on
+  one check - Confirmed runs the queue in arrival order, Refused or Unverified drops it, nothing is retried.
+  The provider: `IsFreshForActivity` (the last confirmation's answer is still the account's usable recorded
+  answer and the principal generation has not moved), `CheckForActivityAsync` (Confirmed - grants join the
+  captured set, the notice clears; Refused - the existing revoke; Unverified - the notice, and one warning and
+  one audit line, reason `Unverified`, trigger `Activity`, when it comes up and none while it stays up).
+  `Authorization/CircuitAccessNotice.cs` (one per circuit) and the non-modal notice in `SessionEndedNotice`:
+  "Access could not be verified with Active Directory just now, so what you asked for was not carried out. Try
+  again in a moment. If a run was under way, check its results before retrying." THE TIMER STILL RUNS. All of
+  the plan's tests and must-fail mutations shown. PLAN VERSUS CODE: every difference "moved only". 25 page
+  guard comments corrected (comment only). COST NOT IN THE PLAN: a sign-in holding none of the app's groups is
+  never fresh, so each thing its tab sends runs a check (an inventory read and one Information line, no
+  lookup) - such accounts reach only the home page. NOT TESTED, rests on the framework's documentation: what a
+  dropped repaint acknowledgement, a dropped navigation, the one-minute interop time-out and a failed upload
+  do. REVIEW RUNNING: Codex general pass on e0444cd3..4555a33f with the fail-open lens.
+  THE GATE TO SLICE 4 - THE OWNER'S DEV CHECK (plan section 14 item 1), which slice 4 waits for: with one test
+  account, one tab, no job running anywhere, leave the tab untouched for more than two intervals - the log must
+  show NO "Access check started for an open tab's activity (the tab was not fresh)" line and NO "Directory
+  lookup started for <account> (Activity)" line (the timer's own reads still happen); then click once - exactly
+  one gate line and at most one "Directory lookup started ... (Activity)" line. If an untouched tab that is sent
+  nothing is seen to start a check, slice 4 does not start.
+  (dk) SLICE 3's REVIEW RETURNED AND TRIAGED (no CRITICAL; 5 HIGH, 3 MEDIUM, 2 LOW; verbatim
+  `.agents/review/session-check-slice3-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER 2.37.66
+  CARRIES THESE UNTIL REPAIRED. REPAIR DISPATCHED for review 1, 2, 3, 7, 9, 10 (one Opus agent, branch
+  `fix/session-check-slice3-repairs`, worktree `sca3r`, `brief-sca3r.md`): a check belongs to one principal
+  (generation and state published as one snapshot); a batch closes when its verdict arrives; nothing is
+  released for a principal with no one identifiable account; one deadline for the whole wait; the timer's
+  confirmation clears the notice; the tests dispose what they start.
+  OPEN OWNER DECISION (asked 2026-12-02; review 4, 5, 6, 8 wait for it; nothing is built for them yet):
+  WHAT A TAB DOES AFTER A CHECK THAT COULD NOT BE MADE. As built and as the plan says, when Active Directory
+  cannot be asked the tab drops whatever the browser had sent, shows "Access could not be verified ... Try again
+  in a moment", and carries on at the next click. The review found what that leaves behind, because the app
+  cannot tell a click from the browser's other messages and drops them all: (a) a box ticked or a value typed
+  during the failure is on the operator's screen but not on the server, so a later confirmed change can go out
+  with the OLD value - the reviewer's example is Cloud Password Reset's "require a change at next sign-in" box
+  showing ticked while the reset goes out without it; (b) after about ten dropped screen-update replies the tab
+  stops repainting for good, yet its buttons still act once Active Directory answers - the operator is clicking
+  on a screen that no longer shows what happens; (c) a file download that did arrive can be reported failed and
+  miss its audit row; (d) during an outage every click starts another directory lookup and another warning in
+  the log. SUPERVISOR'S RECOMMENDATION: after a check that could not be made, that tab takes nothing more until
+  the page is reloaded, and the notice says "Reload the page to continue" - no session is ended, nothing is
+  audited as a removal, a reload brings the page back as soon as Active Directory answers; the cost is a reload
+  of every tab that tried to do something (or was being sent updates) during the failure. THE ALTERNATIVES:
+  keep it as built and accept (a) to (d) as known limits; or hold what was sent and run it when Active
+  Directory answers (nothing is lost, but a click made during an outage can run minutes later, unannounced).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2397,7 +2466,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.65). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.66). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

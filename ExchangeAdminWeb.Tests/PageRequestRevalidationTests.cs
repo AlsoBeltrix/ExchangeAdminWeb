@@ -1939,7 +1939,8 @@ public class PageRequestRevalidationTests
             Revalidator.RevalidateAsync(user, new HashSet<AuthorizationGrant>(), TestContext.Current.CancellationToken);
 
         public MembershipRevalidatingAuthenticationStateProvider Provider(CircuitRevocation revocation) =>
-            new(NullLoggerFactory.Instance, Revalidator, revocation, Options, Audit, new ClientInfoService { IpAddress = "192.0.2.10" });
+            new(NullLoggerFactory.Instance, Revalidator, revocation, Options, Audit, new ClientInfoService { IpAddress = "192.0.2.10" },
+                AccessCheck, new CircuitAccessNotice());
 
         public void Grant(string section, params string[] groups)
         {

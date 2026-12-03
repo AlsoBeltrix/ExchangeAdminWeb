@@ -171,12 +171,14 @@ try
     builder.Services.AddSingleton<IOperatorMembershipDirectory, OperatorMembershipDirectory>();
     builder.Services.AddSingleton<AuthorizationGroupInventory>();
     builder.Services.AddSingleton<CircuitMembershipRevalidator>();
-    // The one rule for when the directory is asked about an operator; page requests are decided by it, the circuit
-    // still by the revalidator above, each with its own recorded answers.
+    // The one rule for when the directory is asked about an operator; page requests, policies and what an open tab's
+    // browser sends are decided by it, the tab's open check and its timer still by the revalidator above.
     builder.Services.AddSingleton<OperatorAccessCheck>();
     // A module admin's grant where it authorises a write: the sign-in's groups, then the same rule's answer.
     builder.Services.AddSingleton<ModuleAdminAccess>();
     builder.Services.AddScoped<CircuitRevocation>();
+    // The tab's notice that its access could not be verified when its browser sent something; the provider raises it.
+    builder.Services.AddScoped<CircuitAccessNotice>();
     builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider,
         MembershipRevalidatingAuthenticationStateProvider>();
     builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler, CircuitRevocationGate>();
