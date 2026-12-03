@@ -2467,6 +2467,37 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   OWNER'S DEV CHECKS: a CSV job whose rows end outcome-unknown mails NOT CONFIRMED; a Room Type apply with
   existing editors refused mid-run still leaves a row and a mail; the "?" hover tip; `Set-Place`'s read-back
   against real `Get-Place` output (each property present; Floor an integer).
+  (do) INVENTORY OF THE QUEUE, 2026-12-02 (a read-only agent checked each go-item of `.agents/decisions.md`
+  2026-11-13 against the code and history at 076ef81d; "all phases" of the owner's goal is this list plus the
+  work above). DONE: D6 (Out of Office mails the administrators when its write throws, 2b11467b); the Message
+  Trace permission split's slices 2 to 4 (c0b897c4 - the plan's Status header and the Blockers line that calls
+  `MessageTraceSearch` inert are STALE, to be corrected); plan rows 5.4 and 5.6 (5c6788cf). NOT DONE, with the
+  work package each is in:
+  PACKAGE X (one Opus agent, `brief-qx.md`): the nine hand-built refusal rows onto the shared builder (the
+  audit convention, go-item 4); Admin Bulk Jobs' and Comms-10k's job controls and Comms-10k's enqueue through
+  the shared send (D1's remainder - the Conference Rooms review showed the bool-then-write shape has a window;
+  the 2026-12-02 decision to leave Comms-10k is superseded by that finding; its protection exemption stays); a
+  job submitted on a snapshot that holds no group refused in Message Analysis and Migration's report export;
+  the directory catalog searches' SearchBase (rev-x1, go-item 20); Migration's typed time read in the browser's
+  zone, refused when unknown, the zone named beside the field (go-item 10).
+  PACKAGE Y (one Opus agent, `brief-qy.md`): the seven permission mails onto the row-shaped call, the old
+  overload deleted, its tripwire (go-item 5); Mailbox Permissions' Send As alone claims its write only at the
+  command (session-check slice 2 review 10); the four Graph modules name the cause of unavailable credentials
+  (go-item 6); `PermissionValidator.IsUserExcludedAsync` removed after its tests are re-driven (A25); Account
+  Lockout's typed confirmation any case, trimmed (go-item 11); the leave prompt's untrue sentence (go-item 23).
+  PACKAGE W (one Opus agent, `brief-qw.md`): `deploy.ps1` backs up the binaries before the dev mirror and rolls
+  back when it fails (go-item 15) - Pester in `TestDrive:` only, the script is never run.
+  THE PLANNER (Fable, xhigh, `brief-p4.md`): the phase 4 plan - one order of checks, one action name for a
+  check that throws before the write (D5), one trace scope (D8 / ledger B6), then the operation runner (4.1)
+  and the order modules move onto it (4.2), designed against the code as the re-check batch left it. Its exec
+  summary goes to the owner; code follows his answer.
+  AFTER FAMILY H MERGES: the verified-settings separator read from the catalog (B17, go-item 13); the phase 5
+  review's leftover MEDIUM (tripwires that match one exact spelling; two documents that overclaim) if no commit
+  repaired it. SUPERVISOR'S OWN, records only: plan row 5.5's three guidance rules into `.agents/decisions.md`
+  and `.agents/repo-guidance.md` (go-item 14); the stale plan header and Blockers line above; the plan ledger's
+  D1, B2, B5 rows as the packages land. THEN: the Stryker trial (go-item 3); the owner's answer on what a tab
+  does after a check that could not be made, and its repair; the final sweep of worktrees and branches; the ONE
+  reminder; the owner's dev deployment; slice 4 and Delinea slice 3 after it.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
