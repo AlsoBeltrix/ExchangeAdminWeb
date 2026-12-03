@@ -1155,6 +1155,78 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Equal(SendAsSideState.NotAttempted, Side(result, SendAsSide.ExchangeOnline).State);
     }
 
+    // ---- Send As alone: the check before the entries are read claims no write -------------------------------------------
+
+    // The first ask is made before the session's first command, which is a read; the second immediately before the
+    // on-premises write. A second ask that cannot be made follows reads alone: nothing was written, and it says so.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendAsAlone_WhoseAskBeforeTheWriteCannotBeMade_SaysNothingWasWritten(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(),
+            authority: Asking(n => n == 1 ? true : throw new InvalidOperationException("the stand-in store is unreadable")));
+
+        Assert.False(result.Success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, result.Message);
+        Assert.True(result.RecheckRefusal!.CouldNotBeMade);
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: false)));
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Empty(_h.Writes);
+    }
+
+    // A cancel made while the ask before the on-premises write is answered stops it: nothing is sent, and the change
+    // leaves as one the operator cancelled before anything was sent.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendAsAlone_CancelledWhileItsAskBeforeTheWriteIsAnswered_SendsNothing_AndIsSaidAsCancelled(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        using var cancel = new CancellationTokenSource();
+        var authority = Asking(n =>
+        {
+            if (n == 2)
+                cancel.Cancel();
+            return true;
+        });
+        var service = new Service(_h);
+
+        var thrown = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => grant
+            ? service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, Bound(), authority: authority)
+            : service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, Bound(), authority: authority));
+
+        Assert.True(PermissionChangeFailure.CancelledBeforeItWasSent(thrown, cancel.Token));
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: false)));
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Empty(_h.Writes);
+    }
+
+    // Full Access is written first, and the ask before the Send As write cannot be made: Full Access stands, and the
+    // refusal never says nothing was written.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullAccessThenSendAs_WhoseAskBeforeTheSendAsCannotBeMade_KeepsTheAfterAWriteWording(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+
+        var result = await Change(new Service(_h), grant, Synced(), Bound(), fullAccess: true,
+            authority: Asking(n => n == 1 ? true : throw new InvalidOperationException("the stand-in store is unreadable")));
+
+        Assert.False(result.Success);
+        Assert.Single(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: false)));
+        Assert.Contains("authorization could not be re-checked before the on-premises write", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was written.", result.Message, StringComparison.Ordinal);
+        Assert.Null(result.RecheckRefusal);
+    }
+
     // ---- Full Access with it, and auto-mapping ---------------------------------------------------------------------------
 
     [Theory]

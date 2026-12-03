@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.RegularExpressions;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
@@ -394,6 +395,44 @@ public sealed class SharedPieceTripwireTests
             "ProtectedPrincipalServicing.ForCloudUserAsync(...) (Services/ProtectedPrincipalServicing.cs), the one protected-principal gate for a write to an Entra user",
             homes: ["Services/ProtectedPrincipalService.cs", "Services/ProtectedPrincipalServicing.cs"],
             allowed: []);
+    }
+
+    [Fact]
+    public void NoAdministratorMail_IsSentInTheMailboxShape()
+    {
+        // The mailbox-shaped administrator mail took the target, the user and the permission as three strings between
+        // the action and the outcome. No sending method (one that returns a task) of any name, in any type, may take that
+        // shape again - so no call of it, however spelled or wrapped, can be built - and no source writes that mail's
+        // heading or its subject by hand. The audit log's permission rows take the same strings and return nothing.
+        var all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        Type[] removed = [typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(bool), typeof(string)];
+        var shaped = typeof(EmailService).Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods(all).Select(m => (Type: t, Method: m)))
+            .Where(x =>
+            {
+                if (!typeof(Task).IsAssignableFrom(x.Method.ReturnType))
+                    return false;
+                var types = x.Method.GetParameters().Select(p => p.ParameterType).ToArray();
+                return types.Length >= removed.Length && types.Take(removed.Length).SequenceEqual(removed);
+            })
+            .Select(x => $"{x.Type.FullName}.{x.Method.Name}")
+            .ToList();
+        Assert.True(shaped.Count == 0,
+            "The mailbox-shaped administrator mail is back (performedBy, ip, action, target, user, permission, success, ticket): "
+            + string.Join(", ", shaped) + ". Send it with EmailService.SendAdminNotificationAsync(performedBy, ip, action, success, ticket, "
+            + "PermissionChangeNotifier.AdminMailRows(target, user, permission), detail).");
+
+        var rowShaped = typeof(EmailService).GetMethods().Where(m => m.Name == nameof(EmailService.SendAdminNotificationAsync)).ToList();
+        Assert.True(rowShaped.Count == 1 && rowShaped[0].GetParameters().Any(p => p.ParameterType == typeof(IReadOnlyDictionary<string, string>)),
+            "this scan is stale: EmailService no longer holds the one row-shaped SendAdminNotificationAsync");
+
+        AssertNoCopy(
+            new Regex(@"Permission Change Notification|\[Exchange Admin\]\s*\{"),
+            "the mailbox-shaped administrator mail's heading or its subject written by hand",
+            "EmailService.SendAdminNotificationAsync(performedBy, ip, action, success, ticket, details, detail) (Services/EmailService.cs), with PermissionChangeNotifier.AdminMailRows for a permission change",
+            homes: [],
+            allowed: [],
+            homeHoldsIt: false);
     }
 
     [Fact]

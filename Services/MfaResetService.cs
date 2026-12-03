@@ -13,13 +13,27 @@ public class MfaResetService
         _graphClients = graphClients;
     }
 
-    private async Task<GraphTokenClient?> GetGraphClientAsync() => (await _graphClients.GetClientAsync("MfaReset")).Client;
+    // The client, or the refusal that names why there is none - no Secret ID, a secret the vault did not return, or one
+    // short of a field - in the words every module's Graph refusal uses; logged here, since no caller logs it.
+    private async Task<GraphTokenClient> GetGraphClientAsync()
+    {
+        var lookup = await _graphClients.GetClientAsync("MfaReset");
+        try
+        {
+            return lookup.ClientOrThrow("MFA Reset");
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning("MFA Reset has no Graph client: {Cause}", ex.Message);
+            throw;
+        }
+    }
 
     public bool IsAvailable => _graphClients.IsConfigured("MfaReset");
 
     public async Task<List<AuthMethod>> GetUserMethodsAsync(string userPrincipalName)
     {
-        var client = await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.");
+        var client = await GetGraphClientAsync();
         return await ReadMethodsAsync(client, userPrincipalName);
     }
 
@@ -91,7 +105,7 @@ public class MfaResetService
         List<AuthMethod> methods;
         try
         {
-            client = await GetGraphClientAsync() ?? throw new InvalidOperationException("MFA Reset Graph credentials not available.");
+            client = await GetGraphClientAsync();
             methods = await ReadMethodsAsync(client, userPrincipalName);
         }
         catch (InvalidOperationException ex)

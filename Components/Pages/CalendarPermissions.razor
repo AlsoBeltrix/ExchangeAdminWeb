@@ -526,8 +526,10 @@
                 // Send admin notification
                 step = PermissionChangeFailure.TellingTheAdministrators;
                 try { await Email.SendAdminNotificationAsync(
-                    currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                    CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet), opResult.Success, ticket,
+                    currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action,
+                    opResult.Success, ticket,
+                    PermissionChangeNotifier.AdminMailRows(target, user,
+                        CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet)),
                     opResult.Success ? null : opResult.Message);
                 }
                 catch (Exception notifyEx)
@@ -732,8 +734,9 @@
             // kd-38: in its own guard - the writes are done, so a notification the relay refuses leaves the run standing and is said in its own words, never the catch's raw text
             // One mail for the run: which rows failed and why, a row whose outcome is unknown flagged as unconfirmed.
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, bulk.AnyUnconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, "Bulk Operation", file.Name,
-                $"{bulk.TotalRows} rows", bulk.FailedCount == 0, ticket,
+                currentUser, ipAddress, bulk.AnyUnconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action,
+                bulk.FailedCount == 0, ticket,
+                PermissionChangeNotifier.AdminMailRows("Bulk Operation", file.Name, $"{bulk.TotalRows} rows"),
                 bulk.AdminMailDetail());
             }
             catch (Exception notifyEx)
@@ -871,8 +874,10 @@
 
             step = PermissionChangeFailure.TellingTheAdministrators;
             try { await Email.SendAdminNotificationAsync(
-                currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action, target, user,
-                CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet), opResult.Success, ticket,
+                currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action,
+                opResult.Success, ticket,
+                PermissionChangeNotifier.AdminMailRows(target, user,
+                    CalendarPermissionService.AdminMailPermission(level ?? "Remove", user, opResult.Success, removal: !isSet)),
                 opResult.Success ? null : opResult.Message);
             }
             catch (Exception notifyEx)

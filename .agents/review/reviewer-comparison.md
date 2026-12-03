@@ -2256,3 +2256,149 @@ of the backups the script itself made, bound to the site; resolved paths and ref
 reparse-point policy; one deploy of a site at a time; an inventory checked before a destructive restore; the
 database's resolved path; exit codes 0 to 7 only), with a plan review and a code review before it merges.
 The branch `fix/queue-w-deploy-backup` is kept as the starting point.
+
+## The phase 4 plan, revision 2 (c5cd8a3a) - cross-family (Codex) plan review, second round
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind (the first review not
+shown); base 98cfe8f0 .. head c5cd8a3a; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/operation-runner-plan-r2-codex-2026-12-02.md`.
+
+Verdict: NOT READY FOR OWNER APPROVAL. 13 HIGH, 1 MEDIUM - different findings from the first round, one layer
+deeper, and nearly every one is about a particular module: moving the permission ask in front of the ticket
+REMOVES a check that today protects a read, a credential fetch or a disclosure in Out of Office, AD Group
+Management, Conference Rooms, Licensing Updates, DHCP and Migration (the safe change is to ADD the opening ask
+and KEEP the later one wherever something lies behind it); the two on-premises confirmations of the
+permission pages validate with a principal read apart from the one just authorised; the summary's sentence
+about a blank ticket during an outage is wrong; Comms-10k can still mail "refused before any change" for a job
+whose insert committed before the enqueue returned; the password-reset change starts an alert and could
+misreport a password that was delivered; a generic catch placed first swallows a deliberate cancellation
+(Mailbox and Calendar Permissions), doubles a row (Comms-10k's job control writes in `finally`) and does not
+stop the mail three modules send from `finally`; a method-local flag does not describe a click that runs rows
+or dry runs; the one fixed record drops the Event Log undo's `originalOperationId` and the audit-loss warning,
+and logging an arbitrary exception message breaks the Constitution; the trace promises (duration, order) do
+not hold across scopes and the proposed tests miss a real disposal race; the six runner actions differ in
+their progress and completion timing, so they are candidates, not certainties; several must-fail mutations
+cannot fail; the summary omits scope limits, the effect on searches and usage counts, and the help that must
+change. Found sound: the count of 19 ticket-first handlers; five handlers serving the six named actions;
+keeping Named Locations' save, Blocked Senders, Out of Office and Risky Users off the runner; no change to
+the three protection rulings; the slice dependency order.
+
+Supervisor (2026-12-02): two rounds, each about fourteen HIGH, the second module by module. The lesson is
+structural: the three "one rule everywhere" fixes are in fact a different small change in each module, and a
+plan that states them once and applies them everywhere keeps being wrong in the particulars. Revision 3 is
+asked for on that footing - the rules stated once, then a table per module of exactly what changes and what
+is kept (an ask ADDED in front, none removed unless nothing lies behind it; the unexpected-failure record
+with each module's own precedence for cancellation, its `finally` mail and its row evidence; traces promised
+only within one scope), slices by module family as the re-check batch was done, each with its own review, and
+the runner's six actions as candidates that must reproduce their page in tests or stay. If revision 3's
+review again blocks, the obstacle goes to the owner as it is, with the supervisor's recommendation.
+
+## Package Y, merge 5c3f21b2 - cross-family (Codex), its one review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 7cbbd618 .. head
+5c3f21b2; 2026-12-02; a general pass (G) and a narrow write pass (W); capability proof passed in both.
+Verbatim: `.agents/review/queue-y-codex-2026-12-02.md`.
+
+Result: no CRITICAL. General: 1 HIGH, 1 MEDIUM, 5 LOW. Write pass: 1 MEDIUM, 1 LOW. Found sound: the seven
+moved mails keep recipients, the order of mailbox and affected user, the permission text, the ticket and the
+error detail; the renderer HTML-encodes names, values and error text before it inserts `<br>`; the grantee
+and mailbox-owner mails are untouched; the tripwire can fail; on a Send As write the ask comes after the
+entries are read and nothing is awaited between the claim and the command; an unreadable first-write check
+says "Nothing was written."; a refusal after Full Access keeps the applied right in the partial result; the
+three Graph services refuse before any Graph write; no secret value in a message or a log; Account Lockout's
+buttons keep their ticket and scope checks.
+Triage by the supervisor (2026-12-02):
+
+- G1 (HIGH, ADMITTED): the new Send As helper honours a cancellation that arrives AFTER Full Access was
+  written - the Send As removal is then skipped (and with it the Exchange Online side), leaving a combined
+  removal half done where the base carried on. README's rule: a single change can be cancelled up to its
+  first write. The cancellation applies only while nothing of the change has been submitted. The converse
+  case the reviewer names (the on-premises read says unchanged, so the cloud write is the first, and its
+  continuation takes no cancellation) is looked at and tested with it.
+- W1 (MEDIUM, ADMITTED): a lost reply is mailed in the shared shape as FAILED with `_UNCONFIRMED` on the
+  action. The old mail had no other status; the shared one has NOT CONFIRMED, which every other module of
+  this batch uses, and the audit row already says Undetermined. The permission mails pass the outcome-unknown
+  flag (single changes, CSV runs, the notifier).
+- G2 (MEDIUM, ADMITTED): a module configuration that cannot be READ reaches the Graph client lookup as an
+  empty one and is now named "no Secret ID is set - set it in Module Config". A failed read is its own cause.
+- G3 (LOW, ADMITTED): the not-returned sentence names "the Delinea SDK client", wrong on the Platform vault:
+  "the configured vault client".
+- G4 (LOW, ADMITTED): MFA Reset's new warning is logged unguarded before the rethrow.
+- G5 (LOW, ADMITTED): the new secret-disclosure test supplies no secret value to the path it checks.
+- G6 (LOW, ADMITTED): README says every administrator mail begins `[Admin]`; the Send As follow-up still
+  begins `[Exchange Admin] FOLLOW-UP - Send As` (not one of the seven the owner ruled on - it keeps its
+  prefix; README says so).
+- W2 (LOW, ADMITTED): a removal of a right that was already absent is mailed as a plain success; the page
+  says "No change". The mail names the rights that were already as asked.
+- G7 (LOW, NOT A DEFECT): the base version was bumped after the merge (50d2f532, 2.37.71), outside the range.
+
+Repairs: one Opus agent (`brief-qy-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
+
+## The deploy-backup plan (docs/DeployBinariesBackup-Plan.md, draft 576daa4e) - cross-family (Codex) plan review
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base d9f64ce6 .. head
+576daa4e; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/deploy-binaries-backup-plan-codex-2026-12-02.md`.
+
+Verdict: NOT READY FOR APPROVAL. 6 CRITICAL, 11 HIGH, 2 MEDIUM - against the plan, not against code (nothing
+is built). The criticals: the database the script checks need not be the database the running app uses (an
+environment-specific settings file or an IIS override), so the mirror can still purge the live one; a
+protected folder NAME does not protect every path to its contents (a file that is itself a link, a junction
+named `config`, hard links, a UNC spelling); the script validates one path and keeps acting on another
+spelling of it; a folder's name is still taken as proof that the deploy owns it (the state folder, and the
+plan's advice that leftover copies "may be deleted" by hand); the link scan is made long before the mirror
+and the restore that rely on it; the death of the PowerShell process does not prove the death of the robocopy
+it started, so a retry can run beside a copy still writing. The highs include: audit logs and the verified
+backup can sit inside the purge target; the losing run of two has already changed IIS and permissions before
+it meets the lock; a missing record can certify a mixed folder; an inventory taken before the pool stops is
+not a point-in-time copy; "every file checked" leaves out alternate streams, attributes and the order of
+access entries; a robocopy success code is not proof the new build is whole; restarting the pool on a record
+written by another day's run; the exit table; and an exec summary whose terms differ from the design. Found
+sound: no automatic pruning of siblings; a non-purging backup copy; the system copy program; checking the
+copy before a restore and the folder after; failing the deploy even after a good rollback.
+The reviewer's own answer to the question the brief asked: keeping a verified copy and leaving a failed
+mirror stopped is the safer change - and it is not what the recorded decision says, so adopting it needs the
+owner to change that decision.
+
+Supervisor (2026-12-02): one implementation reverted and one plan blocked with six criticals. What the
+recorded one-line decision asks for - an elevated script that deletes and restores a site's files by itself
+on a host that serves production - cannot be made safe by a contained change; done properly it is a large
+piece of operations work with real risk of its own, to save re-running a dev deploy after a failed mirror.
+No third attempt is made on the supervisor's own authority: the choice goes to the owner
+(`.agents/state.md`, "OPEN OWNER DECISIONS"), with the recommendation to leave the script as it is.
+
+## The phase 4 plan, revision 3 (82fcbc4f) - cross-family (Codex) plan review, third round
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind (neither earlier review
+shown); base c312fcd2 .. head 82fcbc4f; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/operation-runner-plan-r3-codex-2026-12-02.md`.
+
+Verdict: RETURN FOR AMENDMENT BEFORE APPROVAL. 11 HIGH, 4 MEDIUM - fewer and narrower than the first two
+rounds (the inventory, the count of nineteen opening asks, the six candidates and the three protection
+rulings now check out), and again each about one module: asking the permission on both sides of the ticket
+builds a NEW permission each time, so a second permitted account can become the actor (Conference Rooms, AD
+Group Management); the permission pages would validate a protected mailbox with the previous account's grant
+after a switch during the ticket check; Out of Office cannot pass its own withdrawal test; a password mail
+SMTP accepted can still be reported as not delivered (the mail method returns false when its own success
+logger throws), and the password table has gaps on both sides of the write; finding a committed Comms-10k job
+does not prove it will run (the pump is started after the change event) and a job that already finished and
+was removed reads as "never queued"; Blocked Senders still files a fault in the last steps before its call as
+a failed unblock; an oversized CSV and a Graph time-out are ordinary routes to the "it takes a fault in the
+app" record; the runner's admission test can pass a handler whose success behaviour changed, and DHCP cannot
+fit; several must-fail mutations still cannot fail; the summary misdescribes Usage counts and omits two new
+audit field values; slice 9 can start before the normalisation it depends on is complete.
+
+Supervisor (2026-12-02): three rounds - 14, 13 and 11 HIGH. The plan converges slowly and every finding is a
+real hazard in one module's particulars; an implementation of forty-odd edits would meet the same in code.
+As recorded after round two, no fourth revision is made on the supervisor's authority. What goes to the
+owner (`.agents/state.md`, "OPEN OWNER DECISIONS", item 3) is the obstacle and a recommendation: withdraw the
+three uniform changes and the runner; keep, as ordinary bounded bug fixes each with its own review, the
+DEFECTS the three rounds of planning and review established regardless of any uniform rule - Comms-10k
+reporting a submission refused after its job was committed (and the pump started only after the change
+event); Cloud Password Reset reporting "not attempted" after the password changed, and "not delivered" for a
+mail SMTP accepted; Blocked Senders' trace scope never ended; the permission pages' confirmation validating
+with a principal read apart from the one the click authorised; Out of Office telling an operator without
+permission whether a mailbox is protected; a successful attribute undo recorded failed when its log line
+throws; a Migration action whose write throws mailing no one; Message Analysis showing a submitted notice
+with stale recipients after a fault. The plan branch stays unmerged as the record of the analysis.
