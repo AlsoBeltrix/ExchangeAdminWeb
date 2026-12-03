@@ -4931,9 +4931,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         step = "searching the forest's global catalog for the list's group";
         var escaped = ProtectedPrincipalService.EscapeLdapFilter(address);
+        // The empty -SearchBase makes the catalog search every partition, as Microsoft documents it on a catalog port: with
+        // none the AD cmdlets start at the catalog's own domain partition, which does not hold another tree's groups.
         ps.AddCommand("Get-ADGroup")
           .AddParameter("LDAPFilter", $"(mail={escaped})")
           .AddParameter("Server", catalog)
+          .AddParameter("SearchBase", "")
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
         var found = ps.Invoke();

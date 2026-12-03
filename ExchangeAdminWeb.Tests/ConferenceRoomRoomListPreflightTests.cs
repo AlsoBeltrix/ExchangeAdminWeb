@@ -691,6 +691,31 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     }
 
     [Fact]
+    public async Task TheListsGroup_IsSearchedForAtTheCatalog_WithTheEmptySearchBase_AndReadInItsDomainWithNone()
+    {
+        // With no -SearchBase the AD cmdlets start at the server's default naming context - at the catalog, its own domain
+        // partition, which does not hold another tree's groups. The empty base is the search of every partition there. The
+        // re-read and the membership read go to the group's own domain, which keeps its own base.
+        SyncedListTheRoomIsNotOnInExchange();
+        PlaceAGroupInTheOtherDomain();
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.True(result.Success, result.Message);
+        var searches = _h.CallsTo("Get-ADGroup").Where(IsGroupSearch).ToList();
+        Assert.Equal(2, searches.Count);
+        Assert.All(searches, c =>
+        {
+            Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(c, "Server"));
+            Assert.True(c.ContainsKey("SearchBase"), "A search at the catalog must state its search base.");
+            Assert.Equal("", ExchangeWriteHarness.Bound(c, "SearchBase"));
+        });
+        var reads = _h.CallsTo("Get-ADGroup").Where(c => !IsGroupSearch(c)).ToList();
+        Assert.NotEmpty(reads);
+        Assert.All(reads, c => Assert.False(c.ContainsKey("SearchBase")));
+    }
+
+    [Fact]
     public void TheHarness_AnswersAGroupSearchOnlyFromTheDomainsItsServerReaches()
     {
         // The default-domain shape, as the stand-in reproduces it: a search with no -Server sees only the
