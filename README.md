@@ -27,8 +27,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
   answer in time included - stops the rest of that row and every later row; a protected mailbox the operator may no
   longer service refuses its own row. The records, the mails and a run's digest name the account the first check
-  read, not the one the page was opened with; another account signed in by the time the mailbox is checked is refused
-  as "The signed-in account changed while this operation was running." with nothing looked up
+  read, not the one the page was opened with. The permission is asked again just before the mailbox is checked, and
+  the check goes by the account as that ask reads it, its group claims included; another account signed in by then is
+  refused as "The signed-in account changed while this operation was running." with nothing looked up
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -59,8 +60,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   answer in time included - refuses every later row; a protected mailbox the operator may no longer service refuses
   its own row. A Set sent and answered "no entry" whose Add is then refused is recorded as attempted, saying the Add
   was not sent. The records, the mails and a run's digest name the account the first check read, not the one the
-  page was opened with; another account signed in by the time the mailbox is checked is refused as "The signed-in
-  account changed while this operation was running." with nothing looked up
+  page was opened with. The permission is asked again just before the mailbox is checked, and the check goes by the
+  account as that ask reads it, its group claims included; another account signed in by then is refused as "The
+  signed-in account changed while this operation was running." with nothing looked up
 
 ### Exchange Migration (`/migration`)
 

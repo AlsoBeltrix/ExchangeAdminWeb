@@ -3333,7 +3333,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         // The operator holds the module's permission for the run's check and when the row is routed, and no longer when
         // its Exchange Online side is about to be written: the page's own re-check, run through its compiled code.
         var run = await PermissionPagesCsvRunner.ProcessBulkAsync(_h, new Service(_h), validator, Mail(), grant: true,
-            (policy, before) => policy == "MailboxPermissions" && before < 4, // the run, the row as routed, before its first command and before its on-premises write
+            (policy, before) => policy == "MailboxPermissions" && before < 5, // the run's two, the row as routed, before its first command and before its on-premises write
             $"Target,User,FullAccess,SendAs,AutoMapping\n{OnPremBox},{SyncedGrantee},False,True,False\n");
 
         var entry = Assert.Single(run.Bulk!.Entries);
@@ -3343,7 +3343,7 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.True(_h.SendAsEntries.ContainsKey(onPremEntry));
         Assert.Single(_h.CallsTo("Add-ADPermission"));
         Assert.Empty(_h.CallsTo("Add-RecipientPermission"));
-        Assert.Equal(Enumerable.Repeat("MailboxPermissions", 5), run.PoliciesAsked);
+        Assert.Equal(Enumerable.Repeat("MailboxPermissions", 6), run.PoliciesAsked);
     }
 
     [Theory]
