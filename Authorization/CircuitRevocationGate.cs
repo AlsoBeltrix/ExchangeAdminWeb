@@ -4,8 +4,9 @@ using Microsoft.AspNetCore.Components.Server.Circuits;
 namespace ExchangeAdminWeb.Authorization;
 
 /// <summary>
-/// Holds a new circuit until the check that runs when it opens has confirmed its access, then
-/// refuses every inbound circuit activity once revalidation has revoked it (aud-a29b, aud-a29c).
+/// Holds a new circuit until the check that runs when it opens has confirmed its access, checks what the browser sends on
+/// the opened circuit whenever the circuit is not fresh, and refuses every inbound circuit activity once revalidation has
+/// revoked it (aud-a29b, aud-a29c).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -37,7 +38,18 @@ namespace ExchangeAdminWeb.Authorization;
 /// <see cref="CircuitRevalidationOptions.LookupTimeout"/>, revoking on expiry. A hold that outlives
 /// <see cref="HoldTimeout"/>, twice that, means the check itself is stuck, and revokes with
 /// <see cref="CircuitRevocationReason.PendingCheckTimedOut"/>. With revalidation switched off, or
-/// without the revalidating provider, nothing is held and nothing is revoked here.
+/// without the revalidating provider, the open check is not run and nothing is revoked here; without that provider and with
+/// the switch on, nothing the browser sends runs either (below).
+/// </para>
+/// <para>
+/// <b>What an opened circuit's browser sends is checked</b> unless the circuit is fresh - its last check confirmed on the
+/// account's recorded answer, that answer still usable under the rule, and no principal handed to it since
+/// (<see cref="MembershipRevalidatingAuthenticationStateProvider.IsFreshForActivity"/>). Every activity is treated alike:
+/// the framework offers no way to tell a click from one of the browser's replies, and this does not try. An activity on a
+/// circuit that is not fresh waits for the circuit's one check; those that wait together run in arrival order on a
+/// confirmation, and are all dropped on a refusal (which ends the session) or on a check that could not be made (which
+/// ends nothing and raises <see cref="CircuitAccessNotice"/>). Nothing is retried. With the switch on and a provider that
+/// is not this app's, nothing the browser sends runs.
 /// </para>
 /// <para>
 /// <see cref="Order"/> 1 runs this after handlers at the default 0, so <c>ClientInfoCircuitHandler</c>
@@ -59,6 +71,14 @@ public sealed class CircuitRevocationGate : CircuitHandler
     private Task<bool>? _verdict;
     private int _refusalLogged;
 
+    // This app's provider, or null when the circuit has another: then, with the switch on, nothing the browser sends runs.
+    private readonly MembershipRevalidatingAuthenticationStateProvider? _provider;
+
+    // The opened tab's activities waiting on its check, in arrival order; null when none waits. Written under _sync.
+    private Batch? _waiting;
+    private int _checksStarted;
+    private int _uncheckedLogged;
+
     public CircuitRevocationGate(
         CircuitRevocation revocation,
         AuthenticationStateProvider authenticationState,
@@ -69,6 +89,7 @@ public sealed class CircuitRevocationGate : CircuitHandler
         _authenticationState = authenticationState;
         _options = options;
         _logger = logger;
+        _provider = authenticationState as MembershipRevalidatingAuthenticationStateProvider;
     }
 
     /// <summary>
@@ -113,6 +134,11 @@ public sealed class CircuitRevocationGate : CircuitHandler
         }
     }
 
+    /// <summary>
+    /// What the browser sends on this tab, in this order: on an ended tab, dropped; with the switch on and a provider that
+    /// is not this app's, dropped; before the open check has confirmed, held on it; with the switch off, passed; on a fresh
+    /// tab with nothing waiting, passed at once; otherwise held on the tab's check (<see cref="WaitForCheckAsync"/>).
+    /// </summary>
     public override Func<CircuitInboundActivityContext, Task> CreateInboundActivityHandler(
         Func<CircuitInboundActivityContext, Task> next)
     {
@@ -122,12 +148,160 @@ public sealed class CircuitRevocationGate : CircuitHandler
             if (_revocation.IsRevoked)
                 return Refuse();
 
-            // Confirmed and not revoked since: straight through, with no wait and no allocation.
-            if (Volatile.Read(ref _verdict) is { IsCompletedSuccessfully: true, Result: true })
+            // Nothing can check this tab, so nothing it sends may run.
+            if (_options.Enabled && _provider is null)
+                return RefuseUnchecked();
+
+            if (Volatile.Read(ref _verdict) is not { IsCompletedSuccessfully: true, Result: true })
+                return HoldAsync(context, next);
+
+            // Opened, and fresh with nothing waiting: straight through, with no wait and no allocation.
+            if (!_options.Enabled || (Volatile.Read(ref _waiting) is null && _provider!.IsFreshForActivity()))
                 return next(context);
 
-            return HoldAsync(context, next);
+            return WaitForCheckAsync(context, next);
         };
+    }
+
+    /// <summary>How many checks the gate has started for an opened tab, for a test.</summary>
+    internal int ChecksStarted => Volatile.Read(ref _checksStarted);
+
+    // An activity on an opened tab that is not fresh, or that arrived while others wait. It joins the check under way, or
+    // starts one; it runs when that check confirms, in the order it arrived, and never otherwise. Nothing is retried: when
+    // the check refuses or cannot be made, every activity that waited on it is dropped, and the next one starts a new check.
+    private async Task WaitForCheckAsync(CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next)
+    {
+        var waiting = new WaitingActivity(context, next, ExecutionContext.Capture());
+        Batch? started = null;
+        var passNow = false;
+        lock (_sync)
+        {
+            if (_waiting is { } batch)
+            {
+                batch.Queue.Enqueue(waiting);
+            }
+            else if (_provider!.IsFreshForActivity())
+            {
+                // A check confirmed and everything that waited on it has been started since this one looked.
+                passNow = true;
+            }
+            else
+            {
+                started = new Batch();
+                started.Queue.Enqueue(waiting);
+                Volatile.Write(ref _waiting, started);
+            }
+        }
+
+        if (passNow)
+        {
+            await next(context).ConfigureAwait(false);
+            return;
+        }
+
+        if (started is not null)
+            _ = RunCheckAsync(started);
+
+        var run = await waiting.Turn.Task.ConfigureAwait(false);
+        if (run is not null)
+            await run.ConfigureAwait(false);
+    }
+
+    // The tab's one check for a batch, then the batch answered in arrival order: started one after another on a
+    // confirmation, each dropped otherwise. Whatever joins the batch before it is answered is answered with it.
+    private async Task RunCheckAsync(Batch batch)
+    {
+        Interlocked.Increment(ref _checksStarted);
+        _logger.LogInformation("Access check started for an open tab's activity (the tab was not fresh)");
+
+        ActivityCheckOutcome outcome;
+        try
+        {
+            outcome = await _provider!.CheckForActivityAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The check does not throw; were it to, nothing that waited may run.
+            _logger.LogError(ex, "The access check for an open tab's activity failed");
+            outcome = ActivityCheckOutcome.Unverified;
+        }
+
+        var confirmed = outcome == ActivityCheckOutcome.Confirmed;
+        while (true)
+        {
+            WaitingActivity? next;
+            lock (_sync)
+            {
+                if (!batch.Queue.TryDequeue(out next))
+                {
+                    Volatile.Write(ref _waiting, null);
+                    break;
+                }
+            }
+
+            next.Turn.TrySetResult(confirmed && !_revocation.IsRevoked ? Start(next) : null);
+        }
+
+        if (outcome == ActivityCheckOutcome.Refused)
+            _ = Refuse();
+    }
+
+    // Starts one activity in the flow it arrived in, so whatever it reads of that flow (the usage session) is as it was.
+    private static Task Start(WaitingActivity activity)
+    {
+        if (activity.Flow is null)
+            return Invoke(activity);
+
+        ExecutionContext.Run(activity.Flow, static state =>
+        {
+            var held = (WaitingActivity)state!;
+            held.Started = Invoke(held);
+        }, activity);
+        return activity.Started!;
+
+        static Task Invoke(WaitingActivity held)
+        {
+            try
+            {
+                return held.Next(held.Context);
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
+        }
+    }
+
+    private Task RefuseUnchecked()
+    {
+        if (Interlocked.Exchange(ref _uncheckedLogged, 1) == 0)
+        {
+            _logger.LogWarning(
+                "Refusing inbound activity on a circuit whose authentication state provider is not this app's, so its access "
+                + "cannot be checked");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private sealed class Batch
+    {
+        public Queue<WaitingActivity> Queue { get; } = new();
+    }
+
+    private sealed class WaitingActivity(
+        CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next, ExecutionContext? flow)
+    {
+        public CircuitInboundActivityContext Context { get; } = context;
+
+        public Func<CircuitInboundActivityContext, Task> Next { get; } = next;
+
+        public ExecutionContext? Flow { get; } = flow;
+
+        public Task? Started { get; set; }
+
+        // The activity's task once it has been started, or null when it is dropped.
+        public TaskCompletionSource<Task?> Turn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     // An activity that reached a pending circuit. It runs only on a verdict that confirmed access,
@@ -194,4 +368,20 @@ public sealed class CircuitRevocationGate : CircuitHandler
 
         return Task.CompletedTask;
     }
+}
+
+/// <summary>How the check made for an opened tab's activity came out (<see cref="CircuitRevocationGate"/>).</summary>
+internal enum ActivityCheckOutcome
+{
+    /// <summary>Confirmed, or nothing to confirm: what waited runs.</summary>
+    Confirmed,
+
+    /// <summary>The directory or the app's settings said no: the tab is ended and what waited is dropped.</summary>
+    Refused,
+
+    /// <summary>The check could not be made: what waited is dropped, the tab stays open and shows the notice.</summary>
+    Unverified,
+
+    /// <summary>The tab closed while it waited: what waited is dropped and nothing is written.</summary>
+    Closed,
 }
