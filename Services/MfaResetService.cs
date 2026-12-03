@@ -278,10 +278,13 @@ public class MfaResetService
     private MfaResetResult NotEveryMethodRemoved(
         string userPrincipalName, string how, MfaMethodOutcome[] outcomes, int deletesSent, WriteRefusal? recheckRefusal = null)
     {
-        var message = outcomes.Any(o => o.Fate == MfaMethodFate.OutcomeUnknown)
+        var unknown = outcomes.Any(o => o.Fate == MfaMethodFate.OutcomeUnknown);
+        var message = unknown
             ? $"{how} {CouldNotBeConfirmed} {Describe(outcomes)}"
             : $"{how} {Describe(outcomes)}";
-        AuthorizationRecheck.Report(() => _logger.LogWarning("MFA reset for {User} did not remove every method: {Outcome}", userPrincipalName, message));
+        // Logged as what the reset came to: one with a delete that may have landed could not be confirmed.
+        var outcome = unknown ? MfaResetOutcome.CouldNotBeConfirmed : MfaResetOutcome.NotRemoved;
+        AuthorizationRecheck.Report(() => _logger.LogWarning("MFA reset for {User} ended {Outcome}: {Result}", userPrincipalName, outcome, message));
 
         return new MfaResetResult
         {

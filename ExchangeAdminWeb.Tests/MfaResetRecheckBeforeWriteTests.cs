@@ -656,6 +656,26 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
             .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[7]);
     }
 
+    // The reset's summary log line says the outcome the reset came to: one with a delete that may have landed is logged
+    // as not confirmed, never as having left a method; one Graph refused a delete of is logged as not removed.
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted, MfaResetOutcome.CouldNotBeConfirmed)]
+    [InlineData(HttpStatusCode.Forbidden, MfaResetOutcome.NotRemoved)]
+    public async Task TheResetsSummaryLogLine_SaysTheOutcomeItCameTo(HttpStatusCode authenticatorAnswer, MfaResetOutcome outcome)
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph[DeleteTheAuthenticator] = (authenticatorAnswer, "");
+        var log = new CapturingPageLogger<MfaResetService>();
+        SetProperty(page, "MfaService", new MfaResetService(log, _h.GraphClientsFor(Policy)));
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal(outcome, Shown(page).Outcome);
+        var summary = Assert.Single(log.Lines, line => line.Text.StartsWith("MFA reset for ", StringComparison.Ordinal));
+        Assert.Equal(outcome, summary.Values["Outcome"]);
+        Assert.DoesNotContain("did not remove", summary.Text, StringComparison.Ordinal);
+    }
+
     /// <summary>The reset service's logger, every one of whose lines throws.</summary>
     private sealed class ThrowingServiceLogger : Microsoft.Extensions.Logging.ILogger<MfaResetService>
     {
