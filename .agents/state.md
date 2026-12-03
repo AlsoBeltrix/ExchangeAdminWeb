@@ -2959,6 +2959,21 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (`brief-qv.md`), to start when package Z's repairs have merged: a click refused at its first ask is recorded
   under the account the ask read (an additive member on the shared `OperatorRecheck`, then every page), and
   every page takes its audit rows' client address from the circuit, not by the page-load account's name.
+  (es) PACKAGE U IS DONE ON ITS BRANCH AND IS BEING REVIEWED BEFORE IT MERGES (`fix/queue-u-robocopy-exit`,
+  commits da841870, 1397f245, b1611ae3; NOT merged - after the deploy-backup experience a change to the ops
+  scripts is reviewed on its branch first). The five robocopy exit tests in the repository's scripts - the two
+  mirrors of `deploy.ps1`, `Invoke-RobocopyChecked` and the rollback mirror of
+  `tools/promote-dev-to-prod.ps1`, the runner of `tools/Install-ExchangeAdminWeb.ps1` - now fail every code
+  outside 0 to 7 (`-lt 0 -or -ge 8`); nothing after a failure changed; no helper; `-PlanOnly` untouched. The
+  supervisor read the diff: exactly those five conditions and their comments. No script was run: Pester over
+  functions and regions lifted by AST, `TestDrive:` only, the whole suite 707 passed; ScriptAnalyzer counts
+  unchanged; ASCII; diff-check. WHAT A CRASHED COPY NOW LEADS TO: `deploy.ps1` - the throw it gives for 8 or
+  more (pool left stopped, no manifest, staging removed, "fix the cause and re-run"); the promotion's backup
+  copy - the script ends before prod's pool stops; the promotion's mirror - prod is rolled back from the
+  backup and restarted; the promotion's rollback mirror - "rollback did not complete ... restore manually"
+  where a crashed rollback used to be reported as restored; the installer - the pool left stopped. LEFT: the
+  plan-mode line of `deploy.ps1` still prints "(exit 8 or more fails the deploy)". REVIEW RUNNING: Codex
+  general pass on 55c568d3..b1611ae3.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
