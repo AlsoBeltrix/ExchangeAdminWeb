@@ -2876,7 +2876,10 @@ an open tab once the answer that tab was confirmed on is older than the interval
   upload (it fails); a navigation that is not run can show the error banner with its Reload. A tab
   that is only being repainted (the status bar, a job list) is checked at most once per interval
   while updates arrive; a tab that is sent nothing sends nothing. A tab whose sign-in holds none of
-  the groups the app grants through is checked on every activity, without a directory lookup. With the
+  the groups the app grants through is checked on every activity, without a directory lookup. A tab
+  whose sign-in is not authenticated, or whose name, account and groups are not one identity's, has
+  nothing it sends run, as when the check cannot be made (a sign-in of that second kind is refused
+  when a tab opens, and on a page request, too). With the
   off-switch set nothing is checked; a tab whose sign-in state is not this app's runs nothing.
 - Under Kerberos a reload brings back the same group list until Windows renews its ticket, so an
   operator who keeps being signed out after their access was restored should sign out of Windows

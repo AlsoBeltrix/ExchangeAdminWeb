@@ -866,12 +866,12 @@ public sealed class OperatorAccessCheck
     internal static SessionPreparation Prepare(
         ClaimsPrincipal user, IReadOnlySet<AuthorizationGrant> captured, AuthorizationGroupInventory inventoryReader)
     {
-        var userSid = user.FindFirst(ClaimTypes.PrimarySid)?.Value;
+        var userSid = AccountSidOf(user);
         var accountName = user.Identity?.Name;
         if (!IsAccountSid(userSid))
         {
             return new SessionPreparation.CannotBeMade(
-                "The signed-in principal carries no usable account SID, so its access cannot be re-checked.");
+                "The signed-in principal carries no usable account SID, or its name, account and groups are not one identity's, so its access cannot be re-checked.");
         }
 
         var inventory = inventoryReader.Read();
