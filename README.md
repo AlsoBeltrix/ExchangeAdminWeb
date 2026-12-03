@@ -1573,7 +1573,9 @@ Room mailbox metadata configuration and booking policy management.
     holds an entry ("An existing permission entry was found for user: ...", recognised by the piece Calendar
     Permissions uses, in whatever shape the answer comes) is always read back so: at other rights, or none, its step
     fails ("... Nothing was written by this apply."); a read-back that fails leaves it not confirmed, and the apply
-    stops there, filed `Undetermined`.
+    stops there, filed `Undetermined`. A read-back is read in every shape Exchange answers the rights in, as Calendar
+    Permissions reads them; an entry whose rights cannot be read ("... its access rights could not be read.") is never
+    taken for no entry or no rights, and leaves the permission not confirmed.
   - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
     that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
     one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry

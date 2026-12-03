@@ -3651,7 +3651,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var own = new ConnectionErrorTracker();
         try
         {
-            var held = Invoke(ps, own).SelectMany(FolderRights).ToList();
+            var rows = Invoke(ps, own).Where(row => row is not null).Select(FolderRights).ToList();
+            if (rows.Any(rights => rights is null))
+                return (false, "Read back afterwards, Exchange Online returned the user's entry, but its access rights could not be read.", false);
+            var held = rows.SelectMany(rights => rights!).ToList();
             if (held.Count == 1 && string.Equals(held[0], accessRights, StringComparison.OrdinalIgnoreCase))
                 return (true, "", true);
             return (false, held.Count == 0 ? NoEntry : $"Read back afterwards, the user holds {string.Join(", ", held)} on the folder, not {accessRights}.", true);
@@ -3702,20 +3705,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // The user one folder permission row is held by, as Exchange names it.
     private static string FolderUser(PSObject row) => row.Properties["User"]?.Value?.ToString() ?? "";
 
-    // The rights one folder permission row holds, each as its text: Exchange answers them as a collection, and a row
-    // that crossed a serialisation boundary may carry them as one text.
-    private static List<string> FolderRights(PSObject row)
+    // The rights one folder permission row holds, each by its own text, read as Calendar Permissions reads them
+    // (CalendarPermissionService.AccessRightsOf) in every shape Exchange answers them in: a collection, one text, or one
+    // right, live or deserialized. Null when the row's rights cannot be read - no rights on the row, or none with a text
+    // of its own - which is never taken for an entry that holds no rights or for no entry at all.
+    private static List<string>? FolderRights(PSObject row)
     {
-        var value = row.Properties["AccessRights"]?.Value;
-        if (value is PSObject wrapped)
-            value = wrapped.BaseObject;
-        return value switch
-        {
-            null => [],
-            string one => [.. one.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
-            System.Collections.IEnumerable many => [.. many.Cast<object?>().Select(right => right?.ToString()?.Trim() ?? "").Where(right => right.Length > 0)],
-            _ => [value.ToString() ?? ""],
-        };
+        if (row.Properties["AccessRights"]?.Value is null)
+            return null;
+        var rights = CalendarPermissionService.AccessRightsOf(row);
+        return rights.Count == 0 ? null : rights;
     }
 
     // virtual: a test seam (aud-a2d) so the Active Directory steps can be driven against an

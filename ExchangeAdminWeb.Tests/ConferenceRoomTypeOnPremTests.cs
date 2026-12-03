@@ -1423,6 +1423,69 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("Add-MailboxFolderPermission was sent, and " + NotReceived + " Read back, the permission is in place.", step.Error);
     }
 
+    /// <summary>
+    /// A read-back row whose rights are one right that is not a string - <paramref name="right"/>, of a type of Exchange's
+    /// own - deserialized as remoting hands it back.
+    /// </summary>
+    private static PSObject DeserializedSingleRight(string right)
+    {
+        var row = new PSObject();
+        row.Properties.Add(new PSNoteProperty("User", Coordinators));
+        row.Properties.Add(new PSNoteProperty("AccessRights", new CalendarAccessRightsReadingTests.StandInRight(right)));
+        return (PSObject)PSSerializer.Deserialize(PSSerializer.Serialize(row, 3));
+    }
+
+    [Theory]
+    [InlineData("deserialized")]
+    [InlineData("strings")]
+    [InlineData("wrapped")]
+    [InlineData("text")]
+    [InlineData("single")]
+    public async Task AReadBackOfTheLevelAsked_InEveryShapeExchangeAnswersIt_IsInPlace(string shape)
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = AnswerLost();
+        _h.FolderPermissionReadBackRow.Add(shape == "single" ? DeserializedSingleRight("Editor") : CalendarAccessRightsReadingTests.Row(shape, "Editor"));
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Success, result.Message);
+        var step = PermissionSteps(result)[^1];
+        Assert.True(step.Success);
+        Assert.Equal("Add-MailboxFolderPermission was sent, and " + NotReceived + " Read back, the permission is in place.", step.Error);
+    }
+
+    [Theory]
+    [InlineData("single without text")]
+    [InlineData("no rights")]
+    [InlineData("no rights property")]
+    public async Task AReadBackRowWhoseRightsCannotBeRead_IsNeitherNoEntryNorNoRights_ButNotKnown(string shape)
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = AnswerLost();
+        var row = shape switch
+        {
+            "single without text" => DeserializedSingleRight(""),
+            "no rights" => CalendarAccessRightsReadingTests.Row("strings"),
+            _ => new PSObject(),
+        };
+        if (shape == "no rights property")
+            row.Properties.Add(new PSNoteProperty("User", Coordinators));
+        _h.FolderPermissionReadBackRow.Add(row);
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.False(result.Success);
+        Assert.True(result.Undetermined);
+        var step = PermissionSteps(result)[^1];
+        Assert.False(step.Success);
+        Assert.Equal(
+            "Whether the permission was added is not known: " + NotReceived
+            + " Read back afterwards, Exchange Online returned the user's entry, but its access rights could not be read."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            step.Error);
+    }
+
     [Fact]
     public async Task APermissionWhoseErrorShowsNoOutcome_ButThatTheReadShowsInPlace_IsDone_AndSaysAnErrorCameBack()
     {
