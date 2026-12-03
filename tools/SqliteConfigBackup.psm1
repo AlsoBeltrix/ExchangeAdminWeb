@@ -323,6 +323,40 @@ function Resolve-ConfigDbPath {
     return (Join-Path (Join-Path $PublishPath 'config') 'exchangeadmin.db')
 }
 
+<#
+.SYNOPSIS
+    The refusal to mirror over a folder that holds the config database outside the folders the
+    mirror leaves alone, or $null when the mirror cannot reach the database.
+.DESCRIPTION
+    The deploy, promotion and install mirrors replace a site folder with /MIR, which removes every
+    file the new build does not have, and exclude only folders named config or logs (at any depth)
+    and the settings files. A database inside the site folder and outside such a folder would be
+    deleted with its -wal and -shm files. Pure path arithmetic on the path Resolve-ConfigDbPath
+    returned: both paths made absolute, compared at a folder boundary, case-insensitive. A path
+    that cannot be made absolute throws, so the caller refuses rather than mirrors.
+#>
+function Get-ConfigDbMirrorRefusal {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$DbPath,
+        [Parameter(Mandatory)][string]$SiteFolder
+    )
+
+    try {
+        $db = [System.IO.Path]::GetFullPath($DbPath).TrimEnd('\', '/')
+        $site = [System.IO.Path]::GetFullPath($SiteFolder).TrimEnd('\', '/')
+    } catch {
+        throw "Cannot tell whether the config database '$DbPath' is inside '$SiteFolder', which the mirror replaces ($($_.Exception.Message)). Refusing to mirror over a folder that may hold it. Nothing was changed."
+    }
+    if (-not $db.StartsWith($site + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $folders = @($db.Substring($site.Length + 1).Split('\'))
+    for ($i = 0; $i -lt $folders.Count - 1; $i++) {
+        if ($folders[$i] -eq 'config' -or $folders[$i] -eq 'logs') { return $null }
+    }
+    return "The config database '$DbPath' is inside '$SiteFolder' and outside its config and logs folders, and the mirror that replaces that folder's files removes every file the new build lacks, so it would delete the database. Move the database outside the site folder, or under '$site\config', and point ConfigStore:Path at it, then re-run."
+}
+
 function Resolve-DbPathArgument {
     # Shared by the functions that accept either -DbPath or the older -ConfigDir form.
     param([string]$DbPath, [string]$ConfigDir)
@@ -482,4 +516,4 @@ function Test-SqliteConfigDbIntegrity {
     return $true
 }
 
-Export-ModuleMember -Function Resolve-ConfigDbTool, Get-ConfigStorePathSetting, Get-ConfigStorePathForm, Resolve-ConfigDbPath, Test-IsSqliteConfigDbPresent, Backup-SqliteConfigDb, Copy-SqliteDbFile, Test-SqliteConfigDbIntegrity
+Export-ModuleMember -Function Resolve-ConfigDbTool, Get-ConfigStorePathSetting, Get-ConfigStorePathForm, Resolve-ConfigDbPath, Get-ConfigDbMirrorRefusal, Test-IsSqliteConfigDbPresent, Backup-SqliteConfigDb, Copy-SqliteDbFile, Test-SqliteConfigDbIntegrity

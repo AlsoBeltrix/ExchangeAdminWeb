@@ -455,6 +455,13 @@ if (($devConfig.Application.PathBase -as [string]) -ne "/ExchangeAdminWebDev") {
     Write-Warn "Dev Application:PathBase is '$($devConfig.Application.PathBase)', expected /ExchangeAdminWebDev. Continuing because prod will be patched to $ProdPathBase."
 }
 
+# The forward mirror and the rollback remove every file the build they copy lacks from prod's folder,
+# except under folders named config or logs. A config database prod opens elsewhere inside that folder
+# would be deleted, so the promotion refuses, in a dry run as in a real one, before anything is backed
+# up, stopped or mirrored. A prod appsettings.json that cannot be read refuses here, as it does below.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod
+if ($mirrorRefusal) { Write-Fail "$mirrorRefusal Nothing was promoted; prod is unchanged." }
+
 Invoke-RobocopyChecked -Description "Backing up prod publish folder" -RobocopyArgs @(
     $prod, $backup,
     '/MIR',

@@ -80,7 +80,9 @@ Three consequences, all of which have bitten:
 1. **A setting saved on dev is live on prod immediately.** There is no promotion step for
    configuration and promotion never copies the database.
 2. **The file lives outside both publish folders**, so a deploy never touches it — `config\`
-   is excluded from robocopy mirroring.
+   is excluded from robocopy mirroring. A database inside a publish folder but outside its
+   `config\` and `logs\` would be deleted by the mirror, so `deploy.ps1`, the promotion and the
+   installer refuse such a path before changing anything.
 3. **The app never creates a configured database.** If `ConfigStore:Path` names a file that
    does not exist, the app refuses to start and `deploy.ps1` fails before mirroring anything,
    with "ConfigStore:Path in ... names '...' but no database exists there" (the upgrade and

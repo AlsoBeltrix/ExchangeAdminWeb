@@ -1122,6 +1122,9 @@ Describe 'deploy.ps1' {
             ${function:Get-ChildItem} = { param([Parameter(Position = 0)]$Path) $script:cdt42Calls.Add("certs($Path)") }
             ${function:New-Item} = { $script:cdt42Calls.Add('New-Item') }
             ${function:Set-AclChecked} = { param([Parameter(Position = 0)]$Path, [Parameter(Position = 1)]$Identity, [Parameter(Position = 2)]$Rights) $script:cdt42Calls.Add("grant($Path|$Identity|$Rights)") }
+            # The config-database path check between the plan block and the backups: the database is under config\.
+            ${function:Resolve-ConfigDbPath} = { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
+            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder) $null = $DbPath, $SiteFolder }
 
             $run = {
                 param([string]$Iis, [bool]$Allow)
@@ -1206,6 +1209,9 @@ Describe 'deploy.ps1' {
             ${function:Test-Path} = { param([Parameter(Position = 0)]$Path, $LiteralPath) $asked = "$Path$LiteralPath"; $script:cdt45Calls.Add("exists($asked)"); $asked -like '*appsettings.json' }
             ${function:New-Item} = { param($ItemType, $Path, [switch]$Force) $null = $ItemType, $Force; $script:cdt45Calls.Add("New-Item($Path)") }
             ${function:Copy-Item} = { param([Parameter(Position = 0)]$Path, [Parameter(Position = 1)]$Destination) $script:cdt45Calls.Add("Copy-Item($Path|$Destination)") }
+            # The config-database path check between the plan block and the backups: the database is under config\.
+            ${function:Resolve-ConfigDbPath} = { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
+            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder) $null = $DbPath, $SiteFolder }
 
             $run = {
                 param([string]$Iis)
@@ -2826,6 +2832,8 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
 
     Context 'a run of the plan block, with every writer and read stubbed' {
         BeforeAll {
+            # The real path check; every other config-database helper is stood in below.
+            Import-Module (Join-Path $RepoRoot 'tools\SqliteConfigBackup.psm1') -Force
             foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning') {
                 . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
             }
@@ -2837,8 +2845,11 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
                     # rev-f3: the pool-identity read, the config-store read and the tool lookup, each replaceable by a failing one.
                     [scriptblock]$PoolRead = { [pscustomobject]@{ userName = 'DOMAIN\svc'; identityType = 'SpecificUser' } },
                     [scriptblock]$StoreRead = { $null },
-                    [scriptblock]$ToolRead = { param($AppPath) @{ Summary = "dotnet $AppPath\ExchangeAdminWeb.dll db"; AclSummary = 'App folder permissions: ok' } }
+                    [scriptblock]$ToolRead = { param($AppPath) @{ Summary = "dotnet $AppPath\ExchangeAdminWeb.dll db"; AclSummary = 'App folder permissions: ok' } },
+                    # The config database the resolver answers; empty, the instance's own config\exchangeadmin.db.
+                    [string]$DbAt = ''
                 )
+                $script:planDbAt = $DbAt
                 $script:poolReadBlock = $PoolRead
                 $script:storeReadBlock = $StoreRead
                 $script:toolReadBlock = $ToolRead
@@ -2851,7 +2862,7 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
                 Set-Item -Path function:Get-ItemProperty -Value { $script:planEvents.Add('read pool'); & $script:poolReadBlock }
                 function Resolve-ConfigDbTool { param($AppPath, [switch]$PlanOnly) $script:planEvents.Add("tool PlanOnly=$PlanOnly"); & $script:toolReadBlock $AppPath }
                 function Get-ConfigStorePathSetting { $script:planEvents.Add('read store'); & $script:storeReadBlock }
-                function Resolve-ConfigDbPath { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
+                function Resolve-ConfigDbPath { param($PublishPath) if ($script:planDbAt) { $script:planDbAt } else { "$PublishPath\config\exchangeadmin.db" } }
                 function Test-IsSqliteConfigDbPresent { $true }
                 function Assert-NoActiveBulkJobsBeforeRecycle { param($ConfigDir, $AppPath, [switch]$PlanOnly) $null = $AppPath; $script:planEvents.Add("jobs $ConfigDir PlanOnly=$PlanOnly"); 0 }
                 function Write-AppPoolSharingReport { param($AppPoolName, $PublishPath, $StagingPath, [switch]$PlanOnly) $null = $AppPoolName, $PublishPath, $StagingPath; $script:planEvents.Add("sharing PlanOnly=$PlanOnly") }
@@ -2899,6 +2910,16 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
             $line = "PLAN robocopy $TestDrive\publish.staging.20261109000000 $TestDrive\publish /MIR /XF appsettings*.json /XD logs config (exit codes 0 to 7 succeed; 8 or more, or a negative code from a robocopy that crashed, fail the deploy)"
             @($r.Out -split "`r?`n") | Should -Contain $line
             $r.Out | Should -Not -Match 'exit 8 or more fails' -Because 'the real run fails a negative code as well'
+        }
+
+        It 'a config database inside the site folder outside config\ is a counted refusal, and every later step still prints' {
+            $r = & $RunPlan @{ poolExists = $true } -DbAt "$TestDrive\publish\data\exchangeadmin.db"
+            @($r.Events | Where-Object { $_ -like 'WRITE *' }) | Should -BeNullOrEmpty
+            $r.Out | Should -Match ([regex]::Escape("REFUSES here: The config database '$TestDrive\publish\data\exchangeadmin.db' is inside '$TestDrive\publish' and outside its config and logs folders"))
+            foreach ($step in 'Stop app pool ExamplePool', 'robocopy', 'Post-deploy checks') {
+                $r.Out | Should -Match ([regex]::Escape($step))
+            }
+            $r.Out | Should -Match 'Plan complete \(UPGRADE\).*1 refusal'
         }
 
         It 'prints the refusals a real run would make, and still writes nothing' {
@@ -4060,5 +4081,91 @@ Describe 'tools/deploy-pipeline.ps1: dev is stale only when its build inputs dif
     It 'is what the -Prod branch calls when HEAD differs from the manifest' {
         $text = Get-Content -LiteralPath (Join-Path $RepoRoot 'tools/deploy-pipeline.ps1') -Raw
         $text | Should -Match '(?s)\} elseif \(\$currentCommit -ne \$manifest\.gitCommit\) \{.*?Assert-DevBuildCurrent -RepoRoot \$repoRoot -DevCommit \$manifest\.gitCommit -SourceCommit \$currentCommit .*?-PlanOnly:\$PlanOnly\s*\} else \{'
+    }
+}
+
+Describe 'a config database inside the folder a mirror replaces, outside config\ and logs\, is refused before anything changes' {
+    BeforeAll {
+        Import-Module (Join-Path $RepoRoot 'tools\SqliteConfigBackup.psm1') -Force
+        $script:Site = Join-Path $TestDrive 'site'
+
+        function Get-ScriptLevelStatement {
+            # The one script-level statement whose text starts with $Prefix, and its index.
+            param($Script, [string]$Prefix)
+            $statements = @($Script.Ast.EndBlock.Statements)
+            $found = @(for ($i = 0; $i -lt $statements.Count; $i++) { if ($statements[$i].Extent.Text.StartsWith($Prefix)) { $i } })
+            $found.Count | Should -Be 1 -Because "exactly one script-level statement starts with $Prefix"
+            [pscustomobject]@{ Index = $found[0]; Statement = $statements[$found[0]]; All = $statements }
+        }
+
+        function Invoke-LiftedRefusal {
+            # The script's own check and the refusal that follows it, run with the database the
+            # resolver answers; the script's Write-Fail throws.
+            param($Script, [string]$DbPath, [hashtable]$Vars)
+            $check = Get-ScriptLevelStatement $Script '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+            $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
+            . ([scriptblock]::Create((Find-FunctionDefinition $Script 'Write-Fail').Extent.Text))
+            $script:LiftedDb = $DbPath
+            function Resolve-ConfigDbPath { param($PublishPath) $null = $PublishPath; $script:LiftedDb }
+            foreach ($k in $Vars.Keys) { Set-Variable -Name $k -Value $Vars[$k] }
+            $thrown = $null
+            try { . $block 6>$null } catch { $thrown = $_.Exception.Message }
+            $thrown
+        }
+    }
+
+    It 'Get-ConfigDbMirrorRefusal refuses a database the mirror would purge, and only that' {
+        foreach ($inside in "$Site\exchangeadmin.db", "$Site\data\exchangeadmin.db", "$Site/data/x.db", "$Site\app\..\data\x.db", "$Site\configs\x.db") {
+            Get-ConfigDbMirrorRefusal -DbPath $inside -SiteFolder "$Site\" | Should -Match "is inside '.*site\\' and outside its config and logs folders" -Because "'$inside' would be purged"
+        }
+        foreach ($safe in "$Site\config\exchangeadmin.db", "$Site\CONFIG\x.db", "$Site\logs\x.db", "$Site\sub\config\x.db", "$TestDrive\shared\exchangeadmin.db", "$($Site)Dev\exchangeadmin.db", "$TestDrive\site.db") {
+            Get-ConfigDbMirrorRefusal -DbPath $safe -SiteFolder $Site | Should -BeNullOrEmpty -Because "the mirror cannot reach '$safe'"
+        }
+        $message = Get-ConfigDbMirrorRefusal -DbPath "$Site\data\exchangeadmin.db" -SiteFolder $Site
+        $message | Should -BeExactly "The config database '$Site\data\exchangeadmin.db' is inside '$Site' and outside its config and logs folders, and the mirror that replaces that folder's files removes every file the new build lacks, so it would delete the database. Move the database outside the site folder, or under '$Site\config', and point ConfigStore:Path at it, then re-run."
+        { Get-ConfigDbMirrorRefusal -DbPath "$Site\da`0ta\x.db" -SiteFolder $Site } | Should -Throw -ExpectedMessage "Cannot tell whether the config database*Refusing to mirror over a folder that may hold it*"
+    }
+
+    It 'deploy.ps1 refuses after the plan block and before its first write, with the database the backup step reads' {
+        $s = Get-ScriptUnderTest 'deploy.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath'
+        $planAt = (Get-ScriptLevelStatement $s 'if ($PlanOnly) {').Index
+        $backupDirAt = (Get-ScriptLevelStatement $s '$BackupDir = Join-Path $LogRoot').Index
+        $check.Index | Should -BeGreaterThan $planAt
+        $check.Index | Should -Be ($backupDirAt - 2) -Because 'the refusal is the statement right after the check, and the backup folder is the first write'
+        $thrown = Invoke-LiftedRefusal -Script $s -DbPath "$Site\data\exchangeadmin.db" -Vars @{ servingFolder = $Site; PublishPath = $Site }
+        $thrown | Should -BeLike "The config database '$Site\data\exchangeadmin.db' is inside '$Site'*Nothing was deployed."
+        Invoke-LiftedRefusal -Script $s -DbPath "$Site\config\exchangeadmin.db" -Vars @{ servingFolder = $Site; PublishPath = $Site } | Should -BeNullOrEmpty
+    }
+
+    It 'the promotion refuses before it backs up, stops or mirrors anything, in a dry run too' {
+        $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod'
+        $check.Index | Should -BeLessThan (Get-ScriptLevelStatement $s 'Invoke-RobocopyChecked -Description "Backing up prod publish folder"').Index
+        $check.All[$check.Index + 1].Extent.Text | Should -Match '^if \(\$mirrorRefusal\) \{ Write-Fail ' -Because 'not gated on -Apply: the dry run refuses as the real run does'
+        $thrown = Invoke-LiftedRefusal -Script $s -DbPath "$Site\exchangeadmin.db" -Vars @{ prod = $Site }
+        $thrown | Should -BeLike "The config database '$Site\exchangeadmin.db' is inside '$Site'*Nothing was promoted; prod is unchanged."
+        Invoke-LiftedRefusal -Script $s -DbPath "$TestDrive\shared\exchangeadmin.db" -Vars @{ prod = $Site } | Should -BeNullOrEmpty
+    }
+
+    It 'the installer refuses the database it decided on, in plan and apply mode, before anything is written' {
+        $s = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
+        $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath'
+        $check.Index | Should -BeGreaterThan (Get-ScriptLevelStatement $s '$configStorePlan = Resolve-ConfigStorePlan').Index -Because 'it checks the database the run decided on'
+        $check.Index | Should -BeLessThan (Get-ScriptLevelStatement $s 'Write-Host "ExchangeAdminWeb installer"').Index -Because 'before the banner, the elevation check and every change'
+        $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
+        foreach ($name in 'Write-Fail', 'Write-Plan') { . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text)) }
+        $PublishPath = $Site
+        foreach ($mode in $true, $false) {
+            $PlanOnly = $mode
+            $configStorePlan = [pscustomobject]@{ DbPath = "$Site\db\exchangeadmin.db" }
+            $null = $PlanOnly, $configStorePlan, $PublishPath
+            { . $block 6>$null } | Should -Throw -ExpectedMessage "The config database '$Site\db\exchangeadmin.db' is inside '$Site'*Nothing was changed." -Because "PlanOnly=$mode"
+            $configStorePlan = [pscustomobject]@{ DbPath = "$Site\config\exchangeadmin.db" }
+            { . $block 6>$null } | Should -Not -Throw
+        }
     }
 }

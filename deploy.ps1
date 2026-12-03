@@ -597,6 +597,8 @@ if ($PlanOnly) {
         $planConfigDbPath = Resolve-ConfigDbPath -PublishPath $servingFolder
         $planDbPresent = Test-IsSqliteConfigDbPresent -DbPath $planConfigDbPath
         $planStoreRead = $true
+        $planMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $planConfigDbPath -SiteFolder $PublishPath
+        if ($planMirrorRefusal) { Write-PlanRefusal $planMirrorRefusal }
     } catch {
         Write-PlanRefusal "the config database's path cannot be read from $servingFolder ($($_.Exception.Message))."
         $planConfigStorePathSetting = $null
@@ -661,6 +663,15 @@ if ($PlanOnly) {
     Write-Host ""
     return
 }
+
+# --- The config database is out of the mirror's reach ---
+
+# The mirror below removes every file the new build lacks from -PublishPath, except under folders
+# named config or logs. A config database the application opens elsewhere inside that folder would be
+# deleted, so the run refuses before anything is written. The path is the one the backup step reads; a
+# file that cannot be read refuses here, as it would there.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath
+if ($mirrorRefusal) { Write-Fail "$mirrorRefusal Nothing was deployed." }
 
 # --- Backups taken before anything is configured ---
 

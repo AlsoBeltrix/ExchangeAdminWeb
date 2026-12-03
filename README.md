@@ -2668,6 +2668,10 @@ What this means day to day:
 - If `ConfigStore:Path` names a file that does not exist, the app refuses to start and
   the deploy/promote scripts stop before changing anything. Nothing ever creates the
   shared database silently.
+- The deploy, promotion and installer refuse, before changing anything, when the database
+  an instance opens is inside the folder they mirror over but outside its `config\` and
+  `logs\` folders: the mirror removes every file the new build lacks, so it would delete
+  it. Keep the database outside the site folder, or under its `config\`.
 - The bulk-job database (`config\exchangeadmin-jobs.db`) stays per instance.
 
 A single instance without `ConfigStore:Path` keeps using its own `config\exchangeadmin.db`,

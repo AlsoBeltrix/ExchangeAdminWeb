@@ -49,7 +49,9 @@
     app pool identity Modify on the shared directory in addition to the instance's own config
     folder (which is still created and ACLed: the per-instance jobs database and the first-run
     seed files live there). The shared database must already exist - the installer never
-    creates it; tools\Move-ConfigDbToShared.ps1 does, once, from an existing instance.
+    creates it; tools\Move-ConfigDbToShared.ps1 does, once, from an existing instance - and it
+    must not lie inside -PublishPath outside its config and logs folders, where the mirror
+    would delete it: such a path is refused before anything changes.
     Without -ConfigStorePath an existing instance keeps the ConfigStore:Path its appsettings.json
     already names - also under -RegenerateAppSettings, which regenerates every other value - and
     a new instance uses its own config\exchangeadmin.db. A -ConfigStorePath naming a different
@@ -930,6 +932,14 @@ Assert-ConfigStorePlanDatabase -Plan $configStorePlan -AppSettingsPath $configPa
 $sharedConfigDir = $null
 if ($configStorePlan.Path) {
     $sharedConfigDir = Split-Path -Parent $configStorePlan.Path
+}
+# The mirror removes every file the new build lacks from the publish folder, except under folders named
+# config or logs, so a config database decided above that lies elsewhere inside it would be deleted.
+# Refused in plan and apply mode alike, before anything is written.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath
+if ($mirrorRefusal) {
+    if ($PlanOnly) { Write-Plan "REFUSED: $mirrorRefusal" }
+    Write-Fail "$mirrorRefusal Nothing was changed."
 }
 
 Write-Host ""
