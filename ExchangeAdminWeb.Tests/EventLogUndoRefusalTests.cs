@@ -228,7 +228,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
 
     // The circuit carries another account by the time the undo's first ask reads it, and that ask refuses: the refusal
     // record names the account the ask read, not the one the click read first; one that read no usable account says
-    // unknown.
+    // Unknown.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -251,7 +251,7 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("ADAttributeEditor_Undo", Text(record, "action"));
         Assert.Equal("Authorization", Text(record, "refusedAt"));
-        Assert.Equal(readNoAccount ? "unknown" : "someone-else", Text(record, "user"));
+        Assert.Equal(readNoAccount ? "Unknown" : "someone-else", Text(record, "user"));
     }
 
     [Theory]
