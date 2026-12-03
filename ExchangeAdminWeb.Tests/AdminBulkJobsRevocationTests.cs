@@ -57,10 +57,33 @@ public class AdminBulkJobsRevocationTests
             "The re-check must return out of the handler, not merely be evaluated.");
 
         // And the store's write is made inside the shared send, which asks again and claims the write on the continuation
-        // that issues it: nothing is awaited between that send and the store call.
-        var send = body.IndexOf("AuthorizationRecheck.SendAsync(JobControlAuthority(", StringComparison.Ordinal);
-        Assert.True(send > check && send < acts, $"{mutation} is not made through the shared send.");
-        Assert.DoesNotContain("await ", body[(send + 1)..acts], StringComparison.Ordinal);
+        // that issues it: the store call is inside the send's own argument list - in the callback it is handed, its last
+        // argument - and nowhere else in the handler. A call placed after a completed send is outside that list.
+        const string sendCall = "AuthorizationRecheck.SendAsync(";
+        var send = body.IndexOf(sendCall + "JobControlAuthority(", StringComparison.Ordinal);
+        Assert.True(send > check, $"{mutation} is not made through the shared send.");
+        var open = send + sendCall.Length - 1;
+        var close = MatchingParenthesis(body, open);
+        var callback = body.IndexOf("() =>", open, StringComparison.Ordinal);
+        Assert.True(callback > open && callback < close, "The shared send is handed no callback.");
+        Assert.True(acts > callback && acts < close, $"{mutation} is not inside the callback the shared send is handed.");
+        Assert.Equal(acts, body.LastIndexOf(mutation, StringComparison.Ordinal));
+        Assert.DoesNotContain("await ", body[callback..close], StringComparison.Ordinal);
+    }
+
+    // The position of the parenthesis that closes the one at open: the end of a call's argument list.
+    private static int MatchingParenthesis(string code, int open)
+    {
+        var depth = 0;
+        for (var i = open; i < code.Length; i++)
+        {
+            if (code[i] == '(')
+                depth++;
+            else if (code[i] == ')' && --depth == 0)
+                return i;
+        }
+        Assert.Fail("The shared send's argument list is not closed - this guard is stale.");
+        return -1;
     }
 
     [Fact]

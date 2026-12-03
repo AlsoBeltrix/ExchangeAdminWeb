@@ -2358,12 +2358,33 @@ internal sealed class ExchangeWriteHarness : IDisposable
         # (MemberReadFailureKey) fails only a read of the member attribute - the membership read, which the key above
         # cannot reach, failing the group's re-read before it; and FailuresAfterSetPlace holds either key for the calls
         # made after a Set-Place.
+        # The groups a catalog search with no -SearchBase answers: those of the catalog host's own domain and of the
+        # domains whose names lie under it, its tree - and a group whose DN names no domain at all, which no tree
+        # excludes. A catalog host in no stand-in domain answers none.
+        function global:Find-StandInCatalogTreeGroups([string] $Server) {
+            $name = $Server -replace ':3268$', ''
+            $own = $null
+            foreach ($domain in @($global:DirectoryDomains)) {
+                if ($name.EndsWith('.' + (Get-StandInDomainName "$domain"), [StringComparison]::OrdinalIgnoreCase)) { $own = "$domain" }
+            }
+            if ($null -eq $own) { return }
+            foreach ($g in @(Find-StandInGroups 'forest')) {
+                $domain = "$(Get-StandInGroupDomain "$g")"
+                if ($domain -ieq $own -or $domain.EndsWith(",$own", [StringComparison]::OrdinalIgnoreCase) -or $domain -notmatch 'DC=') { "$g" }
+            }
+        }
         function global:Get-ADGroup {
-            [CmdletBinding()] param($Filter, $LDAPFilter, $Identity, $Properties, $Server, $Credential)
+            [CmdletBinding()] param($Filter, $LDAPFilter, $Identity, $Properties, $Server, $Credential, $SearchBase)
             Write-StandInCall 'Get-ADGroup' $PSBoundParameters
             $reach = Get-StandInReach $PSBoundParameters
             if ($null -eq $reach) { Write-Error "Unable to contact the server '$Server'."; return }
             $reached = @(Find-StandInGroups $reach)
+            # A search sent to the catalog with no -SearchBase starts, as the AD cmdlets do, at the catalog's own domain
+            # partition: it answers the groups of that domain and of the domains under it in its tree, not another
+            # tree's. Only an explicitly empty -SearchBase searches every partition of the forest.
+            if ($reach -eq 'forest' -and -not $PSBoundParameters.ContainsKey('Identity') -and -not ($PSBoundParameters.ContainsKey('SearchBase') -and "$SearchBase" -eq '')) {
+                $reached = @(Find-StandInCatalogTreeGroups "$Server")
+            }
             if (-not $PSBoundParameters.ContainsKey('Identity')) {
                 if ($PSBoundParameters.ContainsKey('Filter')) { Write-Error "stand-in: a group search by -Filter ('$Filter') is not evaluated."; return }
                 $clauses = [ExchangeAdminWeb.Tests.StandInLdapFilter]::Read("$LDAPFilter")
