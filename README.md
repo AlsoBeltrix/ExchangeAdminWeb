@@ -2611,10 +2611,15 @@ decides which it copies back from the backup (one the copy created where prod ha
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
 is excluded by its full path, so the rollback never copies it into the site folder. The rollback is
 complete only if its robocopy exits 0 to 7 and an `appsettings.json` that was there at the start is
-still a file; a check that cannot be made counts as not complete. Then prod is started; otherwise its
-pool is LEFT STOPPED rather than serve a part-old, part-new folder, and the error names the backup
-folder and what to copy from it by hand: the binaries, never its `logs` or `config` folders or the
-database backup, and the settings files only in the `-CopyAppSettings` case above. After a failure
+still a file; a check that cannot be made counts as not complete. Then prod is started, and the
+error says what was restored and what was left; when the settings step failed on prod's own
+`appsettings.json` without `-CopyAppSettings`, that file is left as it is, so prod will not start
+until it is corrected if it is not valid. Otherwise the pool is LEFT STOPPED rather than serve a
+part-old, part-new folder, and the error says how to put prod right by hand: make prod's folder
+match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
+`config`, the database backup and - outside the `-CopyAppSettings` case above - the settings files;
+an `appsettings.json` that has gone missing must be put back from the latest known-good production
+copy before the pool is started. After a failure
 before the mirror, prod is started again only if the promotion had asked it to stop (a stop that
 never confirmed included); a refusal before that starts nothing. `deploy.ps1` still
 leaves its pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to
