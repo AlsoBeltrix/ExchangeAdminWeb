@@ -100,6 +100,15 @@ public sealed class MembershipDirectoryStandIn
             _objects[id] = new Entry(dn, isGroup, grantsCaller);
     }
 
+    private readonly Dictionary<Guid, (string Mail, string DisplayName)> _mailboxes = [];
+
+    /// <summary>Gives an object a mailbox: a read of it then carries its mail address and display name as well.</summary>
+    public void AddMailbox(Guid id, string mail, string displayName)
+    {
+        lock (_lock)
+            _mailboxes[id] = (mail, displayName);
+    }
+
     public string DnOf(Guid id)
     {
         lock (_lock)
@@ -181,7 +190,7 @@ public sealed class MembershipDirectoryStandIn
             var found = Find(identity);
             if (found is not { } hit || !hit.Entry.Readable)
                 return null;
-            return new Hashtable
+            var read = new Hashtable
             {
                 ["DistinguishedName"] = hit.Entry.Dn,
                 ["ObjectGUID"] = hit.Id.ToString(),
@@ -189,6 +198,12 @@ public sealed class MembershipDirectoryStandIn
                 ["Name"] = ProtectedPrincipalService.ExtractCnFromDn(hit.Entry.Dn) ?? hit.Entry.Dn,
                 ["GroupCategory"] = "Security",
             };
+            if (_mailboxes.TryGetValue(hit.Id, out var mailbox))
+            {
+                read["mail"] = mailbox.Mail;
+                read["displayName"] = mailbox.DisplayName;
+            }
+            return read;
         }
     }
 

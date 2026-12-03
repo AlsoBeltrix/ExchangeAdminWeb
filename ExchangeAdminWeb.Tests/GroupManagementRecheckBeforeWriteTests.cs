@@ -4,6 +4,7 @@ using System.Security.Claims;
 using ExchangeAdminWeb.Services;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using static ExchangeAdminWeb.Tests.RecheckBeforeWriteHarness;
 using Page = ExchangeAdminWeb.Components.Pages.GroupManagement;
 
@@ -185,6 +186,7 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
     {
         var page = batch ? BatchPageFor(write) : PageFor(write);
         SetField(page, "selectedGroup", ManagedFinance);
+        TheManagerHasAMailbox();
         ClickActorCases.OpenedByAnotherAccount(_h, page);
 
         await (batch ? RunBatch(page, write) : Run(page, write));
@@ -274,14 +276,28 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
     }
 
-    // Each summary sent to a group's manager names the account and the address given.
+    private const string ManagerMail = "group.owner@contoso.test";
+
+    // The manager ManagedFinance names, in the directory as a user with a mailbox, so the change summary has a recipient;
+    // the summary's send is taken as delivered.
+    private void TheManagerHasAMailbox()
+    {
+        var manager = Guid.Parse("0a1b2c3d-0000-4000-8000-0000000000cc");
+        _dir.Add(manager, ManagedFinance.ManagedBy);
+        _dir.AddMailbox(manager, ManagerMail, "Group Owner");
+        _h.Email.SendModuleNotificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(),
+                Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>())
+            .Returns(Task.FromResult(new NotificationDispatch(1, 1, null)));
+    }
+
+    // Exactly one summary went to the group's manager, and it names the account and the address given.
     private void AssertEveryManagerSummaryNames(string account, string address)
     {
-        foreach (var mail in NSubstitute.SubstituteExtensions.ReceivedCalls(_h.Email).Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)))
-        {
-            Assert.Equal(account, mail.GetArguments()[1]);
-            Assert.Equal(address, mail.GetArguments()[2]);
-        }
+        var mail = Assert.Single(NSubstitute.SubstituteExtensions.ReceivedCalls(_h.Email),
+            call => call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync));
+        Assert.Equal(ManagerMail, mail.GetArguments()[0]);
+        Assert.Equal(account, mail.GetArguments()[1]);
+        Assert.Equal(address, mail.GetArguments()[2]);
     }
 
     // ---- one member ------------------------------------------------------------------------------------------------

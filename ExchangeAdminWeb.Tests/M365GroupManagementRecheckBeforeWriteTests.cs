@@ -183,6 +183,52 @@ public sealed class M365GroupManagementRecheckBeforeWriteTests : IDisposable
             readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
     }
 
+    private const string SearchTerm = "Fin";
+
+    private void AnswerTheSearch() =>
+        _h.Graph[$"GET /groups?$filter=groupTypes/any(g:g eq 'Unified') and startsWith(displayName,'{SearchTerm}')&$select=id,displayName,mail,description,visibility,createdDateTime&$top=50"] =
+            (HttpStatusCode.OK, """{"value":[]}""");
+
+    // A successful save or delete runs the administrator's last search again. That search is the click's row too: it
+    // names the account that clicked, with that account's address, beside the write's own row and mail.
+    [Theory]
+    [InlineData("Create")]
+    [InlineData("Update")]
+    [InlineData("Delete")]
+    public async Task TheSearchAWriteRunsAgain_IsRecordedUnderTheAccountThatClicked(string write)
+    {
+        AnswerTheSearch();
+        var page = PageFor();
+        SetField(page, "hasSearched", true);
+        SetField(page, "searchTerm", SearchTerm);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+
+        await Run(page, write);
+
+        Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        var search = Assert.Single(_h.AuditRows(), row => Text(row, "action") == "M365GroupManagement_Search");
+        Assert.Equal("Success", Text(search, "result"));
+        Assert.Equal(2, _h.AuditRows().Count);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A search the administrator asks for is no click's write: its row keeps the account and address the page knows.
+    [Fact]
+    public async Task ASearchTheAdministratorAsksFor_IsRecordedUnderThePagesOwnAccountAndAddress()
+    {
+        AnswerTheSearch();
+        var page = PageFor();
+        SetField(page, "searchTerm", SearchTerm);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+
+        await Call(page, "SearchGroups");
+
+        var search = Assert.Single(_h.AuditRows());
+        Assert.Equal("M365GroupManagement_Search", Text(search, "action"));
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Opener), Text(search, "user"));
+        Assert.Equal(ClickActorCases.OpenerAddress, Text(search, "ip"));
+    }
+
     // The service's ask refuses after the circuit came to hold yet another account: the refusal is recorded under the
     // account that clicked, with its address.
     [Theory]

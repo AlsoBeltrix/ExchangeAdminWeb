@@ -1601,6 +1601,9 @@
     private string currentUser = "Unknown";
     private string clientIpAddress = "Unknown";
 
+    // The address the page was opened from: a queued report export records it as its submission address.
+    private string openedFromAddress = "Unknown";
+
     // Single check
     private string singleEmail = "";
     private MigrationEligibilityResult? singleResult;
@@ -1859,6 +1862,7 @@
 
         // Try scoped instance first, then fall back to cached value
         clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
+        openedFromAddress = clientIpAddress;
         authChecked = true;
     }
 
@@ -3221,7 +3225,7 @@
                     Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
                     SubmittedBy = submitter,
                     SubmittedByDisplay = submitter,
-                    SubmittedIp = clientIpAddress,
+                    SubmittedIp = openedFromAddress,
                     // No ticket: R31d. A read does not take one.
                     Ticket = null,
                     AuthSnapshotJson = snapshot.ToJson(),
@@ -3264,7 +3268,8 @@
             return;
         }
 
-        currentUser = submitter ?? currentUser;
+        if (submitter is not null)
+            AdoptTheAccountRead(submitter);
         job = sent.Result!;
         reportExportJobId = job.Id;
         reportExportCount = payload.EmailAddresses.Count;
@@ -3944,7 +3949,15 @@
     private void AdoptTheAskedOperator(OperatorRecheck firstAsk)
     {
         if (firstAsk.AccountRead is { Length: > 0 } read)
-            currentUser = read;
+            AdoptTheAccountRead(read);
+    }
+
+    // Makes an account a check read the page's own, with that account's address, so a later row written with no check
+    // behind it pairs a name with that name's own address.
+    private void AdoptTheAccountRead(string read)
+    {
+        currentUser = read;
+        clientIpAddress = ClientInfo.AuditAddressFor(read);
     }
 
     // The account every row and mail of a click names, and the address beside it: the account the click's first ask read -

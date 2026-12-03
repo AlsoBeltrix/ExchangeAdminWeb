@@ -197,6 +197,21 @@ public sealed class AdminBulkJobsRecheckTests : IDisposable
         AssertTheRowNames(readNoAccount ? null : ClickActorCases.Clicker, readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
     }
 
+    // After an allowed click made under another account, the page's own account is the one that clicked, at that account's
+    // address: a later row written with no check behind it pairs a name with that name's own address.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AfterAnAllowedClickUnderAnotherAccount_ThePagesOwnAccountAndAddressAreTheClickers(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job, beforeTheClick: OpenedByAnotherAccount(noCircuitAddress: true));
+
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows()), "result"));
+        Assert.Equal(ClickActorCases.Clicker, typeof(Page).GetField("currentUser", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_page));
+        Assert.Equal(ClickActorCases.ClickerAddress, typeof(Page).GetField("clientIpAddress", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_page));
+    }
+
     // The write's ask refuses after the circuit came to hold yet another account: the refusal is recorded under the account
     // that clicked, with its address, and the job is untouched.
     [Theory]

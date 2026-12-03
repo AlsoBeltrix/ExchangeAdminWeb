@@ -29,6 +29,8 @@ public sealed class MigrationClickActorTests : IDisposable
     private const string BulkCreate = "CreateMigrationBatch";
     private const string UserAction = "ExecuteUserAction";
     private const string BulkMailboxAction = "ExecuteBulkMailboxAction";
+    private const string BatchAction = "ExecuteBatchAction";
+    private const string Batch12 = "Wave_12";
 
     private readonly MigrationStubExchange _exchange = new();
     private readonly MigrationClickActor _actor = new();
@@ -76,6 +78,10 @@ public sealed class MigrationClickActorTests : IDisposable
             Field("migrationDirection").SetValue(page, MigrationDirection.ToCloud);
             Field("bulkBatchName").SetValue(page, Wave);
         }
+        else if (click == BatchAction)
+        {
+            _exchange.Batches[Batch12] = Batch(Batch12);
+        }
         else if (click == BulkMailboxAction)
         {
             Field("expandedBatch").SetValue(page, "Wave_12");
@@ -94,6 +100,9 @@ public sealed class MigrationClickActorTests : IDisposable
         UserAction => Call(page, UserAction,
             (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Alice, authority)),
             "StopMigrationUser", Alice, Ticket),
+        BatchAction => Call(page, BatchAction,
+            (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationBatchAsync(Batch12, authority)),
+            "StopMigrationBatch", Batch12, Ticket),
         _ => Call(page, BulkMailboxAction, new MigrationUserActionPlan([Alice, Bob], []),
             (Func<string, WriteAuthority, Task<PermissionResult>>)(async (email, authority) =>
             {
@@ -114,7 +123,8 @@ public sealed class MigrationClickActorTests : IDisposable
 
     private string[] Writes() =>
         _exchange.CallList().Where(call => call.StartsWith("New-MigrationBatch", StringComparison.Ordinal)
-            || call.StartsWith("Stop-MigrationUser", StringComparison.Ordinal)).ToArray();
+            || call.StartsWith("Stop-MigrationUser", StringComparison.Ordinal)
+            || call.StartsWith("Stop-MigrationBatch", StringComparison.Ordinal)).ToArray();
 
     private int Mails() => _actor.Email.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
 
@@ -128,6 +138,7 @@ public sealed class MigrationClickActorTests : IDisposable
     [InlineData(BulkCreate)]
     [InlineData(UserAction)]
     [InlineData(BulkMailboxAction)]
+    [InlineData(BatchAction)]
     public async Task AnAllowedClick_UnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked(string click)
     {
         var service = _exchange.Service();
@@ -152,6 +163,8 @@ public sealed class MigrationClickActorTests : IDisposable
     [InlineData(UserAction, false)]
     [InlineData(BulkMailboxAction, true)]
     [InlineData(BulkMailboxAction, false)]
+    [InlineData(BatchAction, true)]
+    [InlineData(BatchAction, false)]
     public async Task AClickWithNoCircuitAddress_CarriesTheAddressOfTheAccountThatClicked(string click, bool allowed)
     {
         var service = _exchange.Service();
@@ -253,5 +266,30 @@ public sealed class MigrationClickActorTests : IDisposable
         Assert.True(Shown(page, click).Success, Shown(page, click).Message);
         Assert.NotEmpty(Writes());
         AssertEveryRecordNames(null, ClickActorCases.CircuitAddress);
+    }
+
+    // Opened under one account with no circuit address, a mailbox action completed under another: a ticket refusal made
+    // afterwards, before any check, names the account that clicked, at that account's own address.
+    [Fact]
+    public async Task ATicketRefusalAfterAClickUnderAnotherAccount_NamesTheClicker_AtTheClickersAddress()
+    {
+        var service = _exchange.Service();
+        var page = OpenedPage(service, UserAction, noCircuitAddress: true);
+        await Click(page, service, UserAction);
+        Assert.True(Shown(page, UserAction).Success, Shown(page, UserAction).Message);
+        var before = _exchange.AuditEvents().Count;
+
+        await Call(page, UserAction,
+            (Func<WriteAuthority, Task<PermissionResult>>)(authority => service.StopMigrationUserAsync(Bob, authority)),
+            "StopMigrationUser", Bob, "");
+
+        Assert.False(Shown(page, UserAction).Success);
+        var later = _exchange.AuditEvents().Skip(before).ToList();
+        Assert.NotEmpty(later);
+        foreach (var row in later)
+        {
+            Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), RecheckBeforeWriteHarness.Text(row, "user"));
+            Assert.Equal(ClickActorCases.ClickerAddress, RecheckBeforeWriteHarness.Text(row, "ip"));
+        }
     }
 }

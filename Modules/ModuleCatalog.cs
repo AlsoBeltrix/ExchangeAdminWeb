@@ -246,7 +246,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.31",
+            Version = "1.27.32",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -351,7 +351,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.10",
+            Version = "1.2.11",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -372,7 +372,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.15",
+            Version = "1.5.16",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -420,7 +420,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.14",
+            Version = "1.9.15",
             MainPermission = new(
                 "Access",
                 "M365GroupManagement",
@@ -480,7 +480,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.20",
+            Version = "1.6.21",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -500,7 +500,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.2.15",
+            Version = "1.2.16",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -558,7 +558,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.22.9",
+            Version = "2.22.10",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -671,7 +671,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.19",
+            Version = "1.6.20",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",

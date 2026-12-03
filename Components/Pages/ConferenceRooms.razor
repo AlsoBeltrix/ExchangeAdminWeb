@@ -643,6 +643,9 @@
 
     private string currentUser = "";
     private string clientIpAddress = "Unknown";
+
+    /// <summary>The address the page was opened from: a queued job records it as its submission address.</summary>
+    private string openedFromAddress = "Unknown";
     private bool authChecked;
     private bool isLoading;
     private bool isCsvProcessing;
@@ -727,6 +730,7 @@
         }
 
         clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
+        openedFromAddress = clientIpAddress;
 
         // Dispose can run DURING the awaits above, on a circuit that went away while
         // authentication was still resolving. Its -= would find nothing subscribed, unsubscribe
@@ -1905,7 +1909,7 @@
         var jobId = Guid.NewGuid().ToString("N");
         var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload);
         var submittedAt = DateTime.UtcNow;
-        var submittedIp = clientIpAddress;
+        var submittedIp = openedFromAddress;
         ExchangeAdminWeb.Services.Jobs.BulkJob? job = null;
         var authority = permission
             .Also(ask =>
@@ -1993,8 +1997,18 @@
         // The page's own account from now on is the one this ask read, for a row written without a click's actor; the
         // operation keeps the account its own ask read, and that account's address, which another click's ask cannot change.
         if (ask.AccountRead is { Length: > 0 } read)
-            currentUser = read;
+            AdoptTheAccountRead(read);
         return new OperationAsk(permission, actor, actorAddress);
+    }
+
+    /// <summary>
+    /// Makes the account a click's check read the page's own from now on, with that account's address, so a later row
+    /// written with no check behind it pairs a name with that name's own address.
+    /// </summary>
+    private void AdoptTheAccountRead(string read)
+    {
+        currentUser = read;
+        clientIpAddress = ClientInfo.AuditAddressFor(read);
     }
 
     // The hover tip of a step marked "?".
