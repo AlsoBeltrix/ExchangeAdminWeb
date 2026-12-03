@@ -315,6 +315,23 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal("10.0.0.9", Text(record, "ip"));
     }
 
+    // The page loaded under one account and the save clicked under another that is refused at the first ask: the refusal
+    // row names the account the ask read.
+    [Fact]
+    public async Task AConfigSave_RefusedAtTheFirstAskUnderAnotherAccount_IsRecordedUnderThatAccount()
+    {
+        var page = ConfigEntered();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+        _h.AdminAllowed = false;
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
     // ---- Module admins (SaveModuleAdminsAsync) -------------------------------------------------
 
     [Theory]
