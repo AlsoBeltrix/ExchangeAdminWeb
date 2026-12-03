@@ -531,10 +531,15 @@
     private IActivityHandle? undoPreviewActivity;
     private HashSet<string> reversedOperationIds = new(StringComparer.OrdinalIgnoreCase);
 
+    // The account the page was opened under and that account's address: what an undo's records name until its first ask.
+    private string currentUser = "";
+    private string clientIpAddress = "Unknown";
+
     protected override async Task OnInitializedAsync()
     {
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
         var user = authState.User;
+        currentUser = user.Identity?.Name ?? "Unknown";
 
         var authResult = await AuthorizationService.AuthorizeAsync(user, "EventLog");
         if (!authResult.Succeeded)
@@ -542,6 +547,8 @@
             Navigation.NavigateTo("access-denied", forceLoad: true);
             return;
         }
+
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         hasUndoPermission = (await AuthorizationService.AuthorizeAsync(user, "UndoAuditedActions")).Succeeded;
 
@@ -1133,30 +1140,26 @@
 
     private async Task ExecuteUndo()
     {
-        // aud-a28o: a second call while an undo runs returns at once and records nothing - it is a click the
-        // browser sent before the re-render disabled Confirm, not a second attempt. Unguarded it passed every
-        // check the first had and ran a second undo beside it.
+        // A second call while an undo runs returns at once and records nothing - it is a click the browser sent
+        // before the re-render disabled Confirm, not a second attempt.
         if (undoExecuting)
             return;
 
-        // aud-a28m: what this handler acts on and records is read once, here, before its first
-        // await. The panel's fields belong to the panel, and a control that writes them while the
-        // undo is suspended - a close, before CloseUndoPanel refused one - must not change which
+        // What this handler acts on and records is read once, here, before its first await. The panel's fields
+        // belong to the panel, and a control that writes them while the undo is suspended must not change which
         // event is reversed, under which ticket, or what the catch records.
         var target = undoTargetEvent;
         var preview = undoPreview;
-        // Sweep item 41: a missing ticket no longer returns here unrecorded - it is refused, and recorded, below.
+        // A missing ticket does not return here: it is refused, and recorded, below.
         if (target == null || preview == null)
             return;
 
         var ticket = undoTicket;
-        var clientIp = ClientInfo.IpAddress;
-        string? userName = null;
-        // The account every record after the undo's first ask names, and the address beside it: the account that ask
-        // read (Unknown when it read none) and that account's address. Null until the ask, whose records before it name
-        // userName at clientIp.
-        string? actor = null;
-        var actorAddress = clientIp;
+        // The account every record of this undo names, and the address beside it: the page's own until the undo's first
+        // ask, then the account that ask read (Unknown when it read none) and that account's address. Nothing reads the
+        // signed-in account before that ask, so a record made before it cannot fail or wait on such a read.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         var moduleCalled = false;
 
         undoExecuting = true;
@@ -1171,18 +1174,13 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            // Read first, so every record this handler leaves - the event log's own or its module's -
-            // says who was refused and from where.
-            userName = authState.User.Identity?.Name ?? "unknown";
-
             var handler = UndoRegistry.FindHandler(target.RawFields);
             if (handler == null)
             {
                 undoError = "No undo handler available for this event.";
-                // aud-a28m: no module claims the event, so no module can record the attempt in its own
-                // shape; the event log records it itself, as a refusal that handed nothing on.
-                LogUndoNotRun(target, userName, clientIp, ticket, "NoHandler", undoError);
+                // No module claims the event, so no module can record the attempt in its own shape; the event log
+                // records it itself, as a refusal that handed nothing on.
+                LogUndoNotRun(target, actor, actorAddress, ticket, "NoHandler", undoError);
                 return;
             }
 
@@ -1191,7 +1189,7 @@
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
             {
                 undoError = ticketRefusal;
-                handler.LogUndoRefused(target.RawFields, userName, clientIp, ticket, "TicketValidation", ticketRefusal);
+                handler.LogUndoRefused(target.RawFields, actor, actorAddress, ticket, "TicketValidation", ticketRefusal);
                 return;
             }
 
@@ -1237,7 +1235,7 @@
                 fields["_undoMaxLevel"] = level;
             }
 
-            // From here the module records the attempt, however it ends (aud-a28d), so the catch
+            // From here the module records the attempt, however it ends, so the catch
             // below must not record it a second time.
             moduleCalled = true;
             var result = await handler.ExecuteUndoAsync(
@@ -1272,15 +1270,13 @@
         }
         catch (Exception ex)
         {
-            // aud-a63. The outcome first and the report last, through the guard: the report ran first and unguarded, so a
-            // provider that threw left undoError unset - the finally then completed the activity as a success - recorded
-            // nothing of an undo the module never saw, and took its exception to the circuit.
+            // The outcome first and the report last, through the guard: a logging provider that throws must not leave
+            // undoError unset, the undo unrecorded, or its exception on the circuit.
             undoError = $"Unexpected error: {ex.Message}";
-            // aud-a28m: an exception before the module was called - the auth state, the re-check, the
-            // level check - used to leave no record. One after it is the module's to record, and one
+            // An exception before the module was called is recorded here. One after it is the module's to record, and one
             // from the trailing LoadEvents follows a success the module has already recorded.
             if (!moduleCalled)
-                LogUndoNotRun(target, actor ?? userName ?? "unknown", actorAddress, ticket, null, undoError);
+                LogUndoNotRun(target, actor, actorAddress, ticket, null, undoError);
             ReportSafely(logger => logger.LogError(ex, "Failed to execute undo for operation {OperationId}", target.OperationId));
         }
         finally

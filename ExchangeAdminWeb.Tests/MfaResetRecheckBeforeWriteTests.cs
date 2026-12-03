@@ -612,7 +612,7 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         var finished =
             $"MFA reset could not be confirmed. {MfaResetService.CouldNotBeConfirmed} "
             + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
-            + "Outcome unknown - Graph answered its delete with an error that does not say whether it was applied, "
+            + "Outcome unknown - Graph's answer to its delete does not say whether it was applied, "
             + $"so it may or may not have been removed: {Authenticator} ({answer}).";
         AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], outcomeUnknown: [$"{Authenticator} ({answer})"]);
 
@@ -631,6 +631,29 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal($"[Admin] MfaReset_Execute - NOT CONFIRMED - Ticket #{mail[4]}", subject);
         Assert.Contains("<tr><td>Status</td><td>NOT CONFIRMED</td></tr>", body, StringComparison.Ordinal);
         Assert.DoesNotContain("FAILED", body, StringComparison.Ordinal);
+    }
+
+    // A success that does not confirm the delete - Graph took the request and did not say it was applied - may or may
+    // not have removed the method: it is an outcome unknown, never a confirmed removal, and the reset could not be
+    // confirmed. Only 204 No Content and 200 OK confirm a delete.
+    [Theory]
+    [InlineData(HttpStatusCode.Accepted, "202 Accepted")]
+    [InlineData(HttpStatusCode.NonAuthoritativeInformation, "203 NonAuthoritativeInformation")]
+    public async Task ADeleteAnsweredWithASuccessThatDoesNotConfirmIt_IsOutcomeUnknown_NeverARemoval(HttpStatusCode status, string answer)
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph[DeleteTheAuthenticator] = (status, "");
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        var finished =
+            $"MFA reset could not be confirmed. {MfaResetService.CouldNotBeConfirmed} "
+            + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
+            + "Outcome unknown - Graph's answer to its delete does not say whether it was applied, "
+            + $"so it may or may not have been removed: {Authenticator} ({answer}).";
+        AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], outcomeUnknown: [$"{Authenticator} ({answer})"]);
+        Assert.Equal(MfaResetOutcome.CouldNotBeConfirmed, Shown(page).Outcome);
     }
 
     // An answer that does say - Graph refusing, for whatever reason, throttling included - is still a refusal, and the
@@ -824,6 +847,51 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         {
             Assert.DoesNotContain(detail, row.GetRawText(), StringComparison.Ordinal);
             Assert.DoesNotContain(detail, error, StringComparison.Ordinal);
+        }
+    }
+
+    // ---- what follows a reset cannot turn it into a failed one ------------------------------------------------
+
+    // A reset that removed every method stays the reset it was when what follows it throws - its outcome row cannot be
+    // written (no audit writer at all stands in for one that throws), or the provider of its completion log line throws:
+    // shown and mailed as removed, recorded once where a row can be written, and nothing escapes the handler.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AResetThatRemovedEveryMethod_StaysRemoved_WhenWhatFollowsItThrows(bool theRowCannotBeWritten)
+    {
+        var page = PageWithMethodsListed();
+        if (theRowCannotBeWritten)
+            SetProperty(page, "Audit", null!);
+        else
+            SetProperty(page, "Logger", new InformationThrowingLogger());
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        var shown = Shown(page);
+        Assert.True(shown.Success, shown.Message);
+        Assert.Equal(MfaResetOutcome.Removed, shown.Outcome);
+        var (mailedAsSuccess, mailedError) = Assert.Single(_h.AdminNotices());
+        Assert.True(mailedAsSuccess);
+        Assert.Null(mailedError);
+        if (theRowCannotBeWritten)
+            Assert.Empty(_h.AuditRows());
+        else
+            Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+    }
+
+    private sealed class InformationThrowingLogger : Microsoft.Extensions.Logging.ILogger<Page>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Information)
+                throw new InvalidOperationException("The logging provider failed.");
         }
     }
 

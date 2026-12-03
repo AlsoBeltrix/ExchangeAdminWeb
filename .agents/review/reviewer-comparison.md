@@ -2766,3 +2766,67 @@ borne out. One build warning the repairs added (a nullable argument in a new tes
 (13671 + 24 + 17), format, diff-check, ASCII clean; Pester 734 on the commit before. Each new test was shown by
 its agent to fail with its fix undone. No further pass: the repairs are UNREVIEWED. LEFT: finding 6. One commit
 message says M365 Group Management 1.9.16; the catalog, which is right, says 1.9.15.
+
+PACKAGE CC (2026-12-03), branch `fix/queue-cc-ops-scripts`, range `ea7330fd..f0da4a47`, reviewed ON ITS BRANCH
+before merging (cross-family: codex-commercial, gpt-6.2-astra, xhigh, general pass, name `qcc`; verbatim in
+`.agents/review/queue-cc-codex-2026-12-03.md`). One Opus agent; five items (the deploy plan line; the publish
+path normalised once; a folder where the database backup file was; the settings file copied back by name; a
+refusal when the config database lies inside the mirrored folder). Result NOT CLEAN: 6 HIGH, 3 MEDIUM, 1 LOW.
+Supervisor's triage against the code:
+- HIGH 1 (a junction defeats the new database check and the staging safeguard): the check is lexical. CONFIRMED
+  as a gap of the new guard, not a regression (master has no guard). REPAIR: compare physical paths through the
+  resolver the repo already has, falling back to the lexical comparison where a path cannot be opened.
+- HIGH 2 (a top-level "ConfigStore:Path" property is read by the app and not by the scripts' reader, which then
+  takes the default database): CONFIRMED against the reader (`Get-ConfigStorePathSetting` looks only for a
+  nested object); older than the range, and it also makes the verified backup take the wrong file. REPAIR in
+  the one reader. Report only: other sources the app's configuration reads the key from.
+- HIGH 3 (with -CopyAppSettings the promotion checks prod's current database, not the one dev's settings will
+  name): CONFIRMED. REPAIR: both are checked, the incoming one resolved against prod's folder.
+- HIGH 4 (the path is read again after the check and the later value is not checked): CONFIRMED. REPAIR in the
+  small form: the check is applied to the value read last before the mirror.
+- HIGH 5 (a backup settings file that is missing at the named copy-back still ends as a complete rollback):
+  CONFIRMED (the copy is conditional on the file being there). REPAIR: where prod had the file at the start and
+  the run began replacing it, a missing backup copy is a rollback that did not complete; the copy is verified.
+- HIGH 6 (the copy-back, and the rollback mirror restoring every settings file, can overwrite an edit made to
+  prod's settings during the rollback): LEFT. The run was told to replace prod's settings and is undoing that;
+  the mirror restoring the settings files after such a run is package T's reviewed design and README says so;
+  without a hand edit in the seconds of a rollback the two shapes end the same.
+- MEDIUM 7 (the named copy failing after the mirror succeeded is said as a mixed folder with advice to mirror
+  again, which can skip the same file): CONFIRMED. REPAIR: said as what it is, with the one file named.
+- MEDIUM 8 (the promotion's and installer's plan ends at the new refusal): each follows the refusal beside it
+  in its own script (the missing-database check ends a plan there too). REPAIR the README sentence only.
+- MEDIUM 9 (a non-filesystem path given as -PublishPath becomes a folder under the current directory):
+  CONFIRMED. REPAIR: the normaliser requires the FileSystem provider.
+- LOW 10 (the promotion creates a missing backup root before the new refusal): CONFIRMED. REPAIR: the refusal
+  comes first.
+Repairs by the same agent; verified by gates and guard proofs; no further pass (UNREVIEWED).
+
+PACKAGE BB (2026-12-03), merged `84a8c7e2`, range `1a7abc5c..84a8c7e2` (cross-family: codex-commercial,
+gpt-6.2-astra, xhigh; general pass `qbb` and narrow write pass `qbb-writes`; both verbatim in
+`.agents/review/queue-bb-codex-2026-12-03.md`). One Opus agent. Both passes NOT CLEAN and they agree.
+Supervisor's triage against the code:
+- A part-written apply is filed Failed in the audit and mailed FAILED (both passes, HIGH): CONFIRMED and older
+  than the range - it is the item the package's agent stopped on. The audit `result` field is a published
+  interface (decision 2026-09-10) with three values, so it is NOT given a fourth here. NEXT PACKAGE (DD): the
+  mail says PARTIAL through the existing notice states; the audit row keeps its result and says in a field of
+  its own that part was written; the summary counts refused and not-attempted apart; a success that rests on
+  "already in place" says so in the row and the mail.
+- A matching read-back after a lost reply counts the permission as written by this apply (both, HIGH): LEFT -
+  the app's rule for a lost answer everywhere (the read-back reconciles it); not this range's.
+- The shared recogniser matches the sentence anywhere in the error text, and misses a duplicate carried only in
+  the server exception's class name (both, HIGH): LEFT - the recogniser is Calendar Permissions' reviewed
+  piece and the examples are constructed; the real shape is dev check 104.
+- A rights list with one unreadable element among readable ones passes (both, HIGH): CONFIRMED. REPAIR: any
+  element that cannot be read makes the entry unreadable.
+- Rights returned as the individual rights of a role are read as another level (both, MEDIUM): LEFT until the
+  dev check of what Exchange returns (the recorded assumption that a level is answered by its name).
+- "Nothing was written by this apply." on a step after earlier writes (both): CONFIRMED. REPAIR: the sentence
+  speaks of this permission.
+- The unconfirmed step and the "Stopped at" step show a failure mark (both, MEDIUM): CONFIRMED. REPAIR.
+- Room Finder: a structured "already a member" refusal quoting the room and the list is now said as an unknown
+  outcome, and a plain refusal followed by a positive read is prefixed "already in place" (both, MEDIUM):
+  CONFIRMED. REPAIR both, keeping all three fixtures.
+- The new refusal tests make the write they call refused (both, MEDIUM): CONFIRMED. REPAIR the tests.
+- README's two sentences (tag "left written"; "next page load") are broader than the code (both, LOW): REPAIR.
+Repairs by the same agent on `fix/queue-bb-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).
