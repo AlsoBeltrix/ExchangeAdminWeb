@@ -156,6 +156,54 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("x Stopped at", rendered, StringComparison.Ordinal);
     }
 
+    // ---- an apply that wrote part of what it set out to ----
+
+    // The administrators are told PARTIAL - PARTIAL - NOT CONFIRMED beside a write whose outcome is not known - never
+    // FAILED, with each kind of outcome on a row of its own; the audit row keeps its result.
+    [Theory]
+    [InlineData("working hours refused")]
+    [InlineData("a permission refused, a later one not answered")]
+    public async Task AnApplyThatWroteSomeOfWhatItSetOutTo_IsMailedPartial_WithEachKindOfOutcomeApart(string how)
+    {
+        var notKnown = how != "working hours refused";
+        if (notKnown)
+        {
+            _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Anonymous"] = ExchangeWriteHarness.Refused("The stand-in refuses Anonymous.");
+            _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = new HttpRequestException("The request was not answered.");
+            _h.FolderPermissionRefusals["Get-MailboxFolderPermission|Default"] = new HttpRequestException("The read was not answered.");
+        }
+        else
+            _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The stand-in refuses the working hours.");
+
+        var banner = await ApplyTheType(synced: false);
+
+        Assert.True(banner.Partial, banner.Message);
+        Assert.Equal(notKnown, banner.Undetermined);
+        Assert.Equal(notKnown ? ConferenceRoomService.PartialNotConfirmedNotice : ConferenceRoomService.PartialNotice, Assert.Single(_r.AdminNoticeStates()));
+        var mail = Assert.Single(_r.AdminMails());
+        Assert.Contains(notKnown ? " - PARTIAL - NOT CONFIRMED - " : " - PARTIAL - ", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
+        var notice = Assert.Single(_r.AdminNotices());
+        Assert.Equal(banner.Message, notice.Error);
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)).GetArguments()[6]!;
+        if (notKnown)
+        {
+            Assert.Equal("the booking policy, the room type tag", details[ConferenceRoomService.WrittenNotificationRow]);
+            Assert.Equal("the calendar permission of Default", details[ConferenceRoomService.NotConfirmedNotificationRow]);
+            Assert.NotEqual("nothing", details[ConferenceRoomService.FailedOrRefusedNotificationRow]);
+        }
+        else
+        {
+            Assert.Equal("the booking policy, the room type tag, the calendar permissions, the time zone", details[ConferenceRoomService.WrittenNotificationRow]);
+            Assert.Equal("nothing", details[ConferenceRoomService.NotConfirmedNotificationRow]);
+            Assert.Equal("the working hours", details[ConferenceRoomService.FailedOrRefusedNotificationRow]);
+            Assert.Equal("nothing", details[ConferenceRoomService.NotAttemptedNotificationRow]);
+        }
+        Assert.Equal("nothing", details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
+        Assert.Equal(notKnown ? "Undetermined" : "Failed", RecheckBeforeWriteHarness.Text(MainRow(), "result"));
+    }
+
     // ---- a write after the first ----
 
     [Theory]

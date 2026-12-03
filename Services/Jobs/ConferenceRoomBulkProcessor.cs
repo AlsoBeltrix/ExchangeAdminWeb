@@ -251,21 +251,50 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // A job that ran to its end whose only incomplete rows are outcomes not known is mailed NOT CONFIRMED, not FAILED.
         var onlyNotKnown = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount > 0
             && unknownRows == job.PartialCount;
+        // A partial row whose outcome is known wrote something; rows that could not be read are taken as partial rows
+        // whose outcome may not be known.
+        var knownPartial = unknownRows is { } notKnownRows ? job.PartialCount - notKnownRows : job.PartialCount;
+        var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
+        var notAttempted = Math.Max(0, job.TotalRows - job.SuccessCount - job.PartialCount - job.FailedCount);
         var summary =
             $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed " +
             $"of {job.TotalRows} ({job.Status}).";
+        var details = new Dictionary<string, string>
+        {
+            ["Rows"] = $"{job.TotalRows}",
+            ["Result"] = summary,
+            ["JobId"] = job.Id,
+        };
+        if (!success)
+        {
+            // Each kind of row apart: written in full, written in part, not confirmed, failed or refused, not attempted.
+            details[ConferenceRoomService.WrittenNotificationRow] = $"{job.SuccessCount}";
+            details[PartlyWrittenNotificationRow] = unknownRows is null ? $"{job.PartialCount} or fewer" : $"{knownPartial}";
+            details[ConferenceRoomService.NotConfirmedNotificationRow] = unknownRows is null ? "could not be read" : $"{unknownRows}";
+            details[ConferenceRoomService.FailedOrRefusedNotificationRow] = $"{job.FailedCount}";
+            details[ConferenceRoomService.NotAttemptedNotificationRow] = $"{notAttempted}";
+        }
+
+        // A job that wrote some rows and not all is mailed as that, never as FAILED.
+        if (ConferenceRoomService.NoticeState(success,
+                written: job.SuccessCount > 0 || knownPartial > 0,
+                knownNotDone: job.FailedCount > 0 || knownPartial > 0 || notAttempted > 0,
+                notKnown) is { } state)
+        {
+            await _email.SendModuleNotificationAsync(string.Join(", ", _email.AdminRecipients),
+                job.SubmittedBy, job.SubmittedIp, action, state, job.Ticket ?? "", details, summary);
+            return;
+        }
 
         await _email.SendAdminNotificationAsync(
             job.SubmittedBy, job.SubmittedIp, action, success, job.Ticket ?? "",
-            new Dictionary<string, string>
-            {
-                ["Rows"] = $"{job.TotalRows}",
-                ["Result"] = summary,
-                ["JobId"] = job.Id
-            },
+            details,
             success ? null : summary,
             outcomeUnknown: onlyNotKnown);
     }
+
+    /// <summary>The completion notice's row counting the rows written in part, apart from those whose outcome is not known.</summary>
+    internal const string PartlyWrittenNotificationRow = "Written in part";
 
     // -------------------------------------------------------------------------
     // Per-row application - delegates to the unchanged ConferenceRoomService methods.

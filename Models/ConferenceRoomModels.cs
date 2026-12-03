@@ -385,6 +385,46 @@ public class RoomOperationResult
     // answer did not come back, or an on-premises write whose read-back could not be made: not a success, and not a change
     // known to have failed. The audit files the row Undetermined.
     public bool Undetermined { get; set; }
+
+    // What a Room Type apply that reached its writes came to, each kind of outcome apart. Null for an apply refused or
+    // failed before any write, and for a Room Finder apply, whose message says it.
+    public RoomWriteTally? Tally { get; set; }
+}
+
+/// <summary>
+/// What one apply came to, each kind of outcome apart, in the words its result uses: what it wrote; what was in place
+/// without it having written it; what was sent with its outcome not known; what was refused or failed; and what was not
+/// attempted.
+/// </summary>
+public sealed class RoomWriteTally
+{
+    public List<string> Written { get; } = [];
+    public List<string> AlreadyInPlace { get; } = [];
+    public List<string> NotConfirmed { get; } = [];
+    public List<string> FailedOrRefused { get; } = [];
+    public List<string> NotAttempted { get; } = [];
+
+    // The apply stopped at a write whose outcome is not known: what it did not attempt after that follows from the
+    // unknown outcome, not from a refusal or a failure.
+    public bool StoppedAtUnknown { get; set; }
+
+    // Something the apply set out to do is known not done: refused, failed, or not attempted for a reason other than a
+    // stop at a write whose outcome is not known.
+    public bool AnythingKnownNotDone => FailedOrRefused.Count > 0 || (NotAttempted.Count > 0 && !StoppedAtUnknown);
+
+    /// <summary>An on-premises write, <paramref name="what"/>, counted by what became of it.</summary>
+    public void Add(string what, RoomTypeOnPremState state)
+    {
+        var kind = state switch
+        {
+            RoomTypeOnPremState.Written => Written,
+            RoomTypeOnPremState.ConfirmedInPlace => AlreadyInPlace,
+            RoomTypeOnPremState.Unknown => NotConfirmed,
+            RoomTypeOnPremState.Failed => FailedOrRefused,
+            _ => NotAttempted,
+        };
+        kind.Add(what);
+    }
 }
 
 /// <summary>

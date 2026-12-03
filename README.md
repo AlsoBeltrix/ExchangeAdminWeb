@@ -1470,9 +1470,14 @@ Room mailbox metadata configuration and booking policy management.
     list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
     confirmed: ..." in the step list (marked `?`, whose hover tip says so), never failed: the row stops there, says
     "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
-    re-running." A single-room apply's mail says NOT CONFIRMED. In a CSV job the row is labelled UNKNOWN and counted
-    partial; the job's completion mail says NOT CONFIRMED when every row it did not complete is one whose outcome is not
-    known, and FAILED otherwise. Set-Place and the time zone are read back once on the same connection (Get-Place,
+    re-running." In a CSV job the row is labelled UNKNOWN and counted partial. *The administrators' mail* of an apply or
+    a job says SUCCESS when everything was done; FAILED when nothing was written and something failed or was refused;
+    NOT CONFIRMED when the only parts not done are writes whose outcome is not known; PARTIAL when something was written
+    and something failed, was refused or was not attempted; PARTIAL - NOT CONFIRMED when, beside that, a write's outcome
+    is not known; and FAILED - NOT CONFIRMED when nothing was written, something failed and a write's outcome is not
+    known. A Room Type apply's mail that is not a success lists, on rows of their own, what was written, already in
+    place, not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
+    in part, not confirmed, failed or refused, not attempted). Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
     present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
     is shown by an empty or null value, never by a property the answer leaves out); the room's add

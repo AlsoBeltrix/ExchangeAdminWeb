@@ -2247,6 +2247,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // A command was sent before the refusal, whatever it came to: the apply is recorded and told as one that
             // sent it, never as a refusal that sent nothing.
             result.WriteSent = sent.AnyIssued;
+            result.Tally = sent.Tally(stoppedAtUnknown: withheldBy is null && stopped?.Unanswered == true);
+            if (synced)
+            {
+                if (writesOnPremMailTip)
+                    result.Tally.NotAttempted.Add(MailTipOnPremises);
+                result.Tally.NotAttempted.Add(RoomTypeOnPremises);
+            }
             if (withheldBy is null && sent.Written.Count == 0 && sent.Unknown.Count == 0)
             {
                 result.Message = sent.AlreadyInPlaceSaid is { } alreadyThere
@@ -2289,6 +2296,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             ? $"Partially configured as {typeName}. {failedSteps.Count} step(s) failed: {string.Join("; ", failedSteps.Select(s => s.Stage))}. "
                 + $"Written in Exchange Online: {WriteLedger.Listed(sent.Written)}."
             : null;
+
+        result.Tally = sent.Tally(stoppedAtUnknown: false);
+        // A mail tip Exchange Online did not report was not cleared: nothing was sent for it.
+        if (!synced && tipPlan is { Action: RoomMailTipAction.NotRead })
+            result.Tally.NotAttempted.Add(MailTipInExchangeOnline);
 
         if (!synced)
         {
@@ -2432,6 +2444,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // A mail tip that is not managed here leaves nothing undone for a type that has none to set.
         var tipHolds = tip is null || InPlace(tip) || (tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null);
         var onPremisesInPlace = tipHolds && InPlace(tag);
+        if (tip is not null && !(tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null))
+            result.Tally.Add(MailTipOnPremises, tip.State);
+        result.Tally.Add(RoomTypeOnPremises, tag.State);
         result.Success = exchangeOnline is null && onPremisesInPlace;
         result.Partial = !result.Success;
         result.Undetermined = tip?.State == RoomTypeOnPremState.Unknown || tag.State == RoomTypeOnPremState.Unknown;
@@ -2479,6 +2494,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private const string CalendarPermissions = "the calendar permissions";
     private const string TimeZoneWrite = "the time zone";
     private const string WorkingHoursWrite = "the working hours";
+    private const string MailTipInExchangeOnline = "the mail tip";
+    private const string MailTipOnPremises = "the mail tip on-premises";
+    private const string RoomTypeOnPremises = "the room type on-premises";
 
     /// <summary>
     /// How a result opens the list of what Exchange Online answered is already in place - apart from what this apply
@@ -2565,6 +2583,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             withheld: answer == WriteAnswer.Withheld ? what : null);
 
         public void Wrote(string what) => Settle(what, what, null);
+
+        /// <summary>What the apply sent to Exchange Online came to, each kind of outcome apart.</summary>
+        public RoomWriteTally Tally(bool stoppedAtUnknown)
+        {
+            var tally = new RoomWriteTally { StoppedAtUnknown = stoppedAtUnknown };
+            tally.Written.AddRange(Written);
+            tally.AlreadyInPlace.AddRange(AlreadyInPlace);
+            tally.NotConfirmed.AddRange(Unknown);
+            tally.FailedOrRefused.AddRange(_refused);
+            tally.NotAttempted.AddRange(NotAttempted);
+            return tally;
+        }
 
         public static string Listed(IEnumerable<string> what) => string.Join(", ", what);
     }
@@ -5559,6 +5589,59 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// after the write reported an error.
     /// </summary>
     public const string MailTipConfirmedNotificationRow = "Mail tip (on-premises)";
+
+    /// <summary>The administrators' notice of an apply or a job that wrote some of what it set out to and not all.</summary>
+    public static readonly ModuleNoticeState PartialNotice = new("PARTIAL");
+
+    /// <summary>The same, when beside what is known not done the outcome of a write is not known.</summary>
+    public static readonly ModuleNoticeState PartialNotConfirmedNotice = new("PARTIAL - NOT CONFIRMED");
+
+    /// <summary>The notice of a run that wrote nothing known, in which something failed and the outcome of a write is not known.</summary>
+    public static readonly ModuleNoticeState FailedNotConfirmedNotice = new("FAILED - NOT CONFIRMED", IsFailure: true);
+
+    /// <summary>
+    /// The stated outcome of the administrators' notice of a run, from what it came to: null where the plain notice says
+    /// it - SUCCESS when everything was done; FAILED when nothing was written and something is known not done; NOT
+    /// CONFIRMED when the only parts not done are writes whose outcome is not known. Otherwise PARTIAL when something was
+    /// written and something is known not done; PARTIAL - NOT CONFIRMED beside a write whose outcome is not known; and
+    /// FAILED - NOT CONFIRMED when nothing was written, something is known not done and a write's outcome is not known.
+    /// </summary>
+    public static ModuleNoticeState? NoticeState(bool success, bool written, bool knownNotDone, bool notKnown) =>
+        success || !knownNotDone ? null
+        : written ? (notKnown ? PartialNotConfirmedNotice : PartialNotice)
+        : notKnown ? FailedNotConfirmedNotice : null;
+
+    /// <summary>
+    /// The stated outcome of the administrators' notice of one apply (<see cref="NoticeState"/>). A Room Finder apply stops
+    /// at the first step it does not complete, so one whose outcome is not known has nothing known not done.
+    /// </summary>
+    public static ModuleNoticeState? NoticeState(RoomOperationResult result) =>
+        NoticeState(result.Success, result.Partial,
+            result.Tally is { } tally ? tally.AnythingKnownNotDone || result.RecheckRefusal is not null : !result.Undetermined || result.RecheckRefusal is not null,
+            result.Undetermined);
+
+    /// <summary>
+    /// The administrators' notice's rows of what an apply that did not complete came to, each kind apart; none for a
+    /// success, or for an apply with no <see cref="RoomOperationResult.Tally"/>.
+    /// </summary>
+    public static Dictionary<string, string> WithTallyRows(Dictionary<string, string> details, RoomOperationResult? result)
+    {
+        if (result is not { Success: false, Tally: { } tally })
+            return details;
+        static string Said(List<string> what) => what.Count == 0 ? "nothing" : WriteLedger.Listed(what);
+        details[WrittenNotificationRow] = Said(tally.Written);
+        details[AlreadyInPlaceNotificationRow] = Said(tally.AlreadyInPlace);
+        details[NotConfirmedNotificationRow] = Said(tally.NotConfirmed);
+        details[FailedOrRefusedNotificationRow] = Said(tally.FailedOrRefused);
+        details[NotAttemptedNotificationRow] = Said(tally.NotAttempted);
+        return details;
+    }
+
+    public const string WrittenNotificationRow = "Written";
+    public const string AlreadyInPlaceNotificationRow = "Already in place";
+    public const string NotConfirmedNotificationRow = "Not confirmed";
+    public const string FailedOrRefusedNotificationRow = "Failed or refused";
+    public const string NotAttemptedNotificationRow = "Not attempted";
 
     private static string? FirstError(PowerShell ps) =>
         ps.Streams.Error.Select(e => e.Exception?.Message ?? e.ToString())
