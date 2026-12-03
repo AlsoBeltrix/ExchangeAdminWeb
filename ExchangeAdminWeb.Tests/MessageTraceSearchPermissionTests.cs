@@ -422,7 +422,8 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("Authorization", Text(row, "refusedAt"));
     }
 
-    // The store that could not be read is said as that on the rendered page, not as a denial, and the list is cleared.
+    // The store that could not be read is said as that on the rendered page, not as a denial, and the list is cleared -
+    // without saying no exports have been produced, as the list was not read.
     [Theory]
     [InlineData("Download")]
     [InlineData("Refresh")]
@@ -440,8 +441,20 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         var text = rendered.Text();
         Assert.Contains(ExportsUnreadable, text, StringComparison.Ordinal);
         Assert.DoesNotContain("Authorization denied", text, StringComparison.Ordinal);
-        Assert.Contains("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Jane Doe", text, StringComparison.Ordinal);
         Assert.Equal(ExportsUnreadable, Text(Assert.Single(_credentials.AuditRows()), "error"));
+    }
+
+    // A list read that found no export says so on the rendered page.
+    [Fact]
+    public async Task DownloadableReports_AListReadThatFindsNoExport_SaysNoneHaveBeenProduced()
+    {
+        var page = ReportsFor(Searcher);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        using var rendered = new RenderedPage(page, "message-analysis/reports");
+        Assert.Contains("No detail exports have been produced yet.", rendered.Text(), StringComparison.Ordinal);
     }
 
     // ---- Downloadable Reports: every row of a click names the account its check read ----------------------------------
@@ -531,7 +544,15 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         var clicker = throws == "the name"
             ? new ClaimsPrincipal(new NameThrowingIdentity(JobAuthorizationStores.GroupSid))
             : Operator(ClickActorCases.Clicker, JobAuthorizationStores.GroupSid);
-        var page = ReportsOpenedByAnotherAccount(clicker, noCircuitAddress: true);
+
+        // The page open with its export on screen, then another account at the click.
+        var page = ReportsFor(Searcher);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Single(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        var clientInfo = new ClientInfoService { IpAddress = ClickActorCases.CircuitAddress };
+        ClickActorCases.OpenedByAnotherAccount(clientInfo, page, noCircuitAddress: true, () => { });
+        Set(page, "ClientInfo", clientInfo);
+        PageAuthorizationStandIn.SignIn(page, clicker, _policies);
         if (throws == "the state")
         {
             var state = NSubstitute.Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
@@ -556,6 +577,13 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Empty(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
         Assert.Equal(ExportsUnreadable, Field<string>(page, "error"));
         Assert.False(Field<bool>(page, "busy"));
+        using (var rendered = new RenderedPage(page, "message-analysis/reports"))
+        {
+            var text = rendered.Text();
+            Assert.DoesNotContain("Jane Doe", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        }
+
         var row = Assert.Single(_credentials.AuditRows());
         Assert.Equal(handler == "Download" ? "MessageTrace_ExportDownload" : "MessageTrace_ExportList", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));

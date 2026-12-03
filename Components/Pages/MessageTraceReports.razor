@@ -54,7 +54,11 @@
 
     @if (items.Count == 0)
     {
-        <div class="alert alert-secondary">No detail exports have been produced yet.</div>
+        @* Said only of a list read that found none: a list taken off the page by a refusal was not read. *@
+        if (listRead)
+        {
+            <div class="alert alert-secondary">No detail exports have been produced yet.</div>
+        }
     }
     else
     {
@@ -107,6 +111,9 @@
 
 @code {
     private IReadOnlyList<MessageTraceExportListItem> items = Array.Empty<MessageTraceExportListItem>();
+    // Whether the list on the page is one a list read gave: false until the first read, and again once a refusal takes
+    // the list off the page.
+    private bool listRead;
     private string ticketNumber = "";
     private string? error;
     private bool busy;
@@ -175,6 +182,7 @@
         {
             refusals++;
             items = Array.Empty<MessageTraceExportListItem>();
+            listRead = false;
             error = refusal;
         }
 
@@ -206,6 +214,7 @@
             return;
 
         items = Exports.GetExports();
+        listRead = true;
     }
 
     private async Task Download(string jobId)
@@ -260,6 +269,7 @@
                 // Refresh the whole list so a vanished file stops showing a live action everywhere,
                 // not only on the row that was clicked.
                 items = Exports.GetExports();
+                listRead = true;
             }
 
             // Completed BELOW the transfer, not on the line after the read: the whole export is
