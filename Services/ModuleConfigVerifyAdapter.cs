@@ -25,8 +25,11 @@ internal enum ConfigVerifyRule
 /// <see cref="WarnBeforeLastEntry"/>: an empty value widens what the module does, so removing the last entry is confirmed.
 /// </summary>
 internal sealed record ConfigVerifySetting(
-    string ModuleId, string Key, ConfigVerifyRule Rule, char? Separator = null, bool ReachDisclosed = false, bool WarnBeforeLastEntry = false)
+    string ModuleId, string Key, ConfigVerifyRule Rule, bool ReachDisclosed = false, bool WarnBeforeLastEntry = false)
 {
+    /// <summary>The character the setting's list is split and joined at, read from the setting's own catalog field; null for one value.</summary>
+    public char? Separator { get; } = Modules.ModuleCatalog.ListSeparator(ModuleId, Key);
+
     public VerifyObjectKind Kind => Rule switch
     {
         ConfigVerifyRule.ExcludedGroup => VerifyObjectKind.Group,
@@ -114,9 +117,9 @@ internal sealed class ModuleConfigVerifyAdapter : IVerifyStoreAdapter
     /// <summary>The settings Verify checks, by module. Each key belongs to one module, so the setting key is the ignore's row key.</summary>
     public static IReadOnlyList<ConfigVerifySetting> Settings { get; } =
     [
-        new("Migration", "ExcludedADGroups", ConfigVerifyRule.ExcludedGroup, Separator: ','),
+        new("Migration", "ExcludedADGroups", ConfigVerifyRule.ExcludedGroup),
         new("EmergencyDisable", "LockdownOuDn", ConfigVerifyRule.OrganizationalUnit, ReachDisclosed: true),
-        new("ADAttributeEditor", "DefaultSearchBase", ConfigVerifyRule.SearchBase, Separator: ';', WarnBeforeLastEntry: true),
+        new("ADAttributeEditor", "DefaultSearchBase", ConfigVerifyRule.SearchBase, WarnBeforeLastEntry: true),
         new("BitLockerRecovery", "ActiveDirectorySearchBase", ConfigVerifyRule.SearchBase, ReachDisclosed: true),
         new("ConferenceRooms", "DefaultArbiterGroup", ConfigVerifyRule.RecipientGroup),
         new("ConferenceRooms", "ExecConfCoordinatorsGroup", ConfigVerifyRule.RecipientGroup),

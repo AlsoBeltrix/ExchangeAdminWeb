@@ -91,6 +91,13 @@ public sealed class ModuleCatalog
     public static string DefaultValue(string moduleId, string key) =>
         Declared.Value.Single(m => m.Id == moduleId).ConfigFields.Single(f => f.Key == key).DefaultValue;
 
+    /// <summary>
+    /// The character a module's list setting is split and joined at, as its field declares it; null for a setting that holds
+    /// one value. Throws for a module or a setting the catalog does not declare.
+    /// </summary>
+    public static char? ListSeparator(string moduleId, string key) =>
+        Declared.Value.Single(m => m.Id == moduleId).ConfigFields.Single(f => f.Key == key).ListSeparator;
+
     /// <summary><see cref="DefaultValue"/> for a setting that holds a whole number.</summary>
     public static int DefaultInt(string moduleId, string key) =>
         int.Parse(DefaultValue(moduleId, key), System.Globalization.CultureInfo.InvariantCulture);
