@@ -720,6 +720,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Single-write (Set-Place): safe to retry on a dead pooled session. This is the step
         // that failed mid-batch in the observed bug (CR-BUG-1) before any cmdlet committed.
         var cancelledBeforeSetPlace = false;
+        // Whether the claim made immediately before Set-Place refused it: nothing was sent.
+        var placeWithheld = false;
         // Why Set-Place's outcome is not known, when it was sent, not answered, and its read-back did not show it.
         string? placeNotConfirmed = null;
         var placeResult = await RunAsync((ps, tracker) =>
@@ -750,6 +752,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 placeCmd.AddParameter("DisplayDeviceName", displayDevice);
             if (!string.IsNullOrWhiteSpace(videoDevice))
                 placeCmd.AddParameter("VideoDeviceName", videoDevice);
+            // The claim that the write is being issued, the last thing before it is handed over - after the trace and
+            // the command's construction - on this attempt and on any retry the pool makes: a circuit revoked meanwhile
+            // refuses, and nothing is sent.
+            if (recheck?.AtTheCommand() is not null)
+            {
+                ps.Commands.Clear();
+                placeWithheld = true;
+                return;
+            }
             try
             {
                 Invoke(ps, tracker);
@@ -781,7 +792,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             throw new OperationCanceledException(cancellationToken);
 
         // The operator's permission refused Set-Place at its ask: nothing was sent, and the row is the refusal it is.
-        if (!placeResult.Success && recheck?.Refusal is { } refusedFirst)
+        if ((!placeResult.Success || placeWithheld) && recheck?.Refusal is { } refusedFirst)
         {
             result.Success = false;
             result.RecheckRefusal = refusedFirst;
@@ -854,6 +865,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         {
             // Whether the operator's permission refused the working hours at their ask, once the time zone was written.
             var hoursWithheld = false;
+            // Whether the claim made immediately before the time zone refused it: nothing of this step was sent.
+            var zoneWithheld = false;
             // Why the time zone's outcome, or the working hours', is not known, when one was sent, not answered and - the
             // time zone - its read-back did not show it. Nothing is sent after it.
             string? zoneNotConfirmed = null;
@@ -869,6 +882,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("TimeZone", timezone)
                   .AddParameter("ErrorAction", "Stop");
+                // The claim, the last thing before the time zone is handed over, after the trace and the command's
+                // construction: a circuit revoked meanwhile refuses, and neither it nor the working hours are sent.
+                if (recheck?.AtTheCommand() is not null)
+                {
+                    ps.Commands.Clear();
+                    zoneWithheld = true;
+                    return;
+                }
                 // Each write is read on a tracker of its own, so one write's failure is never read as another's; what it
                 // flagged of the connection is carried to the run's, which the pool reads.
                 var zoneTracker = new ConnectionErrorTracker();
@@ -930,7 +951,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
             // The operator's permission refused the time zone, or the working hours after it, at its ask: what was
             // written stands and is said, and nothing after the refusal was sent.
-            if (recheck?.Refusal is { } refusedAtTheZone && (hoursWithheld || !tzResult.Success))
+            if (recheck?.Refusal is { } refusedAtTheZone && (hoursWithheld || zoneWithheld || !tzResult.Success))
             {
                 var notSent = WithheldBecause(refusedAtTheZone);
                 result.Success = false;

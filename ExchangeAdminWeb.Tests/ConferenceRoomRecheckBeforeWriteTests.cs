@@ -626,7 +626,7 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     {
         var page = new Page();
         _r.Inject(page, checksPrincipals: false);
-        RecheckBeforeWriteHarness.SetProperty(page, "RoomService", new Service(_h));
+        RecheckBeforeWriteHarness.SetProperty(page, "RoomService", new Service(_h, _trace));
         RecheckBeforeWriteHarness.SetProperty(page, "OpTrace", _h.Trace);
         RecheckBeforeWriteHarness.SetProperty(page, "RoomBinder", Binder());
         RecheckBeforeWriteHarness.SetField(page, "roomEmail", Typed);
@@ -669,9 +669,53 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     }
 #pragma warning restore BL0006
 
+    // ---- the claim after the trace ----
+
+    // The trace step a write writes before it is sent is a file write under a lock, and may wait: a circuit revoked while
+    // it is written refuses the write, which is claimed after it.
+    [Theory]
+    [InlineData("SetPlace", "Set-Place")]
+    [InlineData("SetTimezone", "Set-MailboxRegionalConfiguration")]
+    public async Task ACircuitRevokedWhileTheWritesTraceIsWritten_SendsNotTheWrite(string stage, string write)
+    {
+        _trace = new MarkingTrace(_h, stage, _r.MarkTheCircuitRevoked);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain(write, Sent());
+        Assert.False(banner.Success);
+        if (write == "Set-Place")
+        {
+            Assert.Empty(Writes());
+            Assert.Equal("Authorization denied.", banner.Message);
+            RecheckBeforeWriteHarness.AssertRefusalRow(Assert.Single(FinderRows()), WriteRefusal.AuthorizationStep, foundAtRecheck: true);
+        }
+        else
+        {
+            Assert.DoesNotContain("Set-MailboxCalendarConfiguration", Sent());
+            Assert.True(banner.Partial);
+            Assert.Equal("Partial: metadata and City/State/Country were set, but the time zone and working hours were not written: "
+                + "Not attempted: the re-check of your permission refused it (Authorization denied).", banner.Message);
+        }
+    }
+
+    private OperationTraceService? _trace;
+
+    /// <summary>The harness's trace, marking the circuit revoked as the named step is written.</summary>
+    private sealed class MarkingTrace(ExchangeWriteHarness h, string stage, Action mark) : OperationTraceService(h.Config, h.Jsonl)
+    {
+        public override void Step(string stage1, string result = "Success", string? backend = null, string? command = null, string? target = null,
+            IReadOnlyDictionary<string, object?>? details = null, Exception? exception = null)
+        {
+            if (stage1 == stage)
+                mark();
+            base.Step(stage1, result, backend, command, target, details, exception);
+        }
+    }
+
     /// <summary>The room service with its credential and directory runspace replaced by the harness.</summary>
-    private sealed class Service(ExchangeWriteHarness h)
-        : ConferenceRoomService(h.Pool, null!, h.ModuleConfig, null!, h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance)
+    private sealed class Service(ExchangeWriteHarness h, OperationTraceService? trace = null)
+        : ConferenceRoomService(h.Pool, null!, h.ModuleConfig, null!, trace ?? h.Trace, h.Config, NullLogger<ConferenceRoomService>.Instance)
     {
         protected override Task<(string username, string password, string domain)?> GetModuleCredentialsAsync(string purpose, CancellationToken cancellationToken) =>
             Task.FromResult<(string username, string password, string domain)?>(("svc", "secret", "CONTOSO"));
