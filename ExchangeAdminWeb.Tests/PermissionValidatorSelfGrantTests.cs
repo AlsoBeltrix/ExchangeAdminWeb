@@ -2193,7 +2193,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     [InlineData(false)]
     public async Task APrincipalWhoseNameThrows_IsCheckedOnTheNameTheClicksAskRead(bool nameRead)
     {
-        var principal = new ClaimsPrincipal(new NameThrowingIdentity(_jdoe.Sid));
+        var principal = new ClaimsPrincipal(new NameThrowingIdentity(_jdoe.Sid!));
         var accountRead = nameRead ? Logon : null;
 
         var allowed = await _h.NothingProtectedValidator(ExchangeKnowsTheTarget()).ValidateSelfGrantAsync(principal, accountRead, Other);
