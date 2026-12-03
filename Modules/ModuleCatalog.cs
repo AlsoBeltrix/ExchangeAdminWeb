@@ -372,7 +372,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.15",
+            Version = "1.5.16",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -420,7 +420,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.14",
+            Version = "1.9.15",
             MainPermission = new(
                 "Access",
                 "M365GroupManagement",

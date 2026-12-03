@@ -398,7 +398,14 @@
             await SearchGroups();
     }
 
-    private async Task SearchGroups()
+    /// <summary>A search the administrator asks for: its row names the account the page knows.</summary>
+    private Task SearchGroups() => SearchGroupsAs(currentUser, clientIpAddress);
+
+    /// <summary>
+    /// Searches and files the row under <paramref name="actor"/> at <paramref name="actorAddress"/>: the search a save or
+    /// a delete runs again afterwards is that click's row, so it names the account the click's check read.
+    /// </summary>
+    private async Task SearchGroupsAs(string actor, string actorAddress)
     {
         // The box binds on oninput and the browser's copy of its disabled attribute is one round
         // trip stale, so the term that is searched for and the term written into the lookup audit
@@ -424,7 +431,7 @@
             activity.Complete(true, $"{groups.Count:N0} group(s)");
             hasSearched = true;
 
-            try { Audit.LogLookupAction(currentUser, clientIpAddress, "M365GroupManagement_Search", term, true); }
+            try { Audit.LogLookupAction(actor, actorAddress, "M365GroupManagement_Search", term, true); }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for M365 group search"); }
         }
         catch (Exception ex)
@@ -432,7 +439,7 @@
             searchError = ex.Message;
             Logger.LogError(ex, "Failed to search M365 groups");
 
-            try { Audit.LogLookupAction(currentUser, clientIpAddress, "M365GroupManagement_Search", term, false, ex.Message); }
+            try { Audit.LogLookupAction(actor, actorAddress, "M365GroupManagement_Search", term, false, ex.Message); }
             catch { }
         }
         finally
@@ -651,7 +658,7 @@
                 editingGroup = null;
                 confirmDelete = null;
                 if (hasSearched)
-                    await SearchGroups();
+                    await SearchGroupsAs(actor, actorAddress);
             }
         }
         catch (Exception ex)
@@ -770,7 +777,7 @@
                 owners = null;
                 confirmDelete = null;
                 if (hasSearched)
-                    await SearchGroups();
+                    await SearchGroupsAs(actor, actorAddress);
             }
         }
         catch (Exception ex)

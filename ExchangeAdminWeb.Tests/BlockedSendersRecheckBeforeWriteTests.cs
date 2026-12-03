@@ -308,12 +308,17 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
     private JsonElement UnblockRow() =>
         Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders" && Text(r, "action") != "ListBlockedSenders");
 
+    /// <summary>The row of the list read: the refresh after a successful unblock, or the page's own load.</summary>
+    private JsonElement ListRow() =>
+        Assert.Single(_exchange.AuditEvents(), r => Text(r, "action") == "ListBlockedSenders");
+
     // The page opened under one account and the unblock clicked under another, who is allowed: the row and the mail of
-    // the unblock name the account that clicked.
+    // the unblock, and the row of the list refresh the unblock causes, name the account that clicked.
     [Fact]
     public async Task AnAllowedUnblock_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
     {
         using var progress = new ActivityProgressService();
+        _exchange.Behaviour["BlockedSenderListAnswers"] = true;
         var page = UnblockPage(progress);
         SetField(page, "currentUser", "CONTOSO\\opened-the-page");
         _operator = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\clicked", ClickerSid);
@@ -324,8 +329,32 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         var row = UnblockRow();
         Assert.Equal("Success", Text(row, "result"));
         Assert.Equal("clicked", Text(row, "user"));
+        var list = ListRow();
+        Assert.Equal("Success", Text(list, "result"));
+        Assert.Equal("clicked", Text(list, "user"));
         var mail = Assert.Single(_email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
         Assert.Equal("CONTOSO\\clicked", mail.GetArguments()[0]);
+    }
+
+    // The list read the administrator asks for (Refresh, or the page's own load) is no click's write: its row keeps the
+    // account and address the page knows.
+    [Fact]
+    public async Task AListReadTheAdministratorAsksFor_IsRecordedUnderThePagesOwnAccountAndAddress()
+    {
+        using var progress = new ActivityProgressService();
+        _exchange.Behaviour["BlockedSenderListAnswers"] = true;
+        var page = UnblockPage(progress);
+        _clientInfo.IpAddress = "Unknown";
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        SetField(page, "clientIpAddress", "10.0.0.7");
+        _operator = RecheckBeforeWriteHarness.SignedIn("CONTOSO\\clicked", ClickerSid);
+
+        await _renderer.Dispatcher.InvokeAsync(() =>
+            (Task)typeof(Page).GetMethod("LoadBlockedSenders", PrivateInstance)!.Invoke(page, null)!);
+
+        var list = ListRow();
+        Assert.Equal("opened-the-page", Text(list, "user"));
+        Assert.Equal("10.0.0.7", Text(list, "ip"));
     }
 
     // With no circuit address, each of the two accounts with an address of its own: the unblock's row and mail, allowed or
@@ -337,6 +366,7 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
     public async Task AClickWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
     {
         using var progress = new ActivityProgressService();
+        _exchange.Behaviour["BlockedSenderListAnswers"] = true;
         var page = UnblockPage(progress);
         _clientInfo.IpAddress = "Unknown";
         _clientInfo.StoreForUser("CONTOSO\\opened-the-page", "10.0.0.7", "agent");
@@ -357,6 +387,13 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
         {
             var mail = Assert.Single(_email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
             Assert.Equal(expected, mail.GetArguments()[1]);
+            var list = ListRow();
+            Assert.Equal(readNoAccount ? "Unknown" : "clicked", Text(list, "user"));
+            Assert.Equal(expected, Text(list, "ip"));
+        }
+        else
+        {
+            Assert.DoesNotContain(_exchange.AuditEvents(), r => Text(r, "action") == "ListBlockedSenders");
         }
     }
 

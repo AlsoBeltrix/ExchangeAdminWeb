@@ -843,6 +843,11 @@ internal sealed class MigrationStubExchange : IDisposable
             if ($Behaviour['NestedSuppressedError']) { Get-Item 'C:\definitely-not-here-a23i' -ErrorAction SilentlyContinue }
             if ($null -ne $Behaviour['UnblockStalls']) { $null = $Behaviour['UnblockStalls'].Wait(120000) }
             """),
+        // Blocked Senders' list read. It answers an empty list only where a test sets Behaviour["BlockedSenderListAnswers"];
+        // otherwise it fails, as the read did before this stand-in had it.
+        ("Get-BlockedSenderAddress", "", """
+            if (-not $Behaviour['BlockedSenderListAnswers']) { throw 'the stand-in answers no blocked-sender list here' }
+            """),
         // kd-73. Message Trace's cloud read, asked once per window of a wide search: logged as "Get-MessageTraceV2 -StartDate
         // -EndDate" (and any filter it was given), answering no messages.
         ("Get-MessageTraceV2", "[object] $StartDate, [object] $EndDate, [object] $ResultSize, [string] $SenderAddress, [string] $RecipientAddress, [string] $MessageId, [string] $Subject, [string] $SubjectFilterType", """
