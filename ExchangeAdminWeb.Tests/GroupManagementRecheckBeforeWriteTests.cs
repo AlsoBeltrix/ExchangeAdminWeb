@@ -483,6 +483,43 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Contains(write == "Add" ? "added to" : "removed from", RenderedText(page), StringComparison.Ordinal);
     }
 
+    // ---- a batch add writes the account its preview showed ----------------------------------------------------------
+
+    // After the list was resolved, the first previewed member moves and another account takes its old name. Its row is
+    // refused - neither account is added - and the rows after it go on.
+    [Fact]
+    public async Task ABatchAdd_APreviewedMemberMovedAndItsNameTaken_AddsNeitherAccount_AndTheRestGoOn()
+    {
+        var page = BatchPageFor("Add");
+        _dir.Move(Id(0), RenamedMemberDn);
+        _dir.Add(NameTaker, People[0].Dn);
+
+        await RunBatch(page, "Add");
+
+        Assert.False(_dir.HasMember(GroupGuid, NameTaker));
+        Assert.False(_dir.HasMember(GroupGuid, Id(0)));
+        Assert.True(_dir.HasMember(GroupGuid, Id(1)));
+        Assert.True(_dir.HasMember(GroupGuid, Id(2)));
+        var members = _h.AuditRows().Where(r => Text(r, "action") == "GroupManagement_AddMember").ToList();
+        Assert.Equal(["Failed", "Success", "Success"], members.Select(r => Text(r, "result")));
+        AssertRefusalRow(members[0], GroupManagementService.ChangedSinceCheckedStep, foundAtRecheck: false);
+        Assert.Contains("The member changed in the directory since it was checked; nothing was written; resolve the list again.",
+            RenderedText(page), StringComparison.Ordinal);
+    }
+
+    // The previewed members are where the preview showed them: each is added.
+    [Fact]
+    public async Task ABatchAdd_PreviewedMembersUnchanged_AreAdded()
+    {
+        var page = BatchPageFor("Add");
+
+        await RunBatch(page, "Add");
+
+        Assert.All(People, person => Assert.True(_dir.HasMember(GroupGuid, Guid.Parse(person.Guid))));
+        var members = _h.AuditRows().Where(r => Text(r, "action") == "GroupManagement_AddMember").ToList();
+        Assert.Equal(["Success", "Success", "Success"], members.Select(r => Text(r, "result")));
+    }
+
     // ---- a group or member not where it was checked ------------------------------------------------------------------
 
     public static TheoryData<string, string, bool> Moves()
@@ -920,14 +957,22 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         internal override Task<(string username, string password, string domain)?> GetCredentialsAsync(string purpose) =>
             Task.FromResult<(string username, string password, string domain)?>(("svc-groups", "not-a-secret", "CONTOSO"));
 
-        // The member as the directory holds it when it is resolved: by the name it has then.
+        // The member as the directory holds it when it is resolved, as the real resolver reads it: by the objectGUID when one
+        // is given, else by the distinguished name held - whichever object has it then - else by the typed address.
         internal override ResolvedMember ResolveMemberForWrite(
             (string username, string password, string domain) creds, string memberIdentity, string? memberDn, string? memberObjectGuid)
         {
-            var person = Everyone.Single(p => p.Guid == memberObjectGuid || p.Mail == memberIdentity || p.Dn == memberDn);
-            var id = Guid.Parse(person.Guid);
-            return new(new ResolvedDirectoryPrincipal("Test-AD", person.Name, person.Mail, null, person.Mail, dir.DnOf(id), person.Guid, null),
-                IsGroup: person.Mail.Length == 0, Error: null);
+            var key = !string.IsNullOrWhiteSpace(memberObjectGuid) ? memberObjectGuid : memberDn;
+            if (string.IsNullOrWhiteSpace(key))
+                key = Everyone.Single(p => p.Mail == memberIdentity).Guid;
+            var read = dir.Read(key);
+            if (read is null)
+                return ResolvedMember.Failed($"'{memberIdentity}' could not be resolved. Reload the list or select the entry again.");
+            var guid = (string)read["ObjectGUID"]!;
+            var person = Everyone.FirstOrDefault(p => p.Guid == guid);
+            var name = person.Name ?? (string)read["Name"]!;
+            return new(new ResolvedDirectoryPrincipal("Test-AD", name, person.Mail ?? "", null, person.Mail, (string)read["DistinguishedName"]!, guid, null),
+                IsGroup: (string)read["ObjectClass"]! == "group", Error: null);
         }
 
         // The group as resolved before the write: whichever object holds the name it is resolved by then.

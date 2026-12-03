@@ -1088,7 +1088,8 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
 - Bulk actions (on-prem AD): tick members (select-all covers only removable rows) and
   remove them in one confirmed batch under one ticket; paste a list of usernames, emails,
   UPNs or group names, Resolve checks every line against the forest in one pass, and
-  "Add resolved" adds the lines that resolved to exactly one object. Every member still
+  "Add resolved" adds the lines that resolved to exactly one object - the object Resolve showed, by its objectGUID: a
+  member no longer found by it, or moved or renamed since, is refused for its row and nothing is written. Every member still
   runs the single-member path (per-row authorization, protection, read-back, audit), a
   per-row outcome table shows Done / Not done with the reason, and each batch writes one
   summary audit event (success only when every row succeeded) and one summary admin email.

@@ -416,7 +416,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
             return new GroupMemberList { GroupName = "refreshed", Members = [Jo] };
         }
 
-        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null)
+        public override Task<PermissionResult> AddMemberAsync(string groupIdentity, string member, ClaimsPrincipal? actingUser, string? samAccountName = null, string? memberDn = null, WritePermission? permission = null, Guid? groupObjectGuid = null, string? memberObjectGuid = null)
         {
             Record("add:" + groupIdentity);
             return Task.FromResult(PermissionResult.NoChange("Already a member."));
