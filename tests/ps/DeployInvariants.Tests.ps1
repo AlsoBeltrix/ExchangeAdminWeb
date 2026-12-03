@@ -2328,8 +2328,22 @@ Describe 'deploy.ps1' {
             @($branches[$branchName].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Extent.Text -eq '$mirrorSucceeded = $true' }, $true)).Count | Should -Be 1
             $failure = $body[$checkAt].Clauses[0].Item2.Statements[0]
             $failure | Should -BeOfType ([System.Management.Automation.Language.ThrowStatementAst])
-            foreach ($fact in 'LEFT STOPPED', '$PublishPath', '$StagingPath', '$ProjectRoot', '$dbBackup') {
-                $failure.Extent.Text | Should -Match ([regex]::Escape($fact)) -Because "the mirror failure must say what state it left and what to do ($fact)"
+            # The upgrade's mirror failure goes to the catch that rolls back, and each of
+            # its two Write-Fail messages (restored, restore also failed) says what state it left.
+            $messages = @($failure)
+            $facts = @('LEFT STOPPED', '$PublishPath', '$StagingPath', '$ProjectRoot', '$dbBackup')
+            if ($branchName -eq 'upgrade') {
+                $restart.CatchClauses.Count | Should -Be 1 -Because 'the upgrade rolls a failed mirror back in the catch'
+                $catchBody = $restart.CatchClauses[0].Body
+                $messages = @($catchBody.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Write-Fail' }, $true))
+                $messages.Count | Should -Be 2 -Because 'one message for a restore that succeeded, one for a restore that failed'
+                $facts = @('LEFT STOPPED', '$PublishPath', '$StagingPath', '$ProjectRoot', 'buildBackup', '$mirrorFailure', '$dbNote')
+                $catchBody.Extent.Text | Should -Match ([regex]::Escape('$dbNote = "The mirror and the restore do not touch the config database ($(if ($dbBackup)'))
+            }
+            foreach ($message in $messages) {
+                foreach ($fact in $facts) {
+                    $message.Extent.Text | Should -Match ([regex]::Escape($fact)) -Because "the $branchName mirror failure must say what state it left and what to do ($fact)"
+                }
             }
 
             $starts = @($restart.Finally.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Start-AppPoolWithRetry' }, $true))
@@ -2359,7 +2373,10 @@ Describe 'deploy.ps1' {
     It 'runs each branch''s real mirror-and-restart region: a failed mirror leaves the pool stopped, and the first error wins (cdt-16)' {
         # The region - the flags, the try/finally and the check after it - is lifted from deploy.ps1
         # by AST and run with only robocopy, the pool start and the manifest writer stubbed.
-        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
+        # Write-Fail and Restore-PublishedBuild because the upgrade's catch rolls a failed mirror
+        # back. Here its backup does not exist, so the rollback makes no copy and reports the restore
+        # failed; DeployBuildBackup.Tests.ps1 runs it with a real backup.
+        foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-Fail', 'Restore-PublishedBuild', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
             . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
         }
         function robocopy { $script:cdt16Calls.Add('robocopy'); $global:LASTEXITCODE = $script:cdt16Exit }
@@ -2376,7 +2393,7 @@ Describe 'deploy.ps1' {
                 })[0]
             $from = $tryAt
             # manifestError since cdt-31.
-            while ($from -gt 0 -and $statements[$from - 1].Extent.Text -match '^\$(mirrorSucceeded|poolStartError|manifestError|deploymentReadyForManifest) = ') { $from-- }
+            while ($from -gt 0 -and $statements[$from - 1].Extent.Text -match '^\$(mirrorStarted|mirrorSucceeded|poolStartError|manifestError|deploymentReadyForManifest) = ') { $from-- }
             $to = $tryAt
             if ($statements[$to + 1].Extent.Text -match '^if \(\$poolStartError\)') { $to++ }
             $regions[$entry[0]] = ($statements[$from..$to] | ForEach-Object { $_.Extent.Text }) -join "`n"
@@ -2395,6 +2412,7 @@ Describe 'deploy.ps1' {
             # Read only by the lifted region.
             Set-Variable -Name AppPoolName -Value 'ExamplePool'
             Set-Variable -Name dbBackup -Value (Join-Path $root 'backup\exchangeadmin.db')
+            Set-Variable -Name buildBackup -Value (Join-Path $root 'publish.binaries.20261202000000')
             Set-Variable -Name configStorePathSetting -Value $null
             $configPath = Join-Path $PublishPath 'appsettings.json'
             if ($Branch -eq 'upgrade') {
@@ -2511,7 +2529,7 @@ Describe 'deploy.ps1' {
                         $statements[$i].Finally.Extent.Text -match 'Start-AppPoolWithRetry') { $i }
                 })[0]
             $from = $tryAt
-            while ($from -gt 0 -and $statements[$from - 1].Extent.Text -match '^\$(mirrorSucceeded|poolStartError|manifestError|deploymentReadyForManifest) = ') { $from-- }
+            while ($from -gt 0 -and $statements[$from - 1].Extent.Text -match '^\$(mirrorStarted|mirrorSucceeded|poolStartError|manifestError|deploymentReadyForManifest) = ') { $from-- }
             # The checks after the finally, whichever order they are in.
             $to = $tryAt
             while ($to + 1 -lt $statements.Count -and $statements[$to + 1].Extent.Text -match '^if \(\$(poolStartError|manifestError)\)') { $to++ }
@@ -2774,7 +2792,7 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
 
     Context 'a run of the plan block, with every writer and read stubbed' {
         BeforeAll {
-            foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning') {
+            foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning', 'Get-BuildBackupPath') {
                 . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
             }
             $script:PlanBody = [scriptblock]::Create($planIf[0].Clauses[0].Item2.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
@@ -2840,6 +2858,20 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
                 $r.Out | Should -Match ([regex]::Escape($step))
             }
             $r.Out | Should -Match 'Plan complete \(UPGRADE\).*0 refusal'
+        }
+
+        It 'an upgrade plan describes the binaries backup, the rollback and the retention rule, and copies nothing' {
+            $r = & $RunPlan @{ poolExists = $true }
+            @($r.Events | Where-Object { $_ -like 'WRITE *' }) | Should -BeNullOrEmpty
+            $backup = "$TestDrive\publish.binaries.20261109000000"
+            Test-Path -LiteralPath $backup | Should -BeFalse -Because 'nothing is copied'
+            $r.Out | Should -Match ([regex]::Escape("robocopy $TestDrive\publish $backup /MIR /XF appsettings*.json /XD logs config: the binaries only, before the pool stops"))
+            $r.Out | Should -Match ([regex]::Escape("If that mirror fails: robocopy $backup $TestDrive\publish /MIR /XF appsettings*.json /XD logs config to restore the previous binaries, leave app pool ExamplePool stopped, and fail the deploy"))
+            $r.Out | Should -Match ([regex]::Escape("After a successful deploy: keep $backup and remove the older binaries backups"))
+            $r.Out.IndexOf('Backing up the binaries (plan)') | Should -BeLessThan $r.Out.IndexOf('Stop app pool ExamplePool') -Because 'the backup is taken before the stop'
+
+            $install = & $RunPlan @{ poolExists = $false; isUpgrade = $false; mode = 'INSTALL'; existingApplication = $null; NonInteractive = $false }
+            $install.Out | Should -Not -Match 'binaries' -Because 'the fresh-install path takes no binaries backup'
         }
 
         It 'prints the refusals a real run would make, and still writes nothing' {
