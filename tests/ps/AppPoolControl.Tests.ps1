@@ -2181,7 +2181,7 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because "a rollback that exited $exit left a part-restored folder, so the pool is not started over it"
             $r.Thrown | Should -Match 'automatic rollback did not complete' -Because "a rollback that exited $exit did not restore prod"
             $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
-            $r.Thrown | Should -Match ([regex]::Escape("restore prod's files from $(Join-Path $TestDrive 'backup')"))
+            $r.Thrown | Should -Match ([regex]::Escape("Restore prod's files by hand with: robocopy `"$(Join-Path $TestDrive 'backup')`" `"$(Join-Path $TestDrive 'prod')`" /MIR /XF appsettings*.json /XD logs config"))
             $r.Thrown | Should -Not -Match 'restored from backup'
         }
         foreach ($exit in 0, 1, 3, 7) {
@@ -2239,8 +2239,11 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 # The rollback's own robocopy exits 8.
                 [bool]$RollbackMirrorFails = $false,
                 # The stand-in for the stop deletes prod's appsettings.json (it went away mid-run).
-                [bool]$SettingsVanish = $false
+                [bool]$SettingsVanish = $false,
+                # The stand-in for the stop deletes the backup folder, so there is none to roll back from.
+                [bool]$NoBackupFolder = $false
             )
+            $script:TNoBackup = $NoBackupFolder
             $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             $dev = Join-Path $root 'Dev'; $prod = Join-Path $root 'Prod'
             $backupRootResolved = Join-Path $root 'backups'
@@ -2307,12 +2310,16 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                     (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc = [datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
                 }
                 if ($script:TVanish) { Remove-Item -LiteralPath $script:TProdSettings -Force }
+                if ($script:TNoBackup) { Remove-Item -LiteralPath $backup -Recurse -Force }
             }
             Set-Item -Path function:Set-AppsettingsPathBase -Value {
                 $script:TEvents.Add('pathbase')
                 $script:TBeforeFailure = $(if (Test-Path -LiteralPath $script:TProdSettings) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:TProdSettings)) } else { $null })
                 switch ($script:TSettings) {
-                    'failsNoWrite' { throw 'the settings step failed before writing' }
+                    'failsNoWrite' {
+                        if ($script:TLock) { $script:TLockStream = [System.IO.File]::Open($script:TProdSettings, 'Open', 'Read', 'Read') }
+                        throw 'the settings step failed before writing'
+                    }
                     'editsThenFails' {
                         [System.IO.File]::WriteAllBytes($script:TProdSettings, [System.Text.Encoding]::ASCII.GetBytes('{"v":"edited during the step"}'))
                         (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc = [datetime]::new(2002, 2, 2, 0, 0, 0, [System.DateTimeKind]::Utc)
@@ -2424,6 +2431,22 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 
+    It 'with no file before the step and the created one held open, the message says which file to remove and names no backup copy' {
+        $r = Invoke-TPromotion -NoProdSettings $true -CopyAppSettings $true -Settings 'failsNoWrite' -LockSettingsAfterStep $true
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback'
+        $r.Thrown | Should -Match ([regex]::Escape("There was no appsettings.json before the settings step: remove $($r.ProdSettings) by hand once nothing holds it."))
+        $r.Thrown | Should -Not -Match ([regex]::Escape("The backup's copy"))
+    }
+
+    It 'with no backup folder to roll back from, the verdict does not send the administrator to it' {
+        $r = Invoke-TPromotion -Mirror 'fails' -NoBackupFolder $true
+        $r.Events | Should -BeExactly 'stop,mirror' -Because 'nothing was restored, so nothing is started'
+        $r.Output | Should -Match 'No backup available for automatic rollback'
+        $r.Thrown | Should -Match ([regex]::Escape("Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from."))
+        $r.Thrown | Should -Not -Match 'Restore prod''s files by hand'
+        $r.Thrown | Should -Match ([regex]::Escape("app pool 'Prod' was deliberately LEFT STOPPED"))
+    }
+
     It '(i) -CopyAppSettings: dev''s file is copied over prod''s, the step then fails, and prod''s file is byte for byte as it was' {
         $r = Invoke-TPromotion -CopyAppSettings $true -Settings 'failsNoWrite'
         $r.BeforeFailure | Should -BeExactly ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path (Split-Path -Parent $r.Prod) 'Dev\appsettings.json')))) -Because 'the real Copy-FileChecked put dev''s file over prod''s before the step failed'
@@ -2492,7 +2515,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Binary | Should -BeExactly 'old build' -Because 'the binary mirror ran before the settings restore'
         $r.Thrown | Should -Match 'automatic rollback did not complete'
         $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
-        $r.Thrown | Should -Match ([regex]::Escape("restore prod's files from $($r.Backup)"))
+        $r.Thrown | Should -Match ([regex]::Escape("Restore prod's files by hand with: robocopy `"$($r.Backup)`" `"$($r.Prod)`" /MIR /XF appsettings*.json exchangeadmin.20261203120000.db /XD logs config"))
         $r.Thrown | Should -Not -Match 'rolled back\.|restored from backup'
         $r.Output | Should -Match ([regex]::Escape("Prod's binaries restored from the backup (robocopy exit"))
         $r.Output | Should -Match ([regex]::Escape("X  Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step"))

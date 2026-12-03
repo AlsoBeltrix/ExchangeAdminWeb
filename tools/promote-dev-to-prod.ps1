@@ -495,6 +495,7 @@ $settingsBytesBeforeStep = $null
 # Set when putting the file back failed, or when it is missing at the end of a rollback, for the verdict.
 $settingsRestoreError = $null
 $settingsMissingError = $null
+$noBackupForRollback = $false
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -591,7 +592,13 @@ try {
                 }
                 $settingsRestored = $true
             } catch {
-                $settingsRestoreError = "Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step ($($_.Exception.Message)). The backup's copy, $(Join-Path $backup 'appsettings.json'), is from before the promotion and may be older than the last edit to it."
+                $settingsRestoreError = "Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step ($($_.Exception.Message))."
+                $backupSettings = Join-Path $backup 'appsettings.json'
+                if (-not $settingsExistedBeforeStep) {
+                    $settingsRestoreError += " There was no appsettings.json before the settings step: remove $prodAppSettings by hand once nothing holds it."
+                } elseif (Test-Path -LiteralPath $backupSettings -PathType Leaf) {
+                    $settingsRestoreError += " The backup's copy, $backupSettings, is from before the promotion and may be older than the last edit to it."
+                }
                 Write-Host "  X  $settingsRestoreError" -ForegroundColor Red
             }
         }
@@ -617,6 +624,7 @@ try {
         }
     } else {
         Write-Warn "No backup available for automatic rollback. Restore manually."
+        if ($Apply) { $noBackupForRollback = $true }
     }
 } finally {
     # A38. This must always run - but it must never be the thing that throws. An exception
@@ -642,11 +650,19 @@ if ($promotionFailed) {
     } elseif ($rolledBack) {
         "Promotion failed and was rolled back. Prod has been restored from backup."
     } else {
-        $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder: restore prod's files from $backup, then start the pool by hand." } else { '' }
+        # A manual restore uses the rollback's own exclusions, so it neither puts older settings
+        # files back nor copies the database backup into the site folder.
+        $manualRestore = 'robocopy "{0}" "{1}" /MIR /XF appsettings*.json{2} /XD logs config' -f $backup, $prod, $(if (@($rollbackDbExclude).Count -gt 0) { ' ' + @($rollbackDbExclude)[0] } else { '' })
+        $howToRestore = if ($noBackupForRollback) {
+            "There is no backup folder at $backup to restore prod's files from."
+        } else {
+            "Restore prod's files by hand with: $manualRestore"
+        }
+        $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder; start it by hand once prod's files are right." } else { '' }
         $settingsNote = ''
         if ($settingsRestoreError) { $settingsNote += " $settingsRestoreError" }
         if ($settingsMissingError) { $settingsNote += " $settingsMissingError" }
-        "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state - restore manually from $backup.$leftStopped$settingsNote"
+        "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state. $howToRestore$leftStopped$settingsNote"
     }
 
     # Both facts, not whichever threw last.

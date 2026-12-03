@@ -2604,7 +2604,8 @@ A stop is confirmed, not assumed: the scripts poll IIS until the pool reports St
 `processModel.shutdownTimeLimit` (90 seconds unless changed) plus 30 seconds - before refusing.
 The promotion restarts prod after any failure once it asked prod to stop, a stop that never
 confirmed included, except one: when the rollback does not complete, the pool is LEFT STOPPED and
-the error names the backup to restore from by hand. It rolls back only once the mirror has
+the error gives the robocopy command to restore from the backup by hand, with the rollback's own
+exclusions (the settings files, the database backup, `logs`, `config`). It rolls back only once the mirror has
 started. The rollback restores the
 binaries and leaves prod's `appsettings*.json` as they are, so an edit made after the backup
 survives. If the run attempted a write to `appsettings.json` (the `-CopyAppSettings` copy or the
