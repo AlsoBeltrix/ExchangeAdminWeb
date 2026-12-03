@@ -669,6 +669,33 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     }
 #pragma warning restore BL0006
 
+    // ---- what a partial says was set ----
+
+    // With City, State and Country blank no Set-ADUser is sent, and a partial result claims none.
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("lost")]
+    public async Task APartialWithNoLocationAskedFor_ClaimsNoCityStateOrCountry(string how)
+    {
+        RecheckBeforeWriteHarness.SetField(_page.Value, "city", "");
+        if (how == "refused")
+            _h.AtCall = command => { if (command == "Set-Place") _r.Permitted = false; };
+        else
+            _h.Failures["Set-MailboxRegionalConfiguration"] = new TaskCanceledException(LostReply);
+
+        var banner = await SetUpTheRoom();
+
+        Assert.DoesNotContain("Set-ADUser", Sent());
+        var said = how == "refused"
+            ? "Partial: metadata was set, but the time zone and working hours were not written: Not attempted: the re-check of your permission refused it (Authorization denied)."
+            : $"Partial: metadata was set, but whether the time zone was set is not known: {NotKnown} Read back, the room's time zone is not the one sent."
+                + " Not attempted after it: the working hours. Check the room in Exchange Online before re-running.";
+        Assert.Equal(said, banner.Message);
+        Assert.DoesNotContain("City/State/Country", banner.Message, StringComparison.Ordinal);
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "error"));
+        Assert.Equal(said, Assert.Single(_r.AdminNotices()).Error);
+    }
+
     // ---- the actor of an operation ----
 
     // An apply held at its first write while the circuit, reconnected under another account, uses a job control: that

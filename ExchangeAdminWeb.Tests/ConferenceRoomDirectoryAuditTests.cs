@@ -480,6 +480,20 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
             Assert.Contains("The list could not be read again, so whether it holds the room is not known.", message, StringComparison.Ordinal);
     }
 
+    // A job row with no City, State or Country asked for, whose time zone's reply is lost, claims none in its message.
+    [Fact]
+    public async Task AJobRowWithNoLocationAskedFor_ClaimsNoCityStateOrCountry_InItsMessage()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+
+        await ApplyAndReadAudit("bulk", city: "");
+
+        var message = Assert.IsType<BulkJobRowOutcome>(_bulkRow).Message!;
+        Assert.Contains("Partial: metadata was set, but whether the time zone was set is not known: ", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("City/State/Country", message, StringComparison.Ordinal);
+        Assert.Empty(_h.CallsTo("Set-ADUser"));
+    }
+
     // ---- the harness ---------------------------------------------------------------------------
 
     // aud-a2r. The one admin notification the page's Room Finder apply sent: its outcome, its detail rows and its error.

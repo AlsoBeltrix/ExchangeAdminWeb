@@ -863,6 +863,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // Step 3: Timezone + WorkDays (EXO) - mailbox regional config is not synced.
         if (!string.IsNullOrWhiteSpace(timezone))
         {
+            // What a partial result says is in place before the time zone: the metadata; City/State/Country only when
+            // they were asked for - none asked for, no Set-ADUser was sent and none is claimed - and, when the read-back
+            // found them in place after Set-ADUser reported an error, as that; and the time zone when it is set.
+            var locationAsked = !string.IsNullOrWhiteSpace(city) || !string.IsNullOrWhiteSpace(state) || !string.IsNullOrWhiteSpace(countryOrRegion);
+            string SetBefore(bool zone)
+            {
+                var done = new List<string> { "metadata" };
+                if (locationAsked)
+                    done.Add(adConfirmed is null ? "City/State/Country" : "City/State/Country (read back in place after Set-ADUser reported an error)");
+                if (zone)
+                    done.Add("the time zone");
+                return done.Count == 1 ? "metadata was set" : $"{string.Join(", ", done.Take(done.Count - 1))} and {done[^1]} were set";
+            }
+
             // Whether the operator's permission refused the working hours at their ask, once the time zone was written.
             var hoursWithheld = false;
             // Whether the claim made immediately before the time zone refused it: nothing of this step was sent.
@@ -958,8 +972,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Partial = true;
                 result.RecheckRefusal = refusedAtTheZone;
                 result.Message = hoursWithheld
-                    ? $"Partial: metadata, City/State/Country and the time zone were set, but the working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}"
-                    : $"Partial: metadata and City/State/Country were set, but the time zone and working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}";
+                    ? $"Partial: {SetBefore(zone: true)}, but the working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}"
+                    : $"Partial: {SetBefore(zone: false)}, but the time zone and working hours were not written: {notSent}{NotAttemptedAfter(timeZoneAndHours: false, roomList)}";
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = false, Error = notSent });
                 return result;
             }
@@ -972,8 +986,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Partial = true;
                 result.Undetermined = true;
                 result.Message = zoneNotConfirmed is not null
-                    ? $"Partial: metadata and City/State/Country were set, but whether the time zone was set is not known: {zoneNotConfirmed}{NotAttemptedAfter(timeZoneAndHours: false, roomList, first: "the working hours")} {CheckBeforeReRunning}"
-                    : $"Partial: metadata, City/State/Country and the time zone were set, but whether the working hours were set is not known: {hoursNotConfirmed}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} {CheckBeforeReRunning}";
+                    ? $"Partial: {SetBefore(zone: false)}, but whether the time zone was set is not known: {zoneNotConfirmed}{NotAttemptedAfter(timeZoneAndHours: false, roomList, first: "the working hours")} {CheckBeforeReRunning}"
+                    : $"Partial: {SetBefore(zone: true)}, but whether the working hours were set is not known: {hoursNotConfirmed}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} {CheckBeforeReRunning}";
                 return result;
             }
 
@@ -983,8 +997,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Success = false;
                 result.Partial = true;
                 result.Message = zoneSet
-                    ? $"Partial: metadata, City/State/Country and the time zone were set, but the working hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause."
-                    : $"Partial: metadata and City/State/Country were set, but timezone/working-hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause.";
+                    ? $"Partial: {SetBefore(zone: true)}, but the working hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause."
+                    : $"Partial: {SetBefore(zone: false)}, but timezone/working-hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause.";
                 if (zoneReadBackShown is not null)
                     result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone", Success = true, Error = zoneReadBackShown });
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = false, Error = tzResult.Message });
