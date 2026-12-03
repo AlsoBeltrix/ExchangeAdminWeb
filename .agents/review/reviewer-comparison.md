@@ -2256,3 +2256,39 @@ of the backups the script itself made, bound to the site; resolved paths and ref
 reparse-point policy; one deploy of a site at a time; an inventory checked before a destructive restore; the
 database's resolved path; exit codes 0 to 7 only), with a plan review and a code review before it merges.
 The branch `fix/queue-w-deploy-backup` is kept as the starting point.
+
+## The phase 4 plan, revision 2 (c5cd8a3a) - cross-family (Codex) plan review, second round
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind (the first review not
+shown); base 98cfe8f0 .. head c5cd8a3a; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/operation-runner-plan-r2-codex-2026-12-02.md`.
+
+Verdict: NOT READY FOR OWNER APPROVAL. 13 HIGH, 1 MEDIUM - different findings from the first round, one layer
+deeper, and nearly every one is about a particular module: moving the permission ask in front of the ticket
+REMOVES a check that today protects a read, a credential fetch or a disclosure in Out of Office, AD Group
+Management, Conference Rooms, Licensing Updates, DHCP and Migration (the safe change is to ADD the opening ask
+and KEEP the later one wherever something lies behind it); the two on-premises confirmations of the
+permission pages validate with a principal read apart from the one just authorised; the summary's sentence
+about a blank ticket during an outage is wrong; Comms-10k can still mail "refused before any change" for a job
+whose insert committed before the enqueue returned; the password-reset change starts an alert and could
+misreport a password that was delivered; a generic catch placed first swallows a deliberate cancellation
+(Mailbox and Calendar Permissions), doubles a row (Comms-10k's job control writes in `finally`) and does not
+stop the mail three modules send from `finally`; a method-local flag does not describe a click that runs rows
+or dry runs; the one fixed record drops the Event Log undo's `originalOperationId` and the audit-loss warning,
+and logging an arbitrary exception message breaks the Constitution; the trace promises (duration, order) do
+not hold across scopes and the proposed tests miss a real disposal race; the six runner actions differ in
+their progress and completion timing, so they are candidates, not certainties; several must-fail mutations
+cannot fail; the summary omits scope limits, the effect on searches and usage counts, and the help that must
+change. Found sound: the count of 19 ticket-first handlers; five handlers serving the six named actions;
+keeping Named Locations' save, Blocked Senders, Out of Office and Risky Users off the runner; no change to
+the three protection rulings; the slice dependency order.
+
+Supervisor (2026-12-02): two rounds, each about fourteen HIGH, the second module by module. The lesson is
+structural: the three "one rule everywhere" fixes are in fact a different small change in each module, and a
+plan that states them once and applies them everywhere keeps being wrong in the particulars. Revision 3 is
+asked for on that footing - the rules stated once, then a table per module of exactly what changes and what
+is kept (an ask ADDED in front, none removed unless nothing lies behind it; the unexpected-failure record
+with each module's own precedence for cancellation, its `finally` mail and its row evidence; traces promised
+only within one scope), slices by module family as the re-check batch was done, each with its own review, and
+the runner's six actions as candidates that must reproduce their page in tests or stay. If revision 3's
+review again blocks, the obstacle goes to the owner as it is, with the supervisor's recommendation.
