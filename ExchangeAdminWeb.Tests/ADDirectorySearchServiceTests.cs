@@ -265,30 +265,39 @@ public class ADDirectorySearchServiceTests
     /// the absence an existence check must report as NotFound rather than Unavailable - or "two", which makes a validation
     /// ambiguous. <c>Get-ADForest</c> always answers its catalog.
     /// </param>
-    internal static ADDirectorySearchService AvailableStandInService(List<string> calls, string answers = "one", string catalog = StandInGlobalCatalog)
+    /// <param name="bases">
+    /// Where given, every call that states a <c>-SearchBase</c> is noted there as "command|server|[base]" - the base each
+    /// search was sent with, which <paramref name="calls"/> does not show.
+    /// </param>
+    internal static ADDirectorySearchService AvailableStandInService(List<string> calls, string answers = "one", string catalog = StandInGlobalCatalog,
+        List<string>? bases = null)
     {
         var times = answers switch { "none" => 0, "two" => 2, _ => 1 };
         var probeCalls = new List<string>();
+        var searchBases = bases ?? [];
         var svc = new ADDirectorySearchService(NullLogger<ADDirectorySearchService>.Instance)
         {
             CreateProbeRunspace = () => StandInSession(probeCalls, ("Import-Module", """
                 [CmdletBinding()] param([Parameter(Position = 0)] $Name)
                 $global:DirectoryCalls.Add("Import-Module|$Name")
                 """)),
-            CreateSearchRunspace = () => StandInSession(calls,
+            CreateSearchRunspace = () => StandInSession(calls, searchBases,
                 ("Get-ADUser", $$"""
-                    [CmdletBinding()] param($LDAPFilter, $Properties, $ResultSetSize, $Server)
+                    [CmdletBinding()] param($LDAPFilter, $Properties, $ResultSetSize, $Server, $SearchBase)
                     if ($Server) { $global:DirectoryCalls.Add("Get-ADUser|$Server") } else { $global:DirectoryCalls.Add('Get-ADUser') }
+                    if ($PSBoundParameters.ContainsKey('SearchBase')) { $global:DirectoryBases.Add("Get-ADUser|$Server|[$SearchBase]") }
                     for ($i = 0; $i -lt {{times}}; $i++) { [pscustomobject]@{ DisplayName = 'Alex Doe'; DistinguishedName = 'CN=Alex Doe,OU=Staff,DC=example,DC=test'; SamAccountName = 'adoe'; UserPrincipalName = 'alex.doe@example.test'; mail = 'alex.doe@example.test'; objectSid = '{{StandInUserSid}}'; ObjectGUID = [guid]'{{StandInUserGuid}}' } }
                     """),
                 ("Get-ADGroup", $$"""
-                    [CmdletBinding()] param($LDAPFilter, $Properties, $ResultSetSize, $Server)
+                    [CmdletBinding()] param($LDAPFilter, $Properties, $ResultSetSize, $Server, $SearchBase)
                     $global:DirectoryCalls.Add("Get-ADGroup|$Server")
+                    if ($PSBoundParameters.ContainsKey('SearchBase')) { $global:DirectoryBases.Add("Get-ADGroup|$Server|[$SearchBase]") }
                     for ($i = 0; $i -lt {{times}}; $i++) { [pscustomobject]@{ DisplayName = 'Finance Approvers'; Name = 'Finance Approvers'; DistinguishedName = 'CN=Finance Approvers,OU=Groups,DC=example,DC=test'; SamAccountName = 'FinanceApprovers'; mail = $null; objectSid = 'S-1-5-21-1000000000-1000000000-1000000000-2001'; ObjectGUID = [guid]'{{StandInGroupGuid}}' } }
                     """),
                 ("Get-ADOrganizationalUnit", $$"""
-                    [CmdletBinding()] param($LDAPFilter, $Properties, $ResultSetSize, $Server)
+                    [CmdletBinding()] param($LDAPFilter, $Properties, $ResultSetSize, $Server, $SearchBase)
                     if ($Server) { $global:DirectoryCalls.Add("Get-ADOrganizationalUnit|$Server") } else { $global:DirectoryCalls.Add('Get-ADOrganizationalUnit') }
+                    if ($PSBoundParameters.ContainsKey('SearchBase')) { $global:DirectoryBases.Add("Get-ADOrganizationalUnit|$Server|[$SearchBase]") }
                     for ($i = 0; $i -lt {{times}}; $i++) { [pscustomobject]@{ Name = 'Test Rooms'; DistinguishedName = 'OU=Test Rooms,DC=example,DC=test'; ObjectGUID = [guid]'{{StandInOuGuid}}' } }
                     """),
                 ("Get-ADForest", $$"""
@@ -303,9 +312,15 @@ public class ADDirectorySearchServiceTests
                     $global:DirectoryCalls.Add('Get-ADRootDSE')
                     [pscustomobject]@{ configurationNamingContext = 'CN=Configuration,DC=example,DC=test' }
                     """),
-                ("Get-ADObject", """
-                    [CmdletBinding()] param($SearchBase, $LDAPFilter, $Properties)
-                    $global:DirectoryCalls.Add('Get-ADObject')
+                // And a lookup by objectSid (the group-SID check), answered with the stand-in group.
+                ("Get-ADObject", $$"""
+                    [CmdletBinding()] param($SearchBase, $LDAPFilter, $Properties, $Server, $ResultSetSize)
+                    if ($Server) { $global:DirectoryCalls.Add("Get-ADObject|$Server") } else { $global:DirectoryCalls.Add('Get-ADObject') }
+                    if ($PSBoundParameters.ContainsKey('SearchBase')) { $global:DirectoryBases.Add("Get-ADObject|$Server|[$SearchBase]") }
+                    if ("$LDAPFilter" -like '(objectSid=*') {
+                        for ($i = 0; $i -lt {{times}}; $i++) { [pscustomobject]@{ objectClass = 'group'; objectSid = 'S-1-5-21-1000000000-1000000000-1000000000-2001'; sAMAccountName = 'FinanceApprovers'; DistinguishedName = 'CN=Finance Approvers,OU=Groups,DC=example,DC=test'; Name = 'Finance Approvers' } }
+                        return
+                    }
                     foreach ($known in @('winroot.example.test', 'example.test')) {
                         if ($LDAPFilter -like "*(dnsRoot=$known)*") { [pscustomobject]@{ nETBIOSName = $known.Split('.')[0].ToUpper(); dnsRoot = $known }; break }
                     }
@@ -317,11 +332,15 @@ public class ADDirectorySearchServiceTests
         return svc;
     }
 
-    private static Runspace StandInSession(List<string> calls, params (string Name, string Body)[] commands)
+    private static Runspace StandInSession(List<string> calls, params (string Name, string Body)[] commands) =>
+        StandInSession(calls, [], commands);
+
+    private static Runspace StandInSession(List<string> calls, List<string> bases, params (string Name, string Body)[] commands)
     {
         var state = InitialSessionState.CreateDefault();
         state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "no autoloading"));
         state.Variables.Add(new SessionStateVariableEntry("DirectoryCalls", calls, "the calls the session took"));
+        state.Variables.Add(new SessionStateVariableEntry("DirectoryBases", bases, "the search bases the calls stated"));
         foreach (var (name, body) in commands)
             state.Commands.Add(new SessionStateFunctionEntry(name, body));
         return RunspaceFactory.CreateRunspace(state);
