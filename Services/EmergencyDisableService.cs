@@ -2943,6 +2943,7 @@ public class EmergencyDisableService
         // Whether the write itself was sent. An error from then on does not say that the write was not made -
         // a session that dropped, a timeout - so the account is read back and the step says what the read showed.
         var writeSent = false;
+        var notVerified = false;
         try
         {
             // Prepared on the pool: the session opened and the command built, addressed to the account's object GUID. Then
@@ -2967,6 +2968,14 @@ public class EmergencyDisableService
                     if (now.Changed is { } why)
                         return (run.Refused("DisableAD", ChangedRefusal(why, run, "on-premises disable")), (bool?)(now.Enabled ?? enabledBefore));
 
+                    // Not readable: not sent, the step fails, and the run goes on to what it can still do.
+                    if (now.NotRead is { } notRead)
+                    {
+                        notVerified = true;
+                        _operationTrace.Step("DisableAD", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                        return (new DisableStepResult("DisableAD", "FAILED", NotVerifiedAtIssue(notRead)), (bool?)enabledBefore);
+                    }
+
                     var ps = write.Shell;
                     writeSent = true;
                     run.Went();
@@ -2980,7 +2989,13 @@ public class EmergencyDisableService
                     return (new DisableStepResult("DisableAD", "OK", null), (bool?)false);
                 });
 
-                return sent.Refusal is { } refusal ? (run.Refused("DisableAD", refusal), enabledBefore) : sent.Result;
+                if (sent.Refusal is { } refusal)
+                    return (run.Refused("DisableAD", refusal), enabledBefore);
+
+                // The check at issue could not be made, so nothing was sent, and what was read before says nothing of the
+                // account now: it is read again by its GUID before the run says anything of its state or decides what is
+                // owed; a read that cannot be made leaves its state not known.
+                return notVerified ? (sent.Result.Item1, await EnabledAsReadAgainAsync()) : sent.Result;
             }
         }
         catch (Exception ex)
@@ -2995,6 +3010,19 @@ public class EmergencyDisableService
         {
             if (!adSlotHeld)
                 _adThrottle.Release();
+        }
+
+        async Task<bool?> EnabledAsReadAgainAsync()
+        {
+            try
+            {
+                return (await ReadAdEnabledState(target, creds, adSlotHeld: true, server)).Enabled;
+            }
+            catch (Exception readFailure)
+            {
+                _logger.LogError(readFailure, "{Target} could not be read again after its disable was not sent", target.UserPrincipalName);
+                return null;
+            }
         }
     }
 
@@ -3110,8 +3138,16 @@ public class EmergencyDisableService
             var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a lockdown move", () =>
             {
                 // Not where, or not what, its protection was checked on: not moved, and nothing after it is written.
-                if (ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server).Changed is { } why)
+                var now = ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server);
+                if (now.Changed is { } why)
                     return run.Refused("LockdownMove", ChangedRefusal(why, run, "lockdown move"));
+
+                // Not readable: not moved, the step fails, and the run goes on.
+                if (now.NotRead is { } notRead)
+                {
+                    _operationTrace.Step("LockdownMove", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                    return new DisableStepResult("LockdownMove", "FAILED", NotVerifiedAtIssue(notRead));
+                }
 
                 var ps = write.Shell;
                 moveSent = true;
@@ -3131,8 +3167,8 @@ public class EmergencyDisableService
 
             if (sent.Refusal is { } refusal)
                 return ([run.Refused("LockdownMove", refusal)], LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted);
-            if (sent.Result is { } changedRow)
-                return ([changedRow], LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted);
+            if (sent.Result is { } notMoved)
+                return ([notMoved], notMoved.Status == "FAILED" ? LockdownOutcome.Failed : LockdownOutcome.Skipped, LockdownStampOutcome.NotAttempted);
 
             // The stamp gets its OWN step row rather than a sentence inside this one: a
             // failed breadcrumb behind a green LockdownMove is invisible in the table, the
@@ -3267,6 +3303,13 @@ public class EmergencyDisableService
             var now = ReadAtIssue(session.Reader, target, movedDn, session.Credential, server);
             if (now.Changed is { } why)
                 return ((LockdownStampOutcome?)null, run.Refused("LockdownStamp", ChangedRefusal(why, run, "lockdown stamp")).Detail!);
+
+            // Not readable: the breadcrumb is not added, the move stands, and the run goes on.
+            if (now.NotRead is { } notRead)
+            {
+                _operationTrace.Step("LockdownStamp", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                return (LockdownStampOutcome.Failed, $"Previous OU NOT stamped. {NotVerifiedAtIssue(notRead)}");
+            }
 
             // The stamp replaces the Notes with those it was built from and its line: Notes someone changed while the ask
             // waited are kept, and the breadcrumb is not added.
@@ -3478,8 +3521,16 @@ public class EmergencyDisableService
             var sent = await AuthorizationRecheck.SendOnPoolAsync(run.Authority, _logger, "a password reset", () =>
             {
                 // Not where, or not what, its protection was checked on: not reset, and nothing after it is written.
-                if (ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server).Changed is { } why)
+                var now = ReadAtIssue(write.Reader, target, target.DistinguishedName, write.Credential, server);
+                if (now.Changed is { } why)
                     return run.Refused("ResetPassword", ChangedRefusal(why, run, "password reset"));
+
+                // Not readable: not reset, the step fails, and the run goes on.
+                if (now.NotRead is { } notRead)
+                {
+                    _operationTrace.Step("ResetPassword", "Failed", backend: "ActiveDirectory", details: new Dictionary<string, object?> { ["reason"] = notRead });
+                    return new DisableStepResult("ResetPassword", "FAILED", NotVerifiedAtIssue(notRead));
+                }
 
                 var ps = write.Shell;
                 resetSent = true;
@@ -5080,17 +5131,20 @@ public class EmergencyDisableService
     }
 
     /// <summary>
-    /// What the read made at issue found: why the write may not go (<see cref="AtIssue.Changed"/>), or nothing; and the
-    /// account's enabled state and Notes as that read found them.
+    /// What the read made at issue found, one of three: the account as its protection was checked (neither set) - the write
+    /// goes; the directory's answer that it changed (<see cref="AtIssue.Changed"/>) - the run stops; or no answer
+    /// (<see cref="AtIssue.NotRead"/>) - the write is not sent, its step fails, and the run goes on. With the account's
+    /// enabled state and Notes as an answered read found them.
     /// </summary>
-    private sealed record AtIssue(string? Changed, bool? Enabled, string? Info);
+    private sealed record AtIssue(string? Changed, bool? Enabled, string? Info, string? NotRead = null);
 
     /// <summary>
     /// The account read again by its object GUID, on the worker that issues a write and immediately before it: the
-    /// write goes only to the account its protection was checked on, where it was checked. Another object under the GUID,
-    /// a distinguished name other than <paramref name="expectedDn"/>, no name reported, or a read that cannot be made
-    /// all say why the write may not go - the protection decision was made on the account where it was, and nothing
-    /// shows it is still there.
+    /// write goes only to the account its protection was checked on, where it was checked. The directory answering with
+    /// another object under the GUID, a distinguished name other than <paramref name="expectedDn"/>, no name, or its
+    /// definite answer that no object has the GUID: the account changed. A read that cannot be made - a controller that
+    /// cannot be reached, a timeout, any error that is not that definite answer - says nothing of the account: it is
+    /// not taken for a change.
     /// </summary>
     /// <remarks>
     /// psl-10. The read leaves nothing in the stream: it clears its commands and its records, and is judged by what it
@@ -5122,7 +5176,10 @@ public class EmergencyDisableService
         }
         catch (Exception ex)
         {
-            return new($"it could not be read by its object GUID ({ex.Message.Trim().TrimEnd('.')})", null, null);
+            // The directory's own "no such object", read by its structure as the directory code reads it elsewhere.
+            return PowerShellProtectedGroupDirectory.IsConfirmedAbsence(ex, target.ObjectGuid)
+                ? new("the directory answered that no object has its object GUID", null, null)
+                : new(null, null, null, ex.Message.Trim().TrimEnd('.'));
         }
         finally
         {
@@ -5130,8 +5187,9 @@ public class EmergencyDisableService
             ps.Streams.Error.Clear();
         }
 
+        // Nothing returned and no error: not the directory's definite answer, so not a change.
         if (read.Count == 0)
-            return new("it could not be read by its object GUID (no object returned)", null, null);
+            return new(null, null, null, "the directory returned no object");
 
         var found = read[0].Properties;
         var guid = found["ObjectGUID"]?.Value?.ToString();
@@ -5147,6 +5205,13 @@ public class EmergencyDisableService
 
         return new(null, enabled, found["info"]?.Value?.ToString());
     }
+
+    /// <summary>
+    /// What a write's step says when the read at its issue could not be made: not sent, and why - as a check before a write
+    /// that failed has always been said. It says nothing of the account having changed.
+    /// </summary>
+    internal static string NotVerifiedAtIssue(string notRead) =>
+        $"Not sent: the account could not be verified before the write - its read by object GUID could not be made ({notRead.Trim().TrimEnd('.')}).";
 
     /// <summary>The refusal of a write whose account changed in the directory since its protection was checked.</summary>
     /// <remarks>"Nothing was written" only for a run that has sent nothing; after a write, it names the write withheld.</remarks>

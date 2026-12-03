@@ -148,6 +148,12 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     private const string MovedMeanwhileTo = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
     private bool _anotherObjectAtTheOldName;
 
+    // While a write's ask is held the directory stops answering (DirectoryDownMeanwhile among the calls: every read of
+    // the account throws an error that names no answer), or answers definitely that no object has the account's GUID
+    // (DeletedMeanwhile: the AD module's not-found, ObjectNotFound).
+    private const string DirectoryDownMeanwhile = "DirectoryDownMeanwhile";
+    private const string DeletedMeanwhile = "DeletedMeanwhile";
+
     // Someone else edits the account's Notes while the stamp's ask is held (NotesEditedMeanwhile among the calls).
     private const string NotesEditedMeanwhile = "NotesEditedMeanwhile";
     private const string EditedNotes = "Edited by another administrator while the run waited.";
@@ -5002,7 +5008,13 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
                 {{(_notesBefore is { } notes ? "if ($null -eq $global:StampedInfo) { $global:StampedInfo = '" + notes + "' }" : "")}}
                 {{(_readBackCannotBeMade ? readBackFails : "")}}
-                $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
+                if ($global:DirectoryCalls -contains '{{DirectoryDownMeanwhile}}') { throw 'The server is not operational.' }
+                if ($global:DirectoryCalls -contains '{{DeletedMeanwhile}}') {
+                    $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                        [System.Management.Automation.ItemNotFoundException]::new("Cannot find an object with identity: '$Identity'."),
+                        'ADIdentityNotFound', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Identity))
+                }
+                $moved =@($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
                 $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
                 $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|*|Enabled' }).Count -gt 0
                 {{(_readAnswersAnotherNameAfterTheDisable is { } another ? "if ($disabled) { $dn = '" + another + "' }" : "")}}

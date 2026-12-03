@@ -1671,8 +1671,11 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   (a cloud account read no longer synced is owed the direct disable no sync will make) and said, and the row (`refusedAt`, `foundAtRecheck`)
   and the notice are written. Each directory write is addressed to the account's object GUID, and on the worker that
   sends it the account is read again by that GUID immediately before it: an account that has moved or been renamed since
-  its protection was checked (after this run's own lockdown move: anywhere but where that move put it), or that cannot be
-  read by its GUID, is not written, nor is anything after it, and the run stops the same way (`ChangedInTheDirectory`).
+  its protection was checked (after this run's own lockdown move: anywhere but where that move put it), another object
+  under the GUID, or the directory's definite answer that no object has it, is not written, nor is anything after it,
+  and the run stops the same way (`ChangedInTheDirectory`). A read that cannot be made - a controller that cannot be
+  reached, a timeout, any other error - is not a change: that write is not sent and its step is FAILED ("could not be
+  verified before the write"), and the run goes on to its other steps and to the cloud writes, each behind its own ask.
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which

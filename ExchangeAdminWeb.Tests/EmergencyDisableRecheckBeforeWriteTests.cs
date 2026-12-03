@@ -579,6 +579,59 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Equal(EmergencyDisableService.NotMadeStatus, outcomes.GetProperty("RevokeEntraSessions").GetString());
     }
 
+    // The read at a write's issue cannot be made - the directory stops answering while the ask is held: a directory that
+    // cannot be reached is not an account that changed. That write is not sent and its step fails, said as not verified;
+    // the run goes on as it always did, and the cloud account is still disabled and signed out, each behind its own ask.
+    // The directory's definite answer that no object has the GUID is a change: the run stops there.
+    [Theory]
+    [InlineData("DisableAD", false)]
+    [InlineData("DisableAD", true)]
+    [InlineData("ResetPassword", false)]
+    [InlineData("ResetPassword", true)]
+    public async Task TheReadAtAWritesIssue_CannotBeMade_TheRunGoesOn_ButADefiniteNotFoundStopsIt(string write, bool definiteNotFound)
+    {
+        _synced = false;
+        var cut = Array.IndexOf(DirectoryWriteOrder, write);
+        var issued = 0;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            if (issued++ == cut)
+                _directoryCalls.Add(definiteNotFound ? DeletedMeanwhile : DirectoryDownMeanwhile);
+        };
+
+        var result = await DisableAsShown(Account);
+
+        var step = Assert.Single(result.Steps, row => row.Step == write);
+        var cause = _directoryCalls.IndexOf(definiteNotFound ? DeletedMeanwhile : DirectoryDownMeanwhile);
+        Assert.True(cause >= 0, "The directory did not change while the ask was held.");
+        Assert.DoesNotContain(_directoryCalls.Skip(cause), call => call.StartsWith("Set-", StringComparison.Ordinal));
+        Assert.False(result.Success);
+        var notice = Mails().Where(mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)).ToList();
+
+        if (definiteNotFound)
+        {
+            Assert.Equal(new DisableStepResult(write, EmergencyDisableService.NotMadeStatus, "Not made - the account changed in the directory since it was checked."), step);
+            Assert.DoesNotContain("PATCH user", _graphCalls);
+            Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+            Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(ClosingRow(), "refusedAt"));
+            Assert.Equal(cut == 0 ? 0 : 1, notice.Count);
+            return;
+        }
+
+        Assert.Equal("FAILED", step.Status);
+        Assert.StartsWith("Not sent: the account could not be verified before the write", step.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(result.Steps, row => (row.Detail ?? "").Contains("changed in the directory", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Steps, row => row.Status == EmergencyDisableService.NotMadeStatus);
+        Assert.Contains("PATCH user", _graphCalls);
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal("OK", Assert.Single(result.Steps, row => row.Step == "RevokeEntraSessions").Status);
+        var closing = ClosingRow();
+        Assert.Equal("Failed", Text(closing, "result"));
+        Assert.Null(Text(closing, "refusedAt"));
+        Assert.Equal(result.SecondSignOut.ToString(), Text(closing, "secondSignOut"));
+        Assert.Single(notice);
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]
