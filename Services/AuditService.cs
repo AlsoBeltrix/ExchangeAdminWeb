@@ -499,11 +499,16 @@ public class AuditService
     /// tell a failed drain - the settings saved, old connections still open - from a failed settings change. The
     /// category stays the settings one so the drain sits beside the save it follows.
     /// </remarks>
+    /// <param name="extra">
+    /// For a drain refused at its authorization ask: the refusal's fields (<see cref="WriteRefusal.Extra"/>), so a refused
+    /// drain is filed under the drain's own action with what refused it and that it was not attempted.
+    /// </param>
     public void LogConnectionPoolDrainFailed(
         string performedBy,
         string ipAddress,
         string section,
-        string errorDetail)
+        string errorDetail,
+        Dictionary<string, object?>? extra = null)
     {
         var evt = new Dictionary<string, object?>
         {
@@ -517,6 +522,7 @@ public class AuditService
             ["error"] = errorDetail
         };
 
+        MergeExtra(evt, extra);
         WriteAuditEvent(evt);
     }
 

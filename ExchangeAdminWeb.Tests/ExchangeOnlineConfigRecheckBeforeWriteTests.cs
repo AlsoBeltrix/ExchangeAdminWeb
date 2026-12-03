@@ -119,6 +119,9 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(records[0], "result"));
         AssertRefusedAtTheRecheck(_h, records[1], "ExchangeOnlineConfig:ConnectionPool", how,
             SettingsPageHarness.Field<string?>(page, typeof(ExchangeOnlineConfigPage), "statusMessage")!);
+        // Filed as a drain, so a filter on the drain's action finds it; the save's own row stays the settings change it was.
+        Assert.Equal("DrainConnectionPool", Text(records[1], "action"));
+        Assert.Equal("UpdateSectionAccess", Text(records[0], "action"));
     }
 
     [Fact]
