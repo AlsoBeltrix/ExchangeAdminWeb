@@ -2430,7 +2430,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Binary | Should -BeExactly 'old build'
         $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because 'prod would start with no settings file'
         $expected = "Prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now. The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), is from before the promotion and may be older than the last edit to it."
-        $r.Output | Should -Match ([regex]::Escape("X  $expected"))
+        $r.Output | Should -Match ([regex]::Escape("!  $expected"))
         $r.Thrown | Should -Match ([regex]::Escape($expected))
         $r.Thrown | Should -Match 'automatic rollback did not complete'
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
@@ -2535,7 +2535,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Thrown | Should -Match ([regex]::Escape("Restore prod's files by hand with: robocopy `"$($r.Backup)`" `"$($r.Prod)`" /MIR /XF appsettings*.json exchangeadmin.20261203120000.db /XD logs config"))
         $r.Thrown | Should -Not -Match 'rolled back\.|restored from backup'
         $r.Output | Should -Match ([regex]::Escape("Prod's binaries restored from the backup (robocopy exit"))
-        $r.Output | Should -Match ([regex]::Escape("X  Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step"))
+        $r.Output | Should -Match ([regex]::Escape("!  Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step"))
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
         $r.Thrown | Should -Match ([regex]::Escape("Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step"))
         $r.Thrown | Should -Match ([regex]::Escape("The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), is from before the promotion and may be older than the last edit to it."))

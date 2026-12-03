@@ -601,7 +601,7 @@ try {
                 } elseif (Test-Path -LiteralPath $backupSettings -PathType Leaf) {
                     $settingsRestoreError += " The backup's copy, $backupSettings, is from before the promotion and may be older than the last edit to it."
                 }
-                Write-Host "  X  $settingsRestoreError" -ForegroundColor Red
+                Write-Warn $settingsRestoreError
             }
         }
 
@@ -611,7 +611,7 @@ try {
             if (Test-Path -LiteralPath $backupSettings -PathType Leaf) {
                 $settingsMissingError += " The backup's copy, $backupSettings, is from before the promotion and may be older than the last edit to it."
             }
-            Write-Host "  X  $settingsMissingError" -ForegroundColor Red
+            Write-Warn $settingsMissingError
         }
 
         if ($binariesRestored -and $settingsRestored -and -not $settingsMissingError) {
