@@ -2551,3 +2551,39 @@ success). The four promotion-recovery defects become their own package (T), revi
 merges - they concern the PROD promotion and are to be repaired before the owner next promotes.
 
 OUTCOME, package U (2026-12-03): MERGED 9660660b as reviewed (no repair; the review's verdict on the range was 'all five exit-code checks are correct'). Supervisor-gated on the branch with master merged, f0f21a76: build 17 warnings, xUnit 13210, format, diff-check, ASCII, Pester 707 passed. No app version change (scripts and their Pester tests only). The four older promotion-recovery defects are package T.
+
+## Package T, the promotion's recovery from a failed copy (branch, before merge) - cross-family (Codex)
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 3ae3b5e3 .. head
+22fb2abc; one general pass (the range writes to prod's site folder, not to AD, Exchange, Graph or the vault;
+the prompt asked for misreported success and half-written state). Verbatim:
+`.agents/review/promotion-recovery-codex-2026-12-03.md`. NOT CLEAN: 5 HIGH, 9 MEDIUM, 3 LOW. Triage, each
+checked against the code at 22fb2abc; the branch stays unmerged:
+- 1 (HIGH, ADMITTED, narrow): the settings file gone when the snapshot is read - the rollback is called
+  complete and prod restarted with no settings file. Repair: a rollback is complete only if the settings file
+  that existed when the promotion started is still a file.
+- 2 (HIGH, ADMITTED as hardening) and 6 (MEDIUM, ADMITTED - the supervisor's own instruction caused it): the
+  put-back through a temporary file and a move accepts a directory as its destination, replaces the file's
+  permissions, and can leave a copy of the settings in the site folder. Repair: written in place, read back
+  and compared before anything is called put back; no temporary file.
+- 3 (HIGH, ADMITTED): the undo is gated on the settings step having started, which is before its first
+  read - a step that wrote nothing can still overwrite an edit made meanwhile. Repair: gated on a write to
+  the file having been attempted by this run. LEFT, recorded: an attempted write that failed whole, with an
+  edit landing during the rollback, is still put back.
+- 4 (HIGH, ADMITTED): a failed mirror back skips the settings undo and the in-memory copy is lost. Repair:
+  the undo is attempted on its own; the rollback is complete only if both succeeded.
+- 5 (MEDIUM, NOT REPAIRED): robocopy that cannot be launched leaves an untouched site stopped. Left as it
+  is: robocopy has just run for the backup, and stopped is the safe side when the script cannot tell.
+- 7 (MEDIUM, ADMITTED): two messages can name a copy that does not exist. Repair: built from what is there.
+- 8 (HIGH), 9, 10 (MEDIUM), all ADMITTED - the class that sank the deploy-backup change: retention deletes a
+  database backup found by a derived name. Repair: item 3 is REDONE - the database backup stays inside the
+  binary backup folder as on master, retention is untouched, and the rollback mirror excludes that one file
+  by name. The three findings go with the relocation.
+- 11 (MEDIUM, ADMITTED, older than the range): `-PlanOnly -CopyAppSettings` with no prod settings file fails
+  in the settings step before it prints its plan. Repair in this package.
+- Tests (3 MEDIUM, 2 LOW) and README (LOW): all ADMITTED - a stub that writes the file the test says the copy
+  made; assertions that cannot see a leftover file or a byte-level change; a fixture that omits a variable;
+  equal-size fixtures robocopy may skip; path patterns that break on a space; two backup locations in README.
+Supervisor: repairs go to the same agent. Because this is the PROD promotion and the repair redoes two of
+the four items, the repaired branch gets ONE more Codex pass before it merges (an exception to the spend
+rule, which would record a repair unreviewed).
