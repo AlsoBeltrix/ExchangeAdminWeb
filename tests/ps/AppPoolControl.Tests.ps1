@@ -2288,6 +2288,10 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
         $r.Thrown | Should -Match ([regex]::Escape("The prod app pool is also NOT running (rapid-fail protection) - prod is DOWN until it is started by hand."))
         $r.Thrown | Should -Not -Match 'was started again'
+        # One thrown message carries the rollback's failure, the recovery by hand and the start's error.
+        $r.Thrown | Should -Match ([regex]::Escape('automatic rollback did not complete: the rollback robocopy failed with exit code 8'))
+        $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand"))
+        $r.Thrown | Should -Match ([regex]::Escape('(rapid-fail protection)'))
     }
 
     It 'a promotion that succeeds restarts prod and throws nothing' {
