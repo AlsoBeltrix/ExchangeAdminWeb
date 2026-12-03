@@ -54,7 +54,11 @@
 
     @if (items.Count == 0)
     {
-        <div class="alert alert-secondary">No detail exports have been produced yet.</div>
+        @* Said only of a list read that found none: a list taken off the page by a refusal was not read. *@
+        if (listRead)
+        {
+            <div class="alert alert-secondary">No detail exports have been produced yet.</div>
+        }
     }
     else
     {
@@ -107,6 +111,9 @@
 
 @code {
     private IReadOnlyList<MessageTraceExportListItem> items = Array.Empty<MessageTraceExportListItem>();
+    // Whether the list on the page is one a list read gave: false until the first read, and again once a refusal takes
+    // the list off the page.
+    private bool listRead;
     private string ticketNumber = "";
     private string? error;
     private bool busy;
@@ -118,6 +125,11 @@
     private const string ListAuditAction = "MessageTrace_ExportList";
     private const string SearchDenied = "Authorization denied. The trace exports require the Trace Search permission.";
     private const string SearchUnreadable = "Your permission to use the trace exports could not be checked, so nothing was read. Try again.";
+    private const string NotHandedOver = "The export was not handed over: a later permission check on this page refused.";
+
+    // How many of this page's checks have refused. A list read or a download whose own check was asked before a later
+    // one refused is stale: it shows no list and hands over no file.
+    private int refusals;
 
     protected override async Task OnInitializedAsync()
     {
@@ -144,7 +156,7 @@
     /// what - is taken off the page. The account is the one the check decided on, its name read only once the decision
     /// is made and best-effort (a name that cannot be read is Unknown), so the read can change no decision. A check that
     /// throws refuses as one that could not be made, and never throws itself; one that threw before it read an account
-    /// names the account the page was opened under.
+    /// names Unknown, at the address kept for no account.
     /// </summary>
     private async Task<(bool Allowed, string Actor, string ActorAddress)> MaySearchAsync(string action, string target, string ticket)
     {
@@ -164,14 +176,22 @@
             refusal = SearchUnreadable;
         }
 
+        // A refusal takes the list off the page and is shown before the name is read, so nothing the name read does can
+        // leave an earlier list on screen.
+        if (refusal is not null)
+        {
+            refusals++;
+            items = Array.Empty<MessageTraceExportListItem>();
+            listRead = false;
+            error = refusal;
+        }
+
         var name = OperatorRecheck.NameOf(read);
-        var actor = read is null ? currentUser : name ?? "Unknown";
-        var actorAddress = read is null ? clientIpAddress : ClientInfo.AuditAddressFor(name);
+        var actor = name ?? "Unknown";
+        var actorAddress = ClientInfo.AuditAddressFor(name);
         if (refusal is null)
             return (true, actor, actorAddress);
 
-        items = Array.Empty<MessageTraceExportListItem>();
-        error = refusal;
         try
         {
             Audit.LogLookupAction(actor, actorAddress, action, target, false, refusal, ticket,
@@ -185,10 +205,16 @@
     private async Task Refresh()
     {
         error = null;
+        var seen = refusals;
         if (!(await MaySearchAsync(ListAuditAction, "export list", ticketNumber)).Allowed)
             return;
 
+        // A later click's check refused while this one's was out: its list is not shown.
+        if (refusals != seen)
+            return;
+
         items = Exports.GetExports();
+        listRead = true;
     }
 
     private async Task Download(string jobId)
@@ -200,6 +226,7 @@
         busy = true;
         busyJobId = jobId;
         var ticket = ticketNumber;
+        var seen = refusals;
         // The account every row of this click names, and the address beside it: the page's own until the click's
         // check, then the account that check read (Unknown when it read no name) and that account's address.
         var actor = currentUser;
@@ -220,33 +247,45 @@
             // is already gone, and a blank ticket never reaches the filesystem.
             var result = await Exports.TryDownloadAsync(jobId, ticket);
 
-            if (result.Succeeded)
+            // A later click's check refused while this download was out: the export is not handed over and the list
+            // is not put back. It is recorded as a download that did not succeed, with why.
+            var handedOver = false;
+            string? notDone;
+            if (refusals != seen)
             {
+                notDone = NotHandedOver;
+            }
+            else if (result.Succeeded)
+            {
+                handedOver = true;
+                notDone = null;
                 await JS.InvokeVoidAsync("downloadFile", result.FileName, "text/csv",
                     Convert.ToBase64String(result.Bytes!));
             }
             else
             {
+                notDone = result.Error;
                 error = result.Error;
                 // Refresh the whole list so a vanished file stops showing a live action everywhere,
                 // not only on the row that was clicked.
                 items = Exports.GetExports();
+                listRead = true;
             }
 
             // Completed BELOW the transfer, not on the line after the read: the whole export is
             // base64-encoded and pushed to the browser over the circuit, and that is the last
             // thing the operator waits on.
             //
-            // Reads `result`, a local assigned above and never reassigned, so there is no field
-            // for another handler to null while this one is suspended at the interop await.
-            activity.Complete(result.Succeeded, result.Error);
+            // Reads locals assigned above and never reassigned, so there is no field for another
+            // handler to null while this one is suspended at the interop await.
+            activity.Complete(handedOver, notDone);
 
             // Audit every attempt, hit and miss. The ticket is recorded, never validated. An audit
             // failure must never fail the download (Constitution).
             try
             {
                 Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}",
-                    result.Succeeded, result.Error, ticket);
+                    handedOver, notDone, ticket);
             }
             catch { }
         }

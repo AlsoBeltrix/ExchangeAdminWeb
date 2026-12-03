@@ -2864,3 +2864,39 @@ Repairs by the same agent on `fix/queue-aa-repairs`; verified by gates and guard
 (UNREVIEWED).
 
 OUTCOME of PACKAGE CC (2026-12-03): all nine repaired by the same agent, one commit each plus two small follow-ups (`78eb98cf` the reader takes both spellings and refuses both at once - checked against the installed .NET JSON provider; `ec752f6a` paths compared on disk through the existing resolver, exported; `42dfd8f1` the incoming settings with -CopyAppSettings; `440567de` the check on the value read last before the mirror, each before the stop; `e309e120` a missing backup copy or a byte difference is an incomplete rollback; `5950e26c` the verdict when only the copy-back fails; `2d40ef44` and `618c4aab` a non-filesystem path refused; `8732e0f9` the refusal before the first write; `50ffed92` README's plan paragraph). Supervisor read the comparison and refusal functions and their call sites: borne out. Merged with master and gated by the supervisor on `38c098a7`: Pester 752 / 0 failed, xUnit 13756, format, diff-check, ASCII clean; ScriptAnalyzer counts equal to the base (agent-run). Merged `57883a68`. No further pass: the repairs are UNREVIEWED. Left: the hand edit during a rollback; retention by name pattern; the other configuration sources.
+
+OUTCOME of PACKAGE BB's repairs (2026-12-03): all six by the same agent, one commit each (`809d6d56` any unreadable element makes the entry unreadable; `5d9a0503` the step sentence speaks of its own permission; `ab6b8d63` the not-confirmed flag on four not-known steps, with a rendered page test; `f3521614` Room Finder - a duplicate refusal quoting the names this apply resolved is "already in place", another refusal is said in Exchange's words with what the read found; `26dfe83c` the tests install the competing entry and keep the applies-then-errors case apart; `85126495` README's two sentences), Conference Rooms 2.22.12. No shared code changed. Merged with master and gated by the supervisor on `166b3730`: build 17 warnings, xUnit 13764 (13756 + 8), Pester 752, format, diff-check, ASCII clean. Merged `13452261`. No further pass: UNREVIEWED. Left by the agent: the not-answered mail tip clearing step still shows a failure mark (taken into package DD).
+
+OUTCOME of PACKAGE AA's repairs (2026-12-03): all seven by the same agent, one commit each (`7e25be5d` a check that read no account names Unknown at the address for no account; `b3d24378` a later refusal makes earlier outstanding list reads and downloads of Downloadable Reports stale - a download read but not handed over is recorded as a failed download saying so; `d745ae67` the refusal is on the page before the name is read; `9e10fc13` the empty-list sentence only after a list read that found none; `09b32f7d` the Event Log opener's name read best-effort; `8ec3fd6b` the MFA service's five log lines best-effort; `2d46ed3c` the summary line logs the computed outcome, README says only what is known). Not borne out: the "re-register" sentence is reached only when every method was confirmed removed. Agent-run gates on `c4a4fda4` (master merged in, no code moved after): build 17 warnings, xUnit 13777 (13764 + 13), format, diff-check, ASCII clean. Merged `639bde12`. No further pass: UNREVIEWED.
+
+PACKAGE EE (2026-12-03), merged `71f917bd`, range `b42d195d..71f917bd` (cross-family: codex-commercial,
+gpt-6.2-astra, xhigh; general pass `qee` and narrow write pass `qee-writes`; both verbatim in
+`.agents/review/queue-ee-codex-2026-12-03.md`). One Opus agent. Both passes NOT CLEAN and they agree.
+Supervisor's triage against the code:
+- Out of Office mails a write whose answer was lost as FAILED (both, HIGH): CONFIRMED, older than the range, and
+  against README's own rule (a change whose only outcome not done is not known is NOT CONFIRMED); the range's
+  new test pinned the wrong status. REPAIR.
+- Named Locations decodes the new location's id for its log line before the guarded log, so an id that cannot
+  be decoded turns a confirmed create into a failure (both): CONFIRMED (the hole left by the five-call repair).
+  REPAIR.
+- The diagnostics trace's completion row says Failed for Undetermined (general 3): app-wide, already recorded;
+  LEFT.
+- Named Locations' name box binds on change, and the new test sets the field directly and checks only the
+  request's method and path (both, MEDIUM): CONFIRMED - the app's other write pages bind such a box on input.
+  REPAIR the binding and the test (through the rendered control; the request body asserted).
+- The five Named Locations success log lines do not name the clicking account (general 5): LEFT (log content,
+  older). The throwing-logger test skips the two country operations and would pass if the log calls were
+  deleted: REPAIR the test.
+- Comms-10k's sync sentence sits on a banner a queued run never shows (both): CONFIRMED - a real run's result
+  is read in "Your jobs". REPAIR: the sentence goes with the confirmed Replace stage.
+- A Comms-10k download error outlives the file or run it was about, and is hidden when the module's
+  configuration is removed meanwhile (both; general 7 and 8): CONFIRMED, in the range. REPAIR both.
+- A catalog declaration missing for a Verify setting would stop Verify for every module (general 9): LEFT -
+  the table and the catalog are both compiled in and every Verify test initialises the table, so a mismatch
+  fails the suite before it can ship.
+- Out of Office's lost-answer-then-refused branch can be reached when an error log call itself throws (write
+  pass 3), and the shared time-zone reader logs before it returns its refusal (both, under "checked"):
+  CONFIRMED as narrow. REPAIR: both log calls best-effort; an attempt whose answer was lost keeps the outcome
+  not known whatever a later attempt answers.
+Repairs by the same agent on `fix/queue-ee-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).

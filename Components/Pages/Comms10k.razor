@@ -155,7 +155,7 @@
                     {
                         <br />
 
-                        <small>The Entra/Outlook member count updates on the next directory sync (typically within ~30 minutes), not immediately.</small>
+                        <small>The Entra/Outlook member count updates after the organization's next directory synchronization, where there is one, not immediately.</small>
                     }
                     <button type="button" class="btn-close" @onclick="() => result = null"></button>
                 </div>
@@ -184,6 +184,10 @@
                     @if (previewError != null)
                     {
                         <div class="alert alert-danger py-2">Could not read the member list: @previewError</div>
+                    }
+                    @if (memberExportError != null)
+                    {
+                        <div class="alert alert-danger py-2">Could not download the member list: @memberExportError</div>
                     }
                     @if (preview != null)
                     {
@@ -239,6 +243,10 @@
                        written for the state in front of it and not the one beside it. So the
                        condition is no longer a state at all - it is "are there rejections, and
                        is the success panel not already offering them". *@
+                    @if (rejectionsExportError != null)
+                    {
+                        <div class="alert alert-danger py-2 mt-2">Could not download the errors CSV: @rejectionsExportError</div>
+                    }
                     @if (AllRejections.Count > 0 && (resolveResult == null || !resolveResult.Success))
                     {
                         <div class="alert alert-danger mt-2">
@@ -323,6 +331,9 @@
     private Comms10kMemberList? preview;
     // Why the last Preview of the member list failed, shown in the member list's card.
     private string? previewError;
+    // Why the last download failed, each shown beside its own button so a replace's result banner stays as it is.
+    private string? memberExportError;
+    private string? rejectionsExportError;
     private List<string> parsedEmails = new();
     // Query addresses stay trimmed; rejected rows retain the first occurrence's original text.
     private Dictionary<string, string> originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
@@ -444,6 +455,7 @@
             "Comms-10k", "Exporting the full member list", ActivitySize.Unknown);
 
         isLoading = true;
+        memberExportError = null;
         await Task.Yield();
         try
         {
@@ -458,7 +470,7 @@
             // Reads full, a local, so nothing another handler owns is read after an await.
             activity.Complete(true, $"{full.Members.Count:N0} member(s) exported.");
         }
-        catch (Exception ex) { result = new Comms10kUpdateResult { Success = false, Message = ex.Message }; }
+        catch (Exception ex) { memberExportError = ex.Message; }
         finally { isLoading = false; }
     }
 
@@ -539,6 +551,7 @@
             "Comms-10k", "Exporting the rejected addresses", ActivitySize.Items(rejections.Count));
 
         isLoading = true;
+        rejectionsExportError = null;
         await Task.Yield();
         try
         {
@@ -558,7 +571,7 @@
         }
         catch (Exception ex)
         {
-            result = new Comms10kUpdateResult { Success = false, Message = ex.Message };
+            rejectionsExportError = ex.Message;
             activity.Complete(false, ex.Message);
         }
         finally { isLoading = false; }

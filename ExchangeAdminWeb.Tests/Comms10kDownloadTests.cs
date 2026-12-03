@@ -115,7 +115,7 @@ public sealed partial class Comms10kRefusalTests
     [Theory]
     [InlineData("DownloadFull")]
     [InlineData("DownloadRejections")]
-    public async Task C8BrowserDeliveryFailureRetainsItsFailureResultAndReleasesBusy(string handler)
+    public async Task C8BrowserDeliveryFailureIsShownBesideItsButton_KeepsTheRunsResult_AndReleasesBusy(string handler)
     {
         using var fixture = new Fixture();
         using var progress = new ActivityProgressService();
@@ -127,13 +127,19 @@ public sealed partial class Comms10kRefusalTests
         var logger = Substitute.For<ILogger<Page>>();
         SetPageProperty(page, "Logger", logger);
         SetPageProperty(page, "Audit", new AuditService(null!, null!));
+        var run = new Comms10kUpdateResult { Success = true, Outcome = Comms10kOutcome.Succeeded, Message = "The run replaced the list's members." };
+        SetField(page, "result", run);
 
         await InvokePage(page, handler);
 
         Assert.Single(js.Downloads);
-        var result = C5Field<Comms10kUpdateResult>(page, "result");
-        Assert.False(result.Success);
-        Assert.Equal(failure.Message, result.Message);
+        Assert.Same(run, C5Field<Comms10kUpdateResult?>(page, "result"));
+        Assert.Equal(failure.Message, C5Field<string?>(page, handler == "DownloadFull" ? "memberExportError" : "rejectionsExportError"));
+        SetField(page, "authChecked", true); // the page's own check, which this fixture does not run, passed when it opened
+        var shown = System.Text.RegularExpressions.Regex.Replace(SubmissionRenderText(page), @"\s+", " ");
+        Assert.Contains(run.Message, shown, StringComparison.Ordinal);
+        Assert.Contains((handler == "DownloadFull" ? "Could not download the member list: " : "Could not download the errors CSV: ")
+            + failure.Message, shown, StringComparison.Ordinal);
         Assert.DoesNotContain(handle.ReceivedCalls(), call => call.GetMethodInfo().Name == "Complete"
             && Equals(call.GetArguments()[0], true));
         Assert.Empty(logger.ReceivedCalls());
@@ -142,7 +148,7 @@ public sealed partial class Comms10kRefusalTests
     }
 
     [Fact]
-    public async Task C8MemberReadFailureRetainsItsFailureResultWithoutDeliveryOrAudit()
+    public async Task C8MemberReadFailureIsShownInTheMemberCard_KeepsTheRunsResult_WithoutDeliveryOrAudit()
     {
         using var fixture = new Fixture();
         using var progress = new ActivityProgressService();
@@ -152,17 +158,41 @@ public sealed partial class Comms10kRefusalTests
         var logger = Substitute.For<ILogger<Page>>();
         SetPageProperty(page, "Logger", logger);
         SetPageProperty(page, "Audit", new AuditService(null!, null!));
+        var run = new Comms10kUpdateResult { Success = false, Outcome = Comms10kOutcome.PartlyApplied, Message = "The list holds 4,000 of 10,000 members." };
+        SetField(page, "result", run);
 
         await InvokePage(page, "DownloadFull");
 
         Assert.Empty(js.Downloads);
-        var result = C5Field<Comms10kUpdateResult>(page, "result");
-        Assert.False(result.Success);
-        Assert.Equal("Cannot connect to AD: credentials unavailable.", result.Message);
+        Assert.Same(run, C5Field<Comms10kUpdateResult?>(page, "result"));
+        Assert.Equal("Cannot connect to AD: credentials unavailable.", C5Field<string?>(page, "memberExportError"));
+        SetField(page, "authChecked", true); // the page's own check, which this fixture does not run, passed when it opened
+        var shown = System.Text.RegularExpressions.Regex.Replace(SubmissionRenderText(page), @"\s+", " ");
+        Assert.Contains(run.Message, shown, StringComparison.Ordinal);
+        Assert.Contains("Could not download the member list: Cannot connect to AD: credentials unavailable.", shown, StringComparison.Ordinal);
         Assert.DoesNotContain(handle.ReceivedCalls(), call => call.GetMethodInfo().Name == "Complete");
         Assert.Empty(logger.ReceivedCalls());
         Assert.False(C5Field<bool>(page, "isLoading"));
         Assert.Single(handle.ReceivedCalls(), call => call.GetMethodInfo().Name == "Dispose");
+    }
+
+    // A run that replaced the membership says when the cloud shows it without naming an interval or assuming a sync exists.
+    [Theory]
+    [InlineData(Comms10kOutcome.Succeeded)]
+    [InlineData(Comms10kOutcome.SucceededWithExceptions)]
+    public void ASucceededRunsBanner_SaysTheCloudCountFollowsTheNextSynchronizationWhereThereIsOne(Comms10kOutcome outcome)
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, _, _) = C7Page(fixture, progress);
+        SetField(page, "result", new Comms10kUpdateResult { Success = true, Outcome = outcome, Message = "The run replaced the list's members." });
+        SetField(page, "authChecked", true); // the page's own check, which this fixture does not run, passed when it opened
+
+        var shown = System.Text.RegularExpressions.Regex.Replace(SubmissionRenderText(page), @"\s+", " ");
+
+        Assert.Contains("The Entra/Outlook member count updates after the organization's next directory synchronization, where there is one, "
+            + "not immediately.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("minutes", shown, StringComparison.Ordinal);
     }
 
     private static void C8SetExportRows(Page page, Fixture fixture, string handler, string[][] rows)

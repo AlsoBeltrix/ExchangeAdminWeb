@@ -422,7 +422,8 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("Authorization", Text(row, "refusedAt"));
     }
 
-    // The store that could not be read is said as that on the rendered page, not as a denial, and the list is cleared.
+    // The store that could not be read is said as that on the rendered page, not as a denial, and the list is cleared -
+    // without saying no exports have been produced, as the list was not read.
     [Theory]
     [InlineData("Download")]
     [InlineData("Refresh")]
@@ -440,8 +441,20 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         var text = rendered.Text();
         Assert.Contains(ExportsUnreadable, text, StringComparison.Ordinal);
         Assert.DoesNotContain("Authorization denied", text, StringComparison.Ordinal);
-        Assert.Contains("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Jane Doe", text, StringComparison.Ordinal);
         Assert.Equal(ExportsUnreadable, Text(Assert.Single(_credentials.AuditRows()), "error"));
+    }
+
+    // A list read that found no export says so on the rendered page.
+    [Fact]
+    public async Task DownloadableReports_AListReadThatFindsNoExport_SaysNoneHaveBeenProduced()
+    {
+        var page = ReportsFor(Searcher);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        using var rendered = new RenderedPage(page, "message-analysis/reports");
+        Assert.Contains("No detail exports have been produced yet.", rendered.Text(), StringComparison.Ordinal);
     }
 
     // ---- Downloadable Reports: every row of a click names the account its check read ----------------------------------
@@ -517,7 +530,8 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
     // The check throws - the circuit's state cannot be read, the policy throws, or the real policy throws reading a name
     // that cannot be read: the list or the download is refused as a check that could not be made, nothing is read or
     // shown, the refusal is recorded, and nothing escapes the handler. A throw before any account was read is recorded
-    // under the account the page was opened under; one after, under the account read (Unknown when its name throws).
+    // under Unknown, never the account that opened the page; one after, under the account read (Unknown when its name
+    // throws).
     [Theory]
     [InlineData("Download", "the state")]
     [InlineData("Refresh", "the state")]
@@ -530,7 +544,15 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         var clicker = throws == "the name"
             ? new ClaimsPrincipal(new NameThrowingIdentity(JobAuthorizationStores.GroupSid))
             : Operator(ClickActorCases.Clicker, JobAuthorizationStores.GroupSid);
-        var page = ReportsOpenedByAnotherAccount(clicker, noCircuitAddress: true);
+
+        // The page open with its export on screen, then another account at the click.
+        var page = ReportsFor(Searcher);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Single(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        var clientInfo = new ClientInfoService { IpAddress = ClickActorCases.CircuitAddress };
+        ClickActorCases.OpenedByAnotherAccount(clientInfo, page, noCircuitAddress: true, () => { });
+        Set(page, "ClientInfo", clientInfo);
+        PageAuthorizationStandIn.SignIn(page, clicker, _policies);
         if (throws == "the state")
         {
             var state = NSubstitute.Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
@@ -555,6 +577,13 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Empty(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
         Assert.Equal(ExportsUnreadable, Field<string>(page, "error"));
         Assert.False(Field<bool>(page, "busy"));
+        using (var rendered = new RenderedPage(page, "message-analysis/reports"))
+        {
+            var text = rendered.Text();
+            Assert.DoesNotContain("Jane Doe", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("No detail exports have been produced yet.", text, StringComparison.Ordinal);
+        }
+
         var row = Assert.Single(_credentials.AuditRows());
         Assert.Equal(handler == "Download" ? "MessageTrace_ExportDownload" : "MessageTrace_ExportList", Text(row, "action"));
         Assert.Equal("Failed", Text(row, "result"));
@@ -562,12 +591,103 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("Authorization", Text(row, "refusedAt"));
         var (user, ip) = throws switch
         {
-            "the state" => (ClickActorCases.RowUser(ClickActorCases.Opener), ClickActorCases.OpenerAddress),
+            "the state" => ("Unknown", "Unknown"),
             "the policy" => (ClickActorCases.RowUser(ClickActorCases.Clicker), ClickActorCases.ClickerAddress),
             _ => ("Unknown", "Unknown"),
         };
         Assert.Equal(user, Text(row, "user"));
         Assert.Equal(ip, Text(row, "ip"));
+    }
+
+    // A list read or a download whose check is still out when a later click of the page is refused is stale: when its
+    // check then grants, the rendered table shows no export and no file is handed to the browser. A download read but
+    // not handed over is recorded as one that did not succeed, saying why.
+    [Theory]
+    [InlineData("Refresh")]
+    [InlineData("Download")]
+    public async Task DownloadableReports_AClickWhoseCheckGrantsAfterALaterClickWasRefused_ShowsAndHandsOverNothing(string first)
+    {
+        var jobId = SeedExportWithItsFile();
+        var page = ReportsFor(Searcher);
+        var held = new TaskCompletionSource<AuthorizationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var policy = NSubstitute.Substitute.For<IAuthorizationService>();
+        NSubstitute.SubstituteExtensions.Returns(
+            policy.AuthorizeAsync(NSubstitute.Arg.Any<ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), Search),
+            held.Task, Task.FromResult(AuthorizationResult.Failed()));
+        PageAuthorizationStandIn.SignIn(page, Searcher, policy);
+
+        var firstClick = first == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh");
+        await Call(page, "Refresh").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Equal(ExportsDenied, Field<string>(page, "error"));
+        held.SetResult(AuthorizationResult.Success());
+        await firstClick.WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Empty(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        Assert.Empty(_browser.FileNames);
+        Assert.Equal(ExportsDenied, Field<string>(page, "error"));
+        using var rendered = new RenderedPage(page, "message-analysis/reports");
+        var text = rendered.Text();
+        Assert.DoesNotContain("Jane Doe", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("INC42", text, StringComparison.Ordinal);
+        Assert.Contains(ExportsDenied, text, StringComparison.Ordinal);
+
+        var rows = _credentials.AuditRows();
+        Assert.DoesNotContain(rows, row => Text(row, "result") == "Success");
+        Assert.Equal(first == "Download" ? 2 : 1, rows.Count);
+        if (first == "Download")
+        {
+            var download = Assert.Single(rows, row => Text(row, "action") == "MessageTrace_ExportDownload");
+            Assert.Equal("The export was not handed over: a later permission check on this page refused.", Text(download, "error"));
+        }
+    }
+
+    // A refusal takes the list off the page and is shown before the account's name is read: whatever the name read does,
+    // it cannot leave the earlier list on screen. The name read sees the list already gone and the refusal shown.
+    [Theory]
+    [InlineData("Refresh")]
+    [InlineData("Download")]
+    public async Task DownloadableReports_ARefusalClearsTheListBeforeTheAccountsNameIsRead(string handler)
+    {
+        var jobId = SeedExportWithItsFile();
+        ReportsPage? page = null;
+        var armed = false;
+        (int Listed, string? Shown) atTheNameRead = (-1, null);
+        var clicker = new ClaimsPrincipal(new ObservedNameIdentity(ClickActorCases.Clicker, () =>
+        {
+            // The first read of the name once the page is open is the click's.
+            if (armed && page is not null && atTheNameRead.Listed < 0)
+                atTheNameRead = (Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!.Count, Field<string>(page, "error"));
+        }));
+        page = ReportsFor(clicker);
+        var policy = NSubstitute.Substitute.For<IAuthorizationService>();
+        NSubstitute.SubstituteExtensions.Returns(
+            policy.AuthorizeAsync(NSubstitute.Arg.Any<ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), Search),
+            Task.FromResult(AuthorizationResult.Success()), Task.FromResult(AuthorizationResult.Success()),
+            Task.FromResult(AuthorizationResult.Failed()));
+        PageAuthorizationStandIn.SignIn(page, clicker, policy);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Single(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        armed = true;
+
+        await (handler == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh"))
+            .WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal((0, ExportsDenied), atTheNameRead);
+        Assert.Empty(_browser.FileNames);
+    }
+
+    /// <summary>A signed-in account named <paramref name="name"/>, which runs <paramref name="atRead"/> whenever its name is read.</summary>
+    private sealed class ObservedNameIdentity(string name, Action atRead) : ClaimsIdentity(
+        [new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid)], "test")
+    {
+        public override string? Name
+        {
+            get
+            {
+                atRead();
+                return name;
+            }
+        }
     }
 
     /// <summary>A signed-in account holding <paramref name="groupSid"/>, whose name throws when it is read.</summary>

@@ -149,8 +149,6 @@ public sealed class DelegationReportSubmittedMailboxTests : IDisposable
         Set(page, "DelegationService", _service);
         Set(page, "Progress", _progress);
         Set(page, "Audit", _audit);
-        SetField(page, "currentUser", @"CONTOSO\operator");
-        SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "emailAddress", mailbox);
         DelegationReportPageAuthorization.Answer(page);
         return page;

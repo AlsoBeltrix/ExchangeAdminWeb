@@ -284,46 +284,14 @@
         StateHasChanged();
     }
 
-    // Kept apart from OnAfterRenderAsync so it runs without a renderer (StateHasChanged needs one).
-    // The IANA id is resolved with FindSystemTimeZoneById, which takes IANA ids through ICU: an id
-    // this server cannot resolve is a failure, never a reason to pick another zone.
-    //
-    // aud-a7g: two failures, two messages. The browser not saying (the call fails, or answers blank)
-    // may pass with a reload. An id the browser did give that this server cannot resolve will not: it is
-    // the server's time-zone data, so the operator is shown the id and what an administrator must fix.
+    // Kept apart from OnAfterRenderAsync so it runs without a renderer (StateHasChanged needs one). The zone is read by
+    // the shared browser-zone read; a zone that cannot be read leaves the reason in its place, never another zone.
     private async Task ReadScheduleZoneAsync()
     {
-        string? id;
-        try
+        var reading = await BrowserTimeZone.ReadAsync(JS, Logger, "the Out of Office schedule", "Enable and Disable still work");
+        if (reading.Zone is not { } zone)
         {
-            id = await JS.InvokeAsync<string?>("getBrowserTimeZone");
-        }
-        catch (Exception ex)
-        {
-            scheduleZoneError = BrowserZoneUnread;
-            Logger.LogWarning(ex, "The browser did not report its time zone for the Out of Office schedule");
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            scheduleZoneError = BrowserZoneUnread;
-            Logger.LogWarning("The browser reported an empty time zone for the Out of Office schedule");
-            return;
-        }
-
-        TimeZoneInfo zone;
-        try
-        {
-            zone = TimeZoneInfo.FindSystemTimeZoneById(id);
-        }
-        catch (Exception ex)
-        {
-            scheduleZoneError = $"Your browser reports its time zone as '{id}', but this server cannot resolve that name, so a schedule "
-                + "cannot be set here, and reloading the page will not change that. An administrator must fix the server's time-zone "
-                + "data: .NET resolves these names through ICU, which must be present on the server and not switched off "
-                + "(invariant-globalization or NLS mode), with this zone in its data. Enable and Disable still work.";
-            Logger.LogWarning(ex, "This server cannot resolve the browser's time zone {ZoneId} for the Out of Office schedule", id);
+            scheduleZoneError = reading.Refusal;
             return;
         }
 
@@ -334,9 +302,6 @@
         endTime = now.AddDays(7);
         scheduleZone = zone;
     }
-
-    private const string BrowserZoneUnread = "Your browser's time zone could not be read, so a schedule cannot be set here: its times "
-        + "would name no moment. Enable and Disable still work; reload the page to try again.";
 
     private async Task HandleCheckKeyDown(KeyboardEventArgs e)
     {

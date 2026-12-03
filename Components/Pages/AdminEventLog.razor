@@ -539,7 +539,9 @@
     {
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
         var user = authState.User;
-        currentUser = user.Identity?.Name ?? "Unknown";
+        // Read best-effort: a name that cannot be read, or a blank one, is Unknown, and decides nothing about the page.
+        var openedBy = OperatorRecheck.NameOf(user);
+        currentUser = openedBy ?? "Unknown";
 
         var authResult = await AuthorizationService.AuthorizeAsync(user, "EventLog");
         if (!authResult.Succeeded)
@@ -548,7 +550,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(openedBy);
 
         hasUndoPermission = (await AuthorizationService.AuthorizeAsync(user, "UndoAuditedActions")).Succeeded;
 

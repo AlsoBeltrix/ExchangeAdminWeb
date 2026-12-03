@@ -38,6 +38,10 @@ public enum GraphModuleConfiguration
 /// </param>
 public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphClientFailure Failure, int SecretId, string? SecretIdField = null)
 {
+    /// <summary>What the administrator is told to check when the vault returns no secret for a configured Secret ID.</summary>
+    public const string CheckTheSecretIdAndItsReader =
+        "Verify this is the correct Secret ID and that the configured vault client can view it.";
+
     /// <summary>
     /// The client, or the refusal as an exception whose message tells the administrator which of the three went wrong.
     /// <paramref name="moduleName"/> is the module's display name, as the message names it.
@@ -47,7 +51,7 @@ public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphC
         GraphClientFailure.SecretIdNotSet =>
             $"{moduleName} module is not configured. Set {SecretIdField ?? GraphClientFactory.SecretIdFieldLabelOnOldVault} in Module Config.",
         GraphClientFailure.SecretNotReturned =>
-            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. {CheckTheSecretIdAndItsReader}",
         GraphClientFailure.ConfigurationUnreadable =>
             $"{moduleName} module's configuration could not be read, so nothing was sent and nothing was changed. Try again.",
         _ => "Graph API credentials incomplete in Secret Server.",

@@ -363,7 +363,7 @@ public sealed class DefenderEndpointDeviceService
         if (fields == null)
             throw new InvalidOperationException(
                 $"Cannot retrieve the Defender for Endpoint Devices app secret {secretId} from Secret Server. "
-                + "Verify this is the correct Secret ID and that the Delinea SDK client can view it.");
+                + GraphClientLookup.CheckTheSecretIdAndItsReader);
 
         var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
         var clientId = fields.GetValueOrDefault("Application ID") ?? "";

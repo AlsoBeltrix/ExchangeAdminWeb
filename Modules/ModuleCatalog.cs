@@ -91,6 +91,13 @@ public sealed class ModuleCatalog
     public static string DefaultValue(string moduleId, string key) =>
         Declared.Value.Single(m => m.Id == moduleId).ConfigFields.Single(f => f.Key == key).DefaultValue;
 
+    /// <summary>
+    /// The character a module's list setting is split and joined at, as its field declares it; null for a setting that holds
+    /// one value. Throws for a module or a setting the catalog does not declare.
+    /// </summary>
+    public static char? ListSeparator(string moduleId, string key) =>
+        Declared.Value.Single(m => m.Id == moduleId).ConfigFields.Single(f => f.Key == key).ListSeparator;
+
     /// <summary><see cref="DefaultValue"/> for a setting that holds a whole number.</summary>
     public static int DefaultInt(string moduleId, string key) =>
         int.Parse(DefaultValue(moduleId, key), System.Globalization.CultureInfo.InvariantCulture);
@@ -282,7 +289,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.1.5",
+            Version = "1.1.6",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -302,7 +309,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.9",
+            Version = "1.9.10",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -351,7 +358,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.11",
+            Version = "1.2.12",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -440,7 +447,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.35",
+            Version = "1.4.36",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -480,7 +487,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.22",
+            Version = "1.6.23",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -592,7 +599,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.14",
+            Version = "1.6.15",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
@@ -776,7 +783,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.24",
+            Version = "1.6.25",
             // One permission, no granular tier: the module reads and exports and mutates nothing.
             MainPermission = new(
                 "Access",
@@ -947,7 +954,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.14",
+            Version = "1.5.15",
             MainPermission = new(
                 "Access",
                 "EventLog",
