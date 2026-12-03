@@ -2331,6 +2331,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   with advice to change AD attributes; a partial message can say City/State/Country "were set" when none were
   sent. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2d-repairs`, worktree `d2dr`,
   `brief-d2d-repairs.md`, twelve items. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
+  (dh) RE-CHECK BATCH 2, FAMILY H STARTED - the last family: the admin pages (Admin Settings, Module Config,
+  Exchange Online Config; the Verify actions; the pool drain). One Opus agent, branch
+  `fix/recheck-before-write-2h`, worktree `d2h`, `brief-d2h.md`. Its one review (general; these are writes to
+  the app's own stores, so no narrow directory pass) after the merge. IN FLIGHT NOW, four agents: Emergency
+  Disable's repairs (`d2er`), Conference Rooms' repairs (`d2dr`), session check slice 3 (`sca3`), family H
+  (`d2h`).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
