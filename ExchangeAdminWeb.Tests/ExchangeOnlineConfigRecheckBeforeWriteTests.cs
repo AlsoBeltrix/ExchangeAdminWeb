@@ -176,6 +176,89 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal("10.0.0.9", Text(record, "ip"));
     }
 
+    // ---- every row of a save names the account its first ask read, with that account's address ------------------
+
+    public static TheoryData<string> Saves => ["SaveModuleStatus", "SaveExoConfig"];
+
+    private ExchangeOnlineConfigPage PageFor(string save) => save == "SaveModuleStatus" ? StatusToggled() : ConnectionEntered();
+
+    private string Shown(ExchangeOnlineConfigPage page) =>
+        SettingsPageHarness.Field<string?>(page, typeof(ExchangeOnlineConfigPage), "statusMessage") ?? "";
+
+    // The page opened under one account and the save clicked under another, who is allowed: the row names the account
+    // that clicked.
+    [Theory]
+    [MemberData(nameof(Saves))]
+    public async Task AnAllowedSave_ClickedUnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(string save)
+    {
+        var page = PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(ExchangeOnlineConfigPage));
+
+        await _h.RunAsync(page, save);
+
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account has its own: the row, allowed or refused, carries the address of the account
+    // that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData("SaveModuleStatus", true, false)]
+    [InlineData("SaveExoConfig", true, false)]
+    [InlineData("SaveModuleStatus", false, false)]
+    [InlineData("SaveExoConfig", false, false)]
+    [InlineData("SaveModuleStatus", false, true)]
+    [InlineData("SaveExoConfig", false, true)]
+    public async Task ASaveWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string save, bool allowed, bool readNoAccount)
+    {
+        var page = PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(ExchangeOnlineConfigPage), noCircuitAddress: true);
+        if (readNoAccount)
+            SettingsClickActorCases.SignInWithoutAnAccountSid(_h);
+        _h.AdminAllowed = allowed;
+
+        await _h.RunAsync(page, save);
+
+        Assert.Equal(allowed ? "Success" : "Failed", Text(Assert.Single(_h.AuditEvents()), "result"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The save's ask before the write refuses after the circuit came to hold yet another account: the refusal is recorded
+    // under the account that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(Saves))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string save)
+    {
+        var page = PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(ExchangeOnlineConfigPage), noCircuitAddress: true);
+        SettingsClickActorCases.AnotherAccountAfterTheFirstAsk(_h);
+
+        await _h.RunAsync(page, save);
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal(WriteRefusal.AccountChangedStep, Text(record, "refusedAt"));
+        Assert.Equal(AuthorizationRecheck.AccountChanged, Shown(page));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the save completes as it would have, nothing escapes the handler,
+    // and its row names no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(Saves))]
+    public async Task AnAccountWhoseNameThrows_SavesAsItWouldHave_AndNamesNoAccount(string save)
+    {
+        var page = PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(ExchangeOnlineConfigPage));
+        SettingsClickActorCases.SignInWithANameThatThrows(_h);
+
+        await _h.RunAsync(page, save);
+
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+        Assert.DoesNotContain("Failed to save", Shown(page));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), null, ClickActorCases.CircuitAddress);
+    }
+
     private ExchangeOnlineConfigPage StatusToggled()
     {
         var page = _h.OpenExchangeOnlineConfig();
