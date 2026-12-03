@@ -1027,6 +1027,10 @@ try {
         # a missing DB just means the first start has not happened yet.
         $configStorePathSetting = Get-ConfigStorePathSetting -PublishPath $PublishPath
         $configDbPath = Resolve-ConfigDbPath -PublishPath $PublishPath
+        # The file was read again here, after the publish, so the database it names now is checked
+        # again before it is backed up; the pool has not been asked to stop yet.
+        $backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configDbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+        if ($backupMirrorRefusal) { Write-Fail "$backupMirrorRefusal ($configPath changed while this run published.) Nothing was deployed." }
         if ($configStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $configDbPath)) {
             Write-Fail "ConfigStore:Path in $configPath names '$configDbPath' but no database exists there. The app will not start against a missing shared database (it never creates one). Fix the key, restore the file, or run tools\Move-ConfigDbToShared.ps1 to create the shared database. Nothing was deployed."
         }
@@ -1327,6 +1331,10 @@ try {
         # the app at it and the app never creates a configured database (cdt-9). A fresh install has no
         # key, so this cannot fire there.
         $configDbPath = Resolve-ConfigDbPath -PublishPath $servingFolder
+        # The file was read again here, after the publish, so the database it names now is checked
+        # again before it is backed up; the pool has not been asked to stop yet.
+        $backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configDbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+        if ($backupMirrorRefusal) { Write-Fail "$backupMirrorRefusal ($servingConfigPath changed while this run published.) Nothing was deployed." }
         if ($configStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $configDbPath)) {
             Write-Fail "ConfigStore:Path in $servingConfigPath names '$configDbPath' but no database exists there. The app will not start against a missing shared database (it never creates one). Fix the key, restore the file, or run tools\Move-ConfigDbToShared.ps1 to create the shared database. Nothing was deployed."
         }

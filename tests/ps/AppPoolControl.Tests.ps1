@@ -2480,6 +2480,8 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             Set-Item -Path function:Get-ConfigStorePathSetting -Value { $null }
             Set-Item -Path function:Resolve-ConfigDbPath -Value { $script:T.LiveDb }
             Set-Item -Path function:Test-IsSqliteConfigDbPresent -Value { param([string]$DbPath) Test-Path -LiteralPath $DbPath -PathType Leaf }
+            # The database here is outside prod's folder; the check that refuses one inside it is tested on its own.
+            Set-Item -Path function:Get-ConfigDbMirrorRefusal -Value { $null }
             # The helper's contract: $null when there is no database, else the file it wrote into
             # -DestDir, named for the timestamp.
             Set-Item -Path function:Backup-SqliteConfigDb -Value {

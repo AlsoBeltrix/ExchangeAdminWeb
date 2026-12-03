@@ -488,6 +488,14 @@ Invoke-RobocopyChecked -Description "Backing up prod publish folder" -RobocopyAr
 # integrity check (owner decision 2026-06-18).
 $prodConfigStorePathSetting = Get-ConfigStorePathSetting -PublishPath $prod
 $prodConfigDbPath = Resolve-ConfigDbPath -PublishPath $prod
+# The settings were read again here, after the folder backup, so the database they name now - and
+# with -CopyAppSettings the one dev's file names - is checked again before it is backed up. Prod's
+# pool has not been asked to stop yet, so this refusal leaves nothing to start.
+$backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $prodConfigDbPath -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+if (-not $backupMirrorRefusal -and $CopyAppSettings) {
+    $backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod -SettingsFolder $dev) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+}
+if ($backupMirrorRefusal) { Write-Fail "$backupMirrorRefusal (The settings changed while this run backed up prod's folder.) Nothing was promoted; prod's files are unchanged." }
 if ($prodConfigStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $prodConfigDbPath)) {
     Write-Fail "Prod's ConfigStore:Path names '$prodConfigDbPath' but no database exists there. Prod will not start against a missing shared database (the app never creates one). Fix the key or restore the file before promoting. Nothing was changed."
 }

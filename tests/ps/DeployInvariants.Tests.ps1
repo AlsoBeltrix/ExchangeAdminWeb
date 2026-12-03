@@ -1398,6 +1398,8 @@ Describe 'deploy.ps1' {
         $configDirs[0].Right.Extent.Text | Should -BeExactly 'Join-Path $servingFolder "config"' -Because 'the live configuration directory is the serving folder''s (cdt-44)'
 
         Import-Module (Join-Path $RepoRoot 'tools/SqliteConfigBackup.psm1') -Force
+        # The resolver the re-read database check is handed.
+        Import-Module (Join-Path $RepoRoot 'tools/AppPoolControl.psm1') -Force
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ('cdt44b_' + [guid]::NewGuid().ToString('N'))
         try {
             ${function:Write-Host} = { param([Parameter(Position = 0)]$Object, $ForegroundColor) $null = $Object, $ForegroundColor }
@@ -1919,6 +1921,8 @@ Describe 'deploy.ps1' {
         $region = ($branch[$from[0]..$to[0]] | ForEach-Object { $_.Extent.Text }) -join "`n"
 
         Import-Module (Join-Path $RepoRoot 'tools/SqliteConfigBackup.psm1') -Force
+        # The resolver the re-read database check is handed.
+        Import-Module (Join-Path $RepoRoot 'tools/AppPoolControl.psm1') -Force
         $root = Join-Path ([System.IO.Path]::GetTempPath()) ('cdt51b_' + [guid]::NewGuid().ToString('N'))
         try {
             ${function:Write-Host} = { param([Parameter(Position = 0)]$Object, $ForegroundColor) $null = $Object, $ForegroundColor }
@@ -3266,7 +3270,7 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         # assigned to a variable. Anything else - a method argument, a copy or write of any kind, a
         # string holding nothing but the path - fails. Nothing names a database backup as a source of
         # a copy or move either.
-        $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb')
+        $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb', 'Get-ConfigDbMirrorRefusal')
         $messages = @('Write-Host', 'Write-Warn', 'Write-Ok', 'Write-Plan', 'Write-Fail', 'Write-Step')
         $uses = @($s.Ast.FindAll({
                     param($n)
@@ -4260,6 +4264,45 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
         $null = $DevPath, $ProdPath, $BackupRoot, $Apply, $IUnderstandThisOverwritesProd
         { . $region 6>$null } | Should -Throw -ExpectedMessage "The config database '*App\data\live.db' is inside*Nothing was promoted; prod is unchanged."
         Test-Path -LiteralPath $BackupRoot | Should -BeFalse -Because 'a refused promotion writes nothing'
+    }
+
+    It 'the database path read last before the mirror - for the backup - is checked again, before the pool is asked to stop' {
+        $site = Join-Path $TestDrive 'reread site'
+        New-Item -ItemType Directory -Path $site -Force | Out-Null
+        # The settings as an administrator left them while the run published or backed up.
+        Set-Content -LiteralPath (Join-Path $site 'appsettings.json') -Value (@{ 'ConfigStore:Path' = (Join-Path $site 'data\live.db') } | ConvertTo-Json)
+        foreach ($case in @(
+                @{ Script = 'deploy.ps1'; Count = 2; Stop = 'Stop-AppPoolVerified'; Vars = @{ PublishPath = $site; servingFolder = $site; configPath = "$site\appsettings.json"; servingConfigPath = "$site\appsettings.json" }; Says = 'Nothing was deployed.' }
+                @{ Script = 'tools/promote-dev-to-prod.ps1'; Count = 1; Stop = 'Stop-AppPoolChecked'; Vars = @{ prod = $site; dev = $site; CopyAppSettings = $false }; Says = 'Nothing was promoted; prod''s files are unchanged.' })) {
+            $s = Get-ScriptUnderTest $case.Script
+            . ([scriptblock]::Create((Find-FunctionDefinition $s 'Write-Fail').Extent.Text))
+            $checks = @($s.Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$backupMirrorRefusal' -and $n.Right.Extent.Text -like 'Get-ConfigDbMirrorRefusal -DbPath $*ConfigDbPath *' }, $true))
+            $checks.Count | Should -Be $case.Count -Because "$($case.Script) re-reads the path once per mode"
+            foreach ($check in $checks) {
+                $block = @($check.Parent.Statements)
+                $at = [array]::IndexOf($block, $check)
+                $block[$at - 1].Extent.Text | Should -Match '^\$(prod)?[cC]onfigDbPath = Resolve-ConfigDbPath -PublishPath \$' -Because 'the check follows the read it checks'
+                $after = $s.Text.Substring($check.Extent.EndOffset)
+                $after.IndexOf('Backup-SqliteConfigDb -DbPath') | Should -BeLessThan $after.IndexOf($case.Stop) -Because 'the backup, and before it the check, come before the stop'
+                $after.IndexOf('Backup-SqliteConfigDb -DbPath') | Should -BeGreaterThan 0
+                $lifted = [scriptblock]::Create((@($block[$at - 1], $check) + @($block[($at + 1)..($block.Count - 1)] | Where-Object { $_.Extent.Text -like 'if (*$backupMirrorRefusal*' }) | ForEach-Object { $_.Extent.Text }) -join "`n")
+                foreach ($k in $case.Vars.Keys) { Set-Variable -Name $k -Value $case.Vars[$k] }
+                { . $lifted 6>$null } | Should -Throw -ExpectedMessage "The config database '$site\data\live.db' is inside '$site'*$($case.Says)" -Because "$($case.Script), line $($check.Extent.StartLineNumber)"
+                if ($case.Script -like '*promote*') {
+                    # Prod's own settings now name a safe database; dev's, which -CopyAppSettings installs, do not.
+                    $devSide = Join-Path $TestDrive 'reread dev'
+                    New-Item -ItemType Directory -Path $devSide -Force | Out-Null
+                    Copy-Item -LiteralPath (Join-Path $site 'appsettings.json') -Destination (Join-Path $devSide 'appsettings.json') -Force
+                    Set-Content -LiteralPath (Join-Path $site 'appsettings.json') -Value (@{ 'ConfigStore:Path' = (Join-Path $TestDrive 'shared\live.db') } | ConvertTo-Json)
+                    $dev = $devSide
+                    $CopyAppSettings = $false
+                    { . $lifted 6>$null } | Should -Not -Throw
+                    $CopyAppSettings = $true
+                    $null = $dev, $CopyAppSettings
+                    { . $lifted 6>$null } | Should -Throw -ExpectedMessage "The config database '$site\data\live.db' is inside '$site'*$($case.Says)" -Because 'with -CopyAppSettings dev''s settings are checked again too'
+                }
+            }
+        }
     }
 
     It 'with -CopyAppSettings the promotion also refuses the database dev''s settings will name in prod, before its first write' {
