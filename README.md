@@ -3100,9 +3100,11 @@ All operations are logged as JSON Lines (.jsonl). Business audit records and dia
 share one root: see [Shared log root](#shared-log-root-dev-and-prod-on-one-server).)
 
 **Common audit fields:** `eventType`, `operationId`, `ts`, `user`, `ip`, `action`, `category`, `result`, `ticket`.
-`user` is the account whose click the row records, as that click's permission check read it - a click refused at its
-first check included - or `Unknown` when no signed-in account could be read; `ip` is the address of the browser session
-the click was made in, and the account's last known address only when that session has none.
+Every row, mail and alert a click causes - its refusals, its writes, its failures - names in `user` the account that
+click's first permission check read, or `Unknown` when it read none, and carries in `ip` that account's address: the
+browser session's own, or, when the session has none, the address last seen for that account. A queued job's rows name
+the job's owner; a row no click's check stands behind (a page opened, a search, a ticket refused before the check) names the account
+that opened the page.
 
 **Category-specific fields:**
 - MailboxPermission: `target`, `affectedUser`, `permissionType`, `autoMapping`
