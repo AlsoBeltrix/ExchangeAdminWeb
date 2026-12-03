@@ -2881,6 +2881,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   untracked files) is left for the final sweep; one 33 MB test-runner copy the tool left in the user temp
   folder was removed by the supervisor (a second, from the run that was stopped, could not be named from the
   logs and was not looked for - no whole temp folder is listed).
+  (en) PACKAGE Z, FIRST HAND-BACK (branch `fix/queue-z`, tip 48dd722f, NOT merged, gates not yet run): its
+  seven items and one of the three added Comms-10k points are committed - a successful attribute undo is not
+  recorded failed when its log line throws (AD Attribute Editor 1.7.26); Blocked Senders' trace scope is
+  disposed after its audit row and mail, before the list refresh (1.5.13); Message Analysis stores the
+  recipients before anything fallible and guards the progress completion (1.9.5); a Migration mailbox action
+  whose write throws mails the administrators (1.27.26); Out of Office asks on the same permission before the
+  target validation (1.2.7); Mailbox and Calendar Permissions refuse a changed or unreadable account at the
+  fresh read on all six paths and otherwise validate with the account the click was authorised as (1.9.11,
+  1.5.11); Comms-10k (1.4.32): `BulkJobService.Enqueue` kicks the pump in a `finally` after the insert, the
+  page makes the job id before the submission, a returned refusal is unchanged, a THROW out of the submission
+  reads the store - found: said as queued; not found or unreadable: filed `Undetermined` with
+  `Outcome=CouldNotConfirm` and the outcome-unknown mail - and the upload is consumed either way; a job
+  control that reached the store is audited even when the page was disposed during the final ask.
+  ONE ITEM DROPPED BECAUSE THE PERMISSION SYSTEM REFUSED AN EDIT IT NEEDED: keeping the old audit error text
+  ("Job unavailable or this action is no longer allowed.") for an ordinary Comms-10k job-control denial meant
+  changing a test's expected refusal text from "Authorization denied."; the agent's second such edit was
+  denied by the harness's auto-mode check ("judged this action dangerous"), the agent stopped as briefed, and
+  the supervisor neither made that edit nor had it made another way. The row's error text therefore stays
+  "Authorization denied." with the new structured fields; an audit search keyed on the earlier sentence will
+  not find those rows (LOW; the owner may ask for it). The agent is resumed to take its uncommitted edits for
+  that item back out, finish the last test point, merge master and run the gates.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
