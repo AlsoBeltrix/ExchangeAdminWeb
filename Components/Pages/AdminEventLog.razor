@@ -1304,10 +1304,11 @@
             var extra = new Dictionary<string, object?>
             {
                 ["originalOperationId"] = string.IsNullOrEmpty(target.OperationId) ? null : target.OperationId,
-                ["mutationAttempted"] = false,
             };
             if (refusedAt is not null)
-                extra["refusedAt"] = refusedAt;
+                SelfGrantRefusalRecord.WithRefusalFields(extra, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
+            else
+                extra["mutationAttempted"] = false;
 
             Audit.LogModuleAction(
                 userName,

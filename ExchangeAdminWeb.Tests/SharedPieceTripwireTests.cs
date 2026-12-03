@@ -158,8 +158,6 @@ public sealed class SharedPieceTripwireTests
             homes: ["Services/SelfGrantRefusalRecord.cs"],
             allowed:
             [
-                new("Components/Pages/AdminEventLog.razor", 1,
-                    $"an extra key first, the two fields in the other order, and no step on some rows; waits on the same ruling ({RefusalSurvey} row 16)"),
                 new("Components/Pages/GroupManagement.razor", 3,
                     $"member keys or the batch's own keys precede the two fields in the same dictionary; waits on the same ruling ({RefusalSurvey} rows 17 to 19)"),
                 new("Services/ADAttributeEditorUndoService.cs", 1,
