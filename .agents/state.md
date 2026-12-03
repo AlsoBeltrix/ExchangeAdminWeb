@@ -462,6 +462,12 @@ follow it, and item 1's whole text follows the list because the list points to i
      group nesting check, the protected-user entry check and the room-list binding. THE CHOICE, when he wants
      it: have that plan written, or leave the searches as they have always been.
 
+  Found 2026-12-03, to be said WITH item 2 when it is put (not a question of its own): after a failed copy,
+  `deploy.ps1` (dev), the generic installer and the one-time cutover script each end with the pool they
+  stopped NOT started (section 5, "Scripts that can leave a stopped pool"). The owner's ruling "prod is always
+  started" is applied to the promotion, which rolls back; these three have no rollback, so starting the pool
+  would serve a half-copied folder - which is what item 2 is about.
+
 Item 1 whole, verbatim from entry (dk) (review findings 4, 5, 6 and 8 of session-check slice 3 wait for it;
 nothing is built for them yet):
 
@@ -834,6 +840,15 @@ Documents, tests and tooling:
 Review coverage: every repair round since the 2026-12-01 spend rule merged on gates and guard proofs and is
 recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) is running. The blind review of the phase
 3 merges since `e359aa12` (2026-11-12) has no recorded result (`unverified`).
+
+- Scripts that can leave a stopped pool (read, not run, by the promotion-fix agent 2026-12-03 at `9b2ddc83`;
+  `unverified` by the supervisor line by line): `deploy.ps1`, upgrade and fresh paths - a stop that times out
+  or is not confirmed throws before the `try` (near 1067 / 1416), and a mirror that fails or cannot be
+  launched skips the start by design (near 1097 / 1447, `finally` near 1151 / 1520). `deploy.ps1` is aimed at
+  dev by `tools/deploy-pipeline.ps1 -Dev`; `-Prod` runs only the promotion.
+  `tools/Install-ExchangeAdminWeb.ps1` - the same two shapes (near 1303 to 1344, "deliberately LEFT STOPPED").
+  `tools/Move-ConfigDbToShared.ps1` (the one-time cutover) - a failure after an `appsettings.json` was touched
+  restarts neither pool, and it has no `finally` (near 852 to 939). None changed; belongs with owner decision 2.
 
 ### 6. The vault move (old Secret Server to the Delinea Platform)
 
