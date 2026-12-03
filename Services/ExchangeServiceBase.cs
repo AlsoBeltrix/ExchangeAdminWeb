@@ -117,7 +117,7 @@ public abstract class ExchangeServiceBase
                     tracker.HasRetriablePrecheckError = true;
                 }
 
-                _logger.LogError(ex, "Exchange operation failed: {Message}", primary);
+                AuthorizationRecheck.Report(() => _logger.LogError(ex, "Exchange operation failed: {Message}", primary));
                 result = PermissionResult.Fail(primary, detail);
             }
             finally

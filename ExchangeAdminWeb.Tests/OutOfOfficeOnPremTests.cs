@@ -61,8 +61,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         .Build();
 
     /// <summary>The service with its on-premises credential lookup and connect replaced, each counted.</summary>
-    private sealed class Service(ExchangeWriteHarness h, bool serverSet = true)
-        : OutOfOfficeService(h.Pool, null!, NullLogger<OutOfOfficeService>.Instance, Configuration(serverSet), null!, h.Trace)
+    private sealed class Service(ExchangeWriteHarness h, bool serverSet = true, ILogger<OutOfOfficeService>? logger = null)
+        : OutOfOfficeService(h.Pool, null!, logger ?? NullLogger<OutOfOfficeService>.Instance, Configuration(serverSet), null!, h.Trace)
     {
         public int Connects;
         public int CredentialLookups;
@@ -649,6 +649,51 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.StartsWith($"Whether the auto-reply of {CloudAddress} was changed could not be confirmed:", write.Result.Message, StringComparison.Ordinal);
         Assert.EndsWith("Check its auto-reply before trying again.", write.Result.Message, StringComparison.Ordinal);
         Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    // The cloud command's answer is lost, and the service's logger throws on the line that records the failure - in words
+    // that name the pre-flight error, as a failing provider's may. The log line is best-effort, so the pool reads the
+    // write's own failure and does not send it again; and were the write sent again and refused, the change would still be
+    // one whose outcome is not known, never a plain failure. A second attempt here is answered with Exchange's refusal.
+    [Fact]
+    public async Task ACloudWriteWhoseAnswerIsLost_WithALoggerThatThrowsOnTheFailure_IsNeverAPlainFailure_AndIsSentOnce()
+    {
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] =
+            new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+        var sends = 0;
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxAutoReplyConfiguration" && ++sends == 2)
+                _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.Refused("The auto-reply could not be saved.");
+        };
+
+        var write = await new Service(_h, logger: new FailureLineThrowingLogger())
+            .SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline, WriteAuthorityStandIn.Allowing());
+
+        Assert.False(write.Result.Success);
+        Assert.True(write.Result.Unconfirmed, write.Result.Message);
+        Assert.True(write.Sent);
+        Assert.StartsWith($"Whether the auto-reply of {CloudAddress} was changed could not be confirmed:", write.Result.Message, StringComparison.Ordinal);
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+    }
+
+    /// <summary>A logging provider that fails on the first Exchange operation failure line it is given, in the pre-flight error's words.</summary>
+    private sealed class FailureLineThrowingLogger : ILogger<OutOfOfficeService>
+    {
+        private int _failureLines;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (formatter(state, exception).StartsWith("Exchange operation failed", StringComparison.Ordinal)
+                && Interlocked.Increment(ref _failureLines) == 1)
+            {
+                throw new InvalidOperationException("You must call Connect-ExchangeOnline before calling any other cmdlet.");
+            }
+        }
     }
 
     // Exchange Online answered the command with an error - its own refusal, whatever its words: a failed change that

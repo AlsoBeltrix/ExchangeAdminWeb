@@ -494,15 +494,15 @@ public class OutOfOfficeService : ExchangeServiceBase
     private async Task<OutOfOfficeWrite> SetCloudAsync(string shown, ValidatedMailbox mailbox, AutoReplyChange change, WriteAuthority? authority)
     {
         var submission = new PermissionWriteSubmission();
-        var answerLost = false;
-        var anAnswerWasLost = false; // on any attempt: a retry refused after it does not make the change one that was not made
+        // On any attempt: what a later attempt answers - a refusal of the operator, or Exchange's - does not make a change
+        // whose answer was lost one that was not made. Only a later attempt that is confirmed settles it.
+        var anAnswerWasLost = false;
         var recheck = new CommandRecheck(authority, _logger, AutoReplyWrite);
         PermissionResult result;
         try
         {
             result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
             {
-                answerLost = false; // each attempt reads its own failure
                 ps.AddCommand("Set-MailboxAutoReplyConfiguration")
                   .AddParameter("Identity", mailbox.Identity);
                 foreach (var (name, value) in change.Parameters())
@@ -516,7 +516,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                 }
                 catch (Exception ex) when (OutcomeUnknown(ex, tracker))
                 {
-                    answerLost = anAnswerWasLost = true;
+                    anAnswerWasLost = true;
                     throw;
                 }
             }, () => (Written(shown, change.State, ""), (string?)null), allowRetry: true, beforeFirstCommand: recheck));
@@ -527,9 +527,8 @@ public class OutOfOfficeService : ExchangeServiceBase
             return NotSent($"The auto-reply of {shown} was not changed: {Cause(ex.InnerException ?? ex)}. {NothingWritten}");
         }
 
-        // The last attempt's re-check refused, before its command was built: that attempt sent nothing. The pool runs a
-        // write again only after an error that shows its command never ran, so the refusal is the outcome - unless an
-        // earlier attempt's answer was lost, when what that attempt did is still not known.
+        // The last attempt's re-check refused, before its command was built: that attempt sent nothing. The refusal is the
+        // outcome - unless an earlier attempt's answer was lost, when what that attempt did is still not known.
         if (recheck.Refusal is { } refusal)
         {
             if (!anAnswerWasLost)
@@ -541,7 +540,7 @@ public class OutOfOfficeService : ExchangeServiceBase
                 Sent: true);
         }
 
-        if (result.Success || !answerLost)
+        if (result.Success || !anAnswerWasLost)
             return new OutOfOfficeWrite(result, Sent: submission.Submitted);
 
         return new OutOfOfficeWrite(NotConfirmed(
