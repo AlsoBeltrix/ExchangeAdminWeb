@@ -58,6 +58,12 @@ public sealed class MembershipDirectoryStandIn
 
     public string CallerDn { get; } = "CN=Owner,OU=Users,DC=contoso,DC=test";
 
+    /// <summary>
+    /// Other accounts a read of the caller finds, by SID, each with its own distinguished name. No DACL grants them
+    /// member-write: they are accounts that exist in the directory and hold no right on its groups.
+    /// </summary>
+    public Dictionary<string, string> OtherAccounts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The locator's failure, as its command's error; null, the default, names <see cref="Controller"/>.</summary>
     public string? LocatorFailure { get; set; }
 
@@ -314,6 +320,7 @@ public sealed class MembershipDirectoryStandIn
             [CmdletBinding()] param($Identity, $Credential, $Server)
             $global:Dir.Record('{{CallerReadCall}}', $Server)
             if ("$Identity" -eq $global:Dir.CallerSid) { [pscustomobject]@{ DistinguishedName = $global:Dir.CallerDn } }
+            elseif ($global:Dir.OtherAccounts.ContainsKey("$Identity")) { [pscustomobject]@{ DistinguishedName = $global:Dir.OtherAccounts["$Identity"] } }
             """));
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADObject", $$"""
             [CmdletBinding()] param($Identity, $LDAPFilter, $SearchBase, $SearchScope, $Credential, $Server, $Properties)

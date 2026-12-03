@@ -460,7 +460,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.14.15",
+            Version = "1.14.16",
             MainPermission = new(
                 "Access",
                 "SelfServiceGroups",

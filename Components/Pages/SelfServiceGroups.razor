@@ -469,6 +469,11 @@
 
     private bool authChecked;
     private string? callerSid;
+
+    // A click whose checked account carries no usable SID writes nothing: refused in the words for a caller that cannot
+    // be identified.
+    private static readonly WriteRefusal CallerUnidentified = new(
+        "Your Windows identity could not be determined. Sign out and back in, then try again.", WriteRefusal.AuthorizationStep, "Caller SID unavailable");
     /// <summary>The caller's group SIDs, for DACL evaluation against the whole token (audit A4).</summary>
     private IReadOnlyCollection<string> callerGroupSids = Array.Empty<string>();
     /// <summary>Deny-only memberships: they make a Deny apply, and can never grant (aud-a4b).</summary>
@@ -766,11 +771,15 @@
             }
             if (!firstAsk.Granted)
                 return await RefusedRowAsync(actor, actorAddress, action, group, member.DisplayName, changeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", memberLabel);
+            // The write is decided on the account this ask read - its own SID with its own groups - never on the SID the
+            // page was opened under, which may be another account's.
+            if (SelfServiceGroupService.WriterSidOf(firstAsk.Operator) is not { } writerSid)
+                return await RefusedRowAsync(actor, actorAddress, action, group, member.DisplayName, changeExtra, CallerUnidentified, sendAdminEmail, "Member Removed", memberLabel);
 
             // The row's own DN rides along with its GUID: the service resolves the member in the
             // domain that DN names, which is the only way a cross-domain nested group resolves at
             // all (2026-09-02). The GUID stays the identity that is acted on.
-            var outcome = await GroupService.RemoveListedMemberAsync(callerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission);
+            var outcome = await GroupService.RemoveListedMemberAsync(writerSid, group.ObjectGuid, member.ObjectGuid, firstAsk.Operator, member.DistinguishedName, permission);
             if (outcome.Result.RecheckRefusal is { } refusal)
                 return await RefusedRowAsync(actor, actorAddress, action, group, member.DisplayName, changeExtra, refusal, sendAdminEmail, "Member Removed", memberLabel);
 
@@ -1156,8 +1165,10 @@
             }
             if (!firstAsk.Granted)
                 return await RefusedRowAsync(actor, actorAddress, action, group, member, changeExtra, firstAsk.Refusal, sendAdminEmail, mailField, member);
+            if (SelfServiceGroupService.WriterSidOf(firstAsk.Operator) is not { } writerSid)
+                return await RefusedRowAsync(actor, actorAddress, action, group, member, changeExtra, CallerUnidentified, sendAdminEmail, mailField, member);
 
-            var outcome = await GroupService.ChangeMemberAsync(callerSid, group.ObjectGuid, member, operation, firstAsk.Operator, permission);
+            var outcome = await GroupService.ChangeMemberAsync(writerSid, group.ObjectGuid, member, operation, firstAsk.Operator, permission);
             if (outcome.Result.RecheckRefusal is { } refusal)
                 return await RefusedRowAsync(actor, actorAddress, action, group, member, changeExtra, refusal, sendAdminEmail, mailField, member);
 
