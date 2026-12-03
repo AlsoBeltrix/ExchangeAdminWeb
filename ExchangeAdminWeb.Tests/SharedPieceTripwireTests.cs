@@ -398,6 +398,25 @@ public sealed class SharedPieceTripwireTests
     }
 
     [Fact]
+    public void NoPage_TakesAnAuditAddressByUserNameAlone()
+    {
+        // A row's address is the browser session's own (ClientInfo.IpAddress, set when the circuit opened); the cache keyed
+        // by user name may stand only as its fallback, for a circuit that opened with no address. Any mention of the
+        // by-name lookup on a page - a call, a method group, a call spelled over several lines - counts, unless it is the
+        // last term of that one expression. The expression's own shape is checked as the scan reads it.
+        var fallback = new Regex(@"ClientInfo\s*\.\s*IpAddress\s*!=\s*""Unknown""\s*\?\s*ClientInfo\s*\.\s*IpAddress\s*:\s*ClientInfo\s*\.\s*GetIpForUser\s*\(");
+        Assert.Matches(fallback, "clientIpAddress = ClientInfo.IpAddress != \"Unknown\"\n    ? ClientInfo.IpAddress\n    : ClientInfo.GetIpForUser(currentUser);");
+
+        AssertNoCopy(
+            new Regex(@"(?<!ClientInfo\s*\.\s*IpAddress\s*!=\s*""Unknown""\s*\?\s*ClientInfo\s*\.\s*IpAddress\s*:\s*ClientInfo\s*\.\s*)\bGetIpForUser\b"),
+            "an audit address looked up by user name without first taking the circuit's own address",
+            "ClientInfo.IpAddress != \"Unknown\" ? ClientInfo.IpAddress : ClientInfo.GetIpForUser(currentUser), the circuit's address with the by-name cache only as its fallback (Services/ClientInfoService.cs)",
+            homes: ["Services/ClientInfoService.cs"],
+            allowed: [],
+            scope: InComponents);
+    }
+
+    [Fact]
     public void NoAdministratorMail_IsSentInTheMailboxShape()
     {
         // The mailbox-shaped administrator mail took the target, the user and the permission as three strings between
