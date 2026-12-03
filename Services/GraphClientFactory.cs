@@ -47,7 +47,7 @@ public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphC
         GraphClientFailure.SecretIdNotSet =>
             $"{moduleName} module is not configured. Set {SecretIdField ?? GraphClientFactory.SecretIdFieldLabelOnOldVault} in Module Config.",
         GraphClientFailure.SecretNotReturned =>
-            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
         GraphClientFailure.ConfigurationUnreadable =>
             $"{moduleName} module's configuration could not be read, so nothing was sent and nothing was changed. Try again.",
         _ => "Graph API credentials incomplete in Secret Server.",
