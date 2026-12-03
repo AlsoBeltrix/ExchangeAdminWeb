@@ -1211,6 +1211,29 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.EndsWith("\n" + ReportPointer, detail, StringComparison.Ordinal);
     }
 
+    // A run whose only rows not done are rows whose outcome is unknown is mailed NOT CONFIRMED under the run's own action;
+    // the failed run beside an unknown row above stays FAILED, its action marked.
+    [Theory]
+    [MemberData(nameof(EveryModuleAndDirection))]
+    public async Task ThePage_MailsARunWhoseOnlyRowsNotDoneAreUnknown_AsNotConfirmed_UnderItsOwnAction(bool mailbox, bool grant)
+    {
+        _h.OnPremTransportFailures[Write(mailbox, grant)] = "The stand-in session was lost.";
+
+        var (bulk, banner, _) = await ProcessBulkOnThePage(mailbox, grant, (_, _) => true, Csv(mailbox, CloudBox, OnPremBox));
+
+        Assert.Null(banner);
+        Assert.NotNull(bulk);
+        Assert.Equal(1, bulk.FailedCount);
+        var action = mailbox ? (grant ? "BulkAdd" : "BulkRemove") : (grant ? "BulkSetCalendar" : "BulkRemoveCalendar");
+        var mail = Assert.Single(_email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendAdminNotificationAsync").GetArguments();
+        Assert.Equal([ExchangeWriteHarness.OperatorLogonName, Ip, action, false, Ticket], mail.Take(5));
+        Assert.Equal([bulk.AdminMailDetail(), true], mail.Skip(6));
+        Assert.Contains($"\nUNCONFIRMED - data row 2: {OnPremBox} / {Trustee} (", (string)mail[6]!, StringComparison.Ordinal);
+        var (subject, _) = EmailService.ModuleNotificationMail(ExchangeWriteHarness.OperatorLogonName, Ip, (string)mail[2]!, (bool)mail[3]!, Ticket,
+            (IReadOnlyDictionary<string, string>)mail[5]!, (string?)mail[6], (bool)mail[7]!);
+        Assert.Equal($"[Admin] {action} - NOT CONFIRMED - Ticket #{Ticket}", subject);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

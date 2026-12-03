@@ -517,7 +517,8 @@ What a run does, row by row:
   failed and lists each failed row: its data row number, target, user, right and reason, and for a Send As on a
   synced mailbox what became of each side (for example "Exchange Online: granted and confirmed; on-premises:
   FAILED"). A row whose outcome is unknown - its change was sent and the write's answer never came back - is listed first
-  and marked UNCONFIRMED, and the email's action then ends `_UNCONFIRMED`, as a single change's does. To keep it
+  and marked UNCONFIRMED. A run whose only rows not done are such rows is mailed NOT CONFIRMED; with a failed row beside
+  them it is mailed FAILED and its action ends `_UNCONFIRMED`, as a single change's is. To keep it
   one email for a file of any size, at most 25 failed rows are listed and a reason is cut at 600 characters; the
   rest are counted, and the email points to the page's Download Full Report and the audit log, which have every row.
   "data row N" is the row's place among the rows of data - the header line is not counted, and a blank line is
@@ -3160,7 +3161,8 @@ filed `Failed`, but its shape differs by page. The shapes in use today:
    DHCP Authorization, Named Locations, M365 Groups, AD Group Management, Self-Service Groups, MFA Reset, Intune Devices
    and Risky Users.
 6. The outcome in the action name - `_PARTIAL` (some rights applied) and `_UNCONFIRMED` (administrator notification of
-   an `Undetermined` change) on Mailbox Permissions.
+   a change or CSV run in which an outcome not known sits beside a failure; one with only outcomes not known is mailed
+   NOT CONFIRMED under its own action) on Mailbox Permissions.
 
 To find every refusal, search for `refusedAt=*` OR `action="*_Denied"` OR `action="*_Refused"`; shape 5 is told apart
 from a failed write only by its `error` text. Unifying these shapes would change what existing Splunk searches match,
@@ -3289,11 +3291,17 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
 **Admin Notifications (always sent):**
 - Every permission operation (success or failure)
 - Includes full details: who, what, when, IP address, ticket number
-- Every administrator mail has one shape: a subject `[Admin] <action> - <outcome> - Ticket #<ticket>`, the action as
-  its heading, and rows named for what they hold (Migration: Mailbox, Batch, CSV File, Eligibility, Mailboxes, Options,
-  Succeeded; Out of Office: Mailbox). Mailbox and Calendar Permissions send Target Mailbox, Affected User and Permission
-  Type (for a CSV run: "Bulk Operation", the file and its row count); a change whose outcome is not known is sent as
-  `<action>_UNCONFIRMED` under FAILED
+- Every operation notification has one shape: a subject `[Admin] <action> - <outcome> - Ticket #<ticket>`, where the
+  outcome is SUCCESS, FAILED or NOT CONFIRMED, the action as its heading, and rows named for what they hold (Migration:
+  Mailbox, Batch, CSV File, Eligibility, Mailboxes, Options, Succeeded; Out of Office: Mailbox). Mailbox and Calendar
+  Permissions send Target Mailbox, Affected User and Permission Type (for a CSV run: "Bulk Operation", the file and its
+  row count). A change or run whose only outcomes not done are not known is NOT CONFIRMED under its own action; one with
+  a failure beside them is FAILED as `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a
+  right as already as asked adds a Changes row: "No change was made" when that is every right, otherwise which rights
+  were changed and which were not
+- One administrator mail keeps its own subject: the Send As follow-up, sent when only one side of a Send As change on a
+  synced mailbox is settled, begins `[Exchange Admin] FOLLOW-UP - Send As` and names the side still owed. An inbox rule
+  for administrator mail needs both prefixes
 
 **User Notifications (optional):**
 - Set `NotifyUsersOnPermissionGrant: true` to enable

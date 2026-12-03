@@ -14,6 +14,9 @@ public enum GraphClientFailure
 
     /// <summary>The secret was read and is short of Tenant ID, Application ID or Client Secret.</summary>
     SecretIncomplete,
+
+    /// <summary>The module's configuration could not be read, so whether a Secret ID is set is not known.</summary>
+    ConfigurationUnreadable,
 }
 
 /// <summary>What one read of a module's configuration says of its Graph Secret ID.</summary>
@@ -44,7 +47,9 @@ public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphC
         GraphClientFailure.SecretIdNotSet =>
             $"{moduleName} module is not configured. Set {SecretIdField ?? GraphClientFactory.SecretIdFieldLabelOnOldVault} in Module Config.",
         GraphClientFailure.SecretNotReturned =>
-            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+        GraphClientFailure.ConfigurationUnreadable =>
+            $"{moduleName} module's configuration could not be read, so nothing was sent and nothing was changed. Try again.",
         _ => "Graph API credentials incomplete in Secret Server.",
     });
 }
@@ -94,7 +99,10 @@ public sealed class GraphClientFactory
 
     public async Task<GraphClientLookup> GetClientAsync(string moduleId)
     {
-        if (_moduleConfig.GetSecretId(moduleId, SecretIdConfigKey) is not { } secretId)
+        // One read that says when it failed: a configuration that cannot be read is not one with no Secret ID set.
+        if (!_moduleConfig.TryGetModuleConfig(moduleId, out var values))
+            return new GraphClientLookup(null, GraphClientFailure.ConfigurationUnreadable, 0);
+        if (_moduleConfig.GetSecretId(values, SecretIdConfigKey) is not { } secretId)
             return new GraphClientLookup(null, GraphClientFailure.SecretIdNotSet, 0, SecretIdFieldLabel);
 
         var fields = await _delineaService.GetSecretFieldsAsync(secretId);
