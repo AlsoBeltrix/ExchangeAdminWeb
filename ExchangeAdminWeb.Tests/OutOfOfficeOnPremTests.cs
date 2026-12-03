@@ -1038,6 +1038,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         SetProperty(page, "Servicers", Servicers());
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", ExchangeWriteHarness.OperatorLogonName);
         SetField(page, "clientIpAddress", "10.0.0.5");
         SetField(page, "setEmail", Typed);

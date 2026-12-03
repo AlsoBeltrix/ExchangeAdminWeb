@@ -465,6 +465,11 @@
         // There is still exactly one Complete in source order, in the finally, so the registry's
         // condition 3 reads what it read before. The refusal now completes the activity as the
         // non-success it is, carrying its reason, instead of being ended silently by the using.
+        //
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             // The ticket is checked here, behind the button as well as on it. A refusal comes before anything is read
@@ -496,14 +501,14 @@
 
             // A refusal with nothing sent: shown and recorded by what refused, the same way wherever it is asked, and
             // mailed to no one. Its row says where it was refused, that nothing was attempted and, for one found after
-            // the first check had passed, that it was found at a re-check. A refusal at the click's first ask names the
-            // account that ask read, not the one that opened the page.
-            void RefusePermission(WriteRefusal refusal, string? refusedAccount = null)
+            // the first check had passed, that it was found at a re-check. Every refusal names the account the click's
+            // first ask read, not the one that opened the page, nor one a later ask read.
+            void RefusePermission(WriteRefusal refusal)
             {
                 setResult = PermissionResult.Fail(refusal.Message);
                 try
                 {
-                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress,
+                    Audit.LogModuleAction(actor, actorAddress,
                         "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception ex)
@@ -516,15 +521,16 @@
             // auto-replies is refused before the target check below looks the mailbox up on their behalf and tells them
             // whether it is protected. Refused here, it is the same refusal the ask after the target check gives.
             var askBeforeTheLookup = await permission.AskOperatorAsync();
+            actor = askBeforeTheLookup.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(askBeforeTheLookup.AccountRead);
             if (!askBeforeTheLookup.Granted && askBeforeTheLookup.Refusal.CouldNotBeMade)
             {
-                RefusePermission(askBeforeTheLookup.Refusal, askBeforeTheLookup.AccountRead ?? "Unknown");
+                RefusePermission(askBeforeTheLookup.Refusal);
                 return;
             }
             if (!askBeforeTheLookup.Granted)
             {
-                RefusePermission(askBeforeTheLookup.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" },
-                    askBeforeTheLookup.AccountRead ?? "Unknown");
+                RefusePermission(askBeforeTheLookup.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" });
                 return;
             }
 
@@ -559,7 +565,9 @@
                 return;
             }
 
-            currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows and the mails name the account this ask read
+            // The page's own account from now on is the one the click's first ask read, for a row written without a click's actor.
+            if (askBeforeTheLookup.AccountRead is { Length: > 0 } read)
+                currentUser = read;
 
             servicedNote = protectedValidation.ServicedNote;
             var protectedError = protectedValidation.Error;
@@ -568,7 +576,7 @@
                 setResult = PermissionResult.Fail(protectedError);
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                    Audit.LogModuleAction(actor, actorAddress,
                         "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, protectedError);
                 }
                 catch (Exception ex)
@@ -595,7 +603,7 @@
                 setResult = PermissionResult.Fail(locationRefusal);
                 try
                 {
-                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                    Audit.LogModuleAction(actor, actorAddress,
                         "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, locationRefusal,
                         SelfGrantRefusalRecord.RefusalExtra(protectedValidation.Mailbox is null
                             ? ExchangeServiceBase.MailboxIdentityRefusalStep
@@ -698,7 +706,7 @@
             try
             {
                 // A write whose outcome is unknown is filed Undetermined: neither a success nor a failed change.
-                Audit.LogModuleAction(currentUser, clientIpAddress,
+                Audit.LogModuleAction(actor, actorAddress,
                     action, "OutOfOffice", target, setResult.Success, request.Ticket,
                     setResult.Success ? null : setResult.Message,
                     ConferenceRoomService.WithUndetermined(extra, setResult.Unconfirmed));
@@ -714,7 +722,7 @@
             {
                 var mailAction = side + (request.State == "Disabled" ? "DisableOutOfOffice" : $"SetOutOfOffice_{request.State}");
                 await Email.SendAdminNotificationAsync(
-                    currentUser, clientIpAddress,
+                    actor, actorAddress,
                     setResult.Unconfirmed ? mailAction + PermissionChangeNotifier.UnconfirmedSuffix
                         : write.InPlace is not null ? mailAction + OutOfOfficeService.PartialSuffix
                         : mailAction,
@@ -746,7 +754,7 @@
                     // The captured request, not a two-way "enabled"/"disabled" word - a
                     // Scheduled write is reported to the mailbox owner as scheduled, with its window.
                     await Email.SendOofNotificationAsync(
-                        ownerAddress!, currentUser, ownerNotice);
+                        ownerAddress!, actor, ownerNotice);
                 }
                 catch (Exception ex)
                 {
@@ -759,7 +767,7 @@
             setResult = PermissionResult.Fail(ex.Message);
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress,
+                Audit.LogModuleAction(actor, actorAddress,
                     request.State == "Disabled" ? "OutOfOffice_Disable" : "OutOfOffice_Set",
                     "OutOfOffice", target, false, request.Ticket, ex.Message,
                     new Dictionary<string, object?> { ["newState"] = request.State });
