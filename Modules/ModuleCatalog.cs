@@ -947,7 +947,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.12",
+            Version = "1.5.13",
             MainPermission = new(
                 "Access",
                 "EventLog",

@@ -44,7 +44,8 @@ public class PageAuthorizationRecheckTests
 
         // Its answer is used, not discarded: a refusal ends the handler before the module is called, and the answer
         // names the operator - read afresh - the module is called for.
-        Assert.Matches(new Regex(@"var allowed = await permission\.AskOperatorAsync\(\);\s*if \(!allowed\.Granted\)\s*\{[^}]*\breturn;", RegexOptions.Singleline), code);
+        // The account it read and that account's address are taken from it first, for every record after it.
+        Assert.Matches(new Regex(@"var allowed = await permission\.AskOperatorAsync\(\);\s*actor = allowed\.AccountRead \?\? [^;]*;\s*actorAddress = ClientInfo\.AuditAddressFor\(allowed\.AccountRead\);\s*if \(!allowed\.Granted\)\s*\{[^}]*\breturn;", RegexOptions.Singleline), code);
         Assert.Contains("var undoingOperator = allowed.Operator;", code);
     }
 
@@ -199,7 +200,7 @@ public class PageAuthorizationRecheckTests
         "var result = await EditorService.SaveAsync(target, proposedValues, actor, actorAddress, ticket, actingUser: editingOperator, permission, maxLevel: saveMaxLevel);")]
     [InlineData("AdminEventLog.razor", "ExecuteUndo", "\"an undo\"",
         ".Requiring(\"EventLog\", notAuthorized) .Requiring(\"UndoAuditedActions\", notAuthorized);",
-        "var result = await handler.ExecuteUndoAsync( fields, userName, clientIp, ticket, undoingOperator, permission);")]
+        "var result = await handler.ExecuteUndoAsync( fields, actor, actorAddress, ticket, undoingOperator, permission);")]
     public void WriteHandlerWhoseServiceChecksTheTarget_StatesWhatItsWriteNeedsOnce_AsksItThroughTheSharedAsk_AndHandsItOn(
         string page, string handler, string write, string requiring, string handedOn)
     {

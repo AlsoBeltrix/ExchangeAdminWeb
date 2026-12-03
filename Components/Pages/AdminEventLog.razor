@@ -1152,6 +1152,11 @@
         var ticket = undoTicket;
         var clientIp = ClientInfo.IpAddress;
         string? userName = null;
+        // The account every record after the undo's first ask names, and the address beside it: the account that ask
+        // read (Unknown when it read none) and that account's address. Null until the ask, whose records before it name
+        // userName at clientIp.
+        string? actor = null;
+        var actorAddress = clientIp;
         var moduleCalled = false;
 
         undoExecuting = true;
@@ -1203,13 +1208,15 @@
                 .Requiring("UndoAuditedActions", notAuthorized);
 
             var allowed = await permission.AskOperatorAsync();
+            actor = allowed.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(allowed.AccountRead);
             if (!allowed.Granted)
             {
                 undoError = allowed.Refusal.Message;
                 // Refused before the module is called, so the module never sees this attempt; it is
                 // recorded here, in the module's own refused-undo record, under the account this ask
                 // read. Failed, so the edit keeps its Undo button; not announced, as it never was.
-                handler.LogUndoRefused(target.RawFields, allowed.AccountRead ?? "Unknown", clientIp, ticket, allowed.Refusal.RefusedAt, undoError);
+                handler.LogUndoRefused(target.RawFields, actor, actorAddress, ticket, allowed.Refusal.RefusedAt, undoError);
                 return;
             }
 
@@ -1223,7 +1230,7 @@
                 if (levelRefusal is not null)
                 {
                     undoError = levelRefusal.Message;
-                    handler.LogUndoRefused(target.RawFields, userName, clientIp, ticket, levelRefusal.RefusedAt, undoError);
+                    handler.LogUndoRefused(target.RawFields, actor, actorAddress, ticket, levelRefusal.RefusedAt, undoError);
                     return;
                 }
 
@@ -1235,8 +1242,8 @@
             moduleCalled = true;
             var result = await handler.ExecuteUndoAsync(
                 fields,
-                userName,
-                clientIp,
+                actor,
+                actorAddress,
                 ticket,
                 undoingOperator,
                 permission);
@@ -1273,7 +1280,7 @@
             // level check - used to leave no record. One after it is the module's to record, and one
             // from the trailing LoadEvents follows a success the module has already recorded.
             if (!moduleCalled)
-                LogUndoNotRun(target, userName ?? "unknown", clientIp, ticket, null, undoError);
+                LogUndoNotRun(target, actor ?? userName ?? "unknown", actorAddress, ticket, null, undoError);
             ReportSafely(logger => logger.LogError(ex, "Failed to execute undo for operation {OperationId}", target.OperationId));
         }
         finally
