@@ -1657,15 +1657,25 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **Each write asks the operator's permission.** The page asks before anything is read; the run asks again at the
   protection check, before it goes on record, and as the last step before each of its up to six writes (Sign out
   again: before its revoke). An ask reads the app's own stores afresh - the module enabled, section access, the
-  servicer entry for a protected account - and the circuit's revocation mark; it does not re-read directory group
-  membership: a removal from a directory group is detected by the next SUCCESSFUL session re-check (see Session
-  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. A
+  servicer entry for a protected account - and the circuit's revocation mark; the directory's answer on the operator's
+  group membership is the one a lookup made less than `RevalidationInterval` ago gave, or a new lookup's when there is
+  none - so an ask can refuse on a fresh read, and fails as "could not be re-checked" when the directory cannot be
+  asked (see Session Revalidation, "Every permission decision needs the directory's answer"). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. For a
+  protected account, the closing row names the servicer grant the last sent write's ask held, and every grant, in order
+  (`protectedPrincipalServicedByEachGrant`), when it changed during the run. A
   refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
   begun row with its closing row (every write `NOT MADE`, `mutationAttempted: false`, no notice) and the page says
-  the account was NOT disabled. One after a write ends the run as every run that wrote ends: what was done stands,
-  each write not sent is `NOT MADE` with the cause, what is owed is said, and the row (`refusedAt`, `foundAtRecheck`)
-  and the notice are written. A write whose account the directory now answers under another name than the one its
-  protection was checked on is not sent either (`ChangedInTheDirectory`).
+  this run sent no disable, and the account's on-premises state as the run last read it, before the refusal. One after a write ends the run as every run that wrote ends: what was done stands,
+  each write not sent is `NOT MADE` with the cause (every step's outcome is in the closing row's `stepOutcomes`, whatever
+  its error says), what is owed is decided on what the run last observed of each side
+  (a cloud account read no longer synced is owed the direct disable no sync will make) and said, and the row (`refusedAt`, `foundAtRecheck`)
+  and the notice are written. Each directory write is addressed to the account's object GUID, and on the worker that
+  sends it the account is read again by that GUID immediately before it: an account that has moved or been renamed since
+  its protection was checked (after this run's own lockdown move: anywhere but where that move put it), another object
+  under the GUID, or the directory's definite answer that no object has it, is not written, nor is anything after it,
+  and the run stops the same way (`ChangedInTheDirectory`). A read that cannot be made - a controller that cannot be
+  reached, a timeout, any other error - is not a change: that write is not sent and its step is FAILED ("could not be
+  verified before the write"), and the run goes on to its other steps and to the cloud writes, each behind its own ask.
 - **What a revoke does.** Revoking sign-in sessions invalidates the account's refresh tokens and session cookies;
   access already issued can remain usable until it expires. Every text of the module says it that way - none says
   that a revoke "ends every session" - and a revoke that was not made leaves those tokens and cookies valid, which
@@ -1715,7 +1725,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   finds another object, or another kind of match, than the one shown sends nothing and says so) -
   and shows what confirming will do; nothing is sent until **Confirm sign-out**, which reads the state again:
   - the cloud shows the account disabled, and so does the directory (or the account exists only in the cloud): its
-    sessions are revoked and the sign-out is done. A sign-out a disable left owed is owed for the cloud object it
+    sessions are revoked, and the sign-out is done only once both are read again after the revoke and still show it
+    disabled: re-enabled while the revoke waited for its permission, or not readable, the revoke is reported as made and
+    the sign-out stays owed (`EmergencyDisable_SignOutNow`, an owed row, `STILL OWED`). A sign-out a disable left owed is owed for the cloud object it
     acted on - the owed row carries its `cloudObjectId` and `tenant` - and the page counts it done only for a revoke
     of that object in that tenant. The page hands that object to the run, so a revoke of another object (the name
     or the SID leads elsewhere now) is never done: it is filed `EmergencyDisable_SignOutNow`, an owed row names the
@@ -1780,7 +1792,9 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
   before it is called missing (`lockdownStampOutcome`: Stamped only when the Notes read back are exactly those read
   before plus this run's line - an identical line an earlier run left the same day is not this run's - Failed when
   they are as they were, NotConfirmed when they are neither, cannot be read, or no controller was located to read
-  them from). An on-premises disable found as it was is FAILED and says what the read
+  them from). Notes that changed between the stamp's preparation and its send - another administrator's edit while
+  the permission was being confirmed - are kept: the stamp is not written and is reported Failed, saying so, and the
+  move stands. An on-premises disable found as it was is FAILED and says what the read
   showed. Not readable, the step is NOT CONFIRMED: neither made nor failed. A password reset cannot be read back:
   once sent, only the directory's identifiable refusal (no such object, permission denied, a fault it sent back)
   is FAILED; a lost reply, an unrecognised exception or an error record that names no refusal is NOT CONFIRMED,

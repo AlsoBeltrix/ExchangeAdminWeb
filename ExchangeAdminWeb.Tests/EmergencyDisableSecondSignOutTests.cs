@@ -41,6 +41,12 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     // The validated on-premises account, with the SID the directory read for it.
     private static readonly ResolvedDirectoryPrincipal Account = DirectoryModuleImportTests.Target with { ObjectSid = AccountSid };
 
+    // The writes as the stand-in directory notes them: each addressed to the account's object GUID.
+    private static readonly string DisableSent = $"Set-ADUser|{Account.ObjectGuid}|Enabled";
+    private static readonly string ResetSent = $"Set-ADAccountPassword|{Account.ObjectGuid}";
+    private static readonly string StampSent = $"Set-ADUser|{Account.ObjectGuid}|info";
+    private static readonly string MoveSent = $"Move-ADObject|{Account.ObjectGuid}|{LockdownOu}";
+
     private readonly GraphVaultHarness _h = new();
     private readonly EmailService _email = Substitute.For<EmailService>(
         new ConfigurationBuilder().Build(), Substitute.For<ILogger<EmailService>>());
@@ -133,9 +139,24 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     private string? _stampEndsInAnError;
     private bool _readBackCannotBeMade;
 
-    // A read of the account by its distinguished name is not answered - the re-read each write makes before it is
-    // sent - while a read by its GUID is: the writes are never sent.
-    private bool _readByNameFails;
+    // The directory sessions a run opens for its writes cannot be opened: the writes are never sent.
+    private bool _writeSessionsCannotBeOpened;
+
+    // Someone else moves the account while a write's ask is held (a test notes MovedMeanwhile among the directory calls):
+    // from then on it is at MovedMeanwhileTo - and, when a test says so, another object holds the name it had.
+    private const string MovedMeanwhile = "MovedMeanwhile";
+    private const string MovedMeanwhileTo = "CN=Alex Doe,OU=Elsewhere,DC=example,DC=test";
+    private bool _anotherObjectAtTheOldName;
+
+    // While a write's ask is held the directory stops answering (DirectoryDownMeanwhile among the calls: every read of
+    // the account throws an error that names no answer), or answers definitely that no object has the account's GUID
+    // (DeletedMeanwhile: the AD module's not-found, ObjectNotFound).
+    private const string DirectoryDownMeanwhile = "DirectoryDownMeanwhile";
+    private const string DeletedMeanwhile = "DeletedMeanwhile";
+
+    // Someone else edits the account's Notes while the stamp's ask is held (NotesEditedMeanwhile among the calls).
+    private const string NotesEditedMeanwhile = "NotesEditedMeanwhile";
+    private const string EditedNotes = "Edited by another administrator while the run waited.";
 
     // The writable controller the locator names, whether it names none, and - when set - the enabled state every
     // other controller still shows, before replication.
@@ -148,6 +169,9 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     // The cloud disable is in the tenant whatever Entra ID answers it, or no answer to it comes back at all; and
     // whether a read of the account after it is answered.
     private bool _cloudDisableIsMadeAllTheSame;
+
+    // The cloud disable's connection is never made: the request provably never left.
+    private bool _cloudDisableNeverConnects;
     private bool _cloudDisableConnectionDrops;
     private bool _cloudReadAfterTheDisableFails;
     private bool _cloudDisableWasSent;
@@ -177,10 +201,6 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
     // The user principal name the directory reads for the account now: renamed since it was looked up, once a test sets it.
     private string? _upnNow;
-
-    // Between this run's read and its pre-write check, another run disables the account and moves it: the check, by the
-    // distinguished name this run read, no longer finds it there.
-    private bool _anotherRunDisablesAndMovesItBeforeTheWrite;
 
     // The account's Notes (info) before the run, when a test gives it some.
     private string? _notesBefore;
@@ -378,8 +398,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("directory sync", StringComparison.Ordinal));
 
         // Both sides, in this run: the on-premises disable and reset, and the cloud revoke and disable, by object id.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
-        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
+        Assert.Contains(ResetSent, _directoryCalls);
         Assert.Equal(
             [$"PATCH /v1.0/users/{CloudId}", $"POST /v1.0/users/{CloudId}/revokeSignInSessions"],
             _graphPaths.Where(call => !call.StartsWith("GET ", StringComparison.Ordinal)));
@@ -425,8 +445,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await DisableAsShown(Account);
 
         Assert.Equal(CloudLookupKind.SourceNotEstablished, result.Cloud);
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
-        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
+        Assert.Contains(ResetSent, _directoryCalls);
 
         // Nothing is written to it; its sign-out is owed by hand.
         Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
@@ -472,8 +492,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await DisableAsShown(Account);
 
         // The on-premises steps did not wait on the cloud: the account is disabled and its password reset.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
-        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
+        Assert.Contains(ResetSent, _directoryCalls);
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "ResetPassword").Status);
 
@@ -813,21 +833,29 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     }
 
     [Fact]
-    public async Task ADisableWhosePreWriteCheckFailed_ReadsTheAccountAgain_AndSaysAndOwesWhatThatReadShows()
+    public async Task ADisableWhoseAccountAnotherRunDisabledAndMovedDuringItsAsk_IsNotSent_AndTheRunStopsWithNothingWritten()
     {
-        // Read enabled; another run disables and moves it before this run's check, which then fails at the old name.
-        _anotherRunDisablesAndMovesItBeforeTheWrite = true;
+        // Read enabled; while the disable's ask is held, another run disables the account and moves it. The read at the
+        // disable's issue, by the account's GUID, finds it elsewhere: nothing is sent, and nothing after it.
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            _directoryCalls.Add("Set-ADUser|by another run|Enabled");
+            _directoryCalls.Add("Move-ADObject|by another run");
+        };
 
         var result = await DisableAsShown(Account);
 
-        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
-        var reads = _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)).ToList();
-        Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", reads[reads.IndexOf($"Get-ADUser|{Account.DistinguishedName}") + 1]);
+        Assert.Equal(EmergencyDisableService.NotMadeStatus, Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.DoesNotContain(DisableSent, _directoryCalls);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(ClosingRow(), "refusedAt"));
+        Assert.Empty(Mails());
 
-        // Read again, it is disabled: the run does not say it is enabled, and owes the sign-out a disabled account is owed.
-        Assert.True(result.DisabledOnPremises);
-        Assert.NotEqual(SecondSignOutState.NotNeeded, result.SecondSignOut);
-        Assert.All(Mails(), mail => Assert.DoesNotContain("NOT DISABLED ON-PREMISES", mail.Details["Lockdown"], StringComparison.Ordinal));
+        // What this run did, and the account as its last read found it - disabled by the other run - never "still enabled".
+        Assert.Equal(
+            "Not made - the account changed in the directory since it was checked. Nothing was written: this run sent no disable, "
+            + "and when it last read the account, before the refusal, it was already disabled on-premises.",
+            result.Error);
     }
 
     [Fact]
@@ -876,7 +904,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         // sent and its revoke is refused. The account is disabled - not by this run - and its sessions stand.
         _enabledOnPremises = false;
         _cloudEnabled = true;
-        _readByNameFails = true;
+        _writeSessionsCannotBeOpened = true;
         _revokeAnswers = false;
 
         var result = await DisableAsShown(Account);
@@ -1092,7 +1120,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         var disable = Field<EmergencyDisableResult>(page, "disableResult")!;
         Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, disable.SecondSignOut);
-        var move = _directoryCalls.IndexOf($"Move-ADObject|{Account.DistinguishedName}|{LockdownOu}");
+        var move = _directoryCalls.IndexOf(MoveSent);
         Assert.True(move >= 0, "The account was not moved.");
 
         // The run hands the account back under the name it has now, and that is what the page holds from here on.
@@ -1156,7 +1184,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
                 SetField(page, "resolvedPrincipal", lookedUpMeanwhile);
         });
 
-        Assert.Contains($"Move-ADObject|{Account.DistinguishedName}|{LockdownOu}", _directoryCalls);
+        Assert.Contains(MoveSent, _directoryCalls);
         Assert.Equal(
             lookupLandsMeanwhile ? lookedUpMeanwhile : Account with { DistinguishedName = InTheLockdownOu },
             Field<ResolvedDirectoryPrincipal>(page, "resolvedPrincipal"));
@@ -1173,8 +1201,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.True(result.Success);
         Assert.Equal($"Get-ADUser|{Account.ObjectGuid}", _directoryCalls.First(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
-        Assert.Contains($"Set-ADUser|{elsewhere}", _directoryCalls);
-        Assert.Contains($"Set-ADAccountPassword|{elsewhere}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
+        Assert.Contains(ResetSent, _directoryCalls);
         Assert.DoesNotContain(_directoryCalls, call => call.EndsWith($"|{Account.DistinguishedName}", StringComparison.Ordinal));
 
         // Checked where it was looked up, and again where it is; the second check is a row that says why it was made.
@@ -1451,7 +1479,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var error = $"INCOMPLETE: the account is disabled on-premises. {notRead} {CloudStateUnreadableRule.WhatToDo}";
 
         // The on-premises steps ran, as for any account; nothing but reads went to Graph.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "ResetPassword").Status);
         Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
@@ -1574,7 +1602,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         // only if the cloud showed the account disabled when the revoke was made.
         Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
         Assert.Equal($"GET /v1.0/users/{CloudId}", _graphPaths[1]);
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
     }
 
     [Fact]
@@ -1642,7 +1670,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.Done, signOut.Outcome);
         Assert.EndsWith(MatchedAndIncluded, signOut.Message, StringComparison.Ordinal);
-        Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
+        // The revoke, then the read that the account is still disabled before the sign-out is said done.
+        Assert.Equal([$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"GET /v1.0/users/{CloudId}"], _graphPaths[^2..]);
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
         Assert.Equal("MatchedByName", Text(row, "cloudAccount"));
@@ -1668,7 +1697,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.True(result.IncompleteInTheCloud);
         Assert.Equal(CloudLookupKind.SourceNotEstablished, result.Cloud);
         Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
         Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
         Assert.Equal("NOT TOUCHED", Assert.Single(result.Steps, step => step.Step == "CloudAccount").Status);
         Assert.Contains("could not be put to the protection check", result.Error, StringComparison.Ordinal);
@@ -1690,8 +1719,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await DisableAsShown(Account);
 
         // The on-premises steps ran; nothing was written in the cloud.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
-        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
+        Assert.Contains(ResetSent, _directoryCalls);
         Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
 
         // Not a success: incomplete, naming the cloud account that was found and what to do about it.
@@ -1744,7 +1773,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await Service().DisableAsync(Account, Ticket, Operator, "10.0.0.1", Permission(), confirmed, moveToLockdownOu: false);
 
         // The on-premises steps ran, nothing was written in the cloud, and the run says the plan changed.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
         Assert.DoesNotContain(_graphCalls, call => !call.StartsWith("GET ", StringComparison.Ordinal));
         Assert.False(result.Success);
         Assert.True(result.IncompleteInTheCloud);
@@ -1944,7 +1973,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         SetField(page, "includeNameOnlyMatchInSignOut", true);
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
+        Assert.Equal([$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"GET /v1.0/users/{CloudId}"], _graphPaths[^2..]);
         Assert.True(Field<(bool success, string message)?>(page, "operationResult")!.Value.success);
     }
 
@@ -1984,7 +2013,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(CloudLookupKind.PlanChanged, result.Cloud);
         Assert.Contains("no longer synced from on-premises, so a run would also disable it in the cloud - which was not confirmed", result.CloudDetail, StringComparison.Ordinal);
         Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
     }
 
     [Fact]
@@ -2000,7 +2029,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Contains($"object id {CloudId}", result.CloudDetail, StringComparison.Ordinal);
         Assert.Contains($"object id {boundElsewhere}", result.CloudDetail, StringComparison.Ordinal);
         Assert.DoesNotContain(_graphPaths, call => !call.StartsWith("GET ", StringComparison.Ordinal));
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
     }
 
     // ---- the cloud account is looked for by the account's on-premises SID first ------------------------
@@ -2083,7 +2112,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         var result = await DisableAsShown(Account);
 
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
         Assert.Equal(["SEARCH by SID"], _graphRequests);
         Assert.Equal(CloudLookupKind.SeveralUnderTheSid, result.Cloud);
         Assert.True(result.IncompleteInTheCloud);
@@ -2186,8 +2215,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await DisableAsShown(Account);
 
         // The on-premises steps ran, and nothing was written in the cloud.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
-        Assert.Contains($"Set-ADAccountPassword|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
+        Assert.Contains(ResetSent, _directoryCalls);
         Assert.Equal(["GET user"], _graphCalls);
 
         // A success, on-premises only, that says so: no cloud account, no sessions to revoke, nothing owed - and how it
@@ -2696,10 +2725,12 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
             + "are invalidated; access already issued can remain usable until it expires. The sign-out is done.",
             result.Message);
         Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
-        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+        // The read, the revoke, and the read that the account is still disabled before the sign-out is said done.
+        Assert.Equal(["GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
 
-        // "Done" is not the cloud's word alone: the on-premises account was read too, by its GUID, and is disabled.
-        Assert.Equal([$"Get-ADUser|{Account.ObjectGuid}"], _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
+        // "Done" is not the cloud's word alone: the on-premises account was read too, by its GUID, and is disabled - before
+        // the revoke and again after it.
+        Assert.Equal([$"Get-ADUser|{Account.ObjectGuid}", $"Get-ADUser|{Account.ObjectGuid}"], _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
 
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
@@ -2737,7 +2768,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var result = await DisableAsShown(Account);
 
         // The account is disabled - that write was made - and the run says where it stopped and that it is not done.
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
         Assert.False(result.Success);
         Assert.Equal(EmergencyDisableService.StoppedAmongItsWrites($"Stopped before {stoppedBefore}."), result.Error);
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
@@ -2821,7 +2852,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.False(_begunAtEachDirectorySession[1]);
         Assert.True(_begunAtEachDirectorySession.Count >= 5, "the locator, the read, the disable, the reset and the move each open a session");
         Assert.All(_begunAtEachDirectorySession.Skip(2), onRecord => Assert.True(onRecord));
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
 
         // One row, saying who, for which account, under which ticket, and what was about to be done.
         var rows = SubmittedValueHarness.AuditRows(_h.Root);
@@ -3935,7 +3966,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        Assert.Equal(["GET user", "GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
         Assert.Null(Field<string>(page, "signOutPlan"));
         Assert.True(Field<(bool success, string message)?>(page, "operationResult")!.Value.success);
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(Assert.Single(AuditRows(_h.Root)), "action"));
@@ -4283,7 +4314,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         // One run's asks: the page's, the service's at the protection check, and - for the confirmed run - the revoke's.
         Assert.Equal(handler == "SignOutAgain" ? 3 : 2, _authorization.ReceivedCalls().Count());
-        string[] sent = handler == "SignOutAgain" ? ["GET user", "POST revokeSignInSessions"] : ["GET user"];
+        string[] sent = handler == "SignOutAgain" ? ["GET user", "POST revokeSignInSessions", "GET user"] : ["GET user"];
         Assert.Equal(sent, _graphCalls);
     }
 
@@ -4337,7 +4368,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.True(result.Done);
-        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
@@ -4352,7 +4383,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.Refused, refused.Outcome);
         Assert.Equal("Target is a protected principal: listed as a protected user", refused.Message);
-        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
     }
 
     private const string WhenToSignOutAgain =
@@ -4564,7 +4595,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         // The move is made, so its breadcrumb is written - by the account's GUID, its name having changed - and
         // the account is handed back under the name it has now.
         Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownStamp").Status);
-        Assert.Contains($"Set-ADUser|{Account.ObjectGuid}", _directoryCalls);
+        Assert.Contains(StampSent, _directoryCalls);
         Assert.True(result.Success);
         Assert.Equal(Account with { DistinguishedName = InTheLockdownOu }, result.Target);
         Assert.Equal("Moved", Text(ClosingRow(), "lockdownOutcome"));
@@ -4743,7 +4774,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         // Every on-premises write went to the located controller: none landed anywhere else.
         Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Elsewhere|", StringComparison.Ordinal));
-        Assert.Contains($"Set-ADUser|{Account.DistinguishedName}", _directoryCalls);
+        Assert.Contains(DisableSent, _directoryCalls);
         Assert.Contains(_directoryCalls, call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal));
     }
 
@@ -4851,6 +4882,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         if (request.Method == HttpMethod.Patch)
         {
             _graphCalls.Add("PATCH user");
+            if (_cloudDisableNeverConnects)
+                throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made.");
             _cloudDisableWasSent = true;
 
             // The tenant applies the value the PATCH carries - whatever it is - when the write lands.
@@ -4936,8 +4969,9 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var elsewhere = _noControllerLocated ? ""
             : "if (\"$Server\" -ne '" + WriteController + "') { $global:DirectoryCalls.Add(\"Elsewhere|$Server|$Identity\"); return }";
 
-        // The read that looks for such a write - by the account's GUID, after it - is not answered.
-        var readBackFails = "if ($global:DirectoryCalls -contains 'Attempted' -and \"$Identity\" -eq '" + Account.ObjectGuid
+        // The read that looks for such a write - by the account's GUID, straight after it - is not answered.
+        var readBackFails = "$sinceTheWrite = @($global:DirectoryCalls | Where-Object { $_ -notlike 'Import-Module|*' }); "
+            + "if ($sinceTheWrite.Count -ge 2 -and $sinceTheWrite[-2] -eq 'Attempted' -and \"$Identity\" -eq '" + Account.ObjectGuid
             + "') { throw 'The server is not operational.' }";
         var resetReplaced = _directoryRefusesThePasswordReset || _passwordResetIsNotAnswered || _passwordResetEndsInAnUnclassifiedError;
         (string Name, string Body)[] directory =
@@ -4973,18 +5007,28 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
                 $global:DirectoryCalls.Add("Get-ADUser|$Identity")
                 {{(_directoryCannotBeRead ? "throw 'The server is not operational.'" : "")}}
                 {{(_notesBefore is { } notes ? "if ($null -eq $global:StampedInfo) { $global:StampedInfo = '" + notes + "' }" : "")}}
-                {{(_anotherRunDisablesAndMovesItBeforeTheWrite ? "if (\"$Identity\" -eq '" + Account.DistinguishedName + "' -and -not $global:OtherRun) { $global:OtherRun = $true; $global:DirectoryCalls.Add('Set-ADUser|CN=by another run'); $global:DirectoryCalls.Add('Move-ADObject|by another run') }" : "")}}
                 {{(_readBackCannotBeMade ? readBackFails : "")}}
-                {{(_readByNameFails ? "if (\"$Identity\" -ne '" + Account.ObjectGuid + "') { throw 'The server is not operational.' }" : "")}}
-                $moved = @($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
+                if ($global:DirectoryCalls -contains '{{DirectoryDownMeanwhile}}') { throw 'The server is not operational.' }
+                if ($global:DirectoryCalls -contains '{{DeletedMeanwhile}}') {
+                    $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                        [System.Management.Automation.ItemNotFoundException]::new("Cannot find an object with identity: '$Identity'."),
+                        'ADIdentityNotFound', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Identity))
+                }
+                $moved =@($global:DirectoryCalls | Where-Object { $_ -like 'Move-ADObject|*' }).Count -gt 0
                 $dn = if ($moved) { '{{InTheLockdownOu}}' } else { '{{_movedElsewhereTo ?? Account.DistinguishedName}}' }
-                {{(_otherControllersShowWhereItWas ? "if (\"$Server\" -ne '" + WriteController + "' -and $moved -and \"$Identity\" -eq '" + Account.ObjectGuid + "') { $dn = '" + Account.DistinguishedName + "' }" : "")}}
-                if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) { throw "Cannot find an object with identity: '$Identity'." }
-                $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|CN=*' }).Count -gt 0
+                $disabled = @($global:DirectoryCalls | Where-Object { $_ -like 'Set-ADUser|*|Enabled' }).Count -gt 0
                 {{(_readAnswersAnotherNameAfterTheDisable is { } another ? "if ($disabled) { $dn = '" + another + "' }" : "")}}
+                $oldDn = $dn
+                if ($global:DirectoryCalls -contains '{{MovedMeanwhile}}') { $dn = '{{MovedMeanwhileTo}}' }
+                {{(_otherControllersShowWhereItWas ? "if (\"$Server\" -ne '" + WriteController + "' -and $moved -and \"$Identity\" -eq '" + Account.ObjectGuid + "') { $dn = '" + Account.DistinguishedName + "' }" : "")}}
+                if ("$Identity" -ne '{{Account.ObjectGuid}}' -and "$Identity" -ne $dn) {
+                    {{(_anotherObjectAtTheOldName ? "if (\"$Identity\" -eq $oldDn -and $dn -ne $oldDn) { return [pscustomobject]@{ DistinguishedName = $oldDn; ObjectGUID = [guid]'0f0e0d0c-0b0a-4908-8706-050403020100'; Enabled = $true; info = $null; SamAccountName = 'someone-else'; UserPrincipalName = 'someone.else@example.test'; SID = '" + AnotherSid + "' } }" : "")}}
+                    throw "Cannot find an object with identity: '$Identity'."
+                }
                 $enabled = ${{(EnabledOnPremises ? "true" : "false")}} -and -not $disabled
                 {{(_otherControllersShowEnabled is { } stale ? "if (\"$Server\" -ne '" + WriteController + "') { $enabled = $" + (stale ? "true" : "false") + " }" : "")}}
-                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $global:StampedInfo
+                $info = if ($global:DirectoryCalls -contains '{{NotesEditedMeanwhile}}') { '{{EditedNotes}}' } else { $global:StampedInfo }
+                [pscustomobject]@{ DistinguishedName = $dn; ObjectGUID = [guid]'{{Account.ObjectGuid}}'; Enabled = $enabled; info = $info
                     SamAccountName = {{(_samNow is null ? "$null" : $"'{_samNow}'")}}; UserPrincipalName = '{{_upnNow ?? Account.UserPrincipalName}}'; SID = '{{AccountSid}}' }
                 """),
             // The locator names one writable controller of the account's domain - or, when a test says so, none.
@@ -5003,7 +5047,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
                     {{(_stampEndsInAnError is { } stampWrite
                         ? "if ($PSBoundParameters.ContainsKey('Replace')) { " + (stampWrite == "made" ? "$global:StampedInfo = $Replace['info']; " : "") + timesOut + " }"
                         : "if ($PSBoundParameters.ContainsKey('Replace')) { $global:StampedInfo = $Replace['info'] }")}}
-                    $global:DirectoryCalls.Add("Set-ADUser|$Identity")
+                    $global:DirectoryCalls.Add("Set-ADUser|$Identity|" + $(if ($PSBoundParameters.ContainsKey('Replace')) { 'info' } else { 'Enabled' }))
                     {{(_disableEndsInAnError == "made" ? disableTimesOut : "")}}
                     """),
         ];
@@ -5015,6 +5059,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
                 var begun = SubmittedValueHarness.AuditRows(_h.Root).Any(row => Text(row, "action") == "EmergencyDisable_Begun");
                 _begunAtEachDirectorySession.Add(begun);
                 _atDirectorySession?.Invoke(begun);
+                if (begun && _writeSessionsCannotBeOpened)
+                    throw new InvalidOperationException("The directory session could not be opened.");
                 return DirectoryModuleImportTests.StandIn(DirectoryModuleImportTests.Import.Loads, _directoryCalls, directory);
             },
             () => _owedRowCannotBeWritten,
@@ -5209,13 +5255,14 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
             ResolvedDirectoryPrincipal target, string performedBy, string ip, string ticket, bool success, List<DisableStepResult> steps,
             string? errorDetail, string? servicedNote, bool lockdownRequested, LockdownOutcome lockdownOutcome,
             LockdownStampOutcome lockdownStampOutcome, SecondSignOutState secondSignOut, RevokeOutcome revoke, AuditResult? filedAs,
-            CloudLookupKind cloud, string operationId, WriteRefusal? refused = null, bool mutationAttempted = true)
+            CloudLookupKind cloud, string operationId, WriteRefusal? refused = null, bool mutationAttempted = true,
+            IReadOnlyList<string>? servicedNotesHeld = null)
         {
             if (rowCannotBeWritten("closing"))
                 throw new IOException("The audit log could not be written.");
             using var held = atTheClosingRow();
             return base.LogAudit(target, performedBy, ip, ticket, success, steps, errorDetail, servicedNote, lockdownRequested, lockdownOutcome,
-                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId, refused, mutationAttempted);
+                lockdownStampOutcome, secondSignOut, revoke, filedAs, cloud, operationId, refused, mutationAttempted, servicedNotesHeld);
         }
 
         internal override JsonlWriteOutcome LogSecondSignOut(

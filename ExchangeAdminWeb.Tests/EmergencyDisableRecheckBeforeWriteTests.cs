@@ -131,7 +131,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Equal(cut > Array.IndexOf(WriteOrder, "DisableEntra"), _graphCalls.Contains("PATCH user"));
         Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
         Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownMove"), _directoryCalls.Any(call => call.StartsWith("Move-ADObject|", StringComparison.Ordinal)));
-        Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownStamp"), _directoryCalls.Any(call => call.StartsWith("Set-ADUser|" + Account.ObjectGuid, StringComparison.Ordinal)));
+        Assert.Equal(cut > Array.IndexOf(WriteOrder, "LockdownStamp"), _directoryCalls.Contains(StampSent));
 
         // The run's sign-out was not made, so a sign-out is owed now, and said so.
         Assert.Contains(result.Steps, row => row.Step == "SecondSignOut" && row.Status == "OWED");
@@ -218,7 +218,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests
     }
 
     // Withdrawn after the run is on record and before its first write: the run's own closing row closes its begun row,
-    // with every write not made and nothing attempted; no notice; the page says the account was NOT disabled.
+    // with every write not made and nothing attempted; no notice; the page says this run sent no disable, and the account's state as it last read it.
     [Theory]
     [InlineData(Withdrawal.Denied)]
     [InlineData(Withdrawal.StoreUnreadable)]
@@ -248,11 +248,11 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         RecheckBeforeWriteHarness.AssertRefusalRow(closing, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
         Assert.Empty(Mails());
 
-        var said = $"{CauseOf(how)} Nothing was written: the account was NOT disabled. It is still enabled on-premises.";
+        var said = $"{CauseOf(how)} Nothing was written: this run sent no disable, and when it last read the account, before the refusal, it was enabled on-premises.";
         var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
         Assert.False(shown.success);
         Assert.StartsWith(said, shown.message, StringComparison.Ordinal);
-        Assert.Contains("the account was NOT disabled", await Drawn(page), StringComparison.Ordinal);
+        Assert.Contains("this run sent no disable", await Drawn(page), StringComparison.Ordinal);
     }
 
     // The account changed in the directory between its protection check and a write: the write is not sent, and the run
@@ -273,6 +273,363 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-ADAccountPassword|", StringComparison.Ordinal));
         var closing = Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable");
         Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(closing, "refusedAt"));
+
+        // The disable was written: the refusal names the write it withheld, and never says that nothing was written.
+        var refusal = Assert.Single(result.Steps, row => row.Step == EmergencyDisableService.RefusedStep).Detail!;
+        Assert.Contains("the password reset was not sent, nor any write after it", refusal, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing was written", refusal, StringComparison.OrdinalIgnoreCase);
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.DoesNotContain("nothing was written", notice.Details[EmergencyDisableService.RefusedStep], StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Refused after the on-premises disable of a synced account: the skipped cloud disable's row says what the disable
+    // came to - made, or not confirmed - never "the on-premises disable was NOT made" beside a disable that was.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RefusedAfterTheDisable_TheSkippedCloudDisableSaysWhatTheDisableCameTo(bool disableNotConfirmed)
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        if (disableNotConfirmed)
+        {
+            _disableEndsInAnError = "made";
+            _readBackCannotBeMade = true;
+        }
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "ResetPassword")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal(disableNotConfirmed ? ReadBackText.NotConfirmed : "OK", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        var expected = disableNotConfirmed
+            ? EmergencyDisableService.SyncedCloudDisableSkipped(false, disableNotConfirmed: true)
+            : EmergencyDisableService.SyncedCloudDisableSkipped(true);
+        Assert.Equal(new DisableStepResult("DisableEntra", "SKIPPED", expected), Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("disable was NOT made", StringComparison.Ordinal));
+
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Equal($"SKIPPED - {expected}", notice.Details["DisableEntra"]);
+    }
+
+    // The four directory writes in the order they are issued, each on a worker of its own.
+    private static readonly string[] DirectoryWriteOrder = ["DisableAD", "ResetPassword", "LockdownMove", "LockdownStamp"];
+
+    public static TheoryData<string, bool> EachDirectoryWrite_WithAndWithoutAnotherObjectAtTheOldName()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var write in DirectoryWriteOrder)
+        {
+            data.Add(write, true);
+            data.Add(write, false);
+        }
+        return data;
+    }
+
+    // The account moved by someone else while a directory write's ask is held - another object taking the name it had, or
+    // nothing at it. The read at the write's issue, by the account's GUID, finds it elsewhere: that write is not sent, nor
+    // is any after it - nothing is written to the name it had, nor in the cloud - and the run stops through its refusal,
+    // never a FAILED step it walks past.
+    [Theory]
+    [MemberData(nameof(EachDirectoryWrite_WithAndWithoutAnotherObjectAtTheOldName))]
+    public async Task TheAccountMovedWhileAWritesAskIsHeld_ThatWriteAndEveryLaterOneAreNotSent_AndTheRunStops(string write, bool anotherObjectAtTheOldName)
+    {
+        ConfigureTheLockdownOu();
+        _synced = false;
+        _anotherObjectAtTheOldName = anotherObjectAtTheOldName;
+        var cut = Array.IndexOf(DirectoryWriteOrder, write);
+        var issued = 0;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            if (issued++ == cut)
+                _directoryCalls.Add(MovedMeanwhile);
+        };
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        var moved = _directoryCalls.IndexOf(MovedMeanwhile);
+        Assert.True(moved >= 0, "The account was not moved while the ask was held.");
+        Assert.DoesNotContain(_directoryCalls.Skip(moved), call => call.StartsWith("Set-", StringComparison.Ordinal) || call.StartsWith("Move-", StringComparison.Ordinal));
+        foreach (var earlier in DirectoryWriteOrder[..cut])
+            Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == earlier).Status);
+        Assert.Equal(
+            new DisableStepResult(write, EmergencyDisableService.NotMadeStatus, "Not made - the account changed in the directory since it was checked."),
+            Assert.Single(result.Steps, step => step.Step == write));
+        Assert.DoesNotContain(result.Steps, step => step.Status == "FAILED");
+        Assert.DoesNotContain("PATCH user", _graphCalls);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+
+        Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(ClosingRow(), "refusedAt"));
+        Assert.False(result.Success);
+
+        // A run that had written closes with its notice; one stopped at its first write sent nothing and mails nobody.
+        Assert.Equal(cut == 0 ? 0 : 1, Mails().Count(mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)));
+    }
+
+    // Refused at the revoke, for a synced account read no longer synced just before it: what is owed is decided on that
+    // read - the cloud account needs a direct disable no sync will make - never "propagates on the next sync".
+    [Fact]
+    public async Task RefusedAtTheRevoke_AnAccountReadNoLongerSynced_IsOwedAsOneNoSyncWillDisable()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _notSyncedFromRead = 2;
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "RevokeEntraSessions")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(new DisableStepResult("DisableEntra", EmergencyDisableService.NotMadeStatus, CloudLookupText.NoLongerSyncedAtTheRevoke),
+            Assert.Single(result.Steps, step => step.Step == "DisableEntra"));
+        Assert.False(result.CloudSynced);
+        Assert.Equal(SecondSignOutState.OwedNowAndAfterSync, result.SecondSignOut);
+        Assert.Contains(SecondSignOutText.NotSyncedLeftEnabled, Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(result.Steps, step => (step.Detail ?? "").Contains("next directory sync", StringComparison.Ordinal));
+
+        Assert.Equal(nameof(SecondSignOutState.OwedNowAndAfterSync), Text(ClosingRow(), "secondSignOut"));
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains(SecondSignOutText.NotSyncedLeftEnabled, string.Join(" ", notice.Details.Values), StringComparison.Ordinal);
+        Assert.DoesNotContain("propagates to Entra on next directory sync", string.Join(" ", notice.Details.Values), StringComparison.Ordinal);
+
+        Assert.True(PageSaysASignOutIsOwed(page));
+        Assert.Matches(SignOutAgainButton, await Drawn(page));
+    }
+
+    // Refused at the revoke, for a synced account the cloud showed already disabled and whose on-premises disable failed:
+    // the account is disabled somewhere and its sessions were never revoked, so a sign-out is owed now - decided on the
+    // cloud state observed, never on "the cloud step is not OK".
+    [Fact]
+    public async Task RefusedAtTheRevoke_ACloudAccountObservedDisabled_IsStillOwedItsSignOutNow()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _cloudEnabled = false;
+        _enabledOnPremises = true;
+        _directoryRefusesTheDisable = true;
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "RevokeEntraSessions")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal("FAILED", Assert.Single(result.Steps, step => step.Step == "DisableAD").Status);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal(SecondSignOutState.OwedNow, result.SecondSignOut);
+        Assert.Equal("OWED", Assert.Single(result.Steps, step => step.Step == "SecondSignOut").Status);
+
+        Assert.Equal(nameof(SecondSignOutState.OwedNow), Text(ClosingRow(), "secondSignOut"));
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains("NOW", notice.Details["SecondSignOut"], StringComparison.Ordinal);
+
+        Assert.True(PageSaysASignOutIsOwed(page));
+        Assert.Matches(SignOutAgainButton, await Drawn(page));
+    }
+
+    // Several cloud accounts carry the SID, the disable is made, and the reset is refused: the sign-out owed BY HAND is a
+    // step of the run, on the page and in the notice - not only in the audit - and no button offers to settle it.
+    [Fact]
+    public async Task RefusedAfterTheDisable_ASignOutOwedByHand_IsShownToTheOperator()
+    {
+        _sidSearchBody = $$"""
+            {"value":[{"id":"{{CloudId}}","onPremisesSecurityIdentifier":"{{AccountSid}}"},
+                      {"id":"00000000-0000-4000-8000-000000000002","onPremisesSecurityIdentifier":"{{AccountSid}}"}]}
+            """;
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "ResetPassword")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var result = Field<EmergencyDisableResult>(page, "disableResult")!;
+        Assert.Equal(SecondSignOutState.OwedByHand, result.SecondSignOut);
+        Assert.Equal(new DisableStepResult("SecondSignOut", "OWED", SecondSignOutText.OwedByHand),
+            Assert.Single(result.Steps, step => step.Step == "SecondSignOut"));
+        Assert.Equal(nameof(SecondSignOutState.OwedByHand), Text(ClosingRow(), "secondSignOut"));
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Equal($"OWED - {SecondSignOutText.OwedByHand}", notice.Details["SecondSignOut"]);
+
+        Assert.StartsWith(SecondSignOutText.OwedByHand, Field<string>(page, "secondSignOutNotice"), StringComparison.Ordinal);
+        var drawn = await Drawn(page);
+        Assert.Contains("A sign-out is OWED BY HAND", drawn, StringComparison.Ordinal);
+        Assert.DoesNotMatch(SignOutAgainButton, drawn);
+    }
+
+    // Another administrator edits the Notes while the stamp's ask is held: the stamp, built from the Notes read before,
+    // is not written - the edit survives - the move stands, and the stamp and the run's closing say why.
+    [Fact]
+    public async Task NotesEditedWhileTheStampsAskIsHeld_AreKept_TheMoveStands_AndTheStampSaysSo()
+    {
+        ConfigureTheLockdownOu();
+        var issued = 0;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            if (++issued == 4)
+                _directoryCalls.Add(NotesEditedMeanwhile);
+        };
+
+        var result = await DisableAsShown(Account, lockdown: true);
+
+        Assert.Contains(NotesEditedMeanwhile, _directoryCalls);
+        Assert.DoesNotContain(StampSent, _directoryCalls);
+        Assert.Equal("OK", Assert.Single(result.Steps, step => step.Step == "LockdownMove").Status);
+        Assert.Equal(new DisableStepResult("LockdownStamp", "FAILED", EmergencyDisableService.NotesChangedWhileAsked("OU=Staff,DC=example,DC=test")),
+            Assert.Single(result.Steps, step => step.Step == "LockdownStamp"));
+        Assert.Equal(nameof(LockdownStampOutcome.Failed), Text(ClosingRow(), "lockdownStampOutcome"));
+        var notice = Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal));
+        Assert.Contains("The previous OU was NOT recorded on the account", notice.Details["Lockdown"], StringComparison.Ordinal);
+    }
+
+    // A protected account whose servicer grant moves from one group to another during the run, the operator in both: the
+    // closing row names the grant the last write was sent under, and both, in order - not the one held before the first.
+    [Fact]
+    public void TheServicerGrantMovesDuringTheRun_TheClosingRowNamesTheGrantsTheWritesHeld()
+    {
+        _servicerGroup = RecheckBeforeWriteHarness.ServicerGroup;
+        _protection = ProtectedPrincipalResult.Protected("listed as a protected user", "user:alex");
+        using var circuit = new RecheckBeforeWriteHarness();
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "ResetPassword")
+                new ExchangeAdminWeb.Services.Storage.SectionAccessRepository(_sectionStore!).SaveAll(new Dictionary<string, string[]>
+                {
+                    [ProtectedPrincipalServicerService.SectionKeyFor("EmergencyDisable")] = [RecheckBeforeWriteHarness.OtherServicerGroup],
+                    ["EmergencyDisable"] = ["S-1-5-21-1-2-3-500"],
+                });
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        var closing = ClosingRow();
+        Assert.Contains(RecheckBeforeWriteHarness.OtherServicerGroup, Text(closing, ProtectedPrincipalServicing.AuditKey), StringComparison.Ordinal);
+        var held = closing.GetProperty(EmergencyDisableService.ServicedNotesHeldKey).EnumerateArray().Select(note => note.GetString()!).ToList();
+        Assert.Equal(2, held.Count);
+        Assert.Contains(RecheckBeforeWriteHarness.ServicerGroup, held[0], StringComparison.Ordinal);
+        Assert.Contains(RecheckBeforeWriteHarness.OtherServicerGroup, held[1], StringComparison.Ordinal);
+    }
+
+    // No directory write went out (their sessions could not be opened), the cloud disable's connection was never made, and
+    // the revoke's ask refuses: nothing reached either directory, so the run closes as one that wrote nothing - its closing
+    // row marked as attempting nothing, and no notice - not as a partial run.
+    [Fact]
+    public void AGraphWriteProvenNotSent_IsNotASendOfTheRun()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _synced = false;
+        _writeSessionsCannotBeOpened = true;
+        _cloudDisableNeverConnects = true;
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "RevokeEntraSessions")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Contains("PATCH user", _graphCalls);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-", StringComparison.Ordinal));
+        var closing = ClosingRow();
+        Assert.False(closing.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
+    // A password reset whose answer was lost, then a refusal at the move: the closing row's detail is the refusal, and each
+    // step's outcome - the reset NOT CONFIRMED among them - is in the row's own fields.
+    [Fact]
+    public void AResetNotConfirmed_ThenARefusalAtTheMove_TheClosingRowKeepsEveryStepsOutcome()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _passwordResetIsNotAnswered = true;
+        var page = SixWriteDisable(circuit);
+        _atStep = next =>
+        {
+            if (next == "LockdownMove")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        var closing = ClosingRow();
+        Assert.Contains("stopped among its writes", Text(closing, "error"), StringComparison.Ordinal);
+        var outcomes = closing.GetProperty(EmergencyDisableService.StepOutcomesKey);
+        Assert.Equal("OK", outcomes.GetProperty("DisableAD").GetString());
+        Assert.Equal(ReadBackText.NotConfirmed, outcomes.GetProperty("ResetPassword").GetString());
+        Assert.Equal(EmergencyDisableService.NotMadeStatus, outcomes.GetProperty("LockdownMove").GetString());
+        Assert.Equal(EmergencyDisableService.NotMadeStatus, outcomes.GetProperty("RevokeEntraSessions").GetString());
+    }
+
+    // The read at a write's issue cannot be made - the directory stops answering while the ask is held: a directory that
+    // cannot be reached is not an account that changed. That write is not sent and its step fails, said as not verified;
+    // the run goes on as it always did, and the cloud account is still disabled and signed out, each behind its own ask.
+    // The directory's definite answer that no object has the GUID is a change: the run stops there.
+    [Theory]
+    [InlineData("DisableAD", false)]
+    [InlineData("DisableAD", true)]
+    [InlineData("ResetPassword", false)]
+    [InlineData("ResetPassword", true)]
+    public async Task TheReadAtAWritesIssue_CannotBeMade_TheRunGoesOn_ButADefiniteNotFoundStopsIt(string write, bool definiteNotFound)
+    {
+        _synced = false;
+        var cut = Array.IndexOf(DirectoryWriteOrder, write);
+        var issued = 0;
+        AuthorizationRecheck.WorkerQueuedBeforeTheClaim.Value = () =>
+        {
+            if (issued++ == cut)
+                _directoryCalls.Add(definiteNotFound ? DeletedMeanwhile : DirectoryDownMeanwhile);
+        };
+
+        var result = await DisableAsShown(Account);
+
+        var step = Assert.Single(result.Steps, row => row.Step == write);
+        var cause = _directoryCalls.IndexOf(definiteNotFound ? DeletedMeanwhile : DirectoryDownMeanwhile);
+        Assert.True(cause >= 0, "The directory did not change while the ask was held.");
+        Assert.DoesNotContain(_directoryCalls.Skip(cause), call => call.StartsWith("Set-", StringComparison.Ordinal));
+        Assert.False(result.Success);
+        var notice = Mails().Where(mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)).ToList();
+
+        if (definiteNotFound)
+        {
+            Assert.Equal(new DisableStepResult(write, EmergencyDisableService.NotMadeStatus, "Not made - the account changed in the directory since it was checked."), step);
+            Assert.DoesNotContain("PATCH user", _graphCalls);
+            Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+            Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(ClosingRow(), "refusedAt"));
+            Assert.Equal(cut == 0 ? 0 : 1, notice.Count);
+            return;
+        }
+
+        Assert.Equal("FAILED", step.Status);
+        Assert.StartsWith("Not sent: the account could not be verified before the write", step.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(result.Steps, row => (row.Detail ?? "").Contains("changed in the directory", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Steps, row => row.Status == EmergencyDisableService.NotMadeStatus);
+        Assert.Contains("PATCH user", _graphCalls);
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        Assert.Equal("OK", Assert.Single(result.Steps, row => row.Step == "RevokeEntraSessions").Status);
+        var closing = ClosingRow();
+        Assert.Equal("Failed", Text(closing, "result"));
+        Assert.Null(Text(closing, "refusedAt"));
+        Assert.Equal(result.SecondSignOut.ToString(), Text(closing, "secondSignOut"));
+        Assert.Single(notice);
     }
 
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
@@ -346,6 +703,36 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Contains("the sign-out is still owed", said.message, StringComparison.Ordinal);
         Assert.Contains(how == Withdrawal.StoreUnreadable ? AuthorizationRecheck.Unreadable : "Authorization denied", said.message, StringComparison.Ordinal);
         Assert.Contains("the sign-out is still owed", await Drawn(page), StringComparison.Ordinal);
+    }
+
+    // Sign out again for an account disabled on both sides, its cloud account re-enabled - or no longer readable - while the
+    // revoke's ask is held: the revoke is made and said as made, and the sign-out is not closed on a state read before it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(null)]
+    public async Task SignOutAgain_TheAccountReEnabledWhileTheRevokesAskIsHeld_LeavesTheSignOutOwed(bool? cloudNow)
+    {
+        _cloudEnabled = false;
+        _enabledOnPremises = false;
+        var service = Service();
+        var confirmed = await ConfirmedAsShown(service, Account);
+        var permission = EmergencyDisablePermission.Granting(atEachAsk: () =>
+        {
+            // Past the read of the account's state: the ask is the revoke's.
+            if (_graphRequests.Count > 0)
+                _cloudEnabled = cloudNow;
+        });
+
+        var signOut = await service.SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", permission, confirmed);
+
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        Assert.True(signOut.SessionsRevoked);
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
+        Assert.Contains("so the sign-out is STILL OWED", signOut.Message, StringComparison.Ordinal);
+        Assert.Contains(cloudNow is null ? "the cloud account could not be read" : "the cloud shows it enabled", signOut.Message, StringComparison.Ordinal);
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SignOutNow");
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal("STILL OWED", Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)).Details["Second sign-out"]);
     }
 
     // And when it holds, the revoke is sent.

@@ -676,8 +676,12 @@
             bool StepIs(string step, string status) => disableResult.Steps.Any(row => row.Step == step && row.Status == status);
 
             // A run left incomplete in the cloud says what is owed in its own warning below, once.
-            if (owed && !disableResult.IncompleteInTheCloud)
-                secondSignOutNotice = $"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke, disableResult.CloudSynced, disableResult.DisabledOnPremises, StepIs("DisableAD", ReadBackText.NotConfirmed), StepIs("DisableEntra", ReadBackText.NotConfirmed))}{ofTheCloud} {DisableNoticeSentence}";
+            // A sign-out owed BY HAND has no button to settle it, and is said all the same, in the run's own words for it.
+            if (disableResult.SecondSignOut == SecondSignOutState.OwedByHand && !disableResult.IncompleteInTheCloud
+                && disableResult.Steps.LastOrDefault(row => row.Step == "SecondSignOut")?.Detail is { } byHand)
+                secondSignOutNotice = $"{byHand} {DisableNoticeSentence}";
+            else if (owed && !disableResult.IncompleteInTheCloud)
+                secondSignOutNotice =$"{SecondSignOutText.Headline(principal.DisplayName, disableResult.SecondSignOut, disableResult.Revoke, disableResult.CloudSynced, disableResult.DisabledOnPremises, StepIs("DisableAD", ReadBackText.NotConfirmed), StepIs("DisableEntra", ReadBackText.NotConfirmed))}{ofTheCloud} {DisableNoticeSentence}";
 
             if (disableResult.IncompleteInTheCloud)
             {
