@@ -933,8 +933,7 @@ As of `ef66da3b`.
 - WAITS ON AN OWNER DECISION (section 3, one at a time): item 1 (the tab after a check that could not be made;
   session-check slice 3 review findings 4, 5, 6 and 8); item 2 (the deploy script's rollback, go-item 15);
   item 3 (phase 4; Cloud Password Reset's two defects); item 4 (mutation testing); item 5 (forest-wide
-  searches, go-item 20). Also the Delegate Settings plan (parked at revision 6) and the promotion-versus-ruling
-  conflict flagged in section 3.
+  searches, go-item 20). Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
   - `fix/queue-w-deploy-backup` (worktree `qw`, `c6133950`): package W, merged then REVERTED on master
     (`b86272e7`) - the starting point if the owner chooses a deploy backup (decision 2).
