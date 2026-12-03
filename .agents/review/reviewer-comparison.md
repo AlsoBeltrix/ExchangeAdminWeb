@@ -2131,3 +2131,10 @@ A DESIGN QUESTION FOR THE OWNER (not repaired until he answers; recorded whole i
 
 Repairs of 1, 2, 3, 7, 9, 10: verified by gates and guard proofs; no further Codex pass (spend rule):
 recorded UNREVIEWED, not clean.
+
+OUTCOME, family E review, Emergency Disable (2026-12-02): the twelve admitted items repaired, none disputed, and
+one correction ordered by the supervisor on the hand-back (a directory that cannot be REACHED fails that
+on-premises step and the cloud containment still goes; only a directory that ANSWERS with a change stops the
+run). Gates on the merged tree at 1164da4c (12816 xUnit), MERGED 04924890, app 2.37.67, Emergency Disable 1.9.2.
+No further Codex pass (spend rule): recorded UNREVIEWED, not clean. Queued from this review, older than the
+range: the begun row's audit write is not checked; writes not pinned to a controller when the locator fails.
