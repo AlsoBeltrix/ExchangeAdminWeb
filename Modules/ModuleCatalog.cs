@@ -203,7 +203,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.8",
+            Version = "1.9.9",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -225,7 +225,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.8",
+            Version = "1.5.9",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -480,7 +480,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.16",
+            Version = "1.6.17",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -531,7 +531,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.12",
+            Version = "1.3.13",
             MainPermission = new(
                 "Access",
                 "AccountLockoutRemediation",
@@ -671,7 +671,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.15",
+            Version = "1.6.16",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
@@ -808,7 +808,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.15",
+            Version = "1.6.16",
             // Fail-closed throughout: device inventory is not address-book data (docs/IntuneDeviceManagement-Plan.md).
             MainPermission = new(
                 "Access",

@@ -23,7 +23,8 @@ public sealed class IntuneDeviceService
     {
         _moduleConfig = moduleConfig;
         _graphClients = graphClients;
-        _graphClientFactory = async () => (await graphClients.GetClientAsync("IntuneDevices")).Client;
+        // No client is a refusal that names why - no Secret ID, a secret the vault did not return, or one short of a field.
+        _graphClientFactory = async () => (await graphClients.GetClientAsync("IntuneDevices")).ClientOrThrow("Intune Devices");
         if (logger is not null)
             _logger = logger;
     }

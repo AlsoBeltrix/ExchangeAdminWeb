@@ -24,7 +24,8 @@ public sealed class RiskyUsersService
     {
         _moduleConfig = moduleConfig;
         _graphClients = graphClients;
-        _graphClientFactory = async () => (await graphClients.GetClientAsync("RiskyUsers")).Client;
+        // No client is a refusal that names why - no Secret ID, a secret the vault did not return, or one short of a field.
+        _graphClientFactory = async () => (await graphClients.GetClientAsync("RiskyUsers")).ClientOrThrow("Risky Users");
         if (logger is not null)
             _logger = logger;
     }

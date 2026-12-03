@@ -2565,6 +2565,151 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   and the display name; each Verify press writes its last-verified line and audit row; Replace on Admin
   Settings still looks the entry up and replaces it; two administrators at once so one meets the ignore-list
   retry - the action lands once.
+  (du) THE ADMIN PAGES' REVIEW RETURNED AND TRIAGED (no CRITICAL; 1 HIGH, 6 MEDIUM, 5 LOW; verbatim
+  `.agents/review/recheck-2h-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER 2.37.70 CARRIES
+  THESE UNTIL THE REPAIR MERGES. The HIGH: a module admin's grant removed while the directory lookup of the
+  final check is under way still confirms, so a config or allowlist save can go out on a withdrawn grant. Also
+  admitted: `RequiringEither` answers a second requirement of the same policy name too (no page composes them
+  today); an unreadable module-admin store shown as a denial; a Verify press audited before its summary's
+  write, whose failure is only logged; section access's display names failing silently and not retryable; a
+  refused pool drain audited under the wrong action; a row's address taken by the page-load account's name;
+  three LOW wording and audit points; two tests that could not fail. DECLINED (sixth time): the hop between
+  the ask's answer and the queued worker. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2h-repairs`,
+  worktree `d2hr`, `brief-d2h-repairs.md`, eleven items. No further Codex pass (spend rule): UNREVIEWED.
+  (dv) THE PHASE 4 PLAN'S REVIEW: DO NOT APPROVE (14 HIGH; verbatim
+  `.agents/review/operation-runner-plan-codex-2026-12-02.md`). The draft was NOT put to the owner; the planner
+  is writing revision 2, each finding checked against the code; one more plan review follows it. PACKAGE X:
+  the first agent finished the refusal-row convention (the builder gained `WithRefusalFields`; two rows changed
+  field ORDER only - the Event Log undo's and Migration's ticket refusal) and Admin Bulk Jobs' Cancel and
+  Remove through the shared send (Admin Bulk Jobs 1.2.6); a second agent (`brief-qx2.md`) has Comms-10k's job
+  controls, the two job submissions, the catalog searches and Migration's typed time.
+  (dw) PACKAGE W MERGED 74361f57 - `deploy.ps1` keeps and restores the binaries around an upgrade's mirror
+  (entry (dr) says what it does and what the owner sees). No app version (the script is not the app).
+  SUPERVISOR-GATED at c6133950 (master 2.37.70 merged in): build 17 warnings; 13029 xUnit (unchanged); format;
+  diff-check; ASCII; merged tree identical outside `.agents`; the agent's own PowerShell gates on its tip (the
+  whole Pester suite 715 passed, no new ScriptAnalyzer finding) stand - master changed no PowerShell file
+  after. REVIEW RUNNING: Codex general pass on 69d543ce..74361f57. UNTIL IT IS TRIAGED AND REPAIRED the owner
+  should not rely on the new rollback: the dev deployment waits for it.
+  (dx) PACKAGE W REVERTED ON MASTER (b86272e7, a revert of merge 74361f57). Its review (verbatim
+  `.agents/review/deploy-binaries-backup-codex-2026-12-02.md`) found 1 CRITICAL and 7 HIGH: the retention step
+  deletes any sibling folder whose name merely matches the backup's pattern; a site path with a dot segment
+  puts the backup inside the mirrored folder; the copies follow junctions; two deploys can prune each other's
+  rollback copy; a retry after a failed restore can later restore a mixed folder as good; a restore from an
+  incomplete copy deletes live files and says restored; a config database kept in the site folder outside
+  `config\` can be written back over the live one; a crashed robocopy's negative exit code passes as success.
+  `deploy.ps1`, its tests and README are again exactly as at 69d543ce - THE SCRIPT THE OWNER HAS BEEN RUNNING;
+  the dev deployment does not wait on this item. Go-item 15 STAYS OWED: it is redone on a written plan that
+  answers the thirteen findings, with a plan review and a code review before it merges (branch
+  `fix/queue-w-deploy-backup` kept as the starting point; not started yet). PROCESS DEVIATION, the
+  supervisor's: the revert commit's message was set with `git commit --amend` on the commit just made (not
+  pushed, message only) - an amend needs the owner's authority under AGENTS.md; do not do it again (use
+  `git revert --no-commit` and commit with the message).
+  (dy) TWO PLANS IN WORK, NEITHER MERGED NOR APPROVED. (1) THE PHASE 4 PLAN, REVISION 2
+  (`docs/OperationRunner-Plan.md` on branch `plan/operation-runner`, c5cd8a3a; the planner accepted all 15
+  findings of the first review, each checked at its lines): one order - permission, then ticket, with the
+  permission asked again immediately before any page looks a target up; ONE new audit action name,
+  `CheckFailedBeforeWrite`, for a check that fails unexpectedly before the click's first hand-over (a fixed
+  message, no error text; nothing existing renamed; where a page already handles a particular check failing,
+  that stays); a lifecycle rule for trace scopes (the "completed" line after the audit line); then a small
+  runner for five handlers behind six actions that are the same code today (DHCP authorise and remove; M365
+  group create, edit and delete; Named Locations delete) - no protected-target step, no trace scope of its
+  own; eight slices; slices 2 to 5 start only after packages X and Y merge. Two defects it will fix in scope:
+  Comms-10k records and mails "RefusedBeforeAnyChange" after its job was queued; Cloud Password Reset files
+  "NotAttempted" after the password was changed. ITS ONE QUESTION FOR THE OWNER: does any alert, dashboard or
+  mailbox rule outside the app depend on today's failure-mail subject, an audit action name, or where a
+  trace's "completed" line falls? The planner's own read: five handlers is above the threshold of three, and
+  marginal. Its SECOND Codex plan review is running; the exec summary goes to the owner after it, one question
+  at a time. (2) THE DEPLOY-BACKUP PLAN (`docs/DeployBinariesBackup-Plan.md`, branch
+  `plan/deploy-binaries-backup`, a Fable planner, `brief-pw.md`): in work.
+  (dz) THE PHASE 4 PLAN'S SECOND REVIEW: NOT READY (13 HIGH, 1 MEDIUM; verbatim
+  `.agents/review/operation-runner-plan-r2-codex-2026-12-02.md`). Revision 3 asked of the planner on a
+  module-by-module footing (the rules stated once as what must be true; a table per module of what changes and
+  what is kept; slices by module family, each with its own review; the runner's six actions as candidates).
+  If its review blocks again the obstacle goes to the owner as it is, with the supervisor's recommendation.
+  (ea) PACKAGE Y MERGED 5c3f21b2 (app 2.37.71 at 50d2f532; Calendar Permissions 1.5.9, Mailbox Permissions
+  1.9.9, MFA Reset 1.6.17, Risky Users 1.6.16, Intune Devices 1.6.16, Account Lockout Remediation 1.3.13). The
+  agent's gate stands (it merged master 2.37.70; master's code did not move after except the deploy-backup
+  merge and its revert, which cancel): build 17 warnings; 13075 xUnit = 13029 + 46; format; diff-check; ASCII.
+  The merged tree differs from the gated one ONLY by that revert (the branch had merged master while the
+  deploy-backup change was in; master's revert stands - `deploy.ps1` and `tests/ps` are identical to
+  69d543ce, checked). Five items: (1) the seven permission mails on the row-shaped call - subject `[Admin]
+  <action> - SUCCESS|FAILED - Ticket #<t>`, heading the action name, the rows Target Mailbox / Affected User /
+  Permission Type; the old overload and `AdminNotificationMail` deleted; a tripwire by parameter shape and by
+  the old heading and subject text; SHARED CHANGE: the row-shaped mail's Error row turns line breaks into
+  `<br>` for every module's mail; an outcome not known still goes out as `<action>_UNCONFIRMED` under FAILED,
+  as before; (2) Mailbox Permissions' Send As alone (grant, removal, and a well-known principal's removal):
+  the ask before the reads is a check only, the claim is made at the Send As write after the cancel is looked
+  at again - local to `MailboxPermissionService`, the shared piece unchanged; (3) MFA Reset, Risky Users and
+  Intune Devices refuse through `GraphClientLookup.ClientOrThrow` and say the cause in the other modules'
+  words (Service Health already did); (4) Account Lockout's typed confirmation trimmed, any case; (5) the
+  leave prompt: "Leaving will not stop the operation in progress: it carries on, any change it makes is
+  recorded as usual, and a lookup's result is simply not shown." A25 NOT DONE, BY THE SUPERVISOR'S DECISION:
+  `PermissionValidator.IsUserExcludedAsync` stays. The agent tried; the public path spends the change
+  watcher's first poll inside the first validation (the validator initialises twice per call), so the test of
+  "a change made before the first poll is seen" cannot be driven through it without a production change to the
+  validator's polling - and changing a fail-closed validator's polling to delete a test seam is not the
+  correct trade. The ledger's A25 row keeps "declined" with this reason; the owner may overturn. REVIEW
+  RUNNING: Codex general pass and narrow write pass on 7cbbd618..5c3f21b2. OWNER'S DEV CHECKS: a real admin
+  mail for a single permission change and for a CSV run (subject, heading, the several-line Error row); Send
+  As alone against real on-premises Exchange; each Graph module's sentence with a missing or wrong Secret ID;
+  the leave prompt in the browser; Account Lockout's confirmation on dev (the module is disabled in production).
+  (eb) PACKAGE Y's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 1 HIGH / 1 MEDIUM / 5 LOW, write pass 1
+  MEDIUM / 1 LOW; verbatim `.agents/review/queue-y-codex-2026-12-02.md`). MASTER 2.37.71 CARRIES THESE UNTIL THE
+  REPAIR MERGES. The HIGH: Mailbox Permissions' new Send As helper honours a cancellation that arrives AFTER
+  Full Access was written, so a combined removal (or grant) on a synced on-premises mailbox can be left half
+  done where the code before carried on - README's rule is that a single change can be cancelled up to its
+  first write. Also admitted: an outcome not known is mailed FAILED in the shared shape (it becomes NOT
+  CONFIRMED); an unreadable module configuration is named "no Secret ID is set"; the vault sentence names the
+  wrong client on the Platform; an unguarded log line in MFA Reset; a secret-disclosure test with no secret in
+  it; README's "every administrator mail begins [Admin]" (the Send As follow-up keeps `[Exchange Admin]
+  FOLLOW-UP`); a removal that changed nothing mailed as a plain success. REPAIR DISPATCHED: one Opus agent,
+  branch `fix/queue-y-repairs`, worktree `qyr`, `brief-qy-repairs.md`, eight items. No further Codex pass.
+  (ec) PACKAGE X, SECOND HAND-BACK (branch `fix/queue-x`, tip 082dc5df, NOT merged; its gates green at 13060 =
+  13029 + 31): Comms-10k's replace enqueue and its Cancel and Remove go through the shared permission and
+  send (Comms-10k 1.4.31; the exemption unchanged; every Comms-10k test principal now carries the account SID
+  a real sign-in has; "Authorization could not be verified." and a broken section store's "Authorization
+  denied." became the shared "could not be re-checked" wording; a different account between the two asks is
+  refused as `AccountChanged` and queues nothing); Message Analysis's detail export (1.9.4) and Migration's
+  report export refuse an empty snapshot and queue nothing (three tests that expected the job queued and then
+  refused by the runner now expect nothing queued). A THIRD Opus agent (`brief-qx3.md`) has the catalog
+  searches' search base and Migration's typed time (with Migration's one version bump).
+  (ed) THE DEPLOY-BACKUP PLAN IS DRAFTED (`docs/DeployBinariesBackup-Plan.md`, branch
+  `plan/deploy-binaries-backup`, 576daa4e, Fable planner 488K tokens; NOT merged, NOT approved; its Codex
+  plan review running). Its shape: no retention and no deletion by name (the only tree the script removes is
+  the copy the same run made); the site folder resolved once, staging and the copy derived as siblings, and
+  roots, overlap, links inside the tree and a config database inside the mirrored tree refused before anything
+  is copied; one deploy of a folder at a time by a lock file; a record written before the pool stops that
+  makes a retry fall back to the earlier copy, never to a half-replaced folder; every robocopy call through
+  one function (exit 0 to 7 of a started process only); a restore only after a launched, failed mirror, from
+  a copy that matched its inventory just before and believed only when the site folder matches it just after;
+  no command printed for a human to run; three slices. ITS CHOICE FOR THE OWNER: after a restore that checked
+  out, (A) start the app again on the old build (the planner's recommendation) or (B) leave it stopped; a
+  smaller shape (C) keeps the copy and never restores it by itself (not recommended). FOUND BY THE PLANNER
+  WHILE READING, QUEUED (none changed): `tools/promote-dev-to-prod.ps1` and
+  `tools/Install-ExchangeAdminWeb.ps1` test robocopy with "8 or more" too (a crashed robocopy's negative code
+  passes); the promotion's retention selects folders by name pattern and its rollback is unchecked; today's
+  mirror would delete a config database kept inside the site folder outside `config\` (it follows from the
+  documented purge; not observed). GUIDANCE CORRECTED by the supervisor: `.agents/repo-guidance.md` said the
+  pipeline enforces a clean tree on a dev deploy; read against `tools/deploy-pipeline.ps1`, `-Dev` runs
+  `deploy.ps1` and checks nothing of the source tree itself - the dirty-tree refusal is the promotion's.
+  (ee) THE PHASE 4 PLAN, REVISION 3 (`docs/OperationRunner-Plan.md` on `plan/operation-runner`, 82fcbc4f;
+  planner total 780K tokens; all 14 findings of the second review accepted; NOT merged, NOT approved; its THIRD
+  Codex plan review running). Now a table per module. The honest size: the order rule changes 25 handlers on
+  12 pages (19 gain an opening permission ask before the ticket check - nothing is moved or removed; 7 take
+  the asked account for a target check); the unexpected-failure record (`CheckFailedBeforeWrite`, written
+  through each module's own writer, no `refusedAt`, only the exception's type name logged) changes 41 handlers
+  on 21 pages; the trace lifecycle changes the shared service and two call sites. Two defects fixed in scope
+  (Comms-10k after its job is committed; Cloud Password Reset after the password changed - one NEW alert, NOT
+  CONFIRMED, when it cannot tell whether a changed password was delivered). The three admin pages are out.
+  Ten slices by module family, each with its own review. The runner: six candidate actions on five handlers,
+  each must pass a five-case test on its real page; the planner expects three handlers to pass (M365's two,
+  Named Locations' delete) and DHCP's two not to; fewer than three - the runner is NOT built, which departs
+  from the owner's "then the runner" and is said in the exec summary. THE PLANNER'S OWN JUDGEMENT: the runner
+  is marginal; it would not argue with stopping at slice 8. Its one question for the owner is unchanged
+  (does anything outside the app key on failure mails, audit action names or trace timing). Found while
+  reading, QUEUED: a successful attribute undo whose log line throws is recorded failed
+  (`ADAttributeEditorUndoService.cs` about 369-396); a Migration action whose write throws mails no one
+  (`Migration.razor` about 3793).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2631,7 +2776,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.70). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.71). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

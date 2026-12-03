@@ -18,6 +18,19 @@ public static class PermissionChangeNotifier
     public const string UnconfirmedSuffix = "_UNCONFIRMED";
 
     /// <summary>
+    /// The rows a permission change's administrator notification carries beside its action and status: the mailbox or
+    /// calendar, the user whose access it is, and the permission - for a CSV run, the file and its row count.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> AdminMailRows(string targetMailbox, string affectedUser,
+        string permissionType) =>
+        new Dictionary<string, string>
+        {
+            ["Target Mailbox"] = targetMailbox,
+            ["Affected User"] = affectedUser,
+            ["Permission Type"] = permissionType,
+        };
+
+    /// <summary>
     /// aud-a70 (15). The administrator notification of a single change its handler's catch files Undetermined - a write that
     /// may have been made, and so a mutating action administrators are told of (Constitution, Notifications): its action
     /// marked <see cref="UnconfirmedSuffix"/>, not a success, the banner as its detail. Sent only when <paramref name="filed"/>
@@ -35,8 +48,8 @@ public static class PermissionChangeNotifier
 
         try
         {
-            await email.SendAdminNotificationAsync(performedBy, ipAddress, action + UnconfirmedSuffix, target, user,
-                permissionType, false, ticket, detail);
+            await email.SendAdminNotificationAsync(performedBy, ipAddress, action + UnconfirmedSuffix, false, ticket,
+                AdminMailRows(target, user, permissionType), detail);
         }
         catch (Exception ex)
         {

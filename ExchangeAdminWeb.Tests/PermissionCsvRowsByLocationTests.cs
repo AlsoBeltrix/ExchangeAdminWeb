@@ -1201,9 +1201,10 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Equal(2, bulk.FailedCount);
         var action = mailbox ? (grant ? "BulkAdd" : "BulkRemove") : (grant ? "BulkSetCalendar" : "BulkRemoveCalendar");
         var mail = Assert.Single(_email.ReceivedCalls(), call => call.GetMethodInfo().Name == "SendAdminNotificationAsync").GetArguments();
-        Assert.Equal([ExchangeWriteHarness.OperatorLogonName, Ip, action + PermissionChangeNotifier.UnconfirmedSuffix, "Bulk Operation", "rows.csv", "3 rows", false, Ticket,
-            bulk.AdminMailDetail()], mail);
-        var detail = (string)mail[8]!;
+        Assert.Equal([ExchangeWriteHarness.OperatorLogonName, Ip, action + PermissionChangeNotifier.UnconfirmedSuffix, false, Ticket], mail.Take(5));
+        Assert.Equal(PermissionChangeNotifier.AdminMailRows("Bulk Operation", "rows.csv", "3 rows"), (IReadOnlyDictionary<string, string>)mail[5]!);
+        Assert.Equal([bulk.AdminMailDetail(), false], mail.Skip(6));
+        var detail = (string)mail[6]!;
         Assert.StartsWith("2 of 3 row(s) failed; 1 of them UNCONFIRMED: ", detail, StringComparison.Ordinal);
         Assert.Contains($"\nUNCONFIRMED - data row 3: {OnPremBox} / {Trustee} (", detail, StringComparison.Ordinal);
         Assert.Contains($"\nFAILED - data row 2: {NowhereBox} / {Trustee} (", detail, StringComparison.Ordinal);
@@ -1217,13 +1218,14 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     {
         var (failed, _, _) = await ProcessBulkOnThePage(mailbox, grant: true, (_, _) => true, Csv(mailbox, CloudBox, NowhereBox));
         var action = mailbox ? "BulkAdd" : "BulkSetCalendar";
-        await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "2 rows", false, Ticket,
-            failed!.AdminMailDetail());
+        await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, false, Ticket,
+            PermissionAdminMail.Rows("Bulk Operation", "rows.csv", "2 rows"), failed!.AdminMailDetail(), false);
         Assert.StartsWith("1 of 2 row(s) failed.\nFAILED - data row 2: ", failed.AdminMailDetail(), StringComparison.Ordinal);
 
         _email.ClearReceivedCalls();
         await ProcessBulkOnThePage(mailbox, grant: true, (_, _) => true, Csv(mailbox, OtherCloudBox));
-        await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, "Bulk Operation", "rows.csv", "1 rows", true, Ticket, null);
+        await _email.Received(1).SendAdminNotificationAsync(ExchangeWriteHarness.OperatorLogonName, Ip, action, true, Ticket,
+            PermissionAdminMail.Rows("Bulk Operation", "rows.csv", "1 rows"), null, false);
     }
 
     // ---- the page hands the run its module's own permission, asked before each row on either side ------------------------
