@@ -1538,6 +1538,10 @@
                            value="@pendingScheduleAtLocal" disabled="@IsBusy"
                            @oninput="e => pendingScheduleAtLocal = e.Value?.ToString() ?? string.Empty" />
                 </div>
+                @if (scheduleZoneChanged is not null)
+                {
+                    <span class="text-warning-emphasis small">@scheduleZoneChanged</span>
+                }
                 <span class="text-muted small">@ScheduleZoneLabel</span>
                 <span class="text-muted small">@ScheduleTimePreview</span>
             }
@@ -3420,8 +3424,13 @@
 
     // R13. Same planner, same ticket step, same aggregating executor as the other five. The only
     // difference is the extra field the confirm bar grows while this one is staged.
-    private void StageScheduleSelected() => StageSelectionAction(
-        MigrationBatchAction.Schedule, "Schedule completion", ScheduleSelectedBatches);
+    // The browser's zone is read again as the schedule is staged: a device whose zone changed since the page opened types
+    // its time in the zone it is in now, and the box names that one.
+    private async Task StageScheduleSelected()
+    {
+        StageSelectionAction(MigrationBatchAction.Schedule, "Schedule completion", ScheduleSelectedBatches);
+        await ReadScheduleZoneAsync();
+    }
 
     // The plan is computed at STAGING time so the confirm bar can say how many batches the ticket
     // is about to cover, and re-computed at execution time inside the callback - the operator can
@@ -3481,6 +3490,9 @@
     // never a fallback to the server's zone, which the operator would have no way to know.
     private TimeZoneInfo? scheduleZone;
     private string? scheduleZoneError;
+
+    // Set when Confirm found the browser's zone changed since the time was typed; cleared when an action is staged.
+    private string? scheduleZoneChanged;
 
     // After the first interactive render, because JS interop does not exist before it
     // (prerendering included). One read per page.
@@ -3563,6 +3575,7 @@
         pendingActionTarget = target;
         pendingActionTicket = "";
         pendingScheduleAtLocal = "";
+        scheduleZoneChanged = null;
         pendingActionCallback = callback;
         batchActionResult = null;
 
@@ -3656,6 +3669,24 @@
         // HandleConfirmKeyDown, which never reads that disabled state. Re-checked rather than
         // assumed.
         if (ScheduleTimeIsRequired && PendingScheduleUtc == null) return;
+
+        // The zone is read again at Confirm. One that changed since the time was typed reads that time as another moment:
+        // the new zone and instant are shown, and nothing is sent until the operator confirms again.
+        if (ScheduleTimeIsRequired)
+        {
+            var typedIn = scheduleZone;
+            await ReadScheduleZoneAsync();
+            if (pendingActionCallback == null) return;
+            if (!string.Equals(typedIn?.Id, scheduleZone?.Id, StringComparison.Ordinal))
+            {
+                scheduleZoneChanged = scheduleZone is null
+                    ? null
+                    : $"Your browser's time zone changed to {OutOfOfficeRequest.ZoneName(scheduleZone)} since the time was typed. Check the time below and confirm again.";
+                return;
+            }
+            scheduleZoneChanged = null;
+            if (PendingScheduleUtc == null) return;
+        }
 
         // Captured BEFORE CancelPendingAction, which blanks pendingScheduleAtLocal. The staged
         // callback runs after that clear, so an executor reading the getter would find an empty

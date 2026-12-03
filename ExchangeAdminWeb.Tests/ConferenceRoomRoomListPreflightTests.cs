@@ -634,20 +634,48 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     // on-prem AD group found". These pin the forest search through the global catalog, the refusals
     // that come with it, the re-read in the group's own domain, and the write routed there. The room's
     // object is in the default domain (RoomDn), where the protection gate proves it; the list's group,
-    // in these, is in the forest's other one.
+    // in these, is in another domain of the catalog's own tree - a domain under the default one - which the catalog's
+    // search, sent with no -SearchBase, reaches. A domain of another tree it does not reach (the forest's other tree,
+    // ExchangeWriteHarness.OtherDirectoryDomainDn): see AListsGroupInAnotherTreeOfTheForest_IsNotFound_AndTheRowIsRefused.
     private const string OtherDomainGroupGuid = "66666666-6666-6666-6666-666666666666";
-    private static readonly string OtherDomainGroupDn =
-        ExchangeWriteHarness.DirectoryGroupDn(OtherDomainGroupGuid, ExchangeWriteHarness.OtherDirectoryDomainDn);
-    private const string OtherDomainName = "fabrikam.test";
+    private const string OtherDomainDn = "DC=east,DC=contoso,DC=test";
+    private static readonly string OtherDomainGroupDn = ExchangeWriteHarness.DirectoryGroupDn(OtherDomainGroupGuid, OtherDomainDn);
+    private const string OtherDomainName = "east.contoso.test";
 
-    // The list's group in the other domain - the only one unless the default domain's is kept too, which
+    // The list's group in the other domain of the tree - the only one unless the default domain's is kept too, which
     // makes the list's address match a group in each (both carry the harness's default address).
-    private void PlaceAGroupInTheOtherDomain(bool keepTheDefaultGroup = false)
+    private void PlaceAGroupInTheOtherDomain(bool keepTheDefaultGroup = false) =>
+        PlaceAGroupIn(OtherDomainDn, keepTheDefaultGroup);
+
+    private void PlaceAGroupIn(string domainDn, bool keepTheDefaultGroup = false)
     {
+        if (!_h.DirectoryDomains.Contains(domainDn))
+            _h.DirectoryDomains.Add(domainDn);
         if (!keepTheDefaultGroup)
             _h.DirectoryGroupGuids.Clear();
         _h.DirectoryGroupGuids.Add(OtherDomainGroupGuid);
-        _h.DirectoryGroupDomains[OtherDomainGroupGuid] = ExchangeWriteHarness.OtherDirectoryDomainDn;
+        _h.DirectoryGroupDomains[OtherDomainGroupGuid] = domainDn;
+    }
+
+    // The list's only group is in the forest's other tree. The catalog search the add makes states no -SearchBase, so it
+    // starts at the catalog's own domain partition and its tree, and does not find it: the row is refused before any
+    // write, in the words for a list whose address no group carries.
+    [Fact]
+    public async Task AListsGroupInAnotherTreeOfTheForest_IsNotFound_AndTheRowIsRefused()
+    {
+        SyncedListTheRoomIsNotOnInExchange();
+        PlaceAGroupIn(ExchangeWriteHarness.OtherDirectoryDomainDn);
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Contains("No on-prem AD group in the forest has mail", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing was written.", result.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Writes);
+        var search = Assert.Single(_h.CallsTo("Get-ADGroup"), IsGroupSearch);
+        Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(search, "Server"));
+        Assert.False(search.ContainsKey("SearchBase"));
     }
 
     // The list's group searched for by the list's address (no -Identity, aud-a2k), and re-read by its DN
@@ -691,39 +719,18 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     }
 
     [Fact]
-    public async Task TheListsGroup_IsSearchedForAtTheCatalog_WithTheEmptySearchBase_AndReadInItsDomainWithNone()
-    {
-        // With no -SearchBase the AD cmdlets start at the server's default naming context - at the catalog, its own domain
-        // partition, which does not hold another tree's groups. The empty base is the search of every partition there. The
-        // re-read and the membership read go to the group's own domain, which keeps its own base.
-        SyncedListTheRoomIsNotOnInExchange();
-        PlaceAGroupInTheOtherDomain();
-
-        var result = await Apply(new Service(_h), Room());
-
-        Assert.True(result.Success, result.Message);
-        var searches = _h.CallsTo("Get-ADGroup").Where(IsGroupSearch).ToList();
-        Assert.Equal(2, searches.Count);
-        Assert.All(searches, c =>
-        {
-            Assert.Equal(ExchangeWriteHarness.GlobalCatalogEndpoint, ExchangeWriteHarness.Bound(c, "Server"));
-            Assert.True(c.ContainsKey("SearchBase"), "A search at the catalog must state its search base.");
-            Assert.Equal("", ExchangeWriteHarness.Bound(c, "SearchBase"));
-        });
-        var reads = _h.CallsTo("Get-ADGroup").Where(c => !IsGroupSearch(c)).ToList();
-        Assert.NotEmpty(reads);
-        Assert.All(reads, c => Assert.False(c.ContainsKey("SearchBase")));
-    }
-
-    [Fact]
     public void TheHarness_AnswersAGroupSearchOnlyFromTheDomainsItsServerReaches()
     {
         // The default-domain shape, as the stand-in reproduces it: a search with no -Server sees only the
-        // default domain's group - the old search would have missed the other domain's - and so does one
-        // sent to a bare ":3268", which the real cmdlet accepts and answers from the local domain. The
-        // catalog endpoint sees both; a domain's own name sees only its own; an unknown server answers
-        // nothing but an error.
+        // default domain's group, and so does one sent to a bare ":3268", which the real cmdlet accepts and
+        // answers from the local domain. The catalog endpoint, with no -SearchBase, starts at the catalog's
+        // own domain partition and sees its tree - the default domain and the domain under it - but not the
+        // forest's other tree; with an explicitly empty -SearchBase it sees every tree. A domain's own name
+        // sees only its own; an unknown server answers nothing but an error.
+        const string OtherTreeGroupGuid = "55555555-5555-5555-5555-555555555555";
         PlaceAGroupInTheOtherDomain(keepTheDefaultGroup: true);
+        _h.DirectoryGroupGuids.Add(OtherTreeGroupGuid);
+        _h.DirectoryGroupDomains[OtherTreeGroupGuid] = ExchangeWriteHarness.OtherDirectoryDomainDn;
         using var rs = _h.OpenDirectoryRunspace();
         using var ps = PowerShell.Create();
         ps.Runspace = rs;
@@ -732,19 +739,24 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Equal([ExchangeWriteHarness.DefaultDirectoryGroupGuid], SearchGroups(ps, server: ":3268"));
         Assert.Equal([ExchangeWriteHarness.DefaultDirectoryGroupGuid, OtherDomainGroupGuid],
             SearchGroups(ps, server: ExchangeWriteHarness.GlobalCatalogEndpoint));
+        Assert.Equal([ExchangeWriteHarness.DefaultDirectoryGroupGuid, OtherDomainGroupGuid, OtherTreeGroupGuid],
+            SearchGroups(ps, server: ExchangeWriteHarness.GlobalCatalogEndpoint, searchBase: ""));
         Assert.Equal([OtherDomainGroupGuid], SearchGroups(ps, server: OtherDomainName));
+        Assert.Equal([OtherTreeGroupGuid], SearchGroups(ps, server: "fabrikam.test"));
         Assert.ThrowsAny<RuntimeException>(() => SearchGroups(ps, server: "elsewhere.test"));
     }
 
-    // The objectGUIDs a stand-in Get-ADGroup search answers with, sent to that server (or none): by the
-    // address every stand-in group carries unless a test gives it others (aud-a2k), or by the filter given.
-    private static List<string> SearchGroups(PowerShell ps, string? server, string? filter = null)
+    // The objectGUIDs a stand-in Get-ADGroup search answers with, sent to that server (or none) with that -SearchBase (or
+    // none): by the address every stand-in group carries unless a test gives it others (aud-a2k), or by the filter given.
+    private static List<string> SearchGroups(PowerShell ps, string? server, string? filter = null, string? searchBase = null)
     {
         ps.Commands.Clear();
         ps.Streams.Error.Clear();
         var search = ps.AddCommand("Get-ADGroup").AddParameter("LDAPFilter", filter ?? $"(mail={ExchangeWriteHarness.DefaultListAddress})");
         if (server is not null)
             search.AddParameter("Server", server);
+        if (searchBase is not null)
+            search.AddParameter("SearchBase", searchBase);
         search.AddParameter("ErrorAction", "Stop");
         return ps.Invoke().Select(g => g.Properties["ObjectGUID"]?.Value?.ToString() ?? "").ToList();
     }
@@ -867,6 +879,36 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Empty(MembershipReads());
     }
 
+    // The group the preflight checked before any write is the group the add writes to. Once the room's metadata is
+    // written, the list's address moves to another group of the same domain, or leaves every group: the add is not made,
+    // and the row is the partial that says the room was not added to the list, and why.
+    [Theory]
+    [InlineData("another group carries the address")]
+    [InlineData("no group carries the address")]
+    public async Task TheListsAddressLeavingTheGroupCheckedBeforeTheWrites_LeavesTheRoomNotAdded_AsAPartial(string change)
+    {
+        const string AnotherGroupGuid = "88888888-8888-8888-8888-888888888888";
+        SyncedListTheRoomIsNotOnInExchange();
+        _h.AtSetPlace = () =>
+        {
+            _h.DirectoryGroupGuids.Clear();
+            if (change == "another group carries the address")
+                _h.DirectoryGroupGuids.Add(AnotherGroupGuid);
+        };
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.Single(_h.CallsTo("Set-Place"));
+        Assert.Empty(_h.CallsTo("Set-ADGroup"));
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.False(result.Undetermined);
+        Assert.StartsWith($"Partial: room metadata was set, but the room was not added to room list '{List}': ", result.Message, StringComparison.Ordinal);
+        Assert.Contains(change == "another group carries the address"
+            ? $"now leads to on-premises group {ExchangeWriteHarness.DirectoryGroupDn(AnotherGroupGuid)} ({AnotherGroupGuid}), not to the group checked before the writes ({ExchangeWriteHarness.DefaultDirectoryGroupGuid})."
+            : "No on-prem AD group in the forest has mail", result.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheHarness_AWriteFindsItsGroupAndMembersOnlyInTheDomainItReaches()
     {
@@ -879,7 +921,7 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         _h.DirectoryObjects[OtherDomainRoom] = new Hashtable
         {
             ["ObjectGUID"] = Guid.Parse(OtherDomainRoom),
-            ["DistinguishedName"] = "CN=Room 2,OU=Rooms," + ExchangeWriteHarness.OtherDirectoryDomainDn,
+            ["DistinguishedName"] = "CN=Room 2,OU=Rooms," + OtherDomainDn,
         };
         PlaceAGroupInTheOtherDomain(keepTheDefaultGroup: true);
         using var rs = _h.OpenDirectoryRunspace();
@@ -1760,6 +1802,30 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
                 Assert.Empty(_h.CallsTo("Set-ADGroup"));
                 break;
         }
+    }
+
+    // The on-premises add is sent and its read-back cannot be made: the room may be on the list, so the row is neither
+    // failed nor done - its outcome is not known, which the audit files Undetermined and the mail says NOT CONFIRMED (both
+    // read it from the row). The metadata written before it is said, and the administrator is told to check the list's
+    // membership before re-running, not to re-run it.
+    [Fact]
+    public async Task AnOnPremRoomListAddWhoseReadBackCannotBeMade_IsNotKnown_NeverFailed()
+    {
+        SyncedListTheRoomIsNotOnInExchange();
+        _h.MemberReadBackFailure = Injected;
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.Single(_h.CallsTo("Set-ADGroup"));
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.True(result.Undetermined);
+        Assert.StartsWith($"Partial: room metadata was set, but whether the room was added to on-prem room list '{List}' is not known: ",
+            result.Message, StringComparison.Ordinal);
+        Assert.EndsWith($"Check the membership of room list '{List}' on-premises before re-running.", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed: Adding", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Re-run this row", result.Message, StringComparison.Ordinal);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage == $"Add to '{List}' (on-prem)").NotConfirmed);
     }
 
     [Fact]

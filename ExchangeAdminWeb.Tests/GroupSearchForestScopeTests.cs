@@ -109,7 +109,8 @@ public sealed class GroupSearchForestScopeTests
         var iLoop = body.IndexOf("foreach (var candidate in candidates", StringComparison.Ordinal);
         var iGuard = body.IndexOf("catalog is not null && !catalog.StartsWith(':')", StringComparison.Ordinal);
         var iServer = body.IndexOf("AddParameter(\"Server\", catalog)", StringComparison.Ordinal);
-        var iExactlyOne = body.IndexOf("if (groups.Count != 1)", StringComparison.Ordinal);
+        // The exactly-one rule: no group moves on to the next identifier, more than one is refused as ambiguous.
+        var iExactlyOne = body.IndexOf("if (groups.Count > 1)", StringComparison.Ordinal);
         var iReread = body.IndexOf("var matchServer = ServerFromDn(dn);", StringComparison.Ordinal);
         var iRerouted = body.IndexOf("AddParameter(\"Server\", matchServer)", StringComparison.Ordinal);
 

@@ -32,7 +32,8 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
     /// Refused, nothing written, and exactly one record: the undo's, failed, saying where it was
     /// refused and that no mutation was attempted.
     /// </summary>
-    private JsonElement AssertRefusalRecorded(UndoResult result, string error, string refusedAt, string target)
+    /// <param name="foundAtRecheck">Whether this refusal was found at the last check before the write - the case says.</param>
+    private JsonElement AssertRefusalRecorded(UndoResult result, string error, string refusedAt, string target, bool foundAtRecheck = false)
     {
         Assert.False(result.Success);
         Assert.Equal(error, result.Error);
@@ -46,9 +47,13 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
         Assert.Equal(refusedAt, Text(record, "refusedAt"));
         Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
         // After the undo's own fields, the refusal's in the convention's shape.
-        RefusalRowConventionTests.AssertRefusalShape(record, refusedAt, foundAtRecheck: record.TryGetProperty(WriteRefusal.AtRecheckKey, out _));
+        RefusalRowConventionTests.AssertRefusalShape(record, refusedAt, foundAtRecheck);
         var names = record.EnumerateObject().Select(p => p.Name).ToList();
-        Assert.True(names.IndexOf("changedAttributes") < names.IndexOf("refusedAt"), string.Join(", ", names));
+        var changed = names.IndexOf("changedAttributes");
+        var refused = names.IndexOf("refusedAt");
+        Assert.True(changed >= 0, $"the undo's own changedAttributes is missing: {string.Join(", ", names)}");
+        Assert.True(refused >= 0, $"refusedAt is missing: {string.Join(", ", names)}");
+        Assert.True(changed < refused, string.Join(", ", names));
         Assert.Equal(target, Text(record, "target"));
         Assert.Equal("operator", Text(record, "user"));
         Assert.Equal("10.0.0.5", Text(record, "ip"));
@@ -100,7 +105,8 @@ public sealed class ADAttributeEditorUndoRefusalTests : IDisposable
 
         var result = await Undo(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"), service);
 
-        var record = AssertRefusalRecorded(result, AuthorizationRecheck.UnreadableNothingWritten, WriteRefusal.AuthorizationStep, alex.Upn);
+        var record = AssertRefusalRecorded(result, AuthorizationRecheck.UnreadableNothingWritten, WriteRefusal.AuthorizationStep, alex.Upn,
+            foundAtRecheck: atTheLastCheck);
         Assert.Equal(atTheLastCheck, record.TryGetProperty(WriteRefusal.AtRecheckKey, out var found) && found.GetBoolean());
     }
 

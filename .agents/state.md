@@ -2915,6 +2915,39 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   at once by leaving the page still leaves its audit row; Out of Office opened by a user without the
   permission; a Mailbox or Calendar change made while the signed-in account switches; a Migration mailbox
   action whose sign-in fails mails the administrators.
+  (ep) PACKAGE Z's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 3 HIGH / 4 MEDIUM / 2 LOW, the write
+  pass's three the same; verbatim `.agents/review/queue-z-codex-2026-12-03.md`). MASTER 2.37.75 CARRIES THESE
+  UNTIL THE REPAIR MERGES - Comms-10k, Migration, Out of Office and the two permission pages are not ready for
+  the dev deployment before it does. Admitted: after a Comms-10k submission whose outcome is not known the
+  page still says the list has not changed and to re-upload; the change event's reporting can still throw out
+  of `Enqueue`, `CancelJob` and `DeleteJob` after their commit, so other submitters record a failure while the
+  job runs and a committed cancel or delete is audited as failed; the new Migration mail says FAILED for a
+  command the audit files `Undetermined`; Out of Office hands a second-read principal to its validator; the
+  permission pages validate with the first ask's principal (stale group claims after a reconnect as the same
+  account) and two on-premises handlers record an account-change refusal without its fields; a recovered
+  Comms-10k job id can be shown to another operator. REPAIR DISPATCHED: one Opus agent, branch
+  `fix/queue-z-repairs`, worktree `qzr`, `brief-qz-repairs.md`, six items. No further Codex pass (spend rule).
+  IN FLIGHT NOW: package X's repairs (`qxr`, in its final gates) and package Z's repairs (`qzr`).
+  (eq) PACKAGE X's REVIEW REPAIRS MERGED 53755d24 (app 2.37.76 at 324acc53; AD Group Management 2.16.18,
+  Conference Rooms 2.22.7, Migration 1.27.27 - the supervisor gave Migration that number on the branch
+  because package Z and this repair had each taken 1.27.26). SUPERVISOR-GATED at a6eaae20 (master 2.37.75
+  merged in): build 17 warnings; 13194 xUnit = 13191 - 14 + 17 (the fourteen tests of the widening went with
+  it); format; diff-check; ASCII; merged tree identical outside `.agents`. (1) THE FOREST-WIDE CATALOG SEARCHES
+  ARE OUT: four clean reverts; the four services' catalog searches send what they sent before the package
+  (`git diff 87381a1a HEAD` on them shows only the refusal-row changes); GO-ITEM 20 IS OWED AGAIN (open owner
+  decisions, item 5). (2) AD Group Management's bulk add carries the previewed objectGUID and refuses a member
+  no longer where the preview showed it (`ChangedSinceChecked`); (3) Conference Rooms keeps the room-list
+  group's objectGUID from the preflight and adds only to that group - an address that now leads elsewhere is
+  the module's partial; (4) an on-premises room-list add whose read-back fails is outcome unknown
+  (`Undetermined`, NOT CONFIRMED); (5) a group write that errored while the read-back shows the wanted state
+  is "confirmed a member ... but this operation's write reported an error", a success with no change and no
+  manager mail; (6) the name-based group resolver refuses an ambiguous match and a search that reported
+  errors; (7) Migration reads the browser's zone again at staging and at Confirm and asks for the
+  confirmation again if it changed; (8) the self-nesting refusal carries the refusal fields, README says
+  which search finds which refusal; (9) three tests. NOT COVERED, on record: a room-list add called without a
+  preflight still resolves the group by its address; binding the Exchange list to its group by SID (not
+  built). No review pass (repair): UNREVIEWED, not clean. AD Group Management, Conference Rooms and the
+  directory pickers are NO LONGER HELD from the dev deployment; Migration waits for package Z's repair.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2981,7 +3014,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.75). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.76). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
