@@ -81,6 +81,9 @@ public class ConferenceRoomSyncedRoomTests
         Assert.Contains("San Jose Conference Rooms", msg);
         Assert.Contains("on-prem", msg, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("directory sync", msg, StringComparison.OrdinalIgnoreCase);
+        // No synchronization is assumed and no interval named: the organization may run none, or another one.
+        Assert.EndsWith("after the organization's next directory synchronization, where there is one.", msg, StringComparison.Ordinal);
+        Assert.DoesNotContain("min", msg, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

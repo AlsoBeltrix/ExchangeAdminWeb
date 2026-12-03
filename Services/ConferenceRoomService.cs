@@ -329,7 +329,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // static for unit testing.
     public static string BuildRoomListAddedMessage(string roomListName, bool viaOnPrem)
         => viaOnPrem
-            ? $"Added to on-prem room list '{roomListName}'. Membership was written on-prem and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
+            ? $"Added to on-prem room list '{roomListName}'. Membership was written on-prem and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one."
             : $"Added to room list '{roomListName}'.";
 
     // aud-a2p. The on-prem add's message when its own write did not put the room on the list: the already-a-member
@@ -1075,8 +1075,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Message = string.IsNullOrWhiteSpace(city) && string.IsNullOrWhiteSpace(state) && string.IsNullOrWhiteSpace(countryOrRegion)
             ? "Room metadata and room list configured."
             : adConfirmed is null
-                ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
-                : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).";
+                ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one."
+                : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one.";
         return result;
     }
 
@@ -1375,9 +1375,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = $"Already in '{roomListName}'",
                         Success = true,
+                        // Exchange's answer that the room is there already is said only of a failure that is its answer:
+                        // one whose outcome is not known says that, and what the read showed.
                         Error = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost
                             ? $"Add-DistributionGroupMember was sent, and {AnswerNotReceived} ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
-                            : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
+                            : NotAnswered(addFailure, addTracker) is { } sentNotAnswered
+                                ? $"Add-DistributionGroupMember was sent, and {sentNotAnswered.NotKnownBecause} Read back, the room is on the list. It is not recorded as added by this row."
+                                : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
                     });
                 }
                 finally
@@ -2330,10 +2334,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             tipSaid = tip.State switch
             {
                 RoomTypeOnPremState.Written => clearing
-                    ? $"The room's mail tip {previous}, one a room type sets, was cleared on-premises ({cmdlet}), read back as cleared, and will clear in Exchange Online after the next directory sync."
+                    ? $"The room's mail tip {previous}, one a room type sets, was cleared on-premises ({cmdlet}), read back as cleared, and will clear in Exchange Online after the organization's next directory synchronization, where there is one."
                     : previous is not null
-                        ? $"The room's mail tip {previous} was replaced on-premises ({cmdlet}) with {SaidTip(tipPlan!.New)}, read back, and will show in Exchange Online after the next directory sync."
-                        : $"The mail tip was written on-premises ({cmdlet}), read back, and will show in Exchange Online after the next directory sync.",
+                        ? $"The room's mail tip {previous} was replaced on-premises ({cmdlet}) with {SaidTip(tipPlan!.New)}, read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one."
+                        : $"The mail tip was written on-premises ({cmdlet}), read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one.",
                 RoomTypeOnPremState.ConfirmedInPlace => (clearing
                     ? $"The room's mail tip read back as cleared on-premises after {cmdlet} reported an error."
                     : $"The mail tip read back as set on-premises after {cmdlet} reported an error.")
@@ -2386,9 +2390,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             tagSaid = tag.State switch
             {
                 RoomTypeOnPremState.Written =>
-                    $"The room type was written on-premises, read back from {DirectoryServerSaid(adServer)}, and will show in Exchange Online after the next directory sync (typically ~30 min).",
+                    $"The room type was written on-premises, read back from {DirectoryServerSaid(adServer)}, and will show in Exchange Online after the organization's next directory synchronization, where there is one.",
                 RoomTypeOnPremState.ConfirmedInPlace =>
-                    $"The room type read back from {DirectoryServerSaid(adServer)} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the next directory sync (typically ~30 min).",
+                    $"The room type read back from {DirectoryServerSaid(adServer)} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the organization's next directory synchronization, where there is one.",
                 RoomTypeOnPremState.Unknown =>
                     $"Whether the room type was written on-premises is not known: {Sentence(tag.Reason ?? "the write's outcome could not be read")} Check the room's {RoomTypeAttribute} on-premises before re-running.",
                 RoomTypeOnPremState.NotAttempted => $"The room type was not written on-premises: {tag.Reason}",
@@ -3535,7 +3539,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // and the apply stops there.
         PermissionAnswer NotAnswered(string command, string asked, SentWrite sent, string after = "")
         {
-            var (inPlace, read) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights, echoedAs);
+            var (inPlace, read, _) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights, echoedAs);
             result.Steps.Add(inPlace
                 ? new RoomOperationStep
                 {
@@ -3565,7 +3569,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
           .AddParameter("AccessRights", accessRights)
           .AddParameter("User", user)
           .AddParameter("ErrorAction", "Stop");
-        var add = SendWrite(ps, tracker, recheck: recheck, ledger: ledger);
+        Func<Exception, ConnectionErrorTracker, bool> answeredExists =
+            (failure, sentOn) => CalendarPermissionService.AnsweredExistingPermissionEntry(failure, sentOn, echoedAs);
+        var add = SendWrite(ps, tracker, answeredExists, recheck, ledger);
         // An Add that did not grant the permission keeps both commands' words: its own, and the Set's answer it followed.
         var followed = $" It followed Set-MailboxFolderPermission, which answered: {Sentence(set.Said)}";
         if (add.Answer == WriteAnswer.Withheld)
@@ -3575,7 +3581,33 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         }
         if (add.Answer == WriteAnswer.Unanswered)
             return NotAnswered("Add-MailboxFolderPermission", "added", add, followed);
-        // A refused Add is read back as well. Exchange Online refuses an Add for an entry that is already there, and the
+        // Exchange Online answered the Add that the user already holds an entry, in whatever shape the answer came: this
+        // apply wrote nothing, and the entry is read back. At the rights asked for, the permission is in place without
+        // having been written here. At other rights, or none, it is not in place, and nothing was written. A read that
+        // fails leaves it not confirmed, and the apply stops there.
+        if (add.Named)
+        {
+            var (held, shown, readBack) = ReadPermissionBack(ps, tracker, calFolderPath, user, accessRights, echoedAs);
+            if (held)
+            {
+                result.Steps.Add(new RoomOperationStep
+                {
+                    Stage = stage,
+                    Success = true,
+                    Error = $"Add-MailboxFolderPermission was refused: {Sentence(add.Said)} Read back, the permission is in place: it is not counted as written by this apply.{followed}",
+                });
+                return new PermissionAnswer(WriteAnswer.Taken, null, $"the calendar permission of {user} ({add.Said.Trim().TrimEnd('.')})");
+            }
+            var answered = $"Add-MailboxFolderPermission answered that the user already holds an entry: {Sentence(add.Said)} {shown}";
+            if (readBack)
+            {
+                result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"{answered} Nothing was written by this apply.{followed}" });
+                return new PermissionAnswer(WriteAnswer.Refused, $"{answered} Nothing was written by this apply.");
+            }
+            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"Whether the permission is in place is not confirmed. {answered}{followed}" });
+            return new PermissionAnswer(WriteAnswer.Unanswered, $"Whether the calendar permission of {user} is in place is not confirmed. {answered}");
+        }
+        // Any other refused Add is read back as well. Exchange Online refuses an Add for an entry that is already there, and the
         // Exchange Online module sends a request again by itself on some server errors, so that refusal can follow an
         // entry its own first try made. The read decides: with the rights asked for in place, the permission is in
         // place - by Exchange Online's answer and the read, not as written by this apply - and its step says so. With
@@ -3610,7 +3642,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // - and when it answers, the step says that the folder was read, what Exchange Online answered for the user, and
     // whose entries the folder holds. Reading the permission back failed only when the folder cannot be listed either,
     // or the read for the user was not answered at all.
-    private static (bool InPlace, string Said) ReadPermissionBack(
+    // Read is whether the read showed what the user holds - the rights, or that the user holds no entry - and so is false
+    // whenever Exchange Online did not return the user's entry.
+    private static (bool InPlace, string Said, bool Read) ReadPermissionBack(
         PowerShell ps, ConnectionErrorTracker apply, string calFolderPath, string user, string accessRights, IReadOnlyCollection<string>? echoedAs = null)
     {
         const string NoEntry = "Read back afterwards, the user holds no entry on the folder.";
@@ -3621,14 +3655,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var own = new ConnectionErrorTracker();
         try
         {
-            var held = Invoke(ps, own).SelectMany(FolderRights).ToList();
+            var rows = Invoke(ps, own).Where(row => row is not null).Select(FolderRights).ToList();
+            if (rows.Any(rights => rights is null))
+                return (false, "Read back afterwards, Exchange Online returned the user's entry, but its access rights could not be read.", false);
+            var held = rows.SelectMany(rights => rights!).ToList();
             if (held.Count == 1 && string.Equals(held[0], accessRights, StringComparison.OrdinalIgnoreCase))
-                return (true, "");
-            return (false, held.Count == 0 ? NoEntry : $"Read back afterwards, the user holds {string.Join(", ", held)} on the folder, not {accessRights}.");
+                return (true, "", true);
+            return (false, held.Count == 0 ? NoEntry : $"Read back afterwards, the user holds {string.Join(", ", held)} on the folder, not {accessRights}.", true);
         }
         catch (Exception ex) when (CalendarPermissionService.AnsweredNoPermissionEntry(ex, own, echoedAs ?? []))
         {
-            return (false, NoEntry);
+            return (false, NoEntry, true);
         }
         catch (Exception ex)
         {
@@ -3636,9 +3673,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             if (ReadFailure(ex, own) != FailureReading.AnswerLost && FolderEntryHolders(ps, apply, calFolderPath) is { } holders)
             {
                 var held = holders.Count == 0 ? "holds no entries" : $"holds entries for: {string.Join(", ", holders)}";
-                return (false, $"Read back afterwards, Exchange Online did not return the user's entry: {failed} The folder itself was read, and {held}.");
+                return (false, $"Read back afterwards, Exchange Online did not return the user's entry: {failed} The folder itself was read, and {held}.", false);
             }
-            return (false, $"Reading the permission back failed too: {failed}");
+            return (false, $"Reading the permission back failed too: {failed}", false);
         }
         finally
         {
@@ -3672,20 +3709,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // The user one folder permission row is held by, as Exchange names it.
     private static string FolderUser(PSObject row) => row.Properties["User"]?.Value?.ToString() ?? "";
 
-    // The rights one folder permission row holds, each as its text: Exchange answers them as a collection, and a row
-    // that crossed a serialisation boundary may carry them as one text.
-    private static List<string> FolderRights(PSObject row)
+    // The rights one folder permission row holds, each by its own text, read as Calendar Permissions reads them
+    // (CalendarPermissionService.AccessRightsOf) in every shape Exchange answers them in: a collection, one text, or one
+    // right, live or deserialized. Null when the row's rights cannot be read - no rights on the row, or none with a text
+    // of its own - which is never taken for an entry that holds no rights or for no entry at all.
+    private static List<string>? FolderRights(PSObject row)
     {
-        var value = row.Properties["AccessRights"]?.Value;
-        if (value is PSObject wrapped)
-            value = wrapped.BaseObject;
-        return value switch
-        {
-            null => [],
-            string one => [.. one.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)],
-            System.Collections.IEnumerable many => [.. many.Cast<object?>().Select(right => right?.ToString()?.Trim() ?? "").Where(right => right.Length > 0)],
-            _ => [value.ToString() ?? ""],
-        };
+        if (row.Properties["AccessRights"]?.Value is null)
+            return null;
+        var rights = CalendarPermissionService.AccessRightsOf(row);
+        return rights.Count == 0 ? null : rights;
     }
 
     // virtual: a test seam (aud-a2d) so the Active Directory steps can be driven against an
@@ -4364,7 +4397,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // Adds a room mailbox to an on-prem-mastered (DirSync'd) room-list group via the on-prem
     // AD object. Exchange Online refuses Add-DistributionGroupMember against a synced group
     // ("out of the current user's write scope ... being synchronized from your on-premises
-    // organization"), so membership must be written on-prem and then syncs up (~30 min) - the
+    // organization"), so membership must be written on-prem and then syncs up - the
     // same shape as the Set-ADUser City/State/Country handling. Returns (null, the room's
     // objectGUID, null) once the membership write is confirmed - the room's DN read back on the
     // group's member attribute after it (aud-a2l) - (null, null, null) for the already-a-member

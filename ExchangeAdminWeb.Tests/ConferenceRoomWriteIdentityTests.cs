@@ -236,7 +236,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
         Assert.True(result.Success, result.Message);
         Assert.Equal(
             "Room metadata and room list configured. City/State/Country were written on-prem, read back from dc7.contoso.test, "
-            + "and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).",
+            + "and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one.",
             result.Message);
         var located = Assert.Single(_h.CallsTo("Get-ADDomainController"));
         Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(located, "DomainName"));

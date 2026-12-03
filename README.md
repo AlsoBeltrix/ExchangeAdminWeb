@@ -1409,9 +1409,12 @@ Room mailbox metadata configuration and booking policy management.
   Exchange refused or answered as already in place - is recorded and mailed as what it is, naming what was written, not
   written and not attempted. An ask that could not be made says "Authorization could not be
   re-checked", never a denial. No protected-principal check applies to Conference Rooms.
-- **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
-  Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
-  from what Exchange reported when the room was bound:
+- **Where the room type tag is written.** Applying a type writes the tag `RoomType:<type>` (Exchange's `CustomAttribute9`)
+  besides the booking policy, calendar permissions and time zone. For a room that is not synced the tag goes to Exchange
+  Online right after the booking policy and before the permissions and time zone, so an apply that stops at one of those
+  leaves the tag written and its result says so ("Written before that: the booking policy, the room type tag, ...
+  Not written: ..."); a synced room's tag is written last, on-premises. Where the tag goes is decided per room from what
+  Exchange reported when the room was bound:
   - *A room that is not synchronized from on-premises:* the tag goes to Exchange Online with `Set-Mailbox`, together
     with the type's mail tip when the type has one. A type with no mail tip sends the tag alone; a mail tip the room
     holds that a room type set is then cleared by a `Set-Mailbox` of its own, so a clearing Exchange Online refuses
@@ -1458,8 +1461,9 @@ Room mailbox metadata configuration and booking policy management.
     City/State/Country write goes the same way: a row whose read-back could not be made reads "Whether
     City/State/Country were written on-premises is not known", is filed `Undetermined` and, in a job, is labelled
     UNKNOWN. A Room Finder row that stops at a step names what it did not go on to: "Not attempted after it: the time
-    zone and working hours, adding the room to room list '<list>'." The tag shows in Exchange Online after the next
-    directory sync.
+    zone and working hours, adding the room to room list '<list>'." A change made on-premises (the tag, the mail tip,
+    City/State/Country, a room list's membership) appears in Exchange Online after the organization's next directory
+    synchronization, where there is one; the app names no interval and does not run one.
   - *A Room Finder step in Exchange Online whose reply is lost* - Set-Place, the time zone, the working hours, the room
     list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
     confirmed: ..." in the step list (marked `?`, whose hover tip says so), never failed: the row stops there, says
@@ -1496,7 +1500,7 @@ Room mailbox metadata configuration and booking policy management.
     with no mail tip clears the tip the room holds on-premises when it is one a room type sets (the rule above);
     otherwise nothing is sent. It counts as written only when reading it back on-premises shows the text this apply sent
     (no tip, for a clear): "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after
-    the next directory sync." An error on the write with a matching read-back is "read back as set". A read-back that does
+    the organization's next directory synchronization, where there is one." An error on the write with a matching read-back is "read back as set". A read-back that does
     not show it, or could not be made, after a write on-premises Exchange accepted or one whose failure is not its
     answer, is "Whether the mail tip was written on-premises is not known: ... Check the room's mail tip on-premises
     before re-running.", filed `Undetermined`: a write that may have been made is never told as not written. Only a
@@ -1532,7 +1536,8 @@ Room mailbox metadata configuration and booking policy management.
   - *Where no on-premises Exchange server is set at all* - `OnPremExchange:ServerUri` is empty; it is a deployment
     setting in the instance's `appsettings.json` (`deploy.ps1 -OnPremServerUri`), and Admin Settings has no field for
     it - the mail tip of a synced room is **not managed here**: on-premises Exchange is not asked, and nothing of the
-    tip is read or written. That is decided from the setting alone, when the apply runs, and is not "not checked". A
+    tip is read or written. That is decided from the setting alone, as the page read it when it was opened (a job:
+    when its run began) - a changed setting applies from the next page load or job - and is not "not checked". A
     room type that has no mail tip is then a success, and the result, the step "Mail tip on-premises" and the
     on-premises mail tip row say in one sentence: "The mail tip is not managed here, because no on-premises Exchange
     server is set (OnPremExchange:ServerUri): Exchange Online currently shows <its copy>, and a mail tip left from an
@@ -1571,7 +1576,13 @@ Room mailbox metadata configuration and booking policy management.
     An `Add-MailboxFolderPermission` that Exchange Online refuses is read back: with the rights asked for in place the
     permission is listed apart ("the calendar permission of <user> (<Exchange's words>)") and its step, done, says
     "Add-MailboxFolderPermission was refused: ... Read back, the permission is in place: it is not counted as written
-    by this apply."; with anything else read back the refusal stands as before.
+    by this apply."; with anything else read back the refusal stands as before. An Add answered that the user already
+    holds an entry ("An existing permission entry was found for user: ...", recognised by the piece Calendar
+    Permissions uses, in whatever shape the answer comes) is always read back so: at other rights, or none, its step
+    fails ("... Nothing was written by this apply."); a read-back that fails leaves it not confirmed, and the apply
+    stops there, filed `Undetermined`. A read-back is read in every shape Exchange answers the rights in, as Calendar
+    Permissions reads them; an entry whose rights cannot be read ("... its access rights could not be read.") is never
+    taken for no entry or no rights, and leaves the permission not confirmed.
   - *A calendar permission* is sent as `Set-MailboxFolderPermission` first, as Calendar Permissions sends it. An entry
     that exists - Default and Anonymous always do - is set, and that rests on no refusal. A first grant does rest on
     one: `Add-MailboxFolderPermission` is sent only when Exchange Online answers the Set that the user holds no entry
@@ -1640,11 +1651,12 @@ Room mailbox metadata configuration and booking policy management.
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
-  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and says "Exchange
-  answered that it is already in place: Add-DistributionGroupMember failed (<Exchange's words>), and read back the
-  room is on the list. It is not recorded as added by this row." - or, when the failure shows that no answer came
-  back, "Add-DistributionGroupMember was sent, and Exchange's answer to the command was not received (<the
-  failure's words>). Read back, the room is on the list. It is not recorded as added by this row." - and one that
+  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and, for a failure that is
+  Exchange Online's refusal, says "Exchange answered that it is already in place: Add-DistributionGroupMember failed
+  (<Exchange's words>), and read back the room is on the list. It is not recorded as added by this row." - or, when
+  the failure shows that no answer came back, or is an error that does not show whether the add took effect,
+  "Add-DistributionGroupMember was sent, and <why its outcome is not known> (<the failure's words>). Read back, the
+  room is on the list. It is not recorded as added by this row." - and one that
   does not show the room leaves the failure as it was. The on-premises add reads the group's membership back after
   a refused or failing write in the
   same way ("Membership confirmed present after Active Directory refused the add as a value already there").

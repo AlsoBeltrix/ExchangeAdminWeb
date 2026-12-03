@@ -2800,3 +2800,33 @@ Supervisor's triage against the code:
 - LOW 10 (the promotion creates a missing backup root before the new refusal): CONFIRMED. REPAIR: the refusal
   comes first.
 Repairs by the same agent; verified by gates and guard proofs; no further pass (UNREVIEWED).
+
+PACKAGE BB (2026-12-03), merged `84a8c7e2`, range `1a7abc5c..84a8c7e2` (cross-family: codex-commercial,
+gpt-6.2-astra, xhigh; general pass `qbb` and narrow write pass `qbb-writes`; both verbatim in
+`.agents/review/queue-bb-codex-2026-12-03.md`). One Opus agent. Both passes NOT CLEAN and they agree.
+Supervisor's triage against the code:
+- A part-written apply is filed Failed in the audit and mailed FAILED (both passes, HIGH): CONFIRMED and older
+  than the range - it is the item the package's agent stopped on. The audit `result` field is a published
+  interface (decision 2026-09-10) with three values, so it is NOT given a fourth here. NEXT PACKAGE (DD): the
+  mail says PARTIAL through the existing notice states; the audit row keeps its result and says in a field of
+  its own that part was written; the summary counts refused and not-attempted apart; a success that rests on
+  "already in place" says so in the row and the mail.
+- A matching read-back after a lost reply counts the permission as written by this apply (both, HIGH): LEFT -
+  the app's rule for a lost answer everywhere (the read-back reconciles it); not this range's.
+- The shared recogniser matches the sentence anywhere in the error text, and misses a duplicate carried only in
+  the server exception's class name (both, HIGH): LEFT - the recogniser is Calendar Permissions' reviewed
+  piece and the examples are constructed; the real shape is dev check 104.
+- A rights list with one unreadable element among readable ones passes (both, HIGH): CONFIRMED. REPAIR: any
+  element that cannot be read makes the entry unreadable.
+- Rights returned as the individual rights of a role are read as another level (both, MEDIUM): LEFT until the
+  dev check of what Exchange returns (the recorded assumption that a level is answered by its name).
+- "Nothing was written by this apply." on a step after earlier writes (both): CONFIRMED. REPAIR: the sentence
+  speaks of this permission.
+- The unconfirmed step and the "Stopped at" step show a failure mark (both, MEDIUM): CONFIRMED. REPAIR.
+- Room Finder: a structured "already a member" refusal quoting the room and the list is now said as an unknown
+  outcome, and a plain refusal followed by a positive read is prefixed "already in place" (both, MEDIUM):
+  CONFIRMED. REPAIR both, keeping all three fixtures.
+- The new refusal tests make the write they call refused (both, MEDIUM): CONFIRMED. REPAIR the tests.
+- README's two sentences (tag "left written"; "next page load") are broader than the code (both, LOW): REPAIR.
+Repairs by the same agent on `fix/queue-bb-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).

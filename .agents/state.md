@@ -20,9 +20,9 @@ at the tip.
 
 - Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13712 passed, SUPERVISOR-RUN on `cd99a75c` (the package V2 review
-  repairs with master merged in; merged as `8ebdbc07`, merged tree equal to that tip); Release build 17
-  warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 734 passed, 0 failed, supervisor-run
+- Last gates, as of the commits named: xUnit 13724 passed, AGENT-RUN on `a7ce7c40` (package BB with master
+  merged in; merged as `84a8c7e2`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
+  diff-check and ASCII clean (same tip). Before it: 13712 SUPERVISOR-RUN on `cd99a75c` (merged as `8ebdbc07`). Pester 734 passed, 0 failed, supervisor-run
   from a fresh shell on `469dac15`, one C# test line before that tip (no PowerShell file differs).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -404,6 +404,13 @@ Packages X, Z, V and V2:
      accepted.
 103. [same] the list or search row written after a Blocked Senders unblock or an M365 group save/delete names
      the clicking account, where the account changed between opening the page and clicking.
+104. [package BB, `84a8c7e2`] Conference Rooms: a calendar permission Add that Exchange answers "an existing
+     permission entry was found", in production's real shape - is it read back and shown as already in place?
+105. [same] a real `Get-MailboxFolderPermission` row read by Conference Rooms (a single right and several
+     rights): the level shown is the level set.
+106. [same] the new sentence on the page: "after the organization's next directory synchronization, where
+     there is one".
+107. [same] a Room Finder cloud add that fails with an error naming no refusal: what the page says.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -516,6 +523,18 @@ Amendments from later entries, folded in:
   `DOMAIN\name` protected-user entry storing a namesake from another tree, a room added to an unrelated group
   carrying the list's address, and two same-named groups showing identical rows.
 - Package T did not need a sixth item: its last review found the mechanism sound (entry (ez)).
+
+ITEM 6, ADDED 2026-12-03 (package BB stopped on it; to be put to him after item 5, whole, in these words):
+Conference Rooms - what a mail tip setting saved as blank means. The two mail tip settings (for Restricted and
+for Executive rooms) carry hover help that says "blank uses the built-in default". README and the page do the
+opposite, and a test holds them to it: a mail tip SAVED as blank means rooms of that type get NO mail tip; only
+a setting that was never saved uses the built-in text. What the administrator sees today: after clearing the
+box and saving, rooms of that type are set up with no mail tip, although the hover help promised the built-in
+one. Choices: (A) keep what the page does and correct the hover help to say a blank setting means no mail tip
+- recommended: nothing a room gets changes, and an administrator keeps a way to switch the tip off; (B) make a
+saved blank use the built-in text, as the hover help says, and correct README - then there is no way to have no
+tip for those two types. Where the text lives: `Modules/ModuleCatalog.cs` (the two field helps), README's
+Conference Rooms section.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -761,23 +780,23 @@ Migration:
   ((cg), (cm)).
 
 Conference Rooms:
-- A stored blank mail tip setting reads as blank though the field help says blank uses the built-in text (ledger
-  B11; phase 5 F3; still noted at `40266ab1`).
-- An Add answered "already exists" in the recorded shape takes the unanswered path and, read back in place, is
-  counted as written; the shared recogniser `AnsweredExistingPermissionEntry` exists since (bm) but Conference
-  Rooms does not use it (its caller must wrap its Add in that filter and read back).
+- A stored blank mail tip setting reads as blank though the field help says blank uses the built-in text; README
+  and a test say a stored blank means no tip - help and README disagree, so it is OWNER DECISION 6 (section 3).
+- Administrator mails for a run that wrote part (package BB stopped on it, `84a8c7e2`): a single apply's mail
+  says FAILED or NOT CONFIRMED even when it wrote part; a job with some rows written and some failed is mailed
+  FAILED; the job summary does not count rows not attempted. The banner is already right. Repairing it changes
+  the shared test harness's reading of administrator notices and about 30 expectations - queued as its own
+  package (the agent's unapplied attempt is `qbb-item3-partial.patch` in the session scratchpad).
+- A page result that is green for a room "not managed here" (rounds 4 and 5 review LOW; documented in README;
+  left - changing it is the owner's).
+- The on-premises room-list add passes the group's domain name as `-Server`, so Windows picks any controller of
+  that domain: one that has not replicated the room can refuse the add, and the read-back may ask another
+  (package BB, read only; belongs with the one shared domain-controller locator).
 - The "Dr. Session Host" name limit stays for every group but the arbiter (round 5).
-- Five LOW from the review of rounds 4 and 5 (`reviewer-comparison.md`), queued with the shared-names repair -
-  `unverified` whether any landed.
-- Administrator notices saying FAILED for Partial and Undetermined (queued; (dn) made a job with only
-  outcome-unknown rows mail NOT CONFIRMED - `unverified` for the rest).
-- `FolderRights` would read a single deserialized non-string value as empty ((bf)).
 - A room-list add called without a preflight still resolves the group by its address; binding the Exchange list
   to its group by SID is not built ((eq)).
-- Agent-noticed, `unverified`: the on-premises room-list add passes the domain name as `-Server`; a cloud-only
-  room's tag is written before permissions and time zone; a credential lookup that throws in the pre-check
-  propagates as a plain Failed row (CR repair round `7601bd71`).
-- It and Comms-10k name a sync interval ("typically ~30 minutes") and assume a sync - queued LOW ((bl)).
+- Comms-10k still names a sync interval ("typically ~30 minutes") and assumes a sync - queued LOW ((bl));
+  the Conference Rooms copy was repaired in package BB.
 
 Emergency Disable:
 - A move found already in place by a LATER run gets no previous-OU stamp; one Graph read-back showing "enabled"
@@ -902,6 +921,22 @@ apart (they collide on the harness's config file, (bo)).
 
 As of `ef66da3b`.
 
+- MERGED 2026-12-03: package BB as `84a8c7e2` (Conference Rooms 2.22.11; no base version change - module code
+  only): the Add answered "already exists" is read back; rights read as Calendar Permissions reads them; the
+  Room Finder add's unknown outcome said as that; no sync interval named; two README corrections. Stopped, not
+  done: the stored blank mail tip (owner decision 6) and the administrator mails for a part-written run
+  (section 5). Its ONE blind review (general `qbb`, and the narrow write pass `qbb-writes`, range
+  `1a7abc5c..84a8c7e2`) returned NOT CLEAN, the two passes agreeing
+  (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): six
+  repairs are with the same agent on `fix/queue-bb-repairs` (worktree `qbb2`); no further pass after them.
+  NEXT PACKAGE (DD, no agent yet, after those repairs merge - same files): a part-written Conference Rooms apply
+  is mailed PARTIAL through the existing notice states; its audit row keeps the three published result values
+  and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
+  success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
+  administrator notices changes with it. Package CC's review on its branch returned NOT CLEAN
+  (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): nine repairs are with
+  its agent, and it merges after them. Package AA: three items done, the two report pages sent back to be done
+  without the shared write permission (the page's own check hands back the account it read).
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
