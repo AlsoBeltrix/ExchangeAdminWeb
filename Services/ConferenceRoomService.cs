@@ -860,6 +860,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             string? hoursNotConfirmed = null;
             // What the step says of a time zone sent, not answered, and shown by its read-back.
             string? zoneReadBackShown = null;
+            // Whether the time zone is set - taken, or shown by its read-back - when the working hours after it fail.
+            var zoneSet = false;
             var tzResult = await RunAsync((ps, tracker) =>
             {
                 _operationTrace?.Step("SetTimezone", backend: "EXO", command: "Set-MailboxRegionalConfiguration", target: room.Identity);
@@ -867,15 +869,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("TimeZone", timezone)
                   .AddParameter("ErrorAction", "Stop");
+                // Each write is read on a tracker of its own, so one write's failure is never read as another's; what it
+                // flagged of the connection is carried to the run's, which the pool reads.
+                var zoneTracker = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, tracker);
+                    Invoke(ps, zoneTracker);
                 }
                 catch (Exception ex)
                 {
                     // Sent and not answered: the room's time zone, read back once on this connection, decides. A refusal
                     // leaves as it did.
-                    if (NotAnswered(ex, tracker) is not { } lost)
+                    if (NotAnswered(ex, zoneTracker) is not { } lost)
                         throw;
                     if (TimeZoneReadBack(ps, room.Identity, timezone) is { } notShown)
                     {
@@ -885,6 +890,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     }
                     zoneReadBackShown = $"Set-MailboxRegionalConfiguration was sent, and {lost.NotKnownBecause} Read back, the room's time zone is the one sent.";
                 }
+                finally
+                {
+                    CalendarPermissionService.Carry(zoneTracker, tracker);
+                }
+                zoneSet = true;
 
                 ps.AddCommand("Set-MailboxCalendarConfiguration")
                   .AddParameter("Identity", room.Identity)
@@ -897,18 +907,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     hoursWithheld = true;
                     return;
                 }
+                var hoursTracker = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, tracker);
+                    Invoke(ps, hoursTracker);
                 }
                 catch (Exception ex)
                 {
                     // Sent and not answered: nothing in the flow reads the working hours, so their outcome is not known.
-                    if (NotAnswered(ex, tracker) is not { } lost)
+                    if (NotAnswered(ex, hoursTracker) is not { } lost)
                         throw;
                     hoursNotConfirmed = lost.NotKnownBecause;
                     result.Steps.Add(NotConfirmedStep("Set-Timezone/WorkDays", $"Set-MailboxCalendarConfiguration was sent, and {hoursNotConfirmed}"));
                     return;
+                }
+                finally
+                {
+                    CalendarPermissionService.Carry(hoursTracker, tracker);
                 }
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = true, Error = zoneReadBackShown });
             }, beforeFirstCommand: recheck);
@@ -946,7 +961,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // Earlier steps (Set-Place, and City/State/Country) already committed.
                 result.Success = false;
                 result.Partial = true;
-                result.Message = $"Partial: metadata and City/State/Country were set, but timezone/working-hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause.";
+                result.Message = zoneSet
+                    ? $"Partial: metadata, City/State/Country and the time zone were set, but the working hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause."
+                    : $"Partial: metadata and City/State/Country were set, but timezone/working-hours failed: {Sentence(tzResult.Message)}{NotAttemptedAfter(timeZoneAndHours: false, roomList)} Re-run this row after fixing the cause.";
+                if (zoneReadBackShown is not null)
+                    result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone", Success = true, Error = zoneReadBackShown });
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = false, Error = tzResult.Message });
                 return result;
             }
@@ -1187,21 +1206,27 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     return;
                 }
                 System.Collections.ObjectModel.Collection<PSObject> created;
+                // On a tracker of its own, as each write of the row is; its connection flags are carried to the run's.
+                var createTracker = new ConnectionErrorTracker();
                 try
                 {
-                    created = Invoke(ps, tracker);
+                    created = Invoke(ps, createTracker);
                 }
                 catch (Exception ex)
                 {
                     // Sent and not answered: whether the list was made is not known, and no list was returned to add the
                     // room to by its GUID - a list is never found again by its name - so the add is not attempted. A
                     // refusal, "already exists" among them, leaves as it did.
-                    if (NotAnswered(ex, tracker) is not { } lost)
+                    if (NotAnswered(ex, createTracker) is not { } lost)
                         throw;
                     notConfirmed = lost.NotKnownBecause;
                     createNotConfirmed = true;
                     result.Steps.Add(NotConfirmedStep($"Create room list '{roomListName}'", $"New-DistributionGroup was sent, and {lost.NotKnownBecause} The room was not added to it."));
                     return;
+                }
+                finally
+                {
+                    CalendarPermissionService.Carry(createTracker, tracker);
                 }
                 result.Steps.Add(new RoomOperationStep { Stage = $"Create room list '{roomListName}'", Success = true });
                 listGuid = created.Count == 1 ? ReadListGuid(created[0]) : null;
@@ -1243,9 +1268,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     withheldStage = $"Add to '{roomListName}'";
                     return;
                 }
+                var addTracker = new ConnectionErrorTracker();
                 try
                 {
-                    Invoke(ps, tracker);
+                    Invoke(ps, addTracker);
                     result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}'", Success = true });
                 }
                 catch (Exception addFailure)
@@ -1266,9 +1292,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         // The failure's structure is read first: a reply that was lost is not confirmed whatever its
                         // words, and the two wordings are read only of a failure that is not one.
-                        var replyLost = ReadFailure(addFailure, tracker) == FailureReading.AnswerLost;
+                        var replyLost = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost;
                         if ((!replyLost && ClassifyRoomListAddFailure(ResolveFailure(addFailure).primary) != RoomListAddAction.Surface)
-                            || NotAnswered(addFailure, tracker) is not { } lost)
+                            || NotAnswered(addFailure, addTracker) is not { } lost)
                             throw;
                         notConfirmed = $"{lost.NotKnownBecause} " + (onTheList is null
                             ? "The list could not be read again, so whether it holds the room is not known."
@@ -1282,10 +1308,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = $"Already in '{roomListName}'",
                         Success = true,
-                        Error = ReadFailure(addFailure, tracker) == FailureReading.AnswerLost
+                        Error = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost
                             ? $"Add-DistributionGroupMember was sent, and {AnswerNotReceived} ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
                             : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
                     });
+                }
+                finally
+                {
+                    CalendarPermissionService.Carry(addTracker, tracker);
                 }
             }
             else

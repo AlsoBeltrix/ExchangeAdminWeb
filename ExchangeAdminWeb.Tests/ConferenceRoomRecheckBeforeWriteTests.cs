@@ -398,6 +398,31 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
+    // Each write is read by its own failure: a time zone whose reply was lost and that read back as set does not make
+    // Exchange's refusal of the working hours after it read as not known.
+    [Fact]
+    public async Task ATimeZoneLostThenConfirmed_ThenTheWorkingHoursRefused_IsAFailureOfTheWorkingHours()
+    {
+        _h.Failures["Set-MailboxRegionalConfiguration"] = new TaskCanceledException(LostReply);
+        _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The stand-in refuses the working hours.");
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxRegionalConfiguration")
+                _h.ReadAnswers["Get-MailboxRegionalConfiguration"] = new Hashtable { ["TimeZone"] = "GMT Standard Time" };
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.False(banner.Undetermined);
+        Assert.Equal("Partial: metadata, City/State/Country and the time zone were set, but the working hours failed: The stand-in refuses the working hours. Re-run this row after fixing the cause.", banner.Message);
+        Assert.Contains(banner.Steps, s => s.Success && s.Error == $"Set-MailboxRegionalConfiguration was sent, and {NotKnown} Read back, the room's time zone is the one sent.");
+        Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
+        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+    }
+
     // Exchange Online's words for an add of a recipient that is not a room mailbox, which the row answers with advice on
     // the room's AD attributes.
     private const string NotARoomMailbox = "NonRoomMailboxAddToRoomList: the recipient isn't a room mailbox.";
