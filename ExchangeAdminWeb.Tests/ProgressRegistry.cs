@@ -1998,6 +1998,11 @@ public static class ProgressRegistry
             new("OnParametersSetAsync",
                 "adopts the batch named in the URL; the load is SyncOpenBatchFromUrl",
                 "SyncOpenBatchFromUrl"),
+            new("OnAfterRenderAsync",
+                "reads the browser's own time zone once, on the first interactive render, so the "
+                + "completion time typed for a schedule is read in it with the zone named: one JS "
+                + "interop call the browser answers itself, with no directory, Exchange, Graph, disk "
+                + "or config-store call behind it, and nothing the operator started or waits on"),
             new("HandleCsvUpload",
                 "records the selected file reference; nothing is read until CheckBulkEligibility"),
             new("SelectTab", LocalUiState),

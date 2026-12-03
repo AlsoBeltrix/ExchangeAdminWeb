@@ -194,7 +194,14 @@ public sealed class TicketBoxBindsOnInputTests
     private sealed class QuietMigration : Migration
     {
         // The page's own check passed when it opened: the form is drawn past it.
-        public QuietMigration() => typeof(Migration).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, true);
+        // And its logger is set: the renderer runs the page's first after-render, which reads the browser's time zone - with no
+        // browser here, that read fails and is logged.
+        public QuietMigration()
+        {
+            typeof(Migration).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(this, true);
+            typeof(Migration).GetProperty("Logger", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(this, NullLogger<Migration>.Instance);
+        }
 
         protected override void BuildRenderTree(RenderTreeBuilder builder) { }
         public void Markup(RenderTreeBuilder builder) => base.BuildRenderTree(builder);
