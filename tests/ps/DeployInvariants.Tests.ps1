@@ -4262,6 +4262,45 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
         Test-Path -LiteralPath $BackupRoot | Should -BeFalse -Because 'a refused promotion writes nothing'
     }
 
+    It 'with -CopyAppSettings the promotion also refuses the database dev''s settings will name in prod, before its first write' {
+        $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
+        $from = (Get-ScriptLevelStatement $s '$dev = Resolve-ExistingDirectory').Index
+        $rootWrite = Get-ScriptLevelStatement $s 'if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {'
+        $region = [scriptblock]::Create(($rootWrite.All[$from..$rootWrite.Index] | ForEach-Object { $_.Extent.Text }) -join "`n")
+        foreach ($name in 'Resolve-ExistingDirectory', 'Assert-SafeDeploymentPath', 'Assert-DevProdPaths', 'Write-Fail', 'Write-Plan') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        $root = Join-Path $TestDrive 'incoming settings'
+        $DevPath = Join-Path $root 'AppDev'; $ProdPath = Join-Path $root 'App'
+        foreach ($dir in $DevPath, $ProdPath) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        Set-Content -LiteralPath (Join-Path $ProdPath 'appsettings.json') -Value (@{ ConfigStore = @{ Path = (Join-Path $root 'shared\live.db') } } | ConvertTo-Json)
+        $devSettings = Join-Path $DevPath 'appsettings.json'
+        $Apply = $true; $IUnderstandThisOverwritesProd = $true
+        $null = $DevPath, $ProdPath, $Apply, $IUnderstandThisOverwritesProd
+        $cases = @(
+            @{ Dev = @{ 'ConfigStore:Path' = (Join-Path $ProdPath 'data\live.db') }; Copy = $true; Refused = $true; Why = 'dev names a database inside prod''s folder' }
+            @{ Dev = @{ 'ConfigStore:Path' = (Join-Path $ProdPath 'data\live.db') }; Copy = $false; Refused = $false; Why = 'without -CopyAppSettings prod keeps its own settings' }
+            @{ Dev = @{ Application = @{ PathBase = '/AppDev' } }; Copy = $true; Refused = $false; Why = 'no key: prod''s own config\exchangeadmin.db, which the mirror excludes' }
+            @{ Dev = @{ 'ConfigStore:Path' = (Join-Path $root 'shared\live.db') }; Copy = $true; Refused = $false; Why = 'dev names the shared database outside prod' }
+        )
+        $i = 0
+        foreach ($c in $cases) {
+            Set-Content -LiteralPath $devSettings -Value ($c.Dev | ConvertTo-Json)
+            $CopyAppSettings = [switch]$c.Copy
+            $BackupRoot = Join-Path $root "backups$i"; $i++
+            $null = $CopyAppSettings, $BackupRoot
+            if (-not $c.Dev.ContainsKey('ConfigStore:Path')) {
+                Resolve-ConfigDbPath -PublishPath $ProdPath -SettingsFolder $DevPath | Should -BeExactly (Join-Path $ProdPath 'config\exchangeadmin.db') -Because 'an absent key resolves against prod''s folder, where the app will run'
+            }
+            if ($c.Refused) {
+                { . $region 6>$null } | Should -Throw -ExpectedMessage "With -CopyAppSettings prod will run on dev's $devSettings*The config database '*App\data\live.db' is inside '$ProdPath'*Nothing was promoted; prod is unchanged." -Because $c.Why
+                Test-Path -LiteralPath $BackupRoot | Should -BeFalse
+            } else {
+                { . $region 6>$null } | Should -Not -Throw -Because $c.Why
+            }
+        }
+    }
+
     It 'the installer refuses the database it decided on, in plan and apply mode, before anything is written' {
         $s = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
         $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'

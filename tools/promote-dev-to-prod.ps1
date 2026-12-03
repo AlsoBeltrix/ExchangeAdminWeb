@@ -391,6 +391,13 @@ if ($Apply -and -not $IUnderstandThisOverwritesProd) {
 # cannot be read refuses here, as it does below.
 $mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
 if ($mirrorRefusal) { Write-Fail "$mirrorRefusal Nothing was promoted; prod is unchanged." }
+# With -CopyAppSettings prod then runs on dev's appsettings.json, so the database that file names -
+# or, without the key, prod's own config\exchangeadmin.db - must be out of the mirror's reach too.
+$incomingMirrorRefusal = $null
+if ($CopyAppSettings) {
+    $incomingMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod -SettingsFolder $dev) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+}
+if ($incomingMirrorRefusal) { Write-Fail "With -CopyAppSettings prod will run on dev's $(Join-Path $dev 'appsettings.json'), and the database it names is in the mirror's reach. $incomingMirrorRefusal Nothing was promoted; prod is unchanged." }
 
 if (-not $BackupRoot) { $BackupRoot = "D:\backups\ExchangeAdminWeb" }
 if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) {

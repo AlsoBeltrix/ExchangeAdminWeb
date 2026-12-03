@@ -2669,7 +2669,8 @@ What this means day to day:
   the deploy/promote scripts stop before changing anything. Nothing ever creates the
   shared database silently.
 - The deploy, promotion and installer refuse, before changing anything, when the database
-  an instance opens is inside the folder they mirror over but outside its `config\` and
+  an instance opens - and, for a promotion with `-CopyAppSettings`, the one dev's settings
+  will name once copied to prod - is inside the folder they mirror over but outside its `config\` and
   `logs\` folders, as spelled or on disk (through a junction or a short name): the mirror
   removes every file the new build lacks, so it would delete it. Keep the database outside
   the site folder, or under its `config\`. `deploy.ps1` also refuses a `-PublishPath` that

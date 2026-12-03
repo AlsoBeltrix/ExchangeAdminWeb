@@ -324,12 +324,20 @@ function Get-ConfigStorePathForm {
 .SYNOPSIS
     The config database an instance opens: ConfigStore:Path from its appsettings.json when set,
     else <PublishPath>\config\exchangeadmin.db.
+.DESCRIPTION
+    -SettingsFolder reads the key from another folder's appsettings.json - the file that is about to
+    be copied into PublishPath - while an absent key still resolves against PublishPath, where the
+    app will run.
 #>
 function Resolve-ConfigDbPath {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$PublishPath)
+    param(
+        [Parameter(Mandatory)][string]$PublishPath,
+        [string]$SettingsFolder
+    )
 
-    $configured = Get-ConfigStorePathSetting -PublishPath $PublishPath
+    if (-not $SettingsFolder) { $SettingsFolder = $PublishPath }
+    $configured = Get-ConfigStorePathSetting -PublishPath $SettingsFolder
     if ($configured) { return $configured }
     return (Join-Path (Join-Path $PublishPath 'config') 'exchangeadmin.db')
 }
