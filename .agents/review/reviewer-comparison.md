@@ -2683,3 +2683,30 @@ the click's first check read and carries that account's address, on all write pa
 agents (seven pages; eight pages and README; ten pages; Migration). Gates: agent-run on the merged tip
 (xUnit 13671). Review: ONE cross-family general pass dispatched (codex-commercial, gpt-6.2-astra, xhigh,
 name `qv2`); result and triage follow below when it returns.
+
+PACKAGE V2 - RESULT AND TRIAGE (2026-12-03). Verbatim: `.agents/review/queue-v2-codex-2026-12-03.md`. Not clean:
+2 HIGH, 7 MEDIUM, 3 LOW. Each checked against the code by the supervisor:
+- HIGH 1, Self-Service Groups: CONFIRMED, older than the range. The write's eligibility check takes the
+  individual SID read when the page OPENED and the group SIDs of the account that CLICKED; a new test pinned a
+  write made on the opener's right. REPAIR: both come from the account the click's check read; a click by an
+  account that does not itself hold the right writes nothing.
+- HIGH 2, Intune Devices: CONFIRMED, older than the range. The Entra device removal asks through a second,
+  separately created permission that is not tied to the account of the retire or wipe, and its row names the
+  first account. REPAIR: the removal's check is tied to the click's account; a different account is refused
+  and the accepted Intune action and the refused removal are reported apart.
+- MEDIUM 3, Message Trace job owner: CONFIRMED, made by the range. With no name read, the job is queued under
+  the page-opener even when a different account clicked. REPAIR: the opener's name only when the checked SID
+  is the opener's; otherwise the submission is refused.
+- MEDIUM 4, self-grant check reads the live name: CONFIRMED. REPAIR: the check takes the name the click's
+  check read. MEDIUM 5, the servicer check's log line reads the live name inside the decision's try:
+  CONFIRMED. REPAIR: the log names the account without a read that can change the decision.
+- MEDIUM 6, Comms-10k's owned-jobs refresh and Account Lockout's own policy checks read the name outside a
+  bound: TRUE, older than the range, LEFT. The refresh is the list's own read of the CURRENT account, not a
+  click's row; the lockout service re-asks a policy of the principal the click's check already read.
+- MEDIUM 7, a write's automatic refresh files its lookup row under the opener (Blocked Senders, M365 Group
+  Management): CONFIRMED. REPAIR. MEDIUM 8, a page that adopts the clicker's name keeps the opener's address
+  for later rows with no check: CONFIRMED. REPAIR: name and address are adopted together; README says so.
+  MEDIUM 9, a click's diagnostic log lines still name the opener: CONFIRMED. REPAIR.
+- LOW 10 (manager-mail assertion checks nothing), LOW 11 (CSV success tests cannot tell the two addresses
+  apart), LOW 12 (README promises name and address in recipient mails that carry neither): CONFIRMED. REPAIR.
+Repairs: two Opus agents on disjoint files; verified by gates and guard proofs; no further pass (UNREVIEWED).
