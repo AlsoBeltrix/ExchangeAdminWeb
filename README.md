@@ -2529,9 +2529,18 @@ A stop is confirmed, not assumed: the scripts poll IIS until the pool reports St
 60 seconds, and past that as long as IIS lets the worker exit - the pool's
 `processModel.shutdownTimeLimit` (90 seconds unless changed) plus 30 seconds - before refusing.
 The promotion restarts prod on every failure after it asked prod to stop, a stop that never
-confirmed included; it rolls back only once the mirror has started. `deploy.ps1` still leaves its
-pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to roll back
-to, and starting the pool would serve a mix of old and new files.
+confirmed included; it rolls back only once the mirror has started.
+
+A `deploy.ps1` upgrade (a `-Dev` deploy of an existing instance) first copies the binaries it is about to replace to
+`<PublishPath>.binaries.<timestamp>` beside the site folder, leaving out `appsettings*.json`,
+`config\` and `logs\` as the mirror does; a copy that fails stops the deploy before the pool stops,
+with nothing changed. If the mirror then fails, that copy is mirrored back with the same exclusions,
+the pool is left stopped, and the deploy fails, saying whether the previous build was restored
+(start the pool by hand to serve it, or re-run the deploy) or the restore failed too (the message
+names the backup to restore by hand; starting the pool would serve a mix of builds). After a
+successful deploy the newest backup is kept and older ones of the same folder are removed. A
+`-Force` or fresh install takes no binaries backup and still leaves the pool stopped after a failed
+mirror (cdt-16).
 
 **Default URL:** `http://yourserver/ExchangeAdminWeb`
 

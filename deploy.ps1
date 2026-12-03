@@ -230,6 +230,109 @@ function Write-AppSettingsFile {
     $Settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Path -Encoding UTF8
 }
 
+# Go-item 15 (decisions 2026-11-13): the upgrade keeps the binaries its mirror is about to replace, so a
+# failed mirror can be rolled back. The backup is a sibling of the site folder, named
+# "<site folder>.binaries.<timestamp>" like the staging folder beside it: never inside the folder being
+# mirrored or the publish source, on the same volume as the site, and with the parent's permissions -
+# not under <LogRoot>\ExchangeAdminWeb, where the app pool account is granted Modify and could change
+# binaries a rollback would restore. Each copy leaves out exactly what the mirror leaves out
+# (appsettings*.json, config\, logs\: Architectural Invariant 3), so the backup holds binaries only and
+# a rollback never touches runtime configuration either.
+function Get-BuildBackupPath {
+    param([string]$PublishPath, [string]$Timestamp)
+    # A trailing separator would put the backup INSIDE the site folder, where the mirror purges it.
+    "$($PublishPath.TrimEnd('\', '/')).binaries.$Timestamp"
+}
+
+# Taken before the pool is stopped. A copy that fails (exit 8 or more, or a robocopy that cannot run)
+# stops the deploy here, through Write-Fail: nothing in the site folder has been changed and the pool
+# is still running. An incomplete copy is removed, or named if it cannot be.
+function Backup-PublishedBuild {
+    param([string]$PublishPath, [string]$BackupPath)
+
+    if (Test-Path -LiteralPath $BackupPath) {
+        Write-Fail "The binaries backup folder $BackupPath already exists, so the binaries in $PublishPath were not backed up and the deploy stops before the mirror: nothing in $PublishPath has changed and the app pool has not been stopped. Move that folder aside and re-run."
+    }
+    $robocopyArgs = @(
+        $PublishPath, $BackupPath,
+        '/MIR',
+        '/XF', 'appsettings*.json',
+        '/XD', 'logs', 'config',
+        '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
+    )
+    $reason = $null
+    try {
+        & robocopy @robocopyArgs | Out-Host
+        if ($LASTEXITCODE -ge 8) { $reason = "robocopy exit code $LASTEXITCODE" }
+    } catch {
+        $reason = $_.Exception.Message
+    }
+    if ($reason) {
+        Remove-Item -LiteralPath $BackupPath -Recurse -Force -ErrorAction SilentlyContinue
+        $leftover = if (Test-Path -LiteralPath $BackupPath) { " The incomplete copy at $BackupPath could not be removed: delete it, it is not a usable backup." } else { "" }
+        Write-Fail "The binaries in $PublishPath could not be backed up to $BackupPath ($reason), so the deploy stops before the mirror: nothing in $PublishPath has changed and the app pool has not been stopped.$leftover Fix the cause (free space on that volume, a locked file) and re-run."
+    }
+    Write-Success "Binaries backed up to $BackupPath (appsettings*.json, config\ and logs\ left out)"
+}
+
+# The rollback after a failed mirror: the backup is mirrored back over the site folder with the same
+# exclusions, so the new build's files are removed and the previous build's restored, and runtime
+# configuration is not touched. Never throws - the caller is already handling the mirror's failure -
+# and reports Restored only when robocopy exited below 8.
+function Restore-PublishedBuild {
+    param([string]$BackupPath, [string]$PublishPath)
+
+    if (-not (Test-Path -LiteralPath $BackupPath)) {
+        return [pscustomobject]@{ Restored = $false; Detail = "there is no backup at $BackupPath" }
+    }
+    $robocopyArgs = @(
+        $BackupPath, $PublishPath,
+        '/MIR',
+        '/XF', 'appsettings*.json',
+        '/XD', 'logs', 'config',
+        '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
+    )
+    try {
+        & robocopy @robocopyArgs | Out-Host
+        if ($LASTEXITCODE -ge 8) {
+            return [pscustomobject]@{ Restored = $false; Detail = "robocopy exit code $LASTEXITCODE" }
+        }
+        return [pscustomobject]@{ Restored = $true; Detail = "robocopy exit code $LASTEXITCODE" }
+    } catch {
+        return [pscustomobject]@{ Restored = $false; Detail = $_.Exception.Message }
+    }
+}
+
+# Retention, after a successful deploy only: the newest binaries backup of this site folder - this
+# run's, which holds the build it replaced - is kept, and older ones of the same folder are removed.
+# Only folders named exactly "<site folder leaf>.binaries.<14 digits>" beside the site folder qualify.
+# A removal that fails warns and does not fail the deploy.
+function Remove-OlderBuildBackup {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'An internal deploy step, gated by the script''s own -PlanOnly like every other step; it has no -WhatIf of its own')]
+    param([string]$PublishPath, [string]$KeepPath)
+
+    try {
+        $site = $PublishPath.TrimEnd('\', '/')
+        $parent = Split-Path -Path $site -Parent
+        $pattern = '^' + [regex]::Escape((Split-Path -Path $site -Leaf)) + '\.binaries\.\d{14}$'
+        $keepName = Split-Path -Path $KeepPath -Leaf
+        $older = @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction Stop |
+                Where-Object { $_.Name -match $pattern -and $_.Name -ne $keepName })
+    } catch {
+        Write-Warn "Older binaries backups beside $PublishPath were not looked for ($($_.Exception.Message)); $KeepPath is kept. Remove older '<folder>.binaries.<timestamp>' folders by hand."
+        return
+    }
+    foreach ($folder in $older) {
+        try {
+            Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction Stop
+            Write-Success "Older binaries backup removed: $($folder.FullName)"
+        } catch {
+            Write-Warn "Older binaries backup $($folder.FullName) was not removed ($($_.Exception.Message)); remove it by hand."
+        }
+    }
+}
+
 # cdt-36. -Force over an existing deployment, and -ConfirmFreshInstall, take the fresh-install branch,
 # whose "Configuring web application" step sets an EXISTING application's physicalPath and
 # applicationPool to this run's -PublishPath and -AppPoolName. Nothing compared them with what IIS
@@ -603,6 +706,13 @@ if ($PlanOnly) {
         Write-Plan "$(if ($existingApplication) { 'Point' } else { 'Create' }) IIS application $ParentSite/$AppAlias at $PublishPath under app pool $AppPoolName, with the authentication settings above"
     }
 
+    # Go-item 15: the upgrade's binaries backup, rollback and retention, described; nothing is copied.
+    $planBuildBackup = Get-BuildBackupPath -PublishPath $PublishPath -Timestamp $timestamp
+    if ($planIsUpgrade) {
+        Write-Step "Backing up the binaries (plan)"
+        Write-Plan "robocopy $PublishPath $planBuildBackup /MIR /XF appsettings*.json /XD logs config: the binaries only, before the pool stops (exit 8 or more stops the deploy here, with $PublishPath unchanged and the pool still running)"
+    }
+
     Write-Step "Stopping app pool (plan)"
     Write-AppPoolSharingReport -AppPoolName $AppPoolName -PublishPath $PublishPath -StagingPath $planStagingPath -PlanOnly
     Assert-NoActiveBulkJobsBeforeRecycle -ConfigDir $planRuntimeConfigDir -AppPath $planStagingPath -PlanOnly | Out-Null
@@ -629,8 +739,14 @@ if ($PlanOnly) {
     }
     Write-Plan "Stop app pool $AppPoolName, and refuse to deploy unless IIS confirms it Stopped"
     Write-Plan "robocopy $planStagingPath $PublishPath /MIR /XF appsettings*.json /XD logs config (exit 8 or more fails the deploy)"
+    if ($planIsUpgrade) {
+        Write-Plan "If that mirror fails: robocopy $planBuildBackup $PublishPath /MIR /XF appsettings*.json /XD logs config to restore the previous binaries, leave app pool $AppPoolName stopped, and fail the deploy, saying whether the restore succeeded"
+    }
     Write-Plan "$(if ($planIsUpgrade) { 'Reconcile the configuration: warnings only, appsettings.json is not changed' } else { "Generate appsettings.json at $configPath$(if ($planConfigStorePathSetting) { ", keeping ConfigStore:Path $planConfigStorePathSetting" })" })"
     Write-Plan "Start app pool $AppPoolName and confirm IIS reports it Started; write the deployment manifest to $PublishPath"
+    if ($planIsUpgrade) {
+        Write-Plan "After a successful deploy: keep $planBuildBackup and remove the older binaries backups of $PublishPath beside it (a removal that fails warns)"
+    }
     Write-Plan "Remove the staging folder $planStagingPath"
     Write-Plan "Post-deploy checks: drift in $planRuntimeConfigDir and appsettings.json, and PRAGMA integrity_check of $planConfigDbPath"
 
@@ -1028,6 +1144,13 @@ try {
         }
         $preAppSettingsKeys = @((Get-Content $configPath -Raw | ConvertFrom-Json).PSObject.Properties.Name)
 
+        # Go-item 15: the binaries the mirror below replaces, kept so a failed mirror is rolled back. Taken
+        # before the pool stops: a backup that fails stops the deploy (Write-Fail) with the site folder
+        # unchanged and the application still running.
+        Write-Step "Backing up the binaries"
+        $buildBackup = Get-BuildBackupPath -PublishPath $PublishPath -Timestamp $timestamp
+        Backup-PublishedBuild -PublishPath $PublishPath -BackupPath $buildBackup
+
         Write-Step "Stopping app pool"
         # cdt-54: the stop takes down every application the pool serves. Name the others and read their
         # active bulk jobs - a warning, as for this instance's own, next.
@@ -1078,6 +1201,9 @@ try {
         # finally used to serve it. A restart that throws is recorded and reported, never thrown from
         # the finally, where it would replace the error already propagating (Known Failure Class 1);
         # the check after the finally makes it its own failure when nothing else failed.
+        # Go-item 15: $mirrorStarted is set just before the mirror, so the catch below rolls back only a
+        # mirror that ran and did not complete.
+        $mirrorStarted = $false
         $mirrorSucceeded = $false
         $poolStartError = $null
         $manifestError = $null
@@ -1091,8 +1217,9 @@ try {
                 '/XD', 'logs', 'config',
                 '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
             )
+            $mirrorStarted = $true
             & robocopy @robocopyArgs
-            if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE, so $PublishPath may now hold a mix of the old and new builds. App pool $AppPoolName was deliberately LEFT STOPPED: starting it would serve that mix. The mirror does not touch the config database ($(if ($dbBackup) { "verified pre-deploy backup: $dbBackup" } else { 'no pre-deploy backup was taken: there was no database yet' })). The staging publish $StagingPath is removed when this script exits, so fix the cause and re-run this deploy from $ProjectRoot; it publishes afresh and starts the pool." }
+            if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE while mirroring $StagingPath over $PublishPath." }
             $mirrorSucceeded = $true
             Write-Success "Files deployed"
 
@@ -1146,6 +1273,22 @@ try {
 
             Write-Success "Configuration reconciled"
             $deploymentReadyForManifest = $true
+        } catch {
+            # Go-item 15: every failure in the try reaches here. Only a mirror that started and did not
+            # complete is rolled back: before it nothing was copied, and once it completed the new build is
+            # whole, so a later failure (the reconciliation's) is rethrown unchanged. The rollback reports
+            # Restored only on a robocopy exit below 8 and never throws, so each Write-Fail below carries
+            # the mirror's failure and the rollback's real outcome; the finally still runs after it and,
+            # the mirror not having succeeded, leaves the pool stopped.
+            if (-not $mirrorStarted -or $mirrorSucceeded) { throw }
+            $mirrorFailure = $_.Exception.Message
+            Write-Warn "The mirror failed ($mirrorFailure); restoring the previous binaries from $buildBackup"
+            $rollback = Restore-PublishedBuild -BackupPath $buildBackup -PublishPath $PublishPath
+            $dbNote = "The mirror and the restore do not touch the config database ($(if ($dbBackup) { "verified pre-deploy backup: $dbBackup" } else { 'no pre-deploy backup was taken: there was no database yet' }))."
+            if ($rollback.Restored -eq $true) {
+                Write-Fail "$mirrorFailure The previous binaries were restored from $buildBackup ($($rollback.Detail)); appsettings*.json, config\ and logs\ were not touched. This run did NOT deploy: $PublishPath holds the build it held before. App pool $AppPoolName was LEFT STOPPED: start it by hand to serve that build, or fix the cause and re-run this deploy from $ProjectRoot; it publishes afresh and starts the pool. $dbNote The staging publish $StagingPath is removed when this script exits."
+            }
+            Write-Fail "$mirrorFailure The restore of the previous binaries ALSO failed ($($rollback.Detail)), so $PublishPath may now hold a mix of the old and new builds. App pool $AppPoolName was deliberately LEFT STOPPED: starting it would serve that mix. The previous binaries are in ${buildBackup}: restore them by hand (robocopy $buildBackup $PublishPath /MIR /XF appsettings*.json /XD logs config), then start the pool; or fix the cause and re-run this deploy from $ProjectRoot, which publishes afresh and starts the pool. $dbNote The staging publish $StagingPath is removed when this script exits."
         } finally {
             if ($mirrorSucceeded) {
                 Write-Step "Starting app pool"
@@ -1183,6 +1326,11 @@ try {
         if ($manifestError) {
             throw "The files and configuration are deployed and app pool $AppPoolName is running, but the deployment manifest was not written to $PublishPath ($manifestError), so nothing records which build it holds. Fix the cause and re-run this deploy."
         }
+
+        # Go-item 15 retention: reached only when the deploy succeeded (every failure above throws). This
+        # run's backup, which holds the build it replaced, is kept; older ones are removed, and a removal
+        # that fails only warns.
+        Remove-OlderBuildBackup -PublishPath $PublishPath -KeepPath $buildBackup
 
         # --- Post-deploy config drift check (incident fix #5) ---
         # Only reached on success (failures above throw past this point). The pool has
