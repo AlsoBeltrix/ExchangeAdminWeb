@@ -137,34 +137,38 @@
     }
 
     /// <summary>
-    /// Whether the operator holds Trace Search now. The list and every download ask this for themselves:
-    /// the page being open is not the permission, which may have been taken away since it opened. A
-    /// refusal is recorded under <paramref name="action"/>, and the list - which names who traced what -
-    /// is taken off the page.
+    /// Whether the operator holds Trace Search now, and the account the click's rows name, with its address. The list
+    /// and every download ask this for themselves: the page being open is not the permission, which may have been taken
+    /// away since it opened. A refusal is recorded under <paramref name="action"/>, and the list - which names who traced
+    /// what - is taken off the page. The account is the one the check decided on, its name read only once the decision
+    /// is made and best-effort (a name that cannot be read is Unknown), so the read can change no decision.
     /// </summary>
-    private async Task<bool> MaySearchAsync(string action, string target, string ticket)
+    private async Task<(bool Allowed, string Actor, string ActorAddress)> MaySearchAsync(string action, string target, string ticket)
     {
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var auth = await AuthorizationService.AuthorizeAsync(authState.User, "MessageTraceSearch");
+        var read = (await AuthStateProvider.GetAuthenticationStateAsync()).User;
+        var auth = await AuthorizationService.AuthorizeAsync(read, "MessageTraceSearch");
+        var name = OperatorRecheck.NameOf(read);
+        var actor = name ?? "Unknown";
+        var actorAddress = ClientInfo.AuditAddressFor(name);
         if (auth.Succeeded)
-            return true;
+            return (true, actor, actorAddress);
 
         items = Array.Empty<MessageTraceExportListItem>();
         error = SearchDenied;
         try
         {
-            Audit.LogLookupAction(currentUser, clientIpAddress, action, target, false, SearchDenied, ticket,
+            Audit.LogLookupAction(actor, actorAddress, action, target, false, SearchDenied, ticket,
                 SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
         }
         catch { }
 
-        return false;
+        return (false, actor, actorAddress);
     }
 
     private async Task Refresh()
     {
         error = null;
-        if (!await MaySearchAsync(ListAuditAction, "export list", ticketNumber))
+        if (!(await MaySearchAsync(ListAuditAction, "export list", ticketNumber)).Allowed)
             return;
 
         items = Exports.GetExports();
@@ -172,17 +176,23 @@
 
     private async Task Download(string jobId)
     {
-        // kd-74. A second click while a download runs is ignored, not run beside it: every Download button is
-        // disabled while busy, but the browser's copy of that is one round trip stale, and a second run read,
-        // pushed and audited the export again.
+        // A second click while a download runs is ignored, not run beside it: every Download button is disabled
+        // while busy, but the browser's copy of that is one round trip stale.
         if (busy) return;
         error = null;
         busy = true;
         busyJobId = jobId;
         var ticket = ticketNumber;
+        // The account every row of this click names, and the address beside it: the page's own until the click's
+        // check, then the account that check read (Unknown when it read no name) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
-            if (!await MaySearchAsync(AuditAction, $"job {jobId}", ticket))
+            var check = await MaySearchAsync(AuditAction, $"job {jobId}", ticket);
+            actor = check.Actor;
+            actorAddress = check.ActorAddress;
+            if (!check.Allowed)
                 return;
 
             using var activity = Progress.Begin(
@@ -206,25 +216,19 @@
                 items = Exports.GetExports();
             }
 
-            // Completed BELOW the transfer, not on the line after the read. The whole export is
+            // Completed BELOW the transfer, not on the line after the read: the whole export is
             // base64-encoded and pushed to the browser over the circuit, and that is the last
-            // thing the operator waits on; completing above it reported finished while the file
-            // was still in flight (docs/ProgressCoverage-Plan.md S3, the last of the nine
-            // partials). MessageTrace.DownloadSelectedDetails already completes in this order,
-            // which is what made the difference visible. The transfer MECHANISM is untouched:
-            // docs/DownloadMemoryRetention-Plan.md proposes replacing it with streaming and is a
-            // DRAFT, so nothing here anticipates it - this change only makes the activity cover
-            // the transfer the page already does.
+            // thing the operator waits on.
             //
             // Reads `result`, a local assigned above and never reassigned, so there is no field
             // for another handler to null while this one is suspended at the interop await.
             activity.Complete(result.Succeeded, result.Error);
 
-            // Audit every attempt, hit and miss (plan slice 2). The ticket is recorded, never
-            // validated (D2). An audit failure must never fail the download (Constitution).
+            // Audit every attempt, hit and miss. The ticket is recorded, never validated. An audit
+            // failure must never fail the download (Constitution).
             try
             {
-                Audit.LogLookupAction(currentUser, clientIpAddress, AuditAction, $"job {jobId}",
+                Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}",
                     result.Succeeded, result.Error, ticket);
             }
             catch { }
@@ -234,7 +238,7 @@
             error = ex.Message;
             try
             {
-                Audit.LogLookupAction(currentUser, clientIpAddress, AuditAction, $"job {jobId}",
+                Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}",
                     false, ex.Message, ticket);
             }
             catch { }

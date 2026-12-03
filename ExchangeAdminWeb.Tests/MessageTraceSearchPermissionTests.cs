@@ -419,6 +419,83 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         Assert.Equal("Authorization", Text(row, "refusedAt"));
     }
 
+    // ---- Downloadable Reports: every row of a click names the account its check read ----------------------------------
+
+    /// <summary>
+    /// The reports page opened under <see cref="ClickActorCases.Opener"/> and now holding <paramref name="clicker"/>: the
+    /// page's own account and address are the opener's, and the circuit's client info has, with
+    /// <paramref name="noCircuitAddress"/>, no address of its own and each account the address last seen for it.
+    /// </summary>
+    private ReportsPage ReportsOpenedByAnotherAccount(ClaimsPrincipal clicker, bool noCircuitAddress)
+    {
+        var page = ReportsFor(clicker);
+        var clientInfo = new ClientInfoService { IpAddress = ClickActorCases.CircuitAddress };
+        ClickActorCases.OpenedByAnotherAccount(clientInfo, page, noCircuitAddress, () => { });
+        Set(page, "ClientInfo", clientInfo);
+        return page;
+    }
+
+    // The page opened under one account and the list or a download asked for under another: the row - an allowed
+    // download, a denial, or a check whose store could not be read - names the account the check read, with the
+    // circuit's address or, with none, that account's own.
+    [Theory]
+    [InlineData("Download", "allowed", false)]
+    [InlineData("Download", "allowed", true)]
+    [InlineData("Download", "denied", true)]
+    [InlineData("Refresh", "denied", false)]
+    [InlineData("Download", "unreadable", true)]
+    [InlineData("Refresh", "unreadable", true)]
+    public async Task DownloadableReports_RecordsAClickUnderTheAccountItsCheckRead(string handler, string ask, bool noCircuitAddress)
+    {
+        var jobId = SeedExportWithItsFile();
+        var page = ReportsOpenedByAnotherAccount(
+            Operator(ClickActorCases.Clicker, ask == "denied" ? HeaderOnlySid : JobAuthorizationStores.GroupSid), noCircuitAddress);
+        if (ask == "unreadable")
+            _stores.BreakStore(enablement: false);
+
+        await (handler == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh"))
+            .WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ask == "allowed" ? 1 : 0, _browser.FileNames.Count);
+        var row = Assert.Single(_credentials.AuditRows());
+        Assert.Equal(ask == "allowed" ? "Success" : "Failed", Text(row, "result"));
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), Text(row, "user"));
+        Assert.Equal(noCircuitAddress ? ClickActorCases.ClickerAddress : ClickActorCases.CircuitAddress, Text(row, "ip"));
+    }
+
+    // The account the check read has a name that throws when read: the row says Unknown, never the account that opened
+    // the page, and the decision stands - an allowed download is still served, a denied one still refused. The policy is
+    // answered by a stand-in that reads no name, so what is tested is the page's own reading of it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DownloadableReports_AClickWhoseAccountsNameThrows_NamesNoAccount_AndIsDecidedAsItWouldHaveBeen(bool holdsTraceSearch)
+    {
+        var jobId = SeedExportWithItsFile();
+        var clicker = new ClaimsPrincipal(new NameThrowingIdentity(holdsTraceSearch ? JobAuthorizationStores.GroupSid : HeaderOnlySid));
+        var page = ReportsOpenedByAnotherAccount(clicker, noCircuitAddress: true);
+        var policy = NSubstitute.Substitute.For<IAuthorizationService>();
+        NSubstitute.SubstituteExtensions.Returns(policy.AuthorizeAsync(NSubstitute.Arg.Any<ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), Search),
+            Task.FromResult(holdsTraceSearch ? AuthorizationResult.Success() : AuthorizationResult.Failed()));
+        PageAuthorizationStandIn.SignIn(page, clicker, policy);
+
+        await Call(page, "Download", jobId).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(holdsTraceSearch ? 1 : 0, _browser.FileNames.Count);
+        Assert.Equal(holdsTraceSearch ? null : ExportsDenied, Field<string>(page, "error"));
+        var row = Assert.Single(_credentials.AuditRows());
+        Assert.Equal(holdsTraceSearch ? "Success" : "Failed", Text(row, "result"));
+        Assert.Equal("Unknown", Text(row, "user"));
+        Assert.Equal("Unknown", Text(row, "ip"));
+    }
+
+    /// <summary>A signed-in account holding <paramref name="groupSid"/>, whose name throws when it is read.</summary>
+    private sealed class NameThrowingIdentity(string groupSid) : ClaimsIdentity(
+        [new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
     // ---- the fixture --------------------------------------------------------------------------------------------------
 
     // The trace page opened afresh with its own check (MessageTrace) held, as a policy decision waiting for the directory
