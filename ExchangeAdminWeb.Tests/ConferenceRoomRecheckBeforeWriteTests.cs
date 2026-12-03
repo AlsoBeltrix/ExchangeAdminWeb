@@ -303,7 +303,22 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         var rendered = RenderedText();
         Assert.Contains(said, rendered);
         Assert.Contains($"? {stage}", System.Text.RegularExpressions.Regex.Replace(rendered, @"\s+", " "));
+        Assert.Contains("This step was sent and its outcome could not be confirmed - check the room before re-running.", RenderedTitles());
     }
+
+#pragma warning disable BL0006 // the render tree is read as the renderer reads it
+    // The hover tips (title attributes) the page renders.
+    private List<string> RenderedTitles()
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_page.Value, [builder]);
+        var frames = builder.GetFrames();
+        return frames.Array.Take(frames.Count)
+            .Where(frame => frame.FrameType == Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Attribute && frame.AttributeName == "title")
+            .Select(frame => frame.AttributeValue?.ToString() ?? "")
+            .ToList();
+    }
+#pragma warning restore BL0006
 
     [Theory]
     [InlineData("Set-Place", "Set-ADUser")]

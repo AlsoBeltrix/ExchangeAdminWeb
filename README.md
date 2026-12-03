@@ -1321,8 +1321,8 @@ Room mailbox metadata configuration and booking policy management.
   - **Exception** — Restricted to an exception group, 1080-day window
   - **CEO** — CEO-group only; always clears existing calendar permissions, 1080-day window
   - **Executive** — Exec VP/admin groups, 1080-day window
-- **Permission, asked again before each write.** Every click asks the module's permission first, before the room is
-  read; a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
+- **Permission, asked again before each write.** Every write click asks the module's permission first, before the room
+  is read (the CSV preview, which writes nothing, reads its rooms without that ask); a single-room Room Finder apply asks it again immediately before each write it sends - Set-Place, City/State/Country
   on the room's AD account, the time zone, the working hours, and the room list's create and add (in Exchange Online, or
   on-premises for a synced list); a single-room Room Type apply asks it again immediately
   before each write it sends - each removal of an existing calendar permission, the booking policy, the tag and mail tip
@@ -1391,9 +1391,11 @@ Room mailbox metadata configuration and booking policy management.
     directory sync.
   - *A Room Finder step in Exchange Online whose reply is lost* - Set-Place, the time zone, the working hours, the room
     list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
-    confirmed: ..." in the step list (marked `?`), never failed: the row stops there, says "whether <it> was set is not
-    known", is filed `Undetermined`, mailed NOT CONFIRMED, and ends "Check the room in Exchange Online before
-    re-running." Set-Place and the time zone are read back once on the same connection (Get-Place,
+    confirmed: ..." in the step list (marked `?`, whose hover tip says so), never failed: the row stops there, says
+    "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
+    re-running." A single-room apply's mail says NOT CONFIRMED. In a CSV job the row is labelled UNKNOWN and counted
+    partial; the job's completion mail says NOT CONFIRMED when every row it did not complete is one whose outcome is not
+    known, and FAILED otherwise. Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
     present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
     is shown by an empty or null value, never by a property the answer leaves out); the room's add

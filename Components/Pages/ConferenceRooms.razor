@@ -446,7 +446,15 @@
                         @foreach (var s in result.Steps)
                         {
                             <small class="d-block @(s.Success ? "text-muted" : s.NotConfirmed ? "text-warning" : "text-danger")">
-                                @(s.Success ? "+" : s.NotConfirmed ? "?" : "x") @s.Stage @(s.Error != null ? $"— {s.Error}" : "")
+                                @if (s.NotConfirmed)
+                                {
+                                    <span title="@NotConfirmedStepTip">?</span>
+                                }
+                                else
+                                {
+                                    @(s.Success ? "+" : "x")
+                                }
+                                @s.Stage @(s.Error != null ? $"— {s.Error}" : "")
                             </small>
                         }
                     }
@@ -1976,6 +1984,9 @@
         currentUser = actor;
         return new OperationAsk(permission, actor);
     }
+
+    // The hover tip of a step marked "?".
+    private const string NotConfirmedStepTip = "This step was sent and its outcome could not be confirmed - check the room before re-running.";
 
     /// <summary>An operation's granted first ask: the permission its later asks are made of, and the account that ask read.</summary>
     private sealed record OperationAsk(WritePermission Permission, string Actor);

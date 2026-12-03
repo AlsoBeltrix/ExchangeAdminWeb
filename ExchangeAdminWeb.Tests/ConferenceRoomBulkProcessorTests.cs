@@ -865,6 +865,33 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
             Arg.Is<IReadOnlyDictionary<string, string>>(d => d["Result"] == Summary), Summary);
     }
 
+    // A finished job whose only incomplete rows are outcomes not known is mailed NOT CONFIRMED; one with a partial row
+    // that is not one, or a failed row, is mailed FAILED.
+    [Theory]
+    [InlineData("only not known", true)]
+    [InlineData("also a partial", false)]
+    [InlineData("also a failure", false)]
+    public async Task AFinishedJobsMail_IsNotConfirmed_OnlyWhenItsOnlyIncompleteRowsAreNotKnown(string rows, bool notConfirmed)
+    {
+        var f = CreateFixture();
+        var job = TypeJob(Group, "room1@x", "room2@x");
+        JobRows.Recorded.Add(Recorded(job, 0, "room1@x", $"{ConferenceRoomBulkProcessor.OutcomeUnknownRow} Not known."));
+        if (rows == "also a partial")
+            JobRows.Recorded.Add(Recorded(job, 1, "room2@x", "Part written."));
+        job.Status = BulkJobStatus.Completed;
+        (job.TotalRows, job.ProcessedRows, job.PartialCount, job.FailedCount, job.SuccessCount) = rows switch
+        {
+            "only not known" => (2, 2, 1, 0, 1),
+            "also a partial" => (2, 2, 2, 0, 0),
+            _ => (2, 2, 1, 1, 0),
+        };
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", false, "INC1",
+            Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), notConfirmed);
+    }
+
     private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
         new() { JobId = job.Id, RowIndex = index, Target = outcome.Target, Status = outcome.Status, Message = outcome.Message };
 
