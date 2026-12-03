@@ -64,15 +64,17 @@ Notepad.
 
 | `ConfigStore:Path` in that instance's `appsettings.json` | Database used |
 |---|---|
-| Set (the normal arrangement) | That path — **one file, both instances** |
+| Set (the normal arrangement), as a `Path` inside a `ConfigStore` object or as a top-level `"ConfigStore:Path"` property (names in any case, as the app reads them) | That path — **one file, both instances** |
+| Set in both spellings at once | None: the app refuses a duplicate key at startup, and every ops script refuses the file |
 | Absent | That instance's own `<PublishPath>\config\exchangeadmin.db` |
 | Unreadable (`appsettings.json` there but locked, denied or not valid JSON) | None: every ops script **refuses** ("Cannot read ... Refusing to fall back") rather than back up or check the instance's own file, which would be the wrong one (sweep item 37) |
 
 Find it before you touch anything:
 
 ```powershell
-# What this instance is actually configured to open
-(Get-Content D:\inetpub\ExchangeAdminWeb\appsettings.json | ConvertFrom-Json).ConfigStore.Path
+# What this instance is actually configured to open (either spelling of the key)
+Import-Module .\tools\SqliteConfigBackup.psm1
+Get-ConfigStorePathSetting -PublishPath D:\inetpub\ExchangeAdminWeb
 ```
 
 Three consequences, all of which have bitten:
@@ -80,7 +82,10 @@ Three consequences, all of which have bitten:
 1. **A setting saved on dev is live on prod immediately.** There is no promotion step for
    configuration and promotion never copies the database.
 2. **The file lives outside both publish folders**, so a deploy never touches it — `config\`
-   is excluded from robocopy mirroring.
+   is excluded from robocopy mirroring. A database inside a publish folder but outside its
+   `config\` and `logs\` would be deleted by the mirror, so `deploy.ps1`, the promotion and the
+   installer refuse such a path before changing anything, whether it is inside as spelled or on
+   disk (through a junction or a short name).
 3. **The app never creates a configured database.** If `ConfigStore:Path` names a file that
    does not exist, the app refuses to start and `deploy.ps1` fails before mirroring anything,
    with "ConfigStore:Path in ... names '...' but no database exists there" (the upgrade and

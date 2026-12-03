@@ -1412,9 +1412,11 @@ Room mailbox metadata configuration and booking policy management.
   re-checked", never a denial. No protected-principal check applies to Conference Rooms.
 - **Where the room type tag is written.** Applying a type writes the tag `RoomType:<type>` (Exchange's `CustomAttribute9`)
   besides the booking policy, calendar permissions and time zone. For a room that is not synced the tag goes to Exchange
-  Online right after the booking policy and before the permissions and time zone, so an apply that stops at one of those
-  leaves the tag written and its result says so ("Written before that: the booking policy, the room type tag, ...
-  Not written: ..."); a synced room's tag is written last, on-premises. Where the tag goes is decided per room from what
+  Online right after the booking policy and before the permissions and time zone. When Exchange Online accepted the tag
+  write, an apply that stops at one of those leaves the tag written and its result says so ("Written before that: the
+  booking policy, the room type tag, ... Not written: ..."); a refused tag write is a failed step, the apply goes on,
+  and the result lists the tag as not written; and a removal of the existing permissions that stops the apply does so
+  before the booking policy and the tag are sent. A synced room's tag is written last, on-premises. Where the tag goes is decided per room from what
   Exchange reported when the room was bound:
   - *A room that is not synchronized from on-premises:* the tag goes to Exchange Online with `Set-Mailbox`, together
     with the type's mail tip when the type has one. A type with no mail tip sends the tag alone; a mail tip the room
@@ -1537,8 +1539,9 @@ Room mailbox metadata configuration and booking policy management.
   - *Where no on-premises Exchange server is set at all* - `OnPremExchange:ServerUri` is empty; it is a deployment
     setting in the instance's `appsettings.json` (`deploy.ps1 -OnPremServerUri`), and Admin Settings has no field for
     it - the mail tip of a synced room is **not managed here**: on-premises Exchange is not asked, and nothing of the
-    tip is read or written. That is decided from the setting alone, as the page read it when it was opened (a job:
-    when its run began) - a changed setting applies from the next page load or job - and is not "not checked". A
+    tip is read or written. That is decided from the setting alone, as the page's session read it when it began (a job:
+    when its run began) - a changed setting applies from a full reload of the page (a new session of it; returning to
+    the page within the same session can keep the old value) or the next job - and is not "not checked". A
     room type that has no mail tip is then a success, and the result, the step "Mail tip on-premises" and the
     on-premises mail tip row say in one sentence: "The mail tip is not managed here, because no on-premises Exchange
     server is set (OnPremExchange:ServerUri): Exchange Online currently shows <its copy>, and a mail tip left from an
@@ -1580,7 +1583,8 @@ Room mailbox metadata configuration and booking policy management.
     by this apply."; with anything else read back the refusal stands as before. An Add answered that the user already
     holds an entry ("An existing permission entry was found for user: ...", recognised by the piece Calendar
     Permissions uses, in whatever shape the answer comes) is always read back so: at other rights, or none, its step
-    fails ("... Nothing was written by this apply."); a read-back that fails leaves it not confirmed, and the apply
+    fails ("... This permission was not written by this apply, and <level>, the level asked for, is not in place."),
+    and what the apply wrote before it stays listed as written; a read-back that fails leaves it not confirmed, and the apply
     stops there, filed `Undetermined`. A read-back is read in every shape Exchange answers the rights in, as Calendar
     Permissions reads them; an entry whose rights cannot be read ("... its access rights could not be read.") is never
     taken for no entry or no rights, and leaves the permission not confirmed.
@@ -1652,9 +1656,12 @@ Room mailbox metadata configuration and booking policy management.
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
-  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and, for a failure that is
-  Exchange Online's refusal, says "Exchange answered that it is already in place: Add-DistributionGroupMember failed
-  (<Exchange's words>), and read back the room is on the list. It is not recorded as added by this row." - or, when
+  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and, for Exchange Online's
+  refusal of the add as already there (by its category; a name it quotes must be the room's or the list's as this
+  apply resolved them), says "Exchange answered that it is already in place: Add-DistributionGroupMember failed
+  (<Exchange's words>), and read back the room is on the list. It is not recorded as added by this row."; for a
+  refusal of another kind, "Add-DistributionGroupMember was refused (<Exchange's words>). Read back, the room is on the
+  list. It is not recorded as added by this row." - or, when
   the failure shows that no answer came back, or is an error that does not show whether the add took effect,
   "Add-DistributionGroupMember was sent, and <why its outcome is not known> (<the failure's words>). Read back, the
   room is on the list. It is not recorded as added by this row." - and one that
@@ -2563,10 +2570,17 @@ real run makes before it stops anything are made and their answers printed - the
 and pool lookups, which pool serves the folder (`Assert-AppPoolServesPath`), the other applications
 the pool serves, the config database's path and the db tool's folder check (the app folder, what is
 in it, and every folder above it up to the drive root: `docs/ConfigDbOperations.md`, "Who can change
-the app folder"). A refusal one of those
-checks would make - a read that fails included, such as the pool's identity or an `appsettings.json`
-that cannot be parsed - is printed, marked `!` and counted, and the plan goes on; nothing is published, backed up, configured,
-stopped, copied or written. `deploy-pipeline.ps1 -Dev -PlanOnly` runs `deploy.ps1 -PlanOnly`; the
+the app folder"). In `deploy.ps1` a refusal one
+of those checks would make - a read that fails included, such as the pool's identity or an
+`appsettings.json` that cannot be parsed, and a config database the mirror would delete - is
+printed, marked `!` and counted, and the plan goes on; a refusal of the checks it makes before its
+plan begins (among them the `-PublishPath` spelling, whether the run would move the IIS
+application, an existing application whose folder has no `appsettings.json`) ends it, as it ends a
+real run. The promotion's dry run prints the refusals of its IIS checks before the stop and
+goes on, but, like the installer's plan, it ends, as a real run does, at a refusal about the config
+database: an `appsettings.json` that cannot be read, a `ConfigStore:Path` naming a missing
+database, a database the mirror would delete. Either way nothing is published, backed up,
+configured, stopped, copied or written. `deploy-pipeline.ps1 -Dev -PlanOnly` runs `deploy.ps1 -PlanOnly`; the
 promotion's dry run makes its IIS checks before the stop; a cutover plan on a host already cut over
 prints the shared database check's answer and still makes the IIS checks. Run plans elevated:
 without elevation, or without the IIS: drive, a plan says which IIS checks it did not run.
@@ -2621,10 +2635,14 @@ The promotion rolls back only once the mirror has started, by mirroring its back
 prod's, never `logs` or `config`. Prod's settings files (`appsettings*.json`) are left as they are,
 so an edit made after the backup survives - except when the run was started with
 `-CopyAppSettings` and had reached its settings step: it was told to replace prod's settings with
-dev's, so the rollback mirror then includes them, and robocopy's own comparison of size and time
-decides which it copies back from the backup (one the copy created where prod had none is removed).
+dev's, so the rollback mirror then includes them (one the copy created where prod had none is
+removed), and when prod had one at the start the backup's `appsettings.json` is then copied over
+prod's by name and compared byte for byte, because robocopy skips a file whose size and time match
+and dev's copy keeps dev's time. A backup copy that is not there, a copy back that fails or bytes
+that differ leave the rollback not complete.
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
-is excluded by its full path, so the rollback never copies it into the site folder. The rollback is
+is excluded by its full path as a file and as a folder, so the rollback copies nothing from that
+path into the site folder, whatever stands there. The rollback is
 complete only if its robocopy exits 0 to 7 and an `appsettings.json` that was there at the start is
 still a file; a check that cannot be made counts as not complete. Prod is always started: once the
 promotion has asked prod's pool to stop, it starts it again at the end however the promotion and
@@ -2634,8 +2652,10 @@ settings step failed on prod's own `appsettings.json` without `-CopyAppSettings`
 as it is, so prod will not start until it is corrected if it is not valid. After one that did not
 complete, the error says what the script knows of prod's folder: that this run changed nothing in
 it (neither copy could be launched); that the rollback's copy restored the old build and only the
-settings file is missing or unverified; or that it may be a mixture of new and old files (a copy
-may have partly run). When the start was confirmed it says IIS reports the pool started, which does
+settings file is missing or unverified; that the rollback's mirror restored the old build but
+prod's `appsettings.json` could not be brought back and may hold dev's settings, so the backup's
+copy is to be copied over it by name, not mirrored; or that it may be a mixture of new and old files
+(a copy may have partly run). When the start was confirmed it says IIS reports the pool started, which does
 not show that the application loads. For a possible mixture it says how to put the folder right by
 hand: make sure the pool is stopped before the copy, make prod's folder
 match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
@@ -2680,6 +2700,14 @@ What this means day to day:
 - If `ConfigStore:Path` names a file that does not exist, the app refuses to start and
   the deploy/promote scripts stop before changing anything. Nothing ever creates the
   shared database silently.
+- The deploy, promotion and installer refuse, before changing anything, when the database
+  an instance opens - and, for a promotion with `-CopyAppSettings`, the one dev's settings
+  will name once copied to prod - is inside the folder they mirror over but outside its `config\` and
+  `logs\` folders, as spelled or on disk (through a junction or a short name): the mirror
+  removes every file the new build lacks, so it would delete it. Keep the database outside
+  the site folder, or under its `config\`. `deploy.ps1` also refuses a `-PublishPath` that
+  is, on disk, the folder holding it or one above it, where its staging folder would land
+  inside the folder it replaces.
 - The bulk-job database (`config\exchangeadmin-jobs.db`) stays per instance.
 
 A single instance without `ConfigStore:Path` keeps using its own `config\exchangeadmin.db`,

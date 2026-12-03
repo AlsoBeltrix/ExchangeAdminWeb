@@ -2830,3 +2830,39 @@ Supervisor's triage against the code:
 - README's two sentences (tag "left written"; "next page load") are broader than the code (both, LOW): REPAIR.
 Repairs by the same agent on `fix/queue-bb-repairs`; verified by gates and guard proofs; no further pass
 (UNREVIEWED).
+
+PACKAGE AA (2026-12-03), merged `80638b4c`, range `a0981a6e..80638b4c` (cross-family: codex-commercial,
+gpt-6.2-astra, xhigh; general pass `qaa` and narrow write pass `qaa-writes`; both verbatim in
+`.agents/review/queue-aa-codex-2026-12-03.md`). One Opus agent, two rounds. Both passes NOT CLEAN.
+Supervisor's triage against the code:
+- General 1, HIGH (Downloadable Reports: an earlier Refresh or download still waiting on its check can show
+  the list or hand over the file after a later click was refused): CONFIRMED as possible (Refresh sets no busy
+  flag); the new catch keeps the page alive where the throw used to end the handler. REPAIR, small: a later
+  refusal makes earlier outstanding reads stale, checked just before the list is shown or the file is sent.
+- General 2, HIGH (a check that could not read any account files its refusal under the page opener): CONFIRMED,
+  and it is the SUPERVISOR'S BRIEF ERROR - the second-round instruction said to name the page's account there;
+  README "Audit Logging" says `Unknown` when the check read none, as the write pages do. REPAIR: `Unknown` at
+  the address for no account; the opener stays only for rows that come before any check.
+- General 3 / write pass 1, HIGH (the reset service's own log calls sit unguarded in the delete loop, and the
+  range sends a 202 through one: a logger that throws stops the reset part-way and the page replaces the
+  result): CONFIRMED. REPAIR: the service's per-method and summary log lines are best-effort.
+- General 4, MEDIUM (Admin Event Log now reads the opener's name at page load with no guard, so a name that
+  throws stops the page opening, and a blank name is kept): CONFIRMED. REPAIR.
+- General 5, MEDIUM (the report pages read the optional name before clearing the list on a refusal, with no
+  bound on a stalled read): PART. REPAIR the order (a refusal clears what is shown before any name read). The
+  missing bound is LEFT: these pages keep their own unbounded check, as recorded.
+- General 6, MEDIUM (a Graph status whose body breaks is read as no answer, so README's "goes on to the next
+  method" is too broad): the transport is older than the range and LEFT (recorded); REPAIR the README sentence.
+- General 7, LOW (after a refusal the page says no exports have been produced; a test requires that sentence
+  with an export seeded): CONFIRMED. REPAIR.
+- General 8 / write pass 3, LOW (a log line and README say "did not remove" for a delete that may have landed;
+  the general mail section's subject rule does not match MFA's): REPAIR the wording.
+- Write pass 2, MEDIUM (the diagnostics trace row and the usage counts show any not-confirmed operation as
+  Failed): CONFIRMED and app-wide - every module's Undetermined goes through the same two conversions. LEFT,
+  recorded; it belongs with the uniform changes of owner decision 3.
+Repairs by the same agent on `fix/queue-aa-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).
+
+OUTCOME of PACKAGE CC (2026-12-03): all nine repaired by the same agent, one commit each plus two small follow-ups (`78eb98cf` the reader takes both spellings and refuses both at once - checked against the installed .NET JSON provider; `ec752f6a` paths compared on disk through the existing resolver, exported; `42dfd8f1` the incoming settings with -CopyAppSettings; `440567de` the check on the value read last before the mirror, each before the stop; `e309e120` a missing backup copy or a byte difference is an incomplete rollback; `5950e26c` the verdict when only the copy-back fails; `2d40ef44` and `618c4aab` a non-filesystem path refused; `8732e0f9` the refusal before the first write; `50ffed92` README's plan paragraph). Supervisor read the comparison and refusal functions and their call sites: borne out. Merged with master and gated by the supervisor on `38c098a7`: Pester 752 / 0 failed, xUnit 13756, format, diff-check, ASCII clean; ScriptAnalyzer counts equal to the base (agent-run). Merged `57883a68`. No further pass: the repairs are UNREVIEWED. Left: the hand edit during a rollback; retention by name pattern; the other configuration sources.
+
+OUTCOME of PACKAGE BB's repairs (2026-12-03): all six by the same agent, one commit each (`809d6d56` any unreadable element makes the entry unreadable; `5d9a0503` the step sentence speaks of its own permission; `ab6b8d63` the not-confirmed flag on four not-known steps, with a rendered page test; `f3521614` Room Finder - a duplicate refusal quoting the names this apply resolved is "already in place", another refusal is said in Exchange's words with what the read found; `26dfe83c` the tests install the competing entry and keep the applies-then-errors case apart; `85126495` README's two sentences), Conference Rooms 2.22.12. No shared code changed. Merged with master and gated by the supervisor on `166b3730`: build 17 warnings, xUnit 13764 (13756 + 8), Pester 752, format, diff-check, ASCII clean. Merged `13452261`. No further pass: UNREVIEWED. Left by the agent: the not-answered mail tip clearing step still shows a failure mark (taken into package DD).

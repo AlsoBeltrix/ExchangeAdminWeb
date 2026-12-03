@@ -1105,6 +1105,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private static RoomOperationStep NotConfirmedStep(string stage, string why) =>
         new() { Stage = stage, Success = false, NotConfirmed = true, Error = $"Not confirmed: {why}" };
 
+    // Whether a failed write's own record files it as a refusal of something that already exists - by its category,
+    // never its words.
+    private static bool RefusedAsAlreadyThere(Exception failure)
+    {
+        for (var (cause, depth) = (failure, 0); cause is not null && depth < 16; cause = cause.InnerException, depth++)
+        {
+            if ((cause as IContainsErrorRecord)?.ErrorRecord is { CategoryInfo.Category: ErrorCategory.ResourceExists })
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// The room's place read back once, on the connection Set-Place was sent on, after Set-Place was sent and not
     /// answered: null when it shows every value Set-Place sent; otherwise what the read showed, as a sentence. A read that
@@ -1371,17 +1383,27 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     }
                     alreadyInList = true;
                     var addFailed = ResolveFailure(addFailure).primary.Trim().TrimEnd('.');
+                    // The add was sent by GUID, so a refusal that quotes the room or the list reads as one about something
+                    // else. It is read again with the names this apply resolved for the two - never what was typed - so
+                    // that a refusal naming them is Exchange's answer; one naming anything else stays not known.
+                    var answered = IsAnsweredError(addFailure, ["Add-DistributionGroupMember"],
+                        [.. addTracker.Sent, .. new[] { roomPrimary, room.PrimarySmtpAddress, roomListName, list.PrimarySmtpAddress, list.Guid, listGuid }.OfType<string>()]);
                     result.Steps.Add(new RoomOperationStep
                     {
                         Stage = $"Already in '{roomListName}'",
                         Success = true,
-                        // Exchange's answer that the room is there already is said only of a failure that is its answer:
-                        // one whose outcome is not known says that, and what the read showed.
+                        // Exchange's answer that the room is there already is said only of a refusal of that kind; another
+                        // refusal is said in Exchange's words, then what the read found; one whose outcome is not known
+                        // says that, and what the read showed. None of them is recorded as added by this row.
                         Error = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost
                             ? $"Add-DistributionGroupMember was sent, and {AnswerNotReceived} ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
-                            : NotAnswered(addFailure, addTracker) is { } sentNotAnswered
-                                ? $"Add-DistributionGroupMember was sent, and {sentNotAnswered.NotKnownBecause} Read back, the room is on the list. It is not recorded as added by this row."
-                                : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
+                            : answered && RefusedAsAlreadyThere(addFailure)
+                                ? $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row."
+                                : answered
+                                    ? $"Add-DistributionGroupMember was refused ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
+                                    : NotAnswered(addFailure, addTracker) is { } sentNotAnswered
+                                        ? $"Add-DistributionGroupMember was sent, and {sentNotAnswered.NotKnownBecause} Read back, the room is on the list. It is not recorded as added by this row."
+                                        : $"Add-DistributionGroupMember was refused ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row.",
                     });
                 }
                 finally
@@ -2023,6 +2045,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = tagStage,
                         Success = false,
+                        NotConfirmed = tagAnswer.Answer == WriteAnswer.Unanswered,
                         Error = tagAnswer.Answer == WriteAnswer.Unanswered
                             ? (mailTip != null
                                 ? "Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: "
@@ -2238,7 +2261,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Partial = sent.Written.Count > 0;
             result.Undetermined = sent.Unknown.Count > 0;
             result.RecheckRefusal = withheldBy;
-            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, Error = error });
+            // A stop at a write whose outcome is not known is marked as that, not as a failure.
+            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true, Error = error });
             // Stopped by the operator's permission: what Exchange Online refused is not written, and the write refused at
             // its ask and every one after it were not attempted.
             var notWritten = withheldBy is null
@@ -3551,6 +3575,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     Stage = stage,
                     Success = false,
+                    NotConfirmed = true,
                     Error = $"Whether the permission was {asked} is not known: {sent.NotKnownBecause} {read}{after}",
                 });
             return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.StoppedOn);
@@ -3601,10 +3626,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var answered = $"Add-MailboxFolderPermission answered that the user already holds an entry: {Sentence(add.Said)} {shown}";
             if (readBack)
             {
-                result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"{answered} Nothing was written by this apply.{followed}" });
-                return new PermissionAnswer(WriteAnswer.Refused, $"{answered} Nothing was written by this apply.");
+                var notThis = $"This permission was not written by this apply, and {accessRights}, the level asked for, is not in place.";
+                result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"{answered} {notThis}{followed}" });
+                return new PermissionAnswer(WriteAnswer.Refused, $"{answered} {notThis}");
             }
-            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"Whether the permission is in place is not confirmed. {answered}{followed}" });
+            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, NotConfirmed = true, Error = $"Whether the permission is in place is not confirmed. {answered}{followed}" });
             return new PermissionAnswer(WriteAnswer.Unanswered, $"Whether the calendar permission of {user} is in place is not confirmed. {answered}");
         }
         // Any other refused Add is read back as well. Exchange Online refuses an Add for an entry that is already there, and the
@@ -3711,11 +3737,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     // The rights one folder permission row holds, each by its own text, read as Calendar Permissions reads them
     // (CalendarPermissionService.AccessRightsOf) in every shape Exchange answers them in: a collection, one text, or one
-    // right, live or deserialized. Null when the row's rights cannot be read - no rights on the row, or none with a text
-    // of its own - which is never taken for an entry that holds no rights or for no entry at all.
+    // right, live or deserialized. Null when the row's rights cannot be read - no rights on the row, or any one right
+    // without a text of its own - which is never taken for an entry that holds no rights, for no entry at all, or for
+    // the rights the readable ones name.
     private static List<string>? FolderRights(PSObject row)
     {
-        if (row.Properties["AccessRights"]?.Value is null)
+        var value = row.Properties["AccessRights"]?.Value;
+        if (value is null)
+            return null;
+        // Each right as the shared reader takes the value apart, so that one it drops for having no text is seen here.
+        List<object?> each = value switch
+        {
+            string or PSObject { BaseObject: string } => [value],
+            PSObject { BaseObject: System.Collections.IEnumerable many } => [.. many.Cast<object?>()],
+            System.Collections.IEnumerable many => [.. many.Cast<object?>()],
+            _ => [value],
+        };
+        if (each.Count == 0 || each.Any(right => string.IsNullOrWhiteSpace(right?.ToString())))
             return null;
         var rights = CalendarPermissionService.AccessRightsOf(row);
         return rights.Count == 0 ? null : rights;
