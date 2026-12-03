@@ -20,9 +20,9 @@ at the tip.
 
 - Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13724 passed, AGENT-RUN on `a7ce7c40` (package BB with master
-  merged in; merged as `84a8c7e2`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
-  diff-check and ASCII clean (same tip). Before it: 13712 SUPERVISOR-RUN on `cd99a75c` (merged as `8ebdbc07`). Pester 734 passed, 0 failed, supervisor-run
+- Last gates, as of the commits named: xUnit 13756 passed, SUPERVISOR-RUN on `82c88014` (package AA with master
+  merged in; merged as `80638b4c`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
+  diff-check and ASCII clean (same tip). Pester 734 passed, 0 failed, supervisor-run
   from a fresh shell on `469dac15`, one C# test line before that tip (no PowerShell file differs).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -411,6 +411,14 @@ Packages X, Z, V and V2:
 106. [same] the new sentence on the page: "after the organization's next directory synchronization, where
      there is one".
 107. [same] a Room Finder cloud add that fails with an error naming no refusal: what the page says.
+108. [package AA, `80638b4c`] on one browser session, open Delegation Report or Downloadable Reports under one
+     account, sign in as another, run a report or a download: the audit row names the second account.
+109. [same] with section access unreadable, Downloadable Reports shows "could not be checked", not
+     "Authorization denied".
+110. [same] Event Log undo with a blank ticket after a second account signs in on the same browser: the refusal
+     row names the account that opened the page.
+111. [same] an MFA reset where Graph answers a delete 202 (cannot be produced on demand): shown and mailed NOT
+     CONFIRMED.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -693,11 +701,12 @@ Shared pieces and the audit trail:
   decide; as before). On Self-Service Groups a person who clicks without having opened the page still sees the
   lists loaded under the opener; their writes are decided on their own account. Cloud Password Reset's two
   lookup log lines name the page's account (a lookup, with no check before it).
-- Admin Event Log reads the name from the auth state BEFORE its check for the pre-check refusal rows (a name
-  that throws there is recorded "unknown") ((fe)).
-- Delegation Report's and Message Trace Reports' own read refusals still name the page-load account ((ex)); Out
-  of Office's second ask and rows written after a refused send at the write were named in (ex) too -
-  `unverified` whether package V2 (all write pages) covered those two.
+- Out of Office's second ask and the rows written after a refused send at the write were named in (ex) as
+  still carrying the page-load account - `unverified` whether package V2 (all write pages) covered those two.
+  (Delegation Report, Downloadable Reports and Admin Event Log were repaired in package AA, `80638b4c`.)
+- Delegation Report and Downloadable Reports keep their own check, outside the shared bounded ask: a name or
+  policy read that stalls is not bounded there (as before package AA; using the shared write permission on a
+  read page was not taken up).
 - The three admin pages that took the circuit's address with no fallback ((ev)): appear covered - at
   `6f472a01` Admin Settings, Module Config and Exchange Online Config take the row address through
   `ClientInfo.AuditAddressFor(firstAsk.AccountRead)` (circuit, else the account's last seen, else "Unknown"),
@@ -706,8 +715,6 @@ Shared pieces and the audit trail:
 - The Comms-10k ordinary job-control denial's audit error text stays "Authorization denied." (the older
   sentence was dropped when the permission system refused the test edit; an audit search keyed on the old
   sentence will not find those rows; LOW, the owner may ask; (en), (eo)).
-- An outcome-unknown MFA reset method filed Failed rather than Undetermined (first batch follow-up; `unverified`
-  after (ao)'s three-state outcome).
 - `RefusalAuditTests.EveryRefusalReturnHasItsLogImmediatelyAbove` matches a refusal return on one line only
   (Emergency Disable, AD Attribute Editor) - queued ((dq)).
 - The servicer grant decided on the directory's answer (session-check slice 2 review; queued, (cx), (de)). A
@@ -837,9 +844,6 @@ Message Trace / Message Analysis:
 Other modules:
 - Defender for Endpoint holds its own copy of the "Delinea SDK client" sentence ((eh)).
 - Named Locations logs inside its success closures ((cu)); its display-name box still binds on change.
-- MFA `OrderForRemoval` names phone kinds the parser never yields, so phones are not ordered; MFA Reset's outcome
-  audit write unguarded (a throw records a failed reset after the reset happened) - both `unverified` after the
-  re-check rounds.
 - BitLocker reveal and report downloads run on the page-load check alone (re-check survey aside).
 - Blocked Senders writes its `Reauthorized` trace step at the write though the re-check ran earlier
   (`.agents/review/operation-flow-survey.md`; `unverified` - package Z ended its trace scope, (en)).
@@ -926,10 +930,28 @@ As of `ef66da3b`.
   Room Finder add's unknown outcome said as that; no sync interval named; two README corrections. Stopped, not
   done: the stored blank mail tip (owner decision 6) and the administrator mails for a part-written run
   (section 5). Its ONE blind review (general `qbb`, and the narrow write pass `qbb-writes`, range
-  `1a7abc5c..84a8c7e2`) is running. Package CC's review on its branch returned NOT CLEAN
+  `1a7abc5c..84a8c7e2`) returned NOT CLEAN, the two passes agreeing
+  (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): six
+  repairs are with the same agent on `fix/queue-bb-repairs` (worktree `qbb2`); no further pass after them.
+  NEXT PACKAGE (DD, no agent yet, after those repairs merge - same files): a part-written Conference Rooms apply
+  is mailed PARTIAL through the existing notice states; its audit row keeps the three published result values
+  and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
+  success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
+  administrator notices changes with it. Package CC's review on its branch returned NOT CLEAN
   (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): nine repairs are with
-  its agent, and it merges after them. Package AA: three items done, the two report pages sent back to be done
-  without the shared write permission (the page's own check hands back the account it read).
+  its agent, and it merges after them. Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
+  Event Log 1.5.14, MFA Reset 1.6.22; no base version change): the two report pages keep their own check and
+  their rows name the account it read; Downloadable Reports says an unreadable store as unreadable and refuses
+  when its check throws; the Event Log undo's rows before its check name the page's account; an MFA delete
+  answered 202 or 203 is not confirmed rather than removed, and a failed audit write no longer fails a reset
+  (the phone ordering was already right). Its ONE blind review (general `qaa` and the write pass `qaa-writes`,
+  range `a0981a6e..80638b4c`) is running.
+- IN FLIGHT (dispatched 2026-12-03 from `397df362`, one Opus agent): package EE, `fix/queue-ee-small-pages`
+  (worktree `qee`, `brief-qee.md`) - Out of Office (the shared time-zone read; the rows after its second ask;
+  a missing test), Named Locations (logging inside the success closures; the display-name box), Defender's
+  copy of a shared sentence, the Verify separator from the catalog (go-item 13), Comms-10k (a failed CSV
+  download keeps the run's result; no sync interval named). A new change: one blind review and the write pass
+  after it merges.
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
@@ -1193,7 +1215,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `cd99a75c` (merged as `8ebdbc07`): 13712 xUnit passed (SUPERVISOR-RUN); Release build 0
+- Full suite as of `82c88014` (merged as `80638b4c`): 13756 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 734 passed, 0 failed, AGENT-RUN from a fresh shell on the promotion-fix tip `56ec39af` (merged as
   `97458486` with no code change on master in between). PSScriptAnalyzer counts on the two changed files equal

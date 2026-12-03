@@ -7,6 +7,7 @@ using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -420,6 +421,102 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.NotEqual("Success", Text(row, "result"));
         Assert.Contains(shown, row.ToString(), StringComparison.Ordinal);
         Assert.Equal("Authorization", Text(row, "refusedAt"));
+    }
+
+    // ---- every row of a report names the account its ask read, with that account's address ----------------
+
+    /// <summary>The ask's answer to the report's policy, by the case's name: allowed, denied or its store unreadable.</summary>
+    private static Func<Task<AuthorizationResult>> AnswerOf(string ask) => () => Task.FromResult(ask switch
+    {
+        "allowed" => AuthorizationResult.Success(),
+        "denied" => AuthorizationResult.Failed(),
+        _ => AuthorizationResult.Failed(AuthorizationFailure.Failed(
+            [new ExchangeAdminWeb.Authorization.AuthorizationStoreUnreadable(Substitute.For<IAuthorizationHandler>(),
+                "The groups allowed for DelegationReport could not be read.")])),
+    });
+
+    /// <summary>The client info of a page opened under <see cref="ClickActorCases.Opener"/>, with or without a circuit address.</summary>
+    private static ExchangeAdminWeb.Services.ClientInfoService OpenedByTheOpener(Page page, bool noCircuitAddress)
+    {
+        var clientInfo = new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = ClickActorCases.CircuitAddress };
+        ClickActorCases.OpenedByAnotherAccount(clientInfo, page, noCircuitAddress, () => { });
+        return clientInfo;
+    }
+
+    // The page opened under one account and the report clicked under another: the row - an allowed read, a denial, or a
+    // store that could not be read - names the account the ask read, with the circuit's address or, with none, that
+    // account's own. The decision is the ask's, as before.
+    [Theory]
+    [InlineData("allowed", false)]
+    [InlineData("allowed", true)]
+    [InlineData("denied", false)]
+    [InlineData("denied", true)]
+    [InlineData("unreadable", true)]
+    public async Task AReportClickedUnderAnotherAccount_IsRecordedUnderTheAccountItsAskRead(string ask, bool noCircuitAddress)
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        var clientInfo = OpenedByTheOpener(page, noCircuitAddress);
+        DelegationReportPageAuthorization.Answer(page, AnswerOf(ask),
+            () => Task.FromResult(new AuthenticationState(
+                RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid))),
+            clientInfo);
+
+        await Call(page, "RunReport");
+
+        var shown = Field<DelegationReportResult>(page, "result")!.Error;
+        Assert.Equal(ask switch { "allowed" => null, "denied" => Page.ReportDenied, _ => Page.PermissionUnreadable }, shown);
+        Assert.Equal(ask == "allowed" ? 1 : 0, service.SessionsOpened);
+        var row = Assert.Single(AuditRows(_temp.Path));
+        Assert.Equal(ask == "allowed" ? "Success" : "Failed", Text(row, "result"));
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), Text(row, "user"));
+        Assert.Equal(noCircuitAddress ? ClickActorCases.ClickerAddress : ClickActorCases.CircuitAddress, Text(row, "ip"));
+    }
+
+    // The account the ask read has a name that throws when read: the row says Unknown, never the account that opened the
+    // page, and the decision stands - an allowed report still runs, a denied one is still refused.
+    [Theory]
+    [InlineData("allowed")]
+    [InlineData("denied")]
+    public async Task AReportWhoseAccountsNameThrows_NamesNoAccount_AndIsDecidedAsItWouldHaveBeen(string ask)
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        var clientInfo = OpenedByTheOpener(page, noCircuitAddress: true);
+        DelegationReportPageAuthorization.Answer(page, AnswerOf(ask),
+            () => Task.FromResult(new AuthenticationState(RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid))),
+            clientInfo);
+
+        await Call(page, "RunReport");
+
+        Assert.Equal(ask == "allowed" ? null : Page.ReportDenied, Field<DelegationReportResult>(page, "result")!.Error);
+        Assert.Equal(ask == "allowed" ? 1 : 0, service.SessionsOpened);
+        var row = Assert.Single(AuditRows(_temp.Path));
+        Assert.Equal(ask == "allowed" ? "Success" : "Failed", Text(row, "result"));
+        Assert.Equal("Unknown", Text(row, "user"));
+        Assert.Equal("Unknown", Text(row, "ip"));
+    }
+
+    // The ask throws before it read any account: refused as a check that could not be made, nothing read, and the row
+    // names the account the page was opened under, at that account's address.
+    [Fact]
+    public async Task AReportWhoseAskThrowsBeforeReadingAnAccount_IsRefused_AndRecordedUnderThePagesAccount()
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        var clientInfo = OpenedByTheOpener(page, noCircuitAddress: true);
+        DelegationReportPageAuthorization.Answer(page, AnswerOf("allowed"),
+            () => Task.FromException<AuthenticationState>(new InvalidOperationException("the circuit's state could not be read")),
+            clientInfo);
+
+        await Call(page, "RunReport");
+
+        Assert.Equal(Page.PermissionUnreadable, Field<DelegationReportResult>(page, "result")!.Error);
+        Assert.Equal(0, service.SessionsOpened);
+        var row = Assert.Single(AuditRows(_temp.Path));
+        Assert.Equal("Authorization", Text(row, "refusedAt"));
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Opener), Text(row, "user"));
+        Assert.Equal(ClickActorCases.OpenerAddress, Text(row, "ip"));
     }
 
     private Page PageFor(DelegationReportService service)

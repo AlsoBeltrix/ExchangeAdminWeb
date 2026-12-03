@@ -122,6 +122,9 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = Ip });
         SetProperty(page, "Progress", progress ?? _progress);
         SetProperty(page, "Logger", logger ?? NullLogger<Page>.Instance);
+        // The account the page read when it opened, and its address, as OnInitializedAsync leaves them.
+        SetField(page, "currentUser", _operator.Identity!.Name);
+        SetField(page, "clientIpAddress", Ip);
         return page;
     }
 
@@ -226,9 +229,9 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         Assert.Single(requests);
     }
 
-    // The circuit carries another account by the time the undo's first ask reads it, and that ask refuses: the refusal
-    // record names the account the ask read, not the one the click read first; one that read no usable account says
-    // Unknown.
+    // The circuit carries another account than the page was opened under by the time the undo's first ask reads it, and
+    // that ask refuses: the refusal record names the account the ask read, not the page's; one that read no usable
+    // account says Unknown.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -236,13 +239,10 @@ public sealed class EventLogUndoRefusalTests : IDisposable
     {
         var alex = _h.Ad.AddAlex(title: "Lead Analyst");
         var page = PageConfirming(AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"));
-        var askedAs = readNoAccount
+        SetField(page, "currentUser", ClickActorCases.Opener);
+        _operator = readNoAccount
             ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\no-account-sid")], "TestAuth"))
             : RecheckBeforeWriteHarness.SignedIn("EXAMPLE\\someone-else", "S-1-5-21-1000-2000-3000-4004");
-        var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(
-            Task.FromResult(new AuthenticationState(_operator)), Task.FromResult(new AuthenticationState(askedAs)));
-        SetProperty(page, "AuthStateProvider", authState);
         _denied.Add("UndoAuditedActions");
 
         await ExecuteUndo(page);
@@ -257,14 +257,28 @@ public sealed class EventLogUndoRefusalTests : IDisposable
     // ---- every record of an undo after its first ask names the account that ask read, with that account's address ----
 
     /// <summary>
-    /// The click reads <see cref="ClickActorCases.Opener"/> first, and every read after it - the undo's first ask's and
-    /// the module's - the operator the circuit holds then, <see cref="ClickActorCases.Clicker"/> to begin with. With
+    /// The page was opened under <see cref="ClickActorCases.Opener"/>, and every read of the circuit - the undo's first
+    /// ask's and the module's - gives the operator it holds then, <see cref="ClickActorCases.Clicker"/> to begin with. With
     /// <paramref name="noCircuitAddress"/>, the circuit has no address of its own and each account the address last seen
     /// for it.
     /// </summary>
     private ClientInfoService ClickedUnderAnotherAccount(Page page, bool noCircuitAddress = false)
     {
+        var clientInfo = OpenedByTheOpener(page, noCircuitAddress);
+        _operator = SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid);
+        return clientInfo;
+    }
+
+    /// <summary>
+    /// The page as opened under <see cref="ClickActorCases.Opener"/>: its account and that account's address, as
+    /// <see cref="ClickActorCases.OpenedByAnotherAccount(ClientInfoService, object, bool, Action)"/> sets them - set here on
+    /// the page's own type, which the subclass rendering nothing hides from that helper.
+    /// </summary>
+    private static ClientInfoService OpenedByTheOpener(Page page, bool noCircuitAddress)
+    {
         var clientInfo = new ClientInfoService { IpAddress = Ip };
+        SetField(page, "currentUser", ClickActorCases.Opener);
+        SetField(page, "clientIpAddress", noCircuitAddress ? ClickActorCases.OpenerAddress : ClickActorCases.CircuitAddress);
         if (noCircuitAddress)
         {
             clientInfo.IpAddress = "Unknown";
@@ -274,13 +288,46 @@ public sealed class EventLogUndoRefusalTests : IDisposable
         }
 
         SetProperty(page, "ClientInfo", clientInfo);
-        _operator = SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid);
-        var reads = 0;
-        var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(
-            Interlocked.Increment(ref reads) == 1 ? SignedIn(ClickActorCases.Opener, "S-1-5-21-1000-2000-3000-6006") : _operator)));
-        SetProperty(page, "AuthStateProvider", authState);
         return clientInfo;
+    }
+
+    // An undo refused before any check - its ticket, or no module claiming the event - is recorded under the account the
+    // page was opened under, at that account's address. The circuit's account is not read for it: another account signed
+    // in since, one whose name throws when read, or a read that never answers changes nothing of the refusal or its record.
+    [Theory]
+    [InlineData("TicketValidation", "another account")]
+    [InlineData("TicketValidation", "a name that throws")]
+    [InlineData("TicketValidation", "a read that never answers")]
+    [InlineData("NoHandler", "a name that throws")]
+    [InlineData("NoHandler", "a read that never answers")]
+    public async Task AnUndoRefusedBeforeAnyCheck_IsRecordedUnderTheAccountThePageWasOpenedUnder(string refusedAt, string circuit)
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        var edit = AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst");
+        var page = PageConfirming(edit, refusedAt == "NoHandler" ? new UndoRegistry([]) : null);
+        if (refusedAt == "TicketValidation")
+            SetField(page, "undoTicket", "");
+        OpenedByTheOpener(page, noCircuitAddress: false);
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(circuit switch
+        {
+            "another account" => Task.FromResult(new AuthenticationState(SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid))),
+            "a name that throws" => Task.FromResult(new AuthenticationState(
+                RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid))),
+            _ => new TaskCompletionSource<AuthenticationState>().Task,
+        });
+        SetProperty(page, "AuthStateProvider", authState);
+
+        await ExecuteUndo(page).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.False(Field<bool>(page, "undoExecuting"));
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal(refusedAt == "NoHandler" ? "AdminEventLog_Undo" : "ADAttributeEditor_Undo", Text(record, "action"));
+        Assert.Equal(refusedAt, Text(record, "refusedAt"));
+        Assert.Equal(Field<string?>(page, "undoError"), Text(record, "error"));
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Opener), Text(record, "user"));
+        Assert.Equal(ClickActorCases.CircuitAddress, Text(record, "ip"));
+        Assert.Empty(_authorization.ReceivedCalls());
     }
 
     /// <summary>A signed-in principal of <paramref name="account"/> holding the module's access group, as the harness' operator does.</summary>
