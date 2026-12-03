@@ -919,25 +919,22 @@ public class MailboxPermissionService : ExchangeServiceBase
     /// <summary>
     /// <paramref name="recheck"/> asked immediately before an on-premises Send As write whose entries were read first:
     /// the ask, then the operator's cancel looked at again, then the claim that the write is being issued - the last
-    /// thing before the command. Null when the write may go, otherwise why it was not sent. A cancel made while the ask
-    /// was answered stops the write: as the change's cancel when this write is its first (<paramref name="first"/>),
-    /// nothing having been sent; otherwise the write is not sent and what was written before it stands.
+    /// thing before the command. Null when the write may go, otherwise why it was not sent. A change can be cancelled
+    /// only up to its first write: a cancel made while nothing of the change has been sent (<paramref name="submission"/>
+    /// not yet marked) is thrown as the change's cancel; once an earlier write went out, the cancel is not looked at and
+    /// this write is carried through, still behind its own ask.
     /// </summary>
-    private static string? RefusedAtTheReadFirstWrite(CommandRecheck recheck, string write, bool first,
+    private static string? RefusedAtTheReadFirstWrite(CommandRecheck recheck, string write,
         PermissionWriteSubmission submission, CancellationToken cancellationToken)
     {
         if (recheck.AskAsync().GetAwaiter().GetResult() is not null)
             return RefusedBefore(recheck.Refusal!, write);
-        if (cancellationToken.IsCancellationRequested)
-        {
-            if (first)
-                cancellationToken.ThrowIfCancellationRequested(); // nothing sent: the change's own cancel
-            return $"the change was cancelled before {write}";
-        }
+        if (!submission.Submitted)
+            cancellationToken.ThrowIfCancellationRequested(); // nothing sent: the change's own cancel
         if (recheck.AtTheCommand() is not null)
             return RefusedBefore(recheck.Refusal!, write);
-        if (first)
-            submission.Submitting(); // aud-a76: the change's first write command is sent next
+        if (!submission.Submitted)
+            submission.Submitting(); // the change's first write command is sent next
         return null;
     }
 
@@ -2881,7 +2878,7 @@ public class MailboxPermissionService : ExchangeServiceBase
 
                 // Send As is a write of its own: everything the change was allowed on is asked again immediately before it.
                 // A refusal after Full Access leaves Full Access standing; one before the change's first write is the change's.
-                string? SendAsRefused() => RefusedAtTheReadFirstWrite(recheck, "the on-premises write", readsFirst, submission, cancellationToken);
+                string? SendAsRefused() => RefusedAtTheReadFirstWrite(recheck, "the on-premises write", submission, cancellationToken);
                 if (sendAs && both is { } sides)
                 {
                     onPremSide = sides.OnPrem.GranteeAccount is null
@@ -2923,8 +2920,11 @@ public class MailboxPermissionService : ExchangeServiceBase
         }), _onPremThrottle, cancellationToken)); // kd-58 E7: the wait for one of the server's two slots takes the token
 
         var named = wellKnown is null && NamedOnPremises(written, onPremSide); // a well-known principal is no directory object to record
+        // When on-premises sent nothing (its entry was already as asked), the Exchange Online write is the change's first,
+        // and takes the operator's cancel as a first write does.
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
-            ? await WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide, recheck)
+            ? await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: true, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide, recheck,
+                submission.Submitted ? default : cancellationToken, submission))
             : onPremises, named, grantee);
     }
 
@@ -3027,7 +3027,7 @@ public class MailboxPermissionService : ExchangeServiceBase
                 }
 
                 // As the grant's: everything the change was allowed on is asked again immediately before the Send As write.
-                string? SendAsRefused() => RefusedAtTheReadFirstWrite(recheck, "the on-premises write", readsFirst, submission, cancellationToken);
+                string? SendAsRefused() => RefusedAtTheReadFirstWrite(recheck, "the on-premises write", submission, cancellationToken);
                 if (sendAs && both is { } sides)
                 {
                     onPremSide = sides.OnPrem.GranteeAccount is null
@@ -3082,7 +3082,8 @@ public class MailboxPermissionService : ExchangeServiceBase
 
         var named = wellKnown is null && NamedOnPremises(written, onPremSide); // as the grant's
         return NamingTheGranteeWritten(both is { } second && written is not null && onPremSide is not null
-            ? await WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide, recheck)
+            ? await submission.TrackAsync(() => WithExchangeOnlineSendAsAsync(grant: false, targetMailbox, user, mailbox, written, exchangeOnline!, second.Cloud, onPremSide, recheck,
+                submission.Submitted ? default : cancellationToken, submission)) // as the grant's: the first write when on-premises sent nothing
             : onPremises, named, grantee);
     }
 }

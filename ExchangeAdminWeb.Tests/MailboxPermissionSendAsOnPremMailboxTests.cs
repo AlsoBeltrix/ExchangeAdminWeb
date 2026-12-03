@@ -1227,6 +1227,126 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
         Assert.Null(result.RecheckRefusal);
     }
 
+    // ---- a change can be cancelled only up to its first write ------------------------------------------------------------
+
+    // Full Access is written first; the operator cancels as its command is sent. The change's first write went out, so
+    // the cancel no longer applies: Send As is still written on both sides, behind its own asks, and the result, the
+    // records and the administrators' mail say both rights were done.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullAccessThenSendAs_CancelledOnceFullAccessWasSent_CarriesSendAsThroughOnBothSides(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        using var cancel = new CancellationTokenSource();
+        _h.AtCall = command =>
+        {
+            if (command == (grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"))
+                cancel.Cancel();
+        };
+        var service = new Service(_h);
+
+        var result = grant
+            ? await service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: true, sendAs: true, cancel.Token, Bound(), authority: WriteAuthorityStandIn.Allowing())
+            : await service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: true, sendAs: true, cancel.Token, Bound(), authority: WriteAuthorityStandIn.Allowing());
+
+        Assert.True(cancel.IsCancellationRequested);
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess", "SendAs"], result.AppliedRights);
+        Assert.Single(_h.CallsTo(grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"));
+        Assert.Single(_h.CallsTo(Write(grant, cloud: false)));
+        Assert.Single(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+        Assert.All(result.SendAsSides!, side => Assert.Equal(SendAsSideState.Confirmed, side.State));
+
+        // The page's words.
+        var said = MailboxPermissionService.SaidAsChanged(result, Trustee, Typed, grant).Message;
+        Assert.Contains(grant
+            ? "Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed."
+            : "Send As - on-premises: removed and confirmed; Exchange Online: removed and confirmed.", said, StringComparison.Ordinal);
+        Assert.DoesNotContain("cancel", said, StringComparison.OrdinalIgnoreCase);
+
+        // The records: one row for Full Access and one per Send As side, each a success.
+        Assert.True(MailboxPermissionService.RecordOnPremChange(_h.Audit, NullLogger.Instance, "the change", MailboxPermissionService.OnPremChangeActions.Single(grant),
+            ExchangeWriteHarness.OperatorLogonName, "10.0.0.5", Typed, Trustee, "INC100", grant, fullAccess: true, sendAs: true, autoMap: true, result, Synced(), null));
+        var verb = grant ? "Add" : "Remove";
+        var rows = _h.AuditRows();
+        Assert.Equal([$"OnPrem_{verb}FullAccess", $"OnPrem_{verb}SendAs", $"{verb}SendAs"], rows.Select(r => r.GetProperty("action").GetString()));
+        Assert.All(rows, r => Assert.Equal("Success", r.GetProperty("result").GetString()));
+
+        // The administrators' mail: a success naming both sides as done, and nobody is owed a follow-up.
+        Assert.Equal(grant
+            ? $"FullAccess+SendAs (Send As - on-premises: granted and confirmed; Exchange Online: granted and confirmed. {SendAsSide.WhatAConfirmedGrantRead})"
+            : "FullAccess+SendAs (Send As - on-premises: removed and confirmed; Exchange Online: removed and confirmed.)",
+            MailboxPermissionService.RightsWithSendAsSides("FullAccess+SendAs", result, grant));
+        Assert.Empty(result.HalfAppliedRights);
+        Assert.False(result.Unconfirmed);
+    }
+
+    // A cancel made before the change's first write - Full Access with Send As, cancelled as the first ask is answered -
+    // sends nothing on either side, and leaves as a cancel of a change never sent.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullAccessThenSendAs_CancelledBeforeTheFirstWrite_SendsNothingOnEitherSide_AndIsSaidAsCancelled(bool grant)
+    {
+        if (!grant)
+            BothInPlace();
+        using var cancel = new CancellationTokenSource();
+        var authority = Asking(n =>
+        {
+            if (n == 1)
+                cancel.Cancel();
+            return true;
+        });
+        var service = new Service(_h);
+
+        var thrown = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => grant
+            ? service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: true, sendAs: true, cancel.Token, Bound(), authority: authority)
+            : service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: true, sendAs: true, cancel.Token, Bound(), authority: authority));
+
+        Assert.True(PermissionChangeFailure.CancelledBeforeItWasSent(thrown, cancel.Token));
+        Assert.Empty(_h.Writes);
+        Assert.Equal(!grant, _h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal(!grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+    }
+
+    // Send As alone, whose on-premises side is already as asked: the read sends nothing there, so the Exchange Online
+    // write is the change's first, and a cancel made before it - as its connection is asked for, or while the ask
+    // immediately before the write is answered - sends nothing on either side.
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 2)]
+    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    public async Task SendAsAlone_OnPremisesAlreadyAsAsked_CancelledBeforeTheExchangeOnlineWrite_SendsNothing(bool grant, int cancelledAtAsk)
+    {
+        if (grant)
+            _h.SendAsEntries[OnPremEntry] = true; // on-premises already holds the grant
+        else
+            _h.SendAsEntries[ExoEntry] = true; // on-premises holds nothing to remove; Exchange Online does
+        using var cancel = new CancellationTokenSource();
+        var authority = Asking(n =>
+        {
+            if (n == cancelledAtAsk)
+                cancel.Cancel();
+            return true;
+        });
+        var service = new Service(_h);
+
+        var thrown = await Assert.ThrowsAsync<PermissionWriteNotSubmittedException>(() => grant
+            ? service.AddMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, Bound(), authority: authority)
+            : service.RemoveMailboxPermissionsOnPremAsync(Typed, Synced(), Trustee, fullAccess: false, sendAs: true, cancel.Token, Bound(), authority: authority));
+
+        Assert.True(PermissionChangeFailure.CancelledBeforeItWasSent(thrown, cancel.Token));
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo(Write(grant, cloud: true)));
+        Assert.Equal(grant, _h.SendAsEntries.ContainsKey(OnPremEntry));
+        Assert.Equal(!grant, _h.SendAsEntries.ContainsKey(ExoEntry));
+    }
+
     // ---- Full Access with it, and auto-mapping ---------------------------------------------------------------------------
 
     [Theory]
