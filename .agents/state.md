@@ -711,6 +711,11 @@ Shared pieces and the audit trail:
   `6f472a01` Admin Settings, Module Config and Exchange Online Config take the row address through
   `ClientInfo.AuditAddressFor(firstAsk.AccountRead)` (circuit, else the account's last seen, else "Unknown"),
   per packages V repairs and V2 ((fa), (ff)). `unverified` that every row on them goes through it.
+- App-wide (package AA's write review, 2026-12-03): an operation recorded Undetermined shows as Failed in the
+  diagnostics trace's completion row (Event Log with Show diagnostics) and counts as failed in usage telemetry -
+  both take a yes/no from the audit result. Left; belongs with the uniform changes of owner decision 3.
+- MFA Reset sends its delete through the buffered Graph send: a status whose body breaks off is read as "no
+  answer came back" and the reset stops there (package AA's review; older than it; left).
 - The test-only seam `BulkJobService.AfterTheInsert` (internal; nothing in the app sets it; (et)).
 - The Comms-10k ordinary job-control denial's audit error text stays "Authorization denied." (the older
   sentence was dropped when the permission system refused the test edit; an audit search keyed on the old
@@ -945,7 +950,10 @@ As of `ef66da3b`.
   when its check throws; the Event Log undo's rows before its check name the page's account; an MFA delete
   answered 202 or 203 is not confirmed rather than removed, and a failed audit write no longer fails a reset
   (the phone ordering was already right). Its ONE blind review (general `qaa` and the write pass `qaa-writes`,
-  range `a0981a6e..80638b4c`) is running.
+  range `a0981a6e..80638b4c`) returned NOT CLEAN (`.agents/review/queue-aa-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`, "PACKAGE AA"): seven repairs are with the same agent on `fix/queue-aa-repairs`
+  (worktree `qaa2`), one of them the supervisor's own brief error (a check that read no account must name
+  `Unknown`, not the page opener); no further pass after them.
 - IN FLIGHT (dispatched 2026-12-03 from `397df362`, one Opus agent): package EE, `fix/queue-ee-small-pages`
   (worktree `qee`, `brief-qee.md`) - Out of Office (the shared time-zone read; the rows after its second ask;
   a missing test), Named Locations (logging inside the success closures; the display-name box), Defender's
