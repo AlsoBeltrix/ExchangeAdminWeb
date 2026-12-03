@@ -1,7 +1,6 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5' }
 
 <#
-Go-item 15 (.agents/decisions.md 2026-11-13; source .agents/review/archive/findings/sweep-g-38.md):
 deploy.ps1's upgrade keeps the binaries its mirror is about to replace and puts them back when the
 mirror fails.
 
@@ -101,7 +100,7 @@ BeforeAll {
     }
 }
 
-Describe 'deploy.ps1 upgrade: binaries backup and rollback (go-item 15)' {
+Describe 'deploy.ps1 upgrade: binaries backup and rollback' {
 
     BeforeEach {
         # Each case gets its own folders under TestDrive: and the real robocopy.exe by default.
@@ -286,7 +285,7 @@ Describe 'deploy.ps1 upgrade: binaries backup and rollback (go-item 15)' {
             $script:RobocopyCalls.Count | Should -Be 1 -Because 'the new build is whole; nothing is rolled back'
             $r.Thrown | Should -Not -BeNullOrEmpty
             $r.Thrown | Should -Not -BeLike '*restore*'
-            $r.Events | Should -BeExactly 'start' -Because 'the complete mirror is started (cdt-16)'
+            $r.Events | Should -BeExactly 'start' -Because 'a complete mirror is started'
             Get-Content -LiteralPath "$($f.Site)\ExchangeAdminWeb.dll" | Should -BeExactly 'new build main'
         }
     }
@@ -323,7 +322,7 @@ Describe 'deploy.ps1 upgrade: binaries backup and rollback (go-item 15)' {
 
             foreach ($name in 'Backup-PublishedBuild', 'Restore-PublishedBuild', 'Remove-OlderBuildBackup') {
                 @($modeIf.ElseClause.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $name }, $true)).Count |
-                    Should -Be 0 -Because "the fresh-install branch is not part of go-item 15 ($name)"
+                    Should -Be 0 -Because "the fresh-install branch takes no binaries backup ($name)"
             }
         }
 

@@ -230,14 +230,14 @@ function Write-AppSettingsFile {
     $Settings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Path -Encoding UTF8
 }
 
-# Go-item 15 (decisions 2026-11-13): the upgrade keeps the binaries its mirror is about to replace, so a
+# The upgrade keeps the binaries its mirror is about to replace, so a
 # failed mirror can be rolled back. The backup is a sibling of the site folder, named
 # "<site folder>.binaries.<timestamp>" like the staging folder beside it: never inside the folder being
 # mirrored or the publish source, on the same volume as the site, and with the parent's permissions -
 # not under <LogRoot>\ExchangeAdminWeb, where the app pool account is granted Modify and could change
 # binaries a rollback would restore. Each copy leaves out exactly what the mirror leaves out
-# (appsettings*.json, config\, logs\: Architectural Invariant 3), so the backup holds binaries only and
-# a rollback never touches runtime configuration either.
+# (appsettings*.json, config\, logs\: a deploy never overwrites runtime configuration), so the backup
+# holds binaries only and a rollback never touches runtime configuration either.
 function Get-BuildBackupPath {
     param([string]$PublishPath, [string]$Timestamp)
     # A trailing separator would put the backup INSIDE the site folder, where the mirror purges it.
@@ -706,7 +706,7 @@ if ($PlanOnly) {
         Write-Plan "$(if ($existingApplication) { 'Point' } else { 'Create' }) IIS application $ParentSite/$AppAlias at $PublishPath under app pool $AppPoolName, with the authentication settings above"
     }
 
-    # Go-item 15: the upgrade's binaries backup, rollback and retention, described; nothing is copied.
+    # The upgrade's binaries backup, rollback and retention, described; nothing is copied.
     $planBuildBackup = Get-BuildBackupPath -PublishPath $PublishPath -Timestamp $timestamp
     if ($planIsUpgrade) {
         Write-Step "Backing up the binaries (plan)"
@@ -1144,7 +1144,7 @@ try {
         }
         $preAppSettingsKeys = @((Get-Content $configPath -Raw | ConvertFrom-Json).PSObject.Properties.Name)
 
-        # Go-item 15: the binaries the mirror below replaces, kept so a failed mirror is rolled back. Taken
+        # The binaries the mirror below replaces, kept so a failed mirror is rolled back. Taken
         # before the pool stops: a backup that fails stops the deploy (Write-Fail) with the site folder
         # unchanged and the application still running.
         Write-Step "Backing up the binaries"
@@ -1201,7 +1201,7 @@ try {
         # finally used to serve it. A restart that throws is recorded and reported, never thrown from
         # the finally, where it would replace the error already propagating (Known Failure Class 1);
         # the check after the finally makes it its own failure when nothing else failed.
-        # Go-item 15: $mirrorStarted is set just before the mirror, so the catch below rolls back only a
+        # $mirrorStarted is set just before the mirror, so the catch below rolls back only a
         # mirror that ran and did not complete.
         $mirrorStarted = $false
         $mirrorSucceeded = $false
@@ -1274,7 +1274,7 @@ try {
             Write-Success "Configuration reconciled"
             $deploymentReadyForManifest = $true
         } catch {
-            # Go-item 15: every failure in the try reaches here. Only a mirror that started and did not
+            # Every failure in the try reaches here. Only a mirror that started and did not
             # complete is rolled back: before it nothing was copied, and once it completed the new build is
             # whole, so a later failure (the reconciliation's) is rethrown unchanged. The rollback reports
             # Restored only on a robocopy exit below 8 and never throws, so each Write-Fail below carries
@@ -1327,7 +1327,7 @@ try {
             throw "The files and configuration are deployed and app pool $AppPoolName is running, but the deployment manifest was not written to $PublishPath ($manifestError), so nothing records which build it holds. Fix the cause and re-run this deploy."
         }
 
-        # Go-item 15 retention: reached only when the deploy succeeded (every failure above throws). This
+        # Retention, reached only when the deploy succeeded (every failure above throws). This
         # run's backup, which holds the build it replaced, is kept; older ones are removed, and a removal
         # that fails only warns.
         Remove-OlderBuildBackup -PublishPath $PublishPath -KeepPath $buildBackup

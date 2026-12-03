@@ -2328,7 +2328,7 @@ Describe 'deploy.ps1' {
             @($branches[$branchName].FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Extent.Text -eq '$mirrorSucceeded = $true' }, $true)).Count | Should -Be 1
             $failure = $body[$checkAt].Clauses[0].Item2.Statements[0]
             $failure | Should -BeOfType ([System.Management.Automation.Language.ThrowStatementAst])
-            # Go-item 15: the upgrade's mirror failure goes to the catch that rolls back, and each of
+            # The upgrade's mirror failure goes to the catch that rolls back, and each of
             # its two Write-Fail messages (restored, restore also failed) says what state it left.
             $messages = @($failure)
             $facts = @('LEFT STOPPED', '$PublishPath', '$StagingPath', '$ProjectRoot', '$dbBackup')
@@ -2373,7 +2373,7 @@ Describe 'deploy.ps1' {
     It 'runs each branch''s real mirror-and-restart region: a failed mirror leaves the pool stopped, and the first error wins (cdt-16)' {
         # The region - the flags, the try/finally and the check after it - is lifted from deploy.ps1
         # by AST and run with only robocopy, the pool start and the manifest writer stubbed.
-        # Write-Fail and Restore-PublishedBuild since go-item 15: the upgrade's catch rolls a failed mirror
+        # Write-Fail and Restore-PublishedBuild because the upgrade's catch rolls a failed mirror
         # back. Here its backup does not exist, so the rollback makes no copy and reports the restore
         # failed; DeployBuildBackup.Tests.ps1 runs it with a real backup.
         foreach ($name in 'Write-Step', 'Write-Success', 'Write-Warn', 'Write-Fail', 'Restore-PublishedBuild', 'Write-AppSettingsFile', 'Get-PlatformTokenUrlNotAppliedWarning') {
@@ -2392,7 +2392,7 @@ Describe 'deploy.ps1' {
                         $statements[$i].Finally.Extent.Text -match 'Start-AppPoolWithRetry') { $i }
                 })[0]
             $from = $tryAt
-            # manifestError since cdt-31; mirrorStarted (upgrade) since go-item 15.
+            # manifestError since cdt-31.
             while ($from -gt 0 -and $statements[$from - 1].Extent.Text -match '^\$(mirrorStarted|mirrorSucceeded|poolStartError|manifestError|deploymentReadyForManifest) = ') { $from-- }
             $to = $tryAt
             if ($statements[$to + 1].Extent.Text -match '^if \(\$poolStartError\)') { $to++ }
@@ -2860,7 +2860,7 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
             $r.Out | Should -Match 'Plan complete \(UPGRADE\).*0 refusal'
         }
 
-        It 'an upgrade plan describes the binaries backup, the rollback and the retention rule, and copies nothing (go-item 15)' {
+        It 'an upgrade plan describes the binaries backup, the rollback and the retention rule, and copies nothing' {
             $r = & $RunPlan @{ poolExists = $true }
             @($r.Events | Where-Object { $_ -like 'WRITE *' }) | Should -BeNullOrEmpty
             $backup = "$TestDrive\publish.binaries.20261109000000"
