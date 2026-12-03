@@ -3225,7 +3225,7 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $fn | Should -Not -BeNullOrEmpty -Because 'a flag must track whether rollback succeeded'
 
         # The success message must be guarded by the rolledBack flag, not thrown blind.
-        $s.Text | Should -Match '(?s)if \(\$rolledBack\).*?Prod has been restored from backup' `
+        $s.Text | Should -Match '(?s)elseif \(\$rolledBack\) \{.*?"Promotion failed and was rolled back: prod''s binaries were restored from the backup folder' `
             -Because 'the restored-from-backup claim must be conditional on rollback success'
         $s.Text | Should -Match 'rollback did not complete' `
             -Because 'paths where rollback failed/threw/had no backup need an honest message'

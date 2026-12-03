@@ -2420,6 +2420,16 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             }
         }
 
+        function Get-TRolledBackVerdict {
+            # The verdict of a rollback that completed, built from a run's own paths.
+            param($Run, [switch]$SettingsRestored, [string]$StepError)
+            $said = if ($SettingsRestored) { " Prod's settings files (appsettings*.json) were brought back from the backup too, undoing this run's copy of dev's." } else { " Prod's settings files (appsettings*.json) were left as they are." }
+            if ($StepError) {
+                $said += " The settings step failed on prod's own appsettings.json, $($Run.ProdSettings) ($StepError), which the rollback leaves as it is: if that file is not valid, prod will not start until it is corrected. The backup's copy, $(Join-Path $Run.Backup 'appsettings.json'), which is there, is from before this promotion."
+            }
+            "Promotion failed and was rolled back: prod's binaries were restored from the backup folder $($Run.Backup).$said"
+        }
+
         function Get-TIncompleteVerdict {
             # The verdict of a rollback that did not complete, built from a run's own paths.
             param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings)
@@ -2436,7 +2446,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.SettingsBytes | Should -BeExactly (ConvertTo-TBase64 $script:TEditBytes) -Because 'the promotion never changed appsettings.json, so the rollback leaves the administrator''s edit'
         $r.SettingsWrittenUtc | Should -Be $script:TEditTime -Because 'nothing wrote the file after the edit'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'the rollback completed, so prod is started'
-        $r.Thrown | Should -BeExactly 'Promotion failed and was rolled back. Prod has been restored from backup.'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r)
     }
 
     It 'no -CopyAppSettings, the real settings step fails before its write: the file is untouched and prod is started' {
@@ -2447,7 +2457,16 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.SettingsBytes | Should -BeExactly (ConvertTo-TBase64 $script:TUnparseableEdit)
         $r.SettingsWrittenUtc | Should -Be $script:TEditTime
         $r.Binary | Should -BeExactly 'old build'
-        $r.Thrown | Should -BeExactly 'Promotion failed and was rolled back. Prod has been restored from backup.'
+        $stepError = [regex]::Match($r.Output, '(?m)^  X  Promotion FAILED: (.+)$').Groups[1].Value
+        $stepError | Should -Not -BeNullOrEmpty
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r -StepError $stepError) -Because 'the file the rollback leaves is the one the settings step could not read'
+    }
+
+    It 'no -CopyAppSettings, the settings step fails: the verdict carries its error and says the rollback leaves prod''s own file' {
+        $r = Invoke-TPromotion -Step 'fails' -EditSettingsAfterBackup $script:TEditBytes
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'the pool is still started'
+        $r.SettingsBytes | Should -BeExactly (ConvertTo-TBase64 $script:TEditBytes)
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r -StepError 'the settings step failed before writing')
     }
 
     It '-CopyAppSettings: the real copy lands dev''s file, the step fails, and prod''s settings file is the backup''s again, byte for byte' {
@@ -2455,7 +2474,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.AtStep | Should -BeExactly (ConvertTo-TBase64 $script:TDevBytes) -Because 'the real Copy-FileChecked put dev''s file over prod''s before the step failed'
         $r.SettingsBytes | Should -BeExactly (ConvertTo-TBase64 $script:TOriginalBytes) -Because 'the backup''s copy, the byte-order mark and the missing trailing newline included'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
-        $r.Thrown | Should -BeExactly 'Promotion failed and was rolled back. Prod has been restored from backup.'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r -SettingsRestored)
     }
 
     It '-CopyAppSettings with no prod settings file before: the copy creates one, the step fails, and nothing is at that path afterwards' {
@@ -2463,7 +2482,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.AtStep | Should -BeExactly (ConvertTo-TBase64 $script:TDevBytes) -Because 'the real Copy-FileChecked created the file'
         $r.SettingsPresent | Should -BeFalse -Because 'the backup has no settings file, so the mirror purges the one the copy created'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
-        $r.Thrown | Should -BeExactly 'Promotion failed and was rolled back. Prod has been restored from backup.'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r -SettingsRestored)
     }
 
     It '-CopyAppSettings, the mirror fails before the step: the settings file is not touched' {
@@ -2472,6 +2491,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.SettingsWrittenUtc | Should -Be $script:TEditTime
         $r.Binary | Should -BeExactly 'old build'
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r) -Because 'the settings step never started, so the settings files were left as they are'
     }
 
     It 'a rollback robocopy that fails (exit 8, a crash''s negative code) leaves the pool stopped and never says rolled back' {
@@ -2502,7 +2522,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
 
     It 'after a rollback no database backup is under prod, the live database keeps what was written after the backup, and the backup is named where it is' {
         $r = Invoke-TPromotion -Mirror 'fails'
-        $r.Thrown | Should -BeExactly 'Promotion failed and was rolled back. Prod has been restored from backup.'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r)
         @(Get-ChildItem -LiteralPath $r.Prod -Recurse -Force -Filter 'exchangeadmin.*.db').Count | Should -Be 0 -Because 'the rollback excludes the database backup by its full path'
         $r.RollbackArgs | Should -Contain $r.DbBackup
         $r.RollbackArgs | Should -Not -Contain $r.DbName -Because 'a bare file name would match a same-named file anywhere in the tree'
@@ -2524,7 +2544,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
 
     It 'a database backup that was taken and is gone is not named as there; with no database, none is named' {
         $r = Invoke-TPromotion -Mirror 'fails' -DbBackupVanish $true
-        $r.Thrown | Should -BeExactly 'Promotion failed and was rolled back. Prod has been restored from backup.'
+        $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r)
         $r.Output | Should -Not -Match 'A verified pre-promotion backup is at'
         $r.Output | Should -Match ([regex]::Escape("Its verified pre-promotion backup was taken to $($r.DbBackup), which is not there now."))
         $r = Invoke-TPromotion -Mirror 'fails' -ProbeFails 'dbBackup'

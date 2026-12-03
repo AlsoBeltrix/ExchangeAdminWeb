@@ -619,7 +619,18 @@ if ($promotionFailed) {
     $verdict = if (-not $mirrorStarted) {
         "Promotion refused before anything was mirrored: $promotionError Prod's files are unchanged.$(if ($script:prodStopRequested -and -not $poolStartError) { ' Prod''s app pool was started again.' })"
     } elseif ($rolledBack) {
-        "Promotion failed and was rolled back. Prod has been restored from backup."
+        # What the rollback restored and what it left: the settings files came back only when this run
+        # had begun to replace them with dev's.
+        $settingsSaid = if ($CopyAppSettings -and $settingsStepReached) {
+            " Prod's settings files (appsettings*.json) were brought back from the backup too, undoing this run's copy of dev's."
+        } else {
+            " Prod's settings files (appsettings*.json) were left as they are."
+        }
+        if ($settingsStepReached -and -not $CopyAppSettings) {
+            $backupSettings = "$backup\appsettings.json"
+            $settingsSaid += " The settings step failed on prod's own appsettings.json, $prodAppSettings ($promotionError), which the rollback leaves as it is: if that file is not valid, prod will not start until it is corrected. The backup's copy, $backupSettings, which $(Get-RecoveryPathState -Path $backupSettings -PathType Leaf), is from before this promotion."
+        }
+        "Promotion failed and was rolled back: prod's binaries were restored from the backup folder $backup.$settingsSaid"
     } else {
         # What a recovery by hand must and must not copy: what the rollback itself would have.
         # Each file and folder named is checked as this is written; Get-RecoveryPathState never throws.
