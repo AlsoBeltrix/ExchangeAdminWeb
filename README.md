@@ -2611,17 +2611,31 @@ decides which it copies back from the backup (one the copy created where prod ha
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
 is excluded by its full path, so the rollback never copies it into the site folder. The rollback is
 complete only if its robocopy exits 0 to 7 and an `appsettings.json` that was there at the start is
-still a file; a check that cannot be made counts as not complete. Then prod is started, and the
-error says what was restored and what was left; when the settings step failed on prod's own
-`appsettings.json` without `-CopyAppSettings`, that file is left as it is, so prod will not start
-until it is corrected if it is not valid. Otherwise the pool is LEFT STOPPED rather than serve a
-part-old, part-new folder, and the error says how to put prod right by hand: make prod's folder
+still a file; a check that cannot be made counts as not complete. Prod is always started: once the
+promotion has asked prod's pool to stop, it starts it again at the end however the promotion and
+its rollback ended (owner ruling 2026-12-01), and the run still fails and says what state the folder
+is in. After a complete rollback the error says what was restored and what was left; when the
+settings step failed on prod's own `appsettings.json` without `-CopyAppSettings`, that file is left
+as it is, so prod will not start until it is corrected if it is not valid. After one that did not
+complete, the error says what the script knows of prod's folder: that this run changed nothing in
+it (neither copy could be launched); that the rollback's copy restored the old build and only the
+settings file is missing or unverified; or that it may be a mixture of new and old files (a copy
+may have partly run). When the start was confirmed it says IIS reports the pool started, which does
+not show that the application loads. For a possible mixture it says how to put the folder right by
+hand: make sure the pool is stopped before the copy, make prod's folder
 match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,
-`config`, the database backup and - outside the `-CopyAppSettings` case above - the settings files;
-an `appsettings.json` that has gone missing must be put back from the latest known-good production
-copy before the pool is started. After a failure
-before the mirror, prod is started again only if the promotion had asked it to stop (a stop that
-never confirmed included); a refusal before that starts nothing. `deploy.ps1` still
+`config`, the database backup and - outside the `-CopyAppSettings` case above - the settings files,
+then start the pool again straight after. Prod's `appsettings.json`, if it was there at the start,
+is checked whatever the rollback copy answered: one that has gone missing must be put back from the
+latest known-good production copy, and the pool then recycled if it is running, started if it is
+stopped, or checked first if its state is unknown - the error
+names the backup folder's copy only when the script can see it is there, and says when it holds
+none - and one whose presence could not be checked must be verified. A start that fails is reported with the verdict in one of two ways: when IIS confirms the
+pool is missing or not started, prod is down until it is started by hand; when the pool's state
+cannot be read after the start was asked for, its state is unknown and must be checked in IIS - it
+may be running. After a failure before the mirror,
+prod is started again only if the promotion had asked it to stop (a stop that never confirmed
+included); a refusal before that starts nothing. `deploy.ps1` still
 leaves its pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to
 roll back to, and starting the pool would serve a mix of old and new files.
 

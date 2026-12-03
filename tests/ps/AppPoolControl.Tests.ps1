@@ -460,9 +460,8 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
     It 'does not let the restart throw out of the finally block' {
         # An exception raised in finally REPLACES whatever was propagating, so a failed
         # restart used to erase the promotion and rollback verdict entirely.
-        # Sweep item 38: gated on a stop having been asked for, still inside the try.
-        # Package T: and not after a rollback that did not complete.
-        $script:Promote | Should -Match '(?s)\} finally \{.*?try \{\s*if \(-not \$Apply -or \(\$script:prodStopRequested -and -not \$rollbackIncomplete\)\) \{ Start-AppPoolChecked'
+        # On a real run the start is gated only on a stop having been asked for, inside the try.
+        $script:Promote | Should -Match '(?s)\} finally \{.*?try \{\s*if \(-not \$Apply -or \$script:prodStopRequested\) \{\s*Start-AppPoolChecked'
     }
 
     It 'records the restart failure instead of discarding it' {
@@ -470,7 +469,7 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
     }
 
     It 'reports a failed promotion AND a dead pool together, not whichever threw last' {
-        $script:Promote | Should -Match '(?s)if \(\$promotionFailed\).*?if \(\$poolStartError\).*?NOT running'
+        $script:Promote | Should -Match '(?s)if \(\$promotionFailed\).*?if \(\$poolStartOutcome -eq ''Failed''\).*?NOT running'
     }
 
     It 'reports the case the old shape could not: promotion succeeded, application down' {
@@ -480,7 +479,8 @@ Describe 'A38: the promotion restart cannot erase the promotion verdict' {
         # asserted only the message text, and a mutation that changed the branch to
         # if ($false) left the string sitting there unreachable and the guard green - the
         # repo's recurring "a source scan passes for the wrong reason" trap.
-        $script:Promote | Should -Match '(?s)if \(\$poolStartError\) \{\s*throw "Promotion completed and prod now holds the new binaries, but the app pool did not start'
+        $script:Promote | Should -Match '(?s)if \(\$poolStartOutcome -eq ''Failed''\) \{\s*throw "Promotion completed and prod now holds the new binaries, but the app pool did not start'
+        $script:Promote | Should -Match '(?s)if \(\$poolStartOutcome -eq ''Unknown''\) \{\s*throw "Promotion completed and prod now holds the new binaries, but the app pool''s start could not be confirmed'
     }
 
     It 'confirms the pool is running rather than announcing it' {
@@ -2112,17 +2112,56 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         $from = @(for ($i = 0; $i -lt $statements.Count; $i++) { if ($statements[$i].Extent.Text -eq '$promotionFailed = $false') { $i } })[0]
         $to = @(for ($i = 0; $i -lt $statements.Count; $i++) { if ($statements[$i] -is [System.Management.Automation.Language.IfStatementAst] -and $statements[$i].Clauses[0].Item1.Extent.Text -eq '$promotionFailed') { $i } })[0]
         $script:S38Region = [scriptblock]::Create((($statements[$from..$to]) | ForEach-Object { $_.Extent.Text }) -join "`n")
-        foreach ($name in 'Write-Step', 'Write-Ok', 'Write-Warn', 'Write-Plan', 'Get-RecoveryPathState') {
+        foreach ($name in 'Write-Step', 'Write-Ok', 'Write-Warn', 'Write-Plan', 'Get-RecoveryPathState', 'Test-IsLaunchFailure') {
             $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
             . ([scriptblock]::Create($fn.Extent.Text))
         }
+        # The script's own Invoke-RobocopyChecked, for the run in which robocopy cannot be launched.
+        $realRobocopy = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-RobocopyChecked' }, $true)
+        $script:S38RealRobocopyChecked = $realRobocopy.Body.GetScriptBlock()
+        # The script's own Start-AppPoolChecked, for the runs that stand in only the IIS start below it.
+        $realStart = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-AppPoolChecked' }, $true)
+        $script:S38RealStartChecked = $realStart.Body.GetScriptBlock()
+        $script:S38StartedAgain = "IIS reports app pool 'Prod' started again; that does not show that the application loads from prod's folder."
 
         function Invoke-S38Promotion {
-            param([string]$Stop, [bool]$MirrorFails = $false, [int]$RollbackExit = 1)
+            param(
+                [string]$Stop,
+                [bool]$MirrorFails = $false,
+                [int]$RollbackExit = 1,
+                # The rollback's robocopy throws instead of answering with an exit code.
+                [bool]$RollbackThrows = $false,
+                # There is no backup folder to roll back from.
+                [bool]$NoBackup = $false,
+                # The settings step throws after it has begun.
+                [bool]$SettingsStepFails = $false,
+                # No robocopy can be launched: the name resolves to a program that is not there, and
+                # the script's own Invoke-RobocopyChecked runs the mirror.
+                [bool]$RobocopyUnlaunchable = $false,
+                # How the real Start-AppPoolVerified, with IIS stood in, answers the start: '' confirms it;
+                # 'stopped': IIS refuses it and the pool stays Stopped; 'unreadable': the pool's state
+                # cannot be read after the request.
+                [ValidateSet('', 'stopped', 'unreadable')][string]$StartAnswer = '',
+                # The script's own Start-AppPoolChecked runs; only Start-AppPoolVerified is stood in.
+                [bool]$RealStart = $false,
+                # Every write to the host throws.
+                [bool]$HostThrows = $false
+            )
+            $script:S38StartAnswer = $StartAnswer
+            $script:S38VerifiedStart = {
+                $script:S38Events.Add('start')
+                switch ($script:S38StartAnswer) {
+                    'stopped' { AppPoolControl\Start-AppPoolVerified -Name 'Prod' -TimeoutSeconds 0 -ExistsProbe { $true } -StartAction { throw 'rapid-fail protection' } -StateProbe { 'Stopped' } -Sleep { } }
+                    'unreadable' { AppPoolControl\Start-AppPoolVerified -Name 'Prod' -ExistsProbe { $true } -StartAction { } -StateProbe { throw 'RPC server unavailable' } -Sleep { } }
+                    default { 'Started' }
+                }
+            }
             $script:S38Events = New-Object System.Collections.Generic.List[string]
             $script:S38StopMode = $Stop
             $script:S38MirrorFails = $MirrorFails
             $script:S38RollbackExit = $RollbackExit
+            $script:S38RollbackThrows = $RollbackThrows
+            $script:S38SettingsStepFails = $SettingsStepFails
             # Stand-ins, set as function items: the stop step, the copies and the start.
             Set-Item -Path function:Stop-AppPoolChecked -Value {
                 switch ($script:S38StopMode) {
@@ -2131,17 +2170,37 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
                     default { $script:prodStopRequested = $true; $script:S38Events.Add('stop') }
                 }
             }
-            Set-Item -Path function:Invoke-RobocopyChecked -Value { $script:S38Events.Add('mirror'); if ($script:S38MirrorFails) { throw 'robocopy failed with exit code 8' } }
+            if ($RobocopyUnlaunchable) {
+                Set-Item -Path function:Invoke-RobocopyChecked -Value $script:S38RealRobocopyChecked
+                # An alias is found before a function, so the script's own '& robocopy' resolves to it.
+                Set-Alias -Name robocopy -Value (Join-Path $TestDrive 'no such folder\robocopy.exe') -Scope Local
+            } else {
+                Set-Item -Path function:Invoke-RobocopyChecked -Value { $script:S38Events.Add('mirror'); if ($script:S38MirrorFails) { throw 'robocopy failed with exit code 8' } }
+            }
             Set-Item -Path function:Copy-FileChecked -Value { $script:S38Events.Add('copy settings') }
-            Set-Item -Path function:Set-AppsettingsPathBase -Value { $script:S38Events.Add('pathbase') }
-            Set-Item -Path function:Start-AppPoolChecked -Value { $script:S38Events.Add('start') }
-            Set-Item -Path function:robocopy -Value { $script:S38Events.Add('rollback'); $global:LASTEXITCODE = $script:S38RollbackExit }
+            Set-Item -Path function:Set-AppsettingsPathBase -Value { $script:S38Events.Add('pathbase'); if ($script:S38SettingsStepFails) { throw 'the settings step failed after it had begun' } }
+            if ($RealStart) {
+                Set-Item -Path function:Start-AppPoolChecked -Value $script:S38RealStartChecked
+                Set-Item -Path function:Start-AppPoolVerified -Value $script:S38VerifiedStart
+            } else {
+                Set-Item -Path function:Start-AppPoolChecked -Value { $null = & $script:S38VerifiedStart }
+            }
+            if ($HostThrows) { Set-Item -Path function:Write-Host -Value { throw 'the host cannot be written to' } }
+            Set-Item -Path function:robocopy -Value {
+                $script:S38Events.Add('rollback')
+                if ($script:S38RollbackThrows) { throw 'the rollback robocopy could not run' }
+                $global:LASTEXITCODE = $script:S38RollbackExit
+            }
 
             $Apply = $true; $ProdAppPoolName = 'Prod'; $CopyAppSettings = $false
             $dev = Join-Path $TestDrive 'dev'; $prod = Join-Path $TestDrive 'prod'
             $backupRootResolved = $TestDrive
             $backup = Join-Path $backupRootResolved 'backup'
-            New-Item -ItemType Directory -Path $backup -Force | Out-Null
+            if ($NoBackup) {
+                Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+            } else {
+                New-Item -ItemType Directory -Path $backup -Force | Out-Null
+            }
             $prodAppSettings = Join-Path $prod 'appsettings.json'; $devAppSettings = Join-Path $dev 'appsettings.json'
             $ProdPathBase = '/Prod'; $ProdPublicBaseUrl = $null; $timestamp = '20261109'
             $prodConfigDbPath = 'D:\shared\exchangeadmin.db'; $planIisUnavailable = $null
@@ -2149,6 +2208,8 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             $prodDbBackup = $null; $settingsFileAtStart = $false
             $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $timestamp, $prodConfigDbPath, $planIisUnavailable, $backupRootResolved, $prodDbBackup, $settingsFileAtStart
             $thrown = $null
+            # As the script sets it.
+            $ErrorActionPreference = 'Stop'
             try { . $script:S38Region 6>$null } catch { $thrown = $_.Exception.Message }
             [pscustomobject]@{ Events = ($script:S38Events -join ','); Thrown = $thrown }
         }
@@ -2178,17 +2239,91 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         # Only 0 to 7 are robocopy's success codes; -1073741819 is what a crashed robocopy can return.
         foreach ($exit in -1073741819, 8, 16) {
             $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit $exit
-            $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because "a rollback that exited $exit left a part-restored folder, so the pool is not started over it"
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because "prod is always started, a rollback that exited $exit included"
             $r.Thrown | Should -Match 'automatic rollback did not complete' -Because "a rollback that exited $exit did not restore prod"
-            $r.Thrown | Should -Match "app pool 'Prod' was deliberately LEFT STOPPED"
-            $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand, make prod's folder $(Join-Path $TestDrive 'prod') match the backup folder $(Join-Path $TestDrive 'backup'), which is there, as a mirror does: copy what differs and remove the files this promotion added."))
+            $r.Thrown | Should -Match ([regex]::Escape("Prod's folder $(Join-Path $TestDrive 'prod') may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete."))
+            $r.Thrown | Should -Match ([regex]::Escape($script:S38StartedAgain))
+            $r.Thrown | Should -Match ([regex]::Escape("then make prod's folder $(Join-Path $TestDrive 'prod') match the backup folder $(Join-Path $TestDrive 'backup'), which is there, as a mirror does: copy what differs and remove the files this promotion added."))
             $r.Thrown | Should -Not -Match 'restored from backup'
+            $r.Thrown | Should -Not -Match 'LEFT STOPPED'
         }
         foreach ($exit in 0, 1, 3, 7) {
             $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit $exit
             $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because "a rollback that exited $exit completed, so prod is started"
             $r.Thrown | Should -Match 'failed and was rolled back' -Because "exit $exit is a robocopy success"
-            $r.Thrown | Should -Not -Match 'LEFT STOPPED'
+            $r.Thrown | Should -Not -Match 'IIS reports app pool'
+        }
+    }
+
+    It 'a rollback that throws still starts prod once, and the run fails' {
+        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackThrows $true
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -Match ([regex]::Escape('automatic rollback did not complete: the rollback robocopy could not run.'))
+        $r.Thrown | Should -Match ([regex]::Escape($script:S38StartedAgain))
+    }
+
+    It 'no backup to roll back from still starts prod once, and the run fails' {
+        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -NoBackup $true
+        $r.Events | Should -BeExactly 'stop,mirror,start' -Because 'there was nothing to roll back from, and prod is still started'
+        $r.Thrown | Should -Match ([regex]::Escape("There is no backup folder at $(Join-Path $TestDrive 'backup') to restore prod's files from."))
+        $r.Thrown | Should -Match ([regex]::Escape($script:S38StartedAgain))
+    }
+
+    It 'a settings step that fails after it had begun rolls back and starts prod once' {
+        $r = Invoke-S38Promotion -Stop 'ok' -SettingsStepFails $true
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback,start'
+        $r.Thrown | Should -Match 'failed and was rolled back'
+        $r.Thrown | Should -Match ([regex]::Escape('the settings step failed after it had begun'))
+        $r = Invoke-S38Promotion -Stop 'ok' -SettingsStepFails $true -RollbackExit 8
+        $r.Events | Should -BeExactly 'stop,mirror,pathbase,rollback,start' -Because 'an incomplete rollback after the settings step still starts prod'
+        $r.Thrown | Should -Match 'automatic rollback did not complete'
+    }
+
+    It 'a robocopy that cannot be launched at all fails the mirror and the rollback, and still starts prod once' {
+        $r = Invoke-S38Promotion -Stop 'ok' -RobocopyUnlaunchable $true
+        $r.Events | Should -BeExactly 'stop,start' -Because 'neither robocopy ran, and the pool the run stopped is started'
+        $r.Thrown | Should -Match 'automatic rollback did not complete: .*no such folder\\robocopy\.exe' -Because 'the rollback''s own launch failure is the reason given'
+        $r.Thrown | Should -Match ([regex]::Escape("This run changed nothing in prod's folder $(Join-Path $TestDrive 'prod'): the mirror's copy could not be launched, and no rollback copy ran. Nothing needs to be copied back. $script:S38StartedAgain"))
+        $r.Thrown | Should -Not -Match 'mixture|To put prod right by hand' -Because 'neither copy ran, so the folder is what it was'
+        $r.Thrown | Should -Match ([regex]::Escape($script:S38StartedAgain))
+    }
+
+    It 'a host that cannot be written to neither skips the start nor changes the verdict' {
+        foreach ($case in @{ MirrorFails = $true; RollbackExit = 8 }, @{ MirrorFails = $true; RollbackExit = 1 }, @{ MirrorFails = $true; RollbackExit = 8; StartAnswer = 'stopped' }, @{ MirrorFails = $true; RollbackExit = 8; StartAnswer = 'unreadable' }) {
+            $quiet = Invoke-S38Promotion -Stop 'ok' -RealStart $true @case
+            $r = Invoke-S38Promotion -Stop 'ok' -RealStart $true -HostThrows $true @case
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'a banner that cannot be written must not skip the IIS start request'
+            $r.Thrown | Should -Not -BeNullOrEmpty
+            $r.Thrown | Should -BeExactly $quiet.Thrown -Because 'the run ends with the same verdict whether or not the host can be written to'
+        }
+    }
+
+    It 'a start that fails after an incomplete rollback is reported with its error, and the pool is not said started' {
+        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartAnswer 'stopped'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -Match ([regex]::Escape("The prod app pool is also NOT running (App pool 'Prod' is 'Stopped' after 0 seconds, not Started. The start attempt reported: rapid-fail protection. The application is DOWN.) - prod is DOWN until it is started by hand."))
+        $r.Thrown | Should -Not -Match 'IIS reports app pool'
+        $r.Thrown | Should -Not -Match 'UNKNOWN'
+        # One thrown message carries the rollback's failure, the recovery by hand and the start's error.
+        $r.Thrown | Should -Match ([regex]::Escape('automatic rollback did not complete: the rollback robocopy failed with exit code 8'))
+        $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand"))
+        $r.Thrown | Should -Match ([regex]::Escape('rapid-fail protection'))
+    }
+
+    It 'a start whose result cannot be read is said as the pool''s state unknown, never as prod down' {
+        $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartAnswer 'unreadable'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -Match ([regex]::Escape("The prod app pool's state is also UNKNOWN: its start was asked for and could not be confirmed (Cannot read the state of app pool 'Prod', so it cannot be confirmed running: RPC server unavailable). Check it in IIS and start it if it is not running."))
+        $r.Thrown | Should -Not -MatchExactly 'is DOWN|NOT running|IIS reports app pool'
+        $r.Thrown | Should -Match ([regex]::Escape("To put prod right by hand, first make sure app pool 'Prod' is stopped (its files are in use while it runs), then make prod's folder"))
+        $r.Thrown | Should -Match ([regex]::Escape('Start the pool again straight after.'))
+    }
+
+    It 'every hand copy the verdict asks for says to make sure the pool is stopped first, whatever the start answered' {
+        foreach ($answer in '', 'stopped', 'unreadable') {
+            $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit 8 -StartAnswer $answer
+            $r.Thrown | Should -Match ([regex]::Escape("first make sure app pool 'Prod' is stopped (its files are in use while it runs)")) -Because "start answer '$answer'"
+            $r.Thrown | Should -Match ([regex]::Escape('Start the pool again straight after.'))
         }
     }
 
@@ -2222,7 +2357,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $plan = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '-not $Apply' -and $n.Extent.Text -match 'If the mirror or the settings step fails' }, $true)
         $plan | Should -Not -BeNullOrEmpty
         $script:TPlan = [scriptblock]::Create($plan.Extent.Text)
-        foreach ($name in 'Write-Step', 'Write-Ok', 'Write-Warn', 'Write-Plan', 'Write-Fail', 'Copy-FileChecked', 'Get-RecoveryPathState') {
+        foreach ($name in 'Write-Step', 'Write-Ok', 'Write-Warn', 'Write-Plan', 'Write-Fail', 'Copy-FileChecked', 'Get-RecoveryPathState', 'Test-IsLaunchFailure') {
             $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
             . ([scriptblock]::Create($fn.Extent.Text))
         }
@@ -2239,7 +2374,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $script:TUnparseableEdit = [byte[]]($bom + [System.Text.Encoding]::ASCII.GetBytes('{"v":"an administrator removed a group",'))
         $script:TDevBytes = [System.Text.Encoding]::ASCII.GetBytes('{"Application":{"PathBase":"/ExchangeAdminWebDev"},"v":"dev"}')
         $script:TEditTime = [datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
-        $script:TLeftStopped = " Prod's app pool 'Prod' was deliberately LEFT STOPPED so it does not serve a part-restored folder; start it by hand once prod's files are right."
+        $script:TStartedAgain = " IIS reports app pool 'Prod' started again; that does not show that the application loads from prod's folder."
 
         function ConvertTo-TBase64 { param([byte[]]$Bytes) [Convert]::ToBase64String($Bytes) }
 
@@ -2267,7 +2402,9 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 # While the rollback's robocopy runs, the backup folder goes ('gone') or becomes a file ('file').
                 [string]$BackupDuringRollback,
                 # After the backup, a folder stands where the database backup file was.
-                [bool]$DbBackupIsDir = $false
+                [bool]$DbBackupIsDir = $false,
+                # The start is asked for and IIS leaves the pool stopped.
+                [bool]$StartFails = $false
             )
             $root = Join-Path $TestDrive ("$script:TOddName " + [guid]::NewGuid().ToString('N'))
             $dev = Join-Path $root 'Dev'; $prod = Join-Path $root 'Prod'
@@ -2371,7 +2508,11 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             } else {
                 . $script:TPathBaseFn
             }
-            Set-Item -Path function:Start-AppPoolChecked -Value { $script:TEvents.Add('start') }
+            $script:T.StartFails = $StartFails
+            Set-Item -Path function:Start-AppPoolChecked -Value {
+                $script:TEvents.Add('start')
+                if ($script:T.StartFails) { $null = AppPoolControl\Start-AppPoolVerified -Name 'Prod' -TimeoutSeconds 0 -ExistsProbe { $true } -StartAction { } -StateProbe { 'Stopped' } -Sleep { } }
+            }
             if ($ProbeFails) {
                 $script:T.ProbePath = switch ($ProbeFails) { 'settings' { $prodAppSettings } 'backup' { $backup } default { Join-Path $backup $dbName } }
                 Set-Item -Path function:Test-Path -Value {
@@ -2432,13 +2573,32 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
 
         function Get-TIncompleteVerdict {
             # The verdict of a rollback that did not complete, built from a run's own paths.
-            param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings, [switch]$NoSettingsAtStart, [string]$SettingsNote)
+            param($Run, [string]$Why, [string]$DbNote, [switch]$CopySettings, [switch]$NoSettingsAtStart, [string]$SettingsNote, [string]$SettingsSaid)
             if (-not $SettingsNote) {
                 $SettingsNote = if ($CopySettings) { "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's." } else { "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer." }
                 if ($NoSettingsAtStart) { $SettingsNote += " Prod had no appsettings.json when this promotion started: remove the one this run created, $($Run.ProdSettings)." }
             }
-            "Promotion failed and automatic rollback did not complete: $Why. Prod may be in an inconsistent state. To put prod right by hand, make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote$script:TLeftStopped"
+            "Promotion failed and automatic rollback did not complete: $Why. Prod's folder $($Run.Prod) may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. To put prod right by hand, first make sure app pool 'Prod' is stopped (its files are in use while it runs), then make prod's folder $($Run.Prod) match the backup folder $($Run.Backup), which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$DbNote. $SettingsNote Start the pool again straight after.$SettingsSaid$script:TStartedAgain"
         }
+
+        function Get-TRestoredVerdict {
+            # The verdict when the rollback's copy completed and only prod's settings file is in question.
+            param($Run, [string]$Why, [string]$State, [string]$SettingsSaid)
+            "Promotion failed and automatic rollback did not complete: $Why. The rollback's copy completed, so the old build was restored to prod's folder $($Run.Prod), but its appsettings.json is $State.$SettingsSaid$script:TStartedAgain"
+        }
+
+        function Get-TSettingsSaid {
+            # What the verdict says of prod's appsettings.json when it is missing or could not be checked.
+            param($Run, [string]$CheckError, [string]$CopySaid)
+            if (-not $CopySaid) { $CopySaid = "A copy from before this promotion is at $($Run.Backup)\appsettings.json; it may be older than the last edit to prod's file." }
+            $putBack = "put it back from the latest known-good production file, then recycle app pool 'Prod' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown."
+            if ($CheckError) {
+                " Whether prod's appsettings.json, $($Run.ProdSettings), is still there could not be checked ($CheckError): verify that it is. If it is missing, $putBack $CopySaid"
+            } else {
+                " Prod's appsettings.json, $($Run.ProdSettings), is missing: $putBack $CopySaid"
+            }
+        }
+        $script:TExceptMissing = "Leave out its appsettings*.json files except appsettings.json, which prod is missing: put that one back as said below. This run did not change prod's other settings files, which may be newer."
     }
 
     It 'no -CopyAppSettings, the mirror fails: the binaries come back, and an edit made to appsettings.json after the backup survives byte for byte, unwritten' {
@@ -2497,32 +2657,65 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Thrown | Should -BeExactly (Get-TRolledBackVerdict -Run $r) -Because 'the settings step never started, so the settings files were left as they are'
     }
 
-    It 'a rollback robocopy that fails (exit 8, a crash''s negative code) leaves the pool stopped and never says rolled back' {
+    It 'a rollback robocopy that fails (exit 8, a crash''s negative code) starts the pool once and never says rolled back' {
         foreach ($exit in 8, -1073741819) {
             $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit $exit
             $r.Prod | Should -BeLike "*$script:TOddName*"
-            $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because "a rollback that exited $exit left a part-restored folder, so the pool is not started over it"
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because "prod is always started, a rollback that exited $exit included"
             $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code $exit, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which is there")
             $r.Thrown | Should -Not -Match 'was rolled back|has been restored'
             $r.Output | Should -Not -Match 'Rolled back prod binaries'
         }
     }
 
-    It 'a settings file that was there at the start (the script''s own preflight) and is gone after the rollback: not complete, no start' {
+    It 'a settings file that was there at the start (the script''s own preflight) and is gone after the rollback: not complete, prod started once, the verdict says it is missing' {
         $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true
         $r.SettingsPresent | Should -BeFalse
         $r.Binary | Should -BeExactly 'old build'
-        $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because 'prod would start with no settings file'
-        $missing = "Prod's appsettings.json, $($r.ProdSettings), is missing and must be put back before the pool is started: use the latest known-good production file. The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), which is there, is from before this promotion and may be older than the last edit to it."
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -DbNote ", and the config database backup $($r.DbBackup), which is there" -SettingsNote $missing)
-        $r.Thrown | Should -Not -Match 'Leave out its appsettings' -Because 'leaving the settings files out would leave the file the pool needs missing'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'prod is always started, and the verdict says its settings file is missing'
+        $r.Thrown | Should -BeExactly (Get-TRestoredVerdict -Run $r -Why "prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now" -State 'missing' -SettingsSaid (Get-TSettingsSaid -Run $r))
+        $r.Thrown | Should -Not -Match 'mixture|To put prod right by hand' -Because 'the rollback''s copy restored the old build'
+        $r.Thrown | Should -Not -Match 'Leave out its appsettings\*\.json files too' -Because 'leaving the settings files out would leave the file the pool needs missing'
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 
     It 'a check of the settings file that itself fails counts as not complete, and its error is in the verdict' {
         $r = Invoke-TPromotion -Mirror 'fails' -ProbeFails 'settings'
-        $r.Events | Should -BeExactly 'stop,mirror,rollback'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -DbNote ", and the config database backup $($r.DbBackup), which is there")
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -BeExactly (Get-TRestoredVerdict -Run $r -Why "the check of $($r.ProdSettings) failed" -State 'unverified' -SettingsSaid (Get-TSettingsSaid -Run $r -CheckError "the check of $($r.ProdSettings) failed"))
+    }
+
+    It 'a missing settings file with a start that failed: the file''s recovery holds for every pool state, and the pool is said down' {
+        foreach ($exit in 0, 8) {
+            $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true -RollbackExit $exit -StartFails $true
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+            $r.Thrown | Should -Match ([regex]::Escape((Get-TSettingsSaid -Run $r))) -Because "rollback exit $exit"
+            $r.Thrown | Should -Match ([regex]::Escape("The prod app pool is also NOT running (App pool 'Prod' is 'Stopped' after 0 seconds, not Started. The application is DOWN.) - prod is DOWN until it is started by hand."))
+            $r.Thrown | Should -Not -Match 'started without it|then recycle the pool\.|IIS reports app pool'
+        }
+    }
+
+    It 'prod''s settings file is checked whatever the rollback copy answered, and a missing one is never left out of the recovery' {
+        $why = "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new"
+        $db = ', and the config database backup {0}, which is there'
+        # The file goes after the backup; the real settings step then refuses it, and the rollback's copy answers 8.
+        $r = Invoke-TPromotion -SettingsVanish $true -RollbackExit 8
+        $r.Output | Should -Match ([regex]::Escape("appsettings.json was not found: $($r.ProdSettings)")) -Because 'the real settings step met the missing file'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why $why -DbNote ($db -f $r.DbBackup) -SettingsNote $script:TExceptMissing -SettingsSaid (Get-TSettingsSaid -Run $r))
+        $r.Thrown | Should -Not -Match 'Leave out its appsettings\*\.json files too'
+        # The mirror fails, the file is gone, and the rollback's copy answers 8 or a crash's negative code.
+        foreach ($exit in 8, -1073741819) {
+            $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true -RollbackExit $exit
+            $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why "the rollback robocopy failed with exit code $exit, so prod's binaries may be part old, part new" -DbNote ($db -f $r.DbBackup) -SettingsNote $script:TExceptMissing -SettingsSaid (Get-TSettingsSaid -Run $r))
+        }
+        # The check itself fails after a copy that answered 8.
+        $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -ProbeFails 'settings'
+        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -Why $why -DbNote ($db -f $r.DbBackup) -SettingsSaid (Get-TSettingsSaid -Run $r -CheckError "the check of $($r.ProdSettings) failed"))
+        # No backup folder: nothing to roll back from, and no copy of the file to name.
+        $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true -NoBackupFolder $true
+        $r.Events | Should -BeExactly 'stop,mirror,start'
+        $r.Thrown | Should -BeExactly ("Promotion failed and automatic rollback did not complete. Prod's folder $($r.Prod) may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. There is no backup folder at $($r.Backup) to restore prod's files from." + (Get-TSettingsSaid -Run $r -CopySaid "This script holds no copy of it: $($r.Backup)\appsettings.json is not there now.") + $script:TStartedAgain)
     }
 
     It 'after a rollback no database backup is under prod, the live database keeps what was written after the backup, and the backup is named where it is' {
@@ -2573,22 +2766,22 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -CopySettings -NoSettingsAtStart -Why "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new" -DbNote ", and the config database backup $($r.DbBackup), which is there")
         $r.SettingsPresent | Should -BeTrue -Because 'the rollback did not run, so the file the copy created is still there for the administrator to remove'
         $r = Invoke-TPromotion -CopyAppSettings $true -Step 'fails' -RollbackExit 8 -BackupDuringRollback 'gone'
-        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from. Prod's appsettings.json may hold dev's settings: this run had begun to replace it with dev's.$script:TLeftStopped"
+        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new. Prod's folder $($r.Prod) may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. There is no backup folder at $($r.Backup) to restore prod's files from. Prod's appsettings.json may hold dev's settings: this run had begun to replace it with dev's.$script:TStartedAgain"
         $r = Invoke-TPromotion -Mirror 'fails' -NoBackupFolder $true
-        $r.Events | Should -BeExactly 'stop,mirror' -Because 'nothing was restored, so nothing is started'
+        $r.Events | Should -BeExactly 'stop,mirror,start' -Because 'nothing was restored, and prod is still started'
         $r.Output | Should -Match 'No backup available for automatic rollback'
-        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from.$script:TLeftStopped"
+        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete. Prod's folder $($r.Prod) may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. There is no backup folder at $($r.Backup) to restore prod's files from.$script:TStartedAgain"
     }
 
     It 'the backup folder and the database backup are checked as the kind they must be, as the verdict is written' {
         $why = "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new"
         foreach ($during in 'file', 'gone') {
             $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -BackupDuringRollback $during
-            $r.Events | Should -BeExactly 'stop,mirror,rollback'
-            $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: $why. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from.$script:TLeftStopped" -Because "the backup folder is checked as the verdict is written ($during)"
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+            $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: $why. Prod's folder $($r.Prod) may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. There is no backup folder at $($r.Backup) to restore prod's files from.$script:TStartedAgain" -Because "the backup folder is checked as the verdict is written ($during)"
         }
         $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -ProbeFails 'backup'
-        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: $why. Prod may be in an inconsistent state. The backup folder $($r.Backup) could not be checked, so whether prod's files can be restored from it is not known.$script:TLeftStopped"
+        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: $why. Prod's folder $($r.Prod) may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. The backup folder $($r.Backup) could not be checked, so whether prod's files can be restored from it is not known.$script:TStartedAgain"
         $r = Invoke-TPromotion -Mirror 'fails' -DbBackupIsDir $true
         $r.Output | Should -Not -Match 'A verified pre-promotion backup is at' -Because 'a folder at that path is not the database backup'
         $r.Output | Should -Match ([regex]::Escape("Its verified pre-promotion backup was taken to $($r.DbBackup), which is not there now."))
@@ -2599,7 +2792,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $backup = Join-Path $TestDrive "$script:TOddName\backups\ExchangeAdminWeb.backup.1"; $prod = Join-Path $TestDrive "$script:TOddName\Prod"
         $prodAppSettings = Join-Path $prod 'appsettings.json'
         $null = $Apply, $ProdAppPoolName, $prodConfigDbPath, $backup, $prod, $prodAppSettings
-        $tail = ", plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; then app pool Prod is started, otherwise it is LEFT STOPPED and the verdict says what to copy by hand from $backup"
+        $tail = ", plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool Prod is started again"
         $CopyAppSettings = $false
         $printed = @(. $script:TPlan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -like 'DRY  If the mirror*' })
         $printed.Count | Should -Be 1

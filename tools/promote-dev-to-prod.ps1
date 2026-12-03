@@ -28,11 +28,20 @@ Import-Module (Join-Path $PSScriptRoot 'JobStateWarning.psm1') -Force
 # aud-a38c: Assert-AppPoolServesPath - and a stopped pool is not necessarily the one serving prod.
 Import-Module (Join-Path $PSScriptRoot 'AppPoolControl.psm1') -Force
 
-function Write-Step { param([string]$Message) Write-Host ">>> $Message" -ForegroundColor Cyan }
-function Write-Ok { param([string]$Message) Write-Host " OK  $Message" -ForegroundColor Green }
-function Write-Warn { param([string]$Message) Write-Host "  !  $Message" -ForegroundColor Yellow }
-function Write-Plan { param([string]$Message) Write-Host "DRY  $Message" -ForegroundColor DarkGray }
-function Write-Fail { param([string]$Message) Write-Host "  X  $Message" -ForegroundColor Red; throw $Message }
+# Console output is best-effort: a host that cannot be written to must not skip the step after a
+# message (the start of prod's pool among them) or replace the error a run ends with.
+function Write-Step { param([string]$Message) try { Write-Host ">>> $Message" -ForegroundColor Cyan } catch { $null = $_ } }
+function Write-Ok { param([string]$Message) try { Write-Host " OK  $Message" -ForegroundColor Green } catch { $null = $_ } }
+function Write-Warn { param([string]$Message) try { Write-Host "  !  $Message" -ForegroundColor Yellow } catch { $null = $_ } }
+function Write-Plan { param([string]$Message) try { Write-Host "DRY  $Message" -ForegroundColor DarkGray } catch { $null = $_ } }
+function Write-Fail { param([string]$Message) try { Write-Host "  X  $Message" -ForegroundColor Red } catch { $null = $_ }; throw $Message }
+
+function Test-IsLaunchFailure {
+    # Whether an error is a program that could not be launched at all, as opposed to one that ran
+    # and answered with an exit code.
+    param([System.Exception]$Exception)
+    ($Exception -is [System.Management.Automation.CommandNotFoundException]) -or ($Exception -is [System.Management.Automation.ApplicationFailedException])
+}
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -497,9 +506,16 @@ $mirrorStarted = $false
 # dev's, so a rollback after it restores the settings files from the backup; in every other case the
 # rollback leaves them as they are (without -CopyAppSettings the step's only write is its last).
 $settingsStepReached = $false
-# Why the rollback did not complete, and whether that was prod's appsettings.json gone missing.
+# Why the rollback did not complete; whether its copy succeeded; and what the check of prod's
+# appsettings.json found afterwards (missing, or the error of a check that could not be made).
 $rollbackError = $null
+# What each copy is known to have done to prod's folder: the mirror could not be launched at all;
+# the rollback's robocopy ran and answered (any exit code); it answered 0 to 7.
+$mirrorNotLaunched = $false
+$rollbackCopyAnswered = $false
+$rollbackCopySucceeded = $false
 $settingsMissingAtEnd = $false
+$settingsCheckError = $null
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -530,14 +546,18 @@ try {
         } else {
             "/XF appsettings*.json (prod's settings files are left as they are)"
         }
-        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; then app pool $ProdAppPoolName is started, otherwise it is LEFT STOPPED and the verdict says what to copy by hand from $backup"
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; otherwise the verdict says what to copy by hand from $backup. Either way app pool $ProdAppPoolName is started again"
     }
 } catch {
     $promotionFailed = $true
     $promotionError = $_.Exception.Message
-    Write-Host ""
-    Write-Host "  X  Promotion FAILED: $_" -ForegroundColor Red
-    Write-Host ""
+    # The mirror is the only step between $mirrorStarted and $settingsStepReached.
+    $mirrorNotLaunched = $mirrorStarted -and -not $settingsStepReached -and (Test-IsLaunchFailure $_.Exception)
+    try {
+        Write-Host ""
+        Write-Host "  X  Promotion FAILED: $_" -ForegroundColor Red
+        Write-Host ""
+    } catch { $null = $_ }
 
     if (-not $mirrorStarted) {
         # aud-a38b: refused at the stop or before it. Nothing was mirrored, so there is nothing to roll
@@ -566,20 +586,39 @@ try {
                 $rollbackXf = @()
                 if ($rollbackExcludes.Count -gt 0) { $rollbackXf = @('/XF') + $rollbackExcludes }
                 & robocopy $backup $prod '/MIR' @rollbackXf '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+                $rollbackCopyAnswered = $true
                 # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                     throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
                 }
-                # The app reads this file at start; without it prod would start on other settings.
-                if ($settingsFileAtStart -and -not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
-                    $settingsMissingAtEnd = $true
-                    throw "prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now"
-                }
-                $rolledBack = $true
+                $rollbackCopySucceeded = $true
             }
         } catch {
             $rollbackError = $_.Exception.Message
-            Write-Host "  X  Rollback did not complete: $rollbackError" -ForegroundColor Red
+        }
+        # The app reads this file at start; without it prod would start on other settings. It is
+        # checked whatever the rollback copy answered, and whether or not one ran, so that a copy
+        # that failed cannot hide a settings file that is gone. A check that fails is kept as such.
+        if ($settingsFileAtStart) {
+            try {
+                if (-not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) { $settingsMissingAtEnd = $true }
+            } catch {
+                $settingsCheckError = $_.Exception.Message
+            }
+        }
+        # The rollback is complete only when its copy succeeded and the settings file, if it was there
+        # at the start, is shown to be there still.
+        if ($rollbackCopySucceeded) {
+            if ($settingsMissingAtEnd) {
+                $rollbackError = "prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now"
+            } elseif ($settingsCheckError) {
+                $rollbackError = $settingsCheckError
+            } else {
+                $rolledBack = $true
+            }
+        }
+        if ($rollbackError) {
+            try { Write-Host "  X  Rollback did not complete: $rollbackError" -ForegroundColor Red } catch { $null = $_ }
         }
 
         if ($rolledBack) {
@@ -600,20 +639,26 @@ try {
         Write-Warn "No backup available for automatic rollback. Restore manually."
     }
 } finally {
-    # A38. This must always run - but it must never be the thing that throws. An exception
-    # raised in a finally block REPLACES whatever was propagating, so a failed restart used
-    # to erase the promotion and rollback verdict below and surface only the pool error.
-    # The operator then could not tell whether prod held old binaries or new ones.
-    # Sweep item 38: a dry run plans the start as before; a real run starts prod only if it asked it
-    # to stop. And not when the mirror started and the rollback did not complete: prod's folder is
-    # then part old, part new, part restored, and the pool is deliberately LEFT STOPPED rather than
-    # serve it.
-    $rollbackIncomplete = $promotionFailed -and $mirrorStarted -and -not $rolledBack
+    # This must always run, and it must never be the thing that throws: an exception raised in a
+    # finally block replaces whatever was propagating, so a failed start would erase the promotion
+    # and rollback verdict below. A failed start is kept and reported beside that verdict instead.
+    # Prod is never left stopped by this script. A dry run plans the start. A real run starts prod
+    # whenever it asked it to stop, however the promotion and its rollback ended - a rollback that
+    # did not complete included: the pool then runs over its folder as it is, and the verdict says
+    # what is known of that folder and how to put it right. A refusal before the stop starts nothing.
+    # What is known of the pool afterwards. 'Started': IIS confirmed it. 'Failed': the start helper
+    # saw the pool missing or not Started at its deadline. 'Unknown': anything else, a state that
+    # could not be read among them - the pool may be running, so nothing may say it is down.
+    $poolStartOutcome = $null
     try {
-        if (-not $Apply -or ($script:prodStopRequested -and -not $rollbackIncomplete)) { Start-AppPoolChecked -Name $ProdAppPoolName }
+        if (-not $Apply -or $script:prodStopRequested) {
+            Start-AppPoolChecked -Name $ProdAppPoolName
+            if ($Apply) { $poolStartOutcome = 'Started' }
+        }
     } catch {
         $poolStartError = $_.Exception.Message
-        Write-Host "  X  Prod app pool did not start: $poolStartError" -ForegroundColor Red
+        $poolStartOutcome = if ($poolStartError -like "App pool '*' does not exist, so it cannot be started*" -or $poolStartError -match "^App pool '.*' is '.*' after \d+ seconds, not Started") { 'Failed' } else { 'Unknown' }
+        try { Write-Host "  X  Prod app pool did not start: $poolStartError" -ForegroundColor Red } catch { $null = $_ }
     }
 }
 
@@ -652,24 +697,57 @@ if ($promotionFailed) {
                 $dbState = Get-RecoveryPathState -Path $prodDbBackup -PathType Leaf
                 ", and the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
             }
-            $settingsNote = if ($settingsMissingAtEnd) {
-                $backupSettings = "$backup\appsettings.json"
-                "Prod's appsettings.json, $prodAppSettings, is missing and must be put back before the pool is started: use the latest known-good production file. The backup's copy, $backupSettings, which $(Get-RecoveryPathState -Path $backupSettings -PathType Leaf), is from before this promotion and may be older than the last edit to it."
+            $settingsNote = if ($settingsMissingAtEnd -and -not $settingsReplaced) {
+                "Leave out its appsettings*.json files except appsettings.json, which prod is missing: put that one back as said below. This run did not change prod's other settings files, which may be newer."
             } elseif ($settingsReplaced) {
                 "Include its appsettings*.json files: this run had begun to replace prod's settings with dev's.$(if (-not $settingsFileAtStart) { " Prod had no appsettings.json when this promotion started: remove the one this run created, $prodAppSettings." })"
             } else {
                 "Leave out its appsettings*.json files too: this run did not change prod's, which may be newer."
             }
-            "To put prod right by hand, make prod's folder $prod match the backup folder $backup, which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$dbLeftOut. $settingsNote"
+            "To put prod right by hand, first make sure app pool '$ProdAppPoolName' is stopped (its files are in use while it runs), then make prod's folder $prod match the backup folder $backup, which is there, as a mirror does: copy what differs and remove the files this promotion added. Leave out its logs and config folders$dbLeftOut. $settingsNote Start the pool again straight after."
         }
         $why = if ($rollbackError) { ": $rollbackError" } else { '' }
-        $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder; start it by hand once prod's files are right." } else { '' }
-        "Promotion failed and automatic rollback did not complete$why. Prod may be in an inconsistent state. $howToRecover$leftStopped"
+        # Prod's appsettings.json, checked whatever the copies did. A copy of it is named only where
+        # the script can show one: the backup folder holds prod's file from before the mirror.
+        $settingsSaid = ''
+        if ($settingsMissingAtEnd -or $settingsCheckError) {
+            $backupSettings = "$backup\appsettings.json"
+            $backupSettingsState = Get-RecoveryPathState -Path $backupSettings -PathType Leaf
+            $copySaid = if ($backupSettingsState -eq 'is there') {
+                "A copy from before this promotion is at $backupSettings; it may be older than the last edit to prod's file."
+            } elseif ($backupSettingsState -eq 'is not there now') {
+                "This script holds no copy of it: $backupSettings is not there now."
+            } else {
+                "This script cannot show that it holds a copy of it: $backupSettings could not be checked."
+            }
+            # The same whatever the start of the pool answered: the pool's state is said apart.
+            $putBack = "put it back from the latest known-good production file, then recycle app pool '$ProdAppPoolName' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown."
+            $settingsSaid = if ($settingsMissingAtEnd) {
+                " Prod's appsettings.json, $prodAppSettings, is missing: $putBack $copySaid"
+            } else {
+                " Whether prod's appsettings.json, $prodAppSettings, is still there could not be checked ($settingsCheckError): verify that it is. If it is missing, $putBack $copySaid"
+            }
+        }
+        # What this run is known to have done to prod's folder, and so whether a copy by hand is needed.
+        $folderSaid = if ($rollbackCopySucceeded) {
+            "The rollback's copy completed, so the old build was restored to prod's folder $prod, but its appsettings.json is $(if ($settingsMissingAtEnd) { 'missing' } else { 'unverified' })."
+        } elseif ($mirrorNotLaunched -and -not $rollbackCopyAnswered) {
+            "This run changed nothing in prod's folder ${prod}: the mirror's copy could not be launched, and no rollback copy ran. Nothing needs to be copied back."
+        } else {
+            "Prod's folder $prod may be a mixture of new and old files: a copy may have partly run, and the rollback did not complete. $howToRecover"
+        }
+        # Said only when IIS confirmed the start, and no more than that: a started pool does not show
+        # that the application loads. A start that failed or could not be confirmed is said after this
+        # verdict, with its error.
+        $poolSaid = if ($poolStartOutcome -eq 'Started') { " IIS reports app pool '$ProdAppPoolName' started again; that does not show that the application loads from prod's folder." } else { '' }
+        "Promotion failed and automatic rollback did not complete$why. $folderSaid$settingsSaid$poolSaid"
     }
 
     # Both facts, not whichever threw last.
-    if ($poolStartError) {
+    if ($poolStartOutcome -eq 'Failed') {
         $verdict += " The prod app pool is also NOT running ($poolStartError) - prod is DOWN until it is started by hand."
+    } elseif ($poolStartOutcome -eq 'Unknown') {
+        $verdict += " The prod app pool's state is also UNKNOWN: its start was asked for and could not be confirmed ($poolStartError). Check it in IIS and start it if it is not running."
     }
 
     throw $verdict
@@ -677,8 +755,11 @@ if ($promotionFailed) {
 
 # A38: the case the old shape could not report at all - the promotion worked, the files are
 # in place, and the application is down.
-if ($poolStartError) {
+if ($poolStartOutcome -eq 'Failed') {
     throw "Promotion completed and prod now holds the new binaries, but the app pool did not start ($poolStartError). Prod is DOWN until it is started by hand. Backup: $backup"
+}
+if ($poolStartOutcome -eq 'Unknown') {
+    throw "Promotion completed and prod now holds the new binaries, but the app pool's start could not be confirmed ($poolStartError). Its state is UNKNOWN: check it in IIS and start it if it is not running. Backup: $backup"
 }
 
 Remove-OldBackups -BackupRootPath $backupRootResolved -Retention $BackupRetention
