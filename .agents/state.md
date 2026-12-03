@@ -2789,6 +2789,33 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   STARTED WITHOUT WAITING, because they are defects under the standing mandate whatever is decided on item 3:
   the repairs named under (A) are queued as package Z, to start when packages X and Y's repairs have merged
   (they touch the same files).
+  (ei) PACKAGE X COMPLETE ON ITS BRANCH (`fix/queue-x`, three Opus agents; the third's tip 3d939898; the
+  supervisor merged master 2.37.73 in at 07e18fcf - one README conflict in the list of refusal action names,
+  the branch's shorter list kept with master's new `_UNCONFIRMED` wording - and its gate is running; a first
+  gate on the tree merged with 2.37.72 was green at 13144). LAST TWO ITEMS: every search sent to a global
+  catalog states an empty search base, so it covers every tree of the forest and not only the catalog
+  server's own domain - `ADDirectorySearchService` (the group picker, the user check, the group-SID check),
+  `GroupManagementService` (the group search, a batch's lookup, the name loop of `ResolveGroupForWrite` - a
+  namesake in two trees is refused as ambiguous; AD Group Management 2.16.17), `ConferenceRoomService` (the
+  room list's group by mail; Conference Rooms 2.22.6), `MigrationService` (the excluded-group check's user
+  search); reads routed to a named domain and the local-domain fallbacks unchanged. Migration's "Complete
+  after" time is read in the operator's browser zone (new `Services/BrowserTimeZone.cs`; Migration 1.27.25):
+  "Times are in your browser's time zone, <id>." beside the box, a zone that cannot be read replaces the box
+  with Out of Office's wording, a time the clocks skip or repeat is refused; what is sent is a UTC instant as
+  before. Out of Office still holds its own copy of the zone read (QUEUED: move it onto the shared piece).
+  (ej) THE MUTATION-TESTING TRIAL IS RUNNING (go-item 3; slice 2 of `docs/ReviewIndependence-Plan.md`): one
+  Opus agent in the scratch worktree `stryker`, `brief-stryker.md` - Stryker.NET installed locally there,
+  pure-logic files only (a mutant must have no path to a real system), one worker, through the slot script,
+  no reporter that leaves the machine, nothing committed. PACKAGE Z IS BRIEFED (`brief-qz.md`), to start when
+  package X has merged: Comms-10k never reports "refused before any change" once its job may exist (and the
+  job pump is kicked whatever the change event's reporting does - shared `BulkJobService`); Blocked Senders'
+  trace scope is ended; the permission pages validate the target for the account the click was authorised as
+  and refuse a changed account first; Out of Office asks before it validates the target; a diagnostic that
+  throws does not turn a successful attribute undo into a failed one; a Migration action whose write throws
+  mails the administrators; Message Analysis's submitted notice after a later fault. NOT IN IT, waiting for
+  the owner's item 3: Cloud Password Reset's two defects (they add values to a published audit field list
+  closed by his decision of 2026-09-10). QUEUED AFTER IT: about thirty pages take the audit row's address by
+  the page-load account's name.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
