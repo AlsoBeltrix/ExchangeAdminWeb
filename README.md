@@ -1407,9 +1407,12 @@ Room mailbox metadata configuration and booking policy management.
   Exchange refused or answered as already in place - is recorded and mailed as what it is, naming what was written, not
   written and not attempted. An ask that could not be made says "Authorization could not be
   re-checked", never a denial. No protected-principal check applies to Conference Rooms.
-- **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
-  Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
-  from what Exchange reported when the room was bound:
+- **Where the room type tag is written.** Applying a type writes the tag `RoomType:<type>` (Exchange's `CustomAttribute9`)
+  besides the booking policy, calendar permissions and time zone. For a room that is not synced the tag goes to Exchange
+  Online right after the booking policy and before the permissions and time zone, so an apply that stops at one of those
+  leaves the tag written and its result says so ("Written before that: the booking policy, the room type tag, ...
+  Not written: ..."); a synced room's tag is written last, on-premises. Where the tag goes is decided per room from what
+  Exchange reported when the room was bound:
   - *A room that is not synchronized from on-premises:* the tag goes to Exchange Online with `Set-Mailbox`, together
     with the type's mail tip when the type has one. A type with no mail tip sends the tag alone; a mail tip the room
     holds that a room type set is then cleared by a `Set-Mailbox` of its own, so a clearing Exchange Online refuses
