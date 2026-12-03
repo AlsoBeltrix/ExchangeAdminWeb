@@ -348,7 +348,7 @@ public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRe
     /// read, so an ask that then refused, or could not decide, or ran out of time still names it. Null when no name was
     /// taken: the circuit was marked revoked before the read; the read itself failed, or had not answered when the ask ran
     /// out of time; the principal read carries no usable account SID, or was not signed in; or reading its name threw or
-    /// gave an empty name.
+    /// gave an empty or blank name.
     /// </summary>
     public string? AccountRead { get; init; }
 
@@ -357,7 +357,7 @@ public readonly record struct OperatorRecheck(ClaimsPrincipal? Operator, WriteRe
     {
         try
         {
-            return read?.Identity is { IsAuthenticated: true, Name: { Length: > 0 } name } ? name : null;
+            return read?.Identity is { IsAuthenticated: true, Name: { } name } && !string.IsNullOrWhiteSpace(name) ? name : null;
         }
         catch (Exception)
         {
