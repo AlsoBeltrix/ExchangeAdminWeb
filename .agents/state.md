@@ -2749,6 +2749,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
      five smaller ones (listed in `.agents/review/reviewer-comparison.md`, third-round entry); (B) carry on:
      a fourth revision of the plan and then ten slices across nearly every module, each reviewed - weeks of
      work re-touching code that has just been through a month of review, before the dev deployment.
+  4. MUTATION TESTING (the Stryker trial he approved "and, if it runs, the set-up"). The trial ran and the
+     tool does not work with this project's tests as they are: its first pass over the test suite did not
+     finish in forty minutes, a known, unfixed fault in the tool stops it telling which tests cover which
+     change, and one large service would take somewhere between half a day and several days to run. THE
+     CHOICES: (A, the supervisor's recommendation) stop here - the independent reviews are again done by the
+     other vendor's model, which is what the mutation tool was meant to stand in for; (B) one more trial with
+     the tool's newer, preview test runner, which may get past the fault; (C) instead of the tool, a small
+     script that makes the hand-made "break it and watch the test fail" proofs repeatable for one file.
+  5. THE DIRECTORY SEARCHES ACROSS THE WHOLE FOREST (go-item 20). Taken back out the day it merged: with it,
+     the code that uses what a search finds was shown to go wrong for objects in another domain tree in six
+     ways (entry (el)). No decision is needed to keep it out; it is listed so he knows the item is still
+     owed and is not a one-line change: it needs a plan that first hardens Migration's exclusion check, the
+     group nesting check, the protected-user entry check and the room-list binding. THE CHOICE, when he wants
+     it: have that plan written, or leave the searches as they have always been.
   (eg) THE ADMIN PAGES' REVIEW REPAIRS MERGED a9e0758a (app 2.37.72 at 1a3700c4; no module version). The
   agent's gate stands (it merged master 2.37.71, whose code did not move after): build 17 warnings; 13093 xUnit
   = 13075 + 18; format; diff-check; ASCII; merged tree identical outside `.agents`. All eleven items, one
@@ -2849,6 +2863,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the final ask deletes the job and skips its audit row; the ordinary denial's audit error text; one
   source-position test. QUEUED AS ITS OWN PIECE (found three times now): a click refused at its first ask is
   recorded under the account that opened the page (the shared piece returns no operator on a refusal).
+  (em) THE MUTATION-TESTING TRIAL IS DONE AND THE ANSWER IS NO, AS CONFIGURED (go-item 3, slice 2 of
+  `docs/ReviewIndependence-Plan.md`; one Opus agent, 142K tokens; nothing committed; three runs). Stryker.NET
+  5.2.0 installs and starts against the test project (.NET 10, xUnit v3, VSTest), and then: its initial run
+  of the whole suite did not finish in 40 minutes (the ordinary run takes about 5); its per-test coverage
+  capture is broken for xUnit v3 under VSTest (upstream issue stryker-net 3920, open, "unlikely we will fix
+  this" - the symptom appeared here), so no mutant can be attributed to the tests that cover it; and it
+  compiles mutants for the WHOLE project (45,997) whatever `--mutate` names, so the file filter is not a
+  boundary - a mutation run's safety would rest on which tests run, and for a service that talks to a backend
+  on proof that no mutant can turn a fake into a real call. No report was produced. Estimated cost of one
+  large service (2,028 mutants in `MailboxPermissionService`): about 14 to 110 hours with coverage off, about
+  1.7 hours if a working per-test coverage existed; "minutes to tens of minutes" holds only for a file of
+  forty-odd mutants with a hand-narrowed test filter. What might get past it: Stryker's preview
+  Microsoft.Testing.Platform runner (unproven here; it cannot filter by test category, so the live-directory
+  test classes would have to be excluded by name, with a guard). Per the plan's own failure rule the set-up
+  slice is NOT started; it is item 4 of the open owner decisions. The scratch worktree `stryker` (two
+  untracked files) is left for the final sweep; one 33 MB test-runner copy the tool left in the user temp
+  folder was removed by the supervisor (a second, from the run that was stopped, could not be named from the
+  logs and was not looked for - no whole temp folder is listed).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
