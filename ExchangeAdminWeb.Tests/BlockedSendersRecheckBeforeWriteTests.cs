@@ -265,6 +265,41 @@ public sealed class BlockedSendersRecheckBeforeWriteTests : IDisposable
             shown: AuthorizationRecheck.UnreadableNothingWritten, recorded: AuthorizationRecheck.UnreadableNothingWritten);
     }
 
+    // The page opened under another account and the unblock refused at its first ask: the refusal row names the account
+    // the ask read, not the page-load account.
+    [Fact]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        _mayUnblock = false;
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "an operator refused at the first ask unblocked the sender");
+        AssertThePermissionRefusal(page, progress, foundAtRecheck: false);
+        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders");
+        Assert.Equal("operator", Text(row, "user"));
+    }
+
+    // A first ask that could not establish the account it read names none: the row says Unknown, never the page-load account.
+    [Fact]
+    public async Task ARefusalAtTheFirstAsk_ThatReadNoAccount_IsRecordedUnderUnknown()
+    {
+        using var progress = new ActivityProgressService();
+        var page = UnblockPage(progress);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        _operator = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "CONTOSO\\no-account-sid")], "Negotiate"));
+
+        await ConfirmUnblock(page);
+
+        Assert.False(UnblockWasSent(), "an operator with no account was let unblock the sender");
+        var row = Assert.Single(_exchange.AuditEvents(), r => Text(r, "category") == "BlockedSenders");
+        Assert.Equal("UnblockSender_Denied", Text(row, "action"));
+        Assert.Equal("Unknown", Text(row, "user"));
+    }
+
     // ---- a protected sender, unblocked only by an operator who may service it ------------------------------------
 
     // The grant that let the unblock begin is an entry in the section-access store, read at every evaluation. An
