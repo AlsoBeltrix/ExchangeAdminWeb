@@ -2470,8 +2470,43 @@ the shared piece returns no operator on a refusal.
 
 Repairs verified by gates and guard proofs; no further Codex pass (spend rule): UNREVIEWED, not clean.
 
-## Package Z, merge ceba0a29 - cross-family (Codex), RUNNING
+## Package Z, merge ceba0a29 - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base e6dadc41 .. head ceba0a29;
-2026-12-03; a general pass and a narrow write pass. Until both return and are triaged here the range is
-UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base e6dadc41 .. head
+ceba0a29; 2026-12-03; a general pass (G) and a narrow write pass (W); capability proof passed in both.
+Verbatim: `.agents/review/queue-z-codex-2026-12-03.md`.
+
+Result: no CRITICAL. General: 3 HIGH, 4 MEDIUM, 2 LOW. Write pass: 2 HIGH, 1 MEDIUM (all three are the
+general pass's). Found sound: the insert precedes the new `finally`, the pump flag is locked and a row is
+claimed by its status, so nothing runs twice; Comms-10k consumes the confirmation on both exception outcomes
+and its recovery query is scoped to id, module, job type and owner; a returned refusal exits before the
+enqueue; all six permission-page paths refuse a different or missing account before the target or CSV is
+handed on; Out of Office keeps one permission instance; Migration's throwing path mails once; Blocked
+Senders' trace, the undo's guarded log and Message Analysis's notice are as stated.
+Triage by the supervisor (2026-12-03):
+
+- G1 / W2 (HIGH, ADMITTED): after a Comms-10k submission whose outcome is not known the page still shows the
+  validation panel - "The distribution list has not changed", "fix the file and re-upload" - beside the
+  warning, and a failed Preview replaces it with "Nothing was changed."
+- G2 / W3 (HIGH by the general pass, ADMITTED): the job runner is started in a `finally`, but an exception
+  from the change event's reporting (a subscriber and its warning logger both throwing) still leaves
+  `Enqueue`: Conference Rooms' two CSV submits and Message Analysis's export then record a FAILED submission
+  while the job runs, with the same file still offered. Reporting after the durable insert must not throw;
+  every caller gets the committed id.
+- G3 / W1 (HIGH, ADMITTED): the new Migration mail says FAILED for a command the audit files `Undetermined`
+  (sent, then a throw while signing in for the retry).
+- G4 (MEDIUM, ADMITTED): a Comms-10k cancel or delete that committed is audited as refused-or-failed when the
+  change event's reporting throws after it - the same root as G2.
+- G5 (MEDIUM, ADMITTED): Out of Office asks first now, then reads the circuit's principal AGAIN and hands
+  that one to the validator; a second account gets the protected-mailbox answer.
+- G6 (MEDIUM, ADMITTED): the permission pages compare account SIDs and then validate with the FIRST ask's
+  principal - stale group claims if the circuit reconnected as the same account (a servicer grant removed or
+  added). A fresh ask on the click's own permission gives both the account check and the current principal.
+- G7 (MEDIUM, ADMITTED): a recovered Comms-10k job id can be shown above another operator's job list when
+  the page was re-bound to a second account while the first's submission was pending.
+- G8 (LOW, ADMITTED): the two on-premises confirmation handlers record an account-change refusal without
+  `refusedAt` and `mutationAttempted`.
+- G9 (LOW, NOT A DEFECT): the base version was bumped after the merge (6c893ef1, 2.37.75), outside the range.
+
+Repairs: one Opus agent (`brief-qz-repairs.md`). Verified by gates and guard proofs; no further Codex pass
+(spend rule): the repair range will be recorded UNREVIEWED, not clean.
