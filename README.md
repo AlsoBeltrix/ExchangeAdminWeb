@@ -2551,9 +2551,10 @@ in it, and every folder above it up to the drive root: `docs/ConfigDbOperations.
 the app folder"). In `deploy.ps1` a refusal one
 of those checks would make - a read that fails included, such as the pool's identity or an
 `appsettings.json` that cannot be parsed, and a config database the mirror would delete - is
-printed, marked `!` and counted, and the plan goes on; the checks it makes before its plan begins
-(the `-PublishPath` spelling, and whether the run would move the IIS application) end it, as they
-end a real run. The promotion's dry run prints the refusals of its IIS checks before the stop and
+printed, marked `!` and counted, and the plan goes on; a refusal of the checks it makes before its
+plan begins (among them the `-PublishPath` spelling, whether the run would move the IIS
+application, an existing application whose folder has no `appsettings.json`) ends it, as it ends a
+real run. The promotion's dry run prints the refusals of its IIS checks before the stop and
 goes on, but, like the installer's plan, it ends, as a real run does, at a refusal about the config
 database: an `appsettings.json` that cannot be read, a `ConfigStore:Path` naming a missing
 database, a database the mirror would delete. Either way nothing is published, backed up,
