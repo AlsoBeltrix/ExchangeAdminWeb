@@ -117,6 +117,106 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         Assert.Equal(expected, alert.GetArguments()[1]);
     }
 
+    // ----- every row and alert of a reset names the account its first ask read, with that account's address -----
+
+    /// <summary>The page opened under one account, the circuit holding another now, as <see cref="ClickActorCases"/> sets them.</summary>
+    private static void OpenedByAnotherAccount(CloudPasswordResetPageRun run, bool noCircuitAddress = false) =>
+        ClickActorCases.OpenedByAnotherAccount(run.ClientInfo, run.Page, noCircuitAddress,
+            () => run.CurrentOperator = RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid));
+
+    /// <summary>Every row and administrator alert names the account and carries the address, and every alert's details say who performed it.</summary>
+    private static void AssertEveryRecordNames(CloudPasswordResetPageRun run, string? account, string address)
+    {
+        ClickActorCases.AssertEveryRecordNames(run.AuditRows(), run.Email, account, address);
+        var alerts = run.AdminAlerts(ResetAlert).Concat(run.AdminAlerts(SaveAlert)).ToList();
+        Assert.NotEmpty(alerts);
+        foreach (var alert in alerts)
+            Assert.Equal(account ?? "Unknown", alert.Details["Performed by"]);
+    }
+
+    // The page opened under one account and the reset - the employee-ID save and the password write - clicked under
+    // another, who is allowed: every row and both alerts name the account that clicked, with the circuit's address.
+    [Fact]
+    public void An_allowed_reset_clicked_under_another_account_is_recorded_and_alerted_under_the_account_that_clicked()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest());
+        run.Preflight();
+        OpenedByAnotherAccount(run);
+
+        run.Confirm();
+
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.Equal(2, run.Writes.Count);
+        Assert.Single(run.AdminAlerts(SaveAlert));
+        AssertEveryRecordNames(run, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: an allowed reset carries the address of the
+    // account that clicked, never the page-opener's.
+    [Fact]
+    public void An_allowed_reset_with_no_circuit_address_carries_the_address_of_the_account_that_clicked()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest());
+        run.Preflight();
+        OpenedByAnotherAccount(run, noCircuitAddress: true);
+
+        run.Confirm();
+
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        AssertEveryRecordNames(run, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // The service's ask before the password write refuses after the circuit came to hold yet another account, or was
+    // marked revoked: the refusal is recorded and alerted under the account that clicked, with its address.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refusal_at_the_services_ask_after_the_account_changed_again_is_recorded_under_the_account_that_clicked(bool byRevokingTheCircuit)
+    {
+        using var run = PasswordOnly();
+        run.Preflight();
+        OpenedByAnotherAccount(run, noCircuitAddress: true);
+        var answer = run.Backend.Graph.Respond;
+        run.Backend.Graph.Respond = request =>
+        {
+            // The confirm's re-read of the account, after the page's ask and the protection check.
+            if (request.Method == HttpMethod.Get && request.Uri.AbsolutePath.StartsWith("/v1.0/users/", StringComparison.Ordinal))
+            {
+                if (byRevokingTheCircuit)
+                    run.Revocation.TryRevoke(ExchangeAdminWeb.Authorization.CircuitRevocationReason.MembershipChanged);
+                else
+                    run.CurrentOperator = RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Other, ClickActorCases.OtherSid);
+            }
+
+            return answer!(request);
+        };
+
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        Assert.False(run.ResultSuccess);
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal(byRevokingTheCircuit ? "Authorization" : WriteRefusal.AccountChangedStep, Text(row, "refusedAt"));
+        AssertEveryRecordNames(run, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the reset is made as it would have been, nothing escapes the
+    // handler, and its rows and alerts name no account rather than the page-opener.
+    [Fact]
+    public void An_account_whose_name_throws_resets_as_it_would_have_and_names_no_account()
+    {
+        using var run = new CloudPasswordResetPageRun(Forest());
+        run.Preflight();
+        OpenedByAnotherAccount(run);
+        run.CurrentOperator = RecheckBeforeWriteHarness.SignedInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        run.Confirm();
+
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.Equal(2, run.Writes.Count);
+        AssertEveryRecordNames(run, null, ClickActorCases.CircuitAddress);
+    }
+
     // ----- the password write, the only write of the click -----
 
     [Fact]

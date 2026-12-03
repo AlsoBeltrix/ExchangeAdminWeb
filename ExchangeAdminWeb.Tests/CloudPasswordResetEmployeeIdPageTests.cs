@@ -531,7 +531,7 @@ public class CloudPasswordResetFillPageSourceTests
 
         var after = body[IndexOf(body, Save)..];
         Assert.StartsWith(SaveRefused, after[(after.IndexOf(';') + 1)..].TrimStart(), StringComparison.Ordinal);
-        Assert.Contains("await RefuseWriteAsync(upn, ticket, saveRefused, atTheWrite: true);", SaveRefusedBlock(after), StringComparison.Ordinal);
+        Assert.Contains("await RefuseWriteAsync(actor, actorAddress, upn, ticket, saveRefused, atTheWrite: true);", SaveRefusedBlock(after), StringComparison.Ordinal);
     }
 
     private const string SaveRefused = "if (save.RecheckRefusal is { } saveRefused)";
@@ -631,14 +631,14 @@ public class CloudPasswordResetFillPageSourceTests
         // Unconditionally, on whatever the save returned - once it was sent: a save the re-check refused sent nothing
         // and is the reset's refusal.
         afterSave = afterSave.Replace(SaveRefusedBlock(afterSave), "", StringComparison.Ordinal);
-        Assert.Contains("AuditReset(upn, ticket, \"CloudPasswordReset_EmployeeIdSet\",", afterSave, StringComparison.Ordinal);
+        Assert.Contains("AuditReset(actor, actorAddress, upn, ticket, \"CloudPasswordReset_EmployeeIdSet\",", afterSave, StringComparison.Ordinal);
         Assert.Contains("saveToAlert = save;", afterSave, StringComparison.Ordinal);
         Assert.DoesNotMatch(new Regex(@"\bif\s*\("), afterSave[..IndexOf(afterSave, "saveToAlert = save;")]);
 
         // sweep-d item 29: the alert itself is sent from the handler's finally - after the password write, on every
         // path the save reached - and nowhere else.
         var finallyBlock = body[body.LastIndexOf("finally", StringComparison.Ordinal)..];
-        Assert.Contains("if (saveToAlert is not null)\n                await NotifyEmployeeIdSaveAsync(upn, ticket, saveToAlert);",
+        Assert.Contains("if (saveToAlert is not null)\n                await NotifyEmployeeIdSaveAsync(actor, actorAddress, upn, ticket, saveToAlert);",
             finallyBlock.Replace("\r\n", "\n"), StringComparison.Ordinal);
         Assert.Equal(1, body.Split("await NotifyEmployeeIdSaveAsync(").Length - 1);
 
@@ -686,7 +686,7 @@ public class CloudPasswordResetFillCatalogTests
     [Fact]
     public void The_module_is_at_1_2_0()
     {
-        Assert.Equal("1.2.14", Module.Version);
+        Assert.Equal("1.2.15", Module.Version);
     }
 
     [Fact]
