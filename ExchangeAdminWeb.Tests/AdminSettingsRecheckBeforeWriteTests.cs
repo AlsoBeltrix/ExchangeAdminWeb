@@ -255,8 +255,9 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
 
     private (string Directory, string Graph) StoredSecrets()
     {
-        new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
-            .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var stored);
+        // A store that could not be read answers empty: it must fail here, never pass as "neither Secret ID written".
+        Assert.True(new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
+            .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var stored), "the stored Secret IDs could not be read");
         return (stored?.GetValueOrDefault(_h.ProtectedPrincipals.DirectoryReadSecretKey) ?? "",
             stored?.GetValueOrDefault(_h.ProtectedPrincipals.GraphDirectoryReadSecretKey) ?? "");
     }
