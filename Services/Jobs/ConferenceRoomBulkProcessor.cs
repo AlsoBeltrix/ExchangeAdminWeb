@@ -146,7 +146,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                         oldValues: tipOld, newValues: newValues,
                         room: room, writtenDirectoryObject: r.WrittenDirectoryObject, membershipConfirmed: r.DirectoryMembershipConfirmed,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined,
-                        applied: isFinder ? null : r);
+                        applied: isFinder ? null : r, outcome: r);
                     // A synced room's on-premises side of a Room Type row has a row of its own, as on the page.
                     if (!isFinder)
                     {
@@ -251,21 +251,51 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // A job that ran to its end whose only incomplete rows are outcomes not known is mailed NOT CONFIRMED, not FAILED.
         var onlyNotKnown = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount > 0
             && unknownRows == job.PartialCount;
+        // A partial row whose outcome is known wrote something; rows that could not be read are taken as partial rows
+        // whose outcome may not be known.
+        var knownPartial = unknownRows is { } notKnownRows ? job.PartialCount - notKnownRows : job.PartialCount;
+        var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
+        var notAttempted = Math.Max(0, job.TotalRows - job.SuccessCount - job.PartialCount - job.FailedCount);
         var summary =
-            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed " +
-            $"of {job.TotalRows} ({job.Status}).";
+            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed" +
+            (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
+            $" of {job.TotalRows} ({job.Status}).";
+        var details = new Dictionary<string, string>
+        {
+            ["Rows"] = $"{job.TotalRows}",
+            ["Result"] = summary,
+            ["JobId"] = job.Id,
+        };
+        if (!success)
+        {
+            // Each kind of row apart: written in full, written in part, not confirmed, failed or refused, not attempted.
+            details[ConferenceRoomService.WrittenNotificationRow] = $"{job.SuccessCount}";
+            details[PartlyWrittenNotificationRow] = unknownRows is null ? $"{job.PartialCount} or fewer" : $"{knownPartial}";
+            details[ConferenceRoomService.NotConfirmedNotificationRow] = unknownRows is null ? "could not be read" : $"{unknownRows}";
+            details[ConferenceRoomService.FailedOrRefusedNotificationRow] = $"{job.FailedCount}";
+            details[ConferenceRoomService.NotAttemptedNotificationRow] = $"{notAttempted}";
+        }
+
+        // A job that wrote some rows and not all is mailed as that, never as FAILED.
+        if (ConferenceRoomService.NoticeState(success,
+                written: job.SuccessCount > 0 || knownPartial > 0,
+                knownNotDone: job.FailedCount > 0 || knownPartial > 0 || notAttempted > 0,
+                notKnown) is { } state)
+        {
+            await _email.SendModuleNotificationAsync(string.Join(", ", _email.AdminRecipients),
+                job.SubmittedBy, job.SubmittedIp, action, state, job.Ticket ?? "", details, summary);
+            return;
+        }
 
         await _email.SendAdminNotificationAsync(
             job.SubmittedBy, job.SubmittedIp, action, success, job.Ticket ?? "",
-            new Dictionary<string, string>
-            {
-                ["Rows"] = $"{job.TotalRows}",
-                ["Result"] = summary,
-                ["JobId"] = job.Id
-            },
+            details,
             success ? null : summary,
             outcomeUnknown: onlyNotKnown);
     }
+
+    /// <summary>The completion notice's row counting the rows written in part, apart from those whose outcome is not known.</summary>
+    internal const string PartlyWrittenNotificationRow = "Written in part";
 
     // -------------------------------------------------------------------------
     // Per-row application - delegates to the unchanged ConferenceRoomService methods.
@@ -310,7 +340,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         try
         {
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, actionAudit, target, false, job.Ticket ?? "",
-                errorDetail: refusal, extra: ConferenceRoomService.WithRefusal(null, ConferenceRoomService.TicketRefusalStep));
+                errorDetail: refusal, extra: ConferenceRoomService.WithApplyFacts(
+                    ConferenceRoomService.WithRefusal(null, ConferenceRoomService.TicketRefusalStep), null));
         }
         catch (Exception ex)
         {
@@ -324,7 +355,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         string? error = null, Dictionary<string, object?>? newValues = null, ValidatedMailbox? room = null,
         string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null,
         bool cancelled = false, string? refusedAt = null, bool undetermined = false, Dictionary<string, object?>? oldValues = null,
-        RoomOperationResult? applied = null)
+        RoomOperationResult? applied = null, RoomOperationResult? outcome = null)
     {
         try
         {
@@ -336,9 +367,9 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
-                extra: Filed(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
+                extra: Filed(ConferenceRoomService.WithApplyFacts(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
-                    attributesConfirmed), refusedAt), undetermined), applied), cancelled));
+                    attributesConfirmed), refusedAt), undetermined), applied), outcome), cancelled));
         }
         catch (Exception ex)
         {
