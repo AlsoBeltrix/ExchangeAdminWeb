@@ -503,7 +503,6 @@ public class OutOfOfficeService : ExchangeServiceBase
         {
             result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
             {
-                anAnswerWasLost = false;
                 ps.AddCommand("Set-MailboxAutoReplyConfiguration")
                   .AddParameter("Identity", mailbox.Identity);
                 foreach (var (name, value) in change.Parameters())
