@@ -2519,6 +2519,38 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   by the open check (unchanged) and passes nothing at the gate. Two existing tests re-pointed their injected
   throw at the account read (subject and assertions unchanged). No review pass (repair): UNREVIEWED, not
   clean. STILL OPEN from this review: 4, 5, 6, 8 - the owner's decision (entry (dk)).
+  (dq) FAMILY H COMPLETE ON ITS BRANCH (`fix/recheck-before-write-2h`, three Opus agents; the third's tip
+  949e8abe; the supervisor merged master 2.37.69 in at d889a346 and its gate is running): the three Verify
+  services are handed a `WriteAuthority` by the page and ask nothing themselves; every `ApplyVerifyWrite`
+  attempt (the retry after `IgnoresChanged` included - the first attempt is rolled back whole inside the
+  store's transaction, so a refusal at the retry says nothing was written) and every `RecordPress` goes
+  through `SendOnPoolAsync`; Module Config's config pane uses the either-or; Replace's directory lookup runs
+  after the first ask; the settings-save tripwire finds a wrapped declaration and fails below a stated floor
+  (14); README's Admin Settings section rewritten for all three pages. FOUND, NOT REPAIRED:
+  `RefusalAuditTests.EveryRefusalReturnHasItsLogImmediatelyAbove` matches a refusal return on one line only
+  (Emergency Disable, AD Attribute Editor) - QUEUED.
+  (dr) PACKAGE W HANDED BACK (branch `fix/queue-w-deploy-backup`, dedf5a2d, NOT merged): `deploy.ps1`'s
+  upgrade path copies the binaries beside the site folder (`<site folder>.binaries.<timestamp>`, the mirror's
+  exclusions, so no runtime configuration) BEFORE the pool is stopped - a backup that fails stops the deploy
+  with nothing changed and the app still running; a mirror that started and did not complete is rolled back
+  from it and the deploy FAILS saying whether the restore succeeded, the pool left stopped either way; after a
+  successful deploy the newest backup is kept and older ones removed (a failed removal warns); `-PlanOnly`
+  describes all three and copies nothing. The script was never run: 12 new Pester tests over functions lifted
+  by AST, `TestDrive:` only; the whole Pester suite 715 passed; no new ScriptAnalyzer finding. The supervisor
+  read the diff: the flow is as stated; the agent is removing record references from its new comments. NOT
+  COVERED, on record: Ctrl+C during the mirror (no rollback); the fresh-install / `-Force` path (no backup);
+  the pool is not restarted after a successful rollback (start it by hand or re-run); pre-existing: a
+  `-PublishPath` ending in a separator puts the STAGING folder inside the site folder. Merge after family H,
+  then its one review. WHAT THE OWNER SEES AT HIS NEXT DEV DEPLOY: a new step "Backing up the binaries" before
+  "Stopping app pool", a sibling folder `<dev folder>.binaries.<timestamp>` (room for one extra copy of the
+  build is needed), and from the second deploy on "Older binaries backup removed".
+  (ds) THE PHASE 4 PLAN IS DRAFTED (`docs/OperationRunner-Plan.md` on branch `plan/operation-runner`, 03e26e24,
+  Fable planner, 557K tokens; NOT merged, NOT approved). Read against today's code it finds 49 write actions,
+  of which 9 fit one runner as they are; it proposes three fixes everywhere first (one trace scope properly
+  ended; one record for a check that throws before the write; one order - permission, then ticket) and then
+  the runner for the nine, and puts ONE choice to the owner: A, all four steps, or B, stop after the three
+  fixes. Its Codex plan review is running; its exec summary goes to the owner after that review and after his
+  open answer on the tab question - one question at a time. No code follows before his answer.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
