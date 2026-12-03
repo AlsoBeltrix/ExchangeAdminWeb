@@ -18,11 +18,11 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.82 since `b834b1ea` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13777 passed, AGENT-RUN on `c4a4fda4` (package AA's review repairs
-  with master merged in; merged as `639bde12`, merged tree equal to that tip); Release build 17 warnings, 0
-  errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13793 passed, SUPERVISOR-RUN on `fd21113d` (package EE with master
+  merged in; merged as `71f917bd`, merged tree equal to that tip; the version commit `b834b1ea` follows it);
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -422,6 +422,14 @@ Packages X, Z, V and V2:
 113. [package AA's review repairs, `639bde12`] Downloadable Reports: a refused Refresh shows no "No detail
      exports have been produced yet." sentence; a click refused while an earlier download is still out hands
      over no file.
+114. [package EE, `71f917bd`] an Out of Office schedule still shows the zone label and the default times in the
+     browser's zone.
+115. [same] a Named Locations create, update and delete still shows done on Graph's real 201 / 204 answers.
+116. [same] a Comms-10k Download CSV that fails after a run keeps the run's banner and shows the error in the
+     member card.
+117. [same] Module Config's Verify reports Migration's excluded groups and the Attribute Editor's search bases
+     as before.
+118. [same] a Defender secret that cannot be read shows "configured vault client".
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -848,7 +856,6 @@ Group modules, Licensing and the attribute editor:
 - An Attribute Editor undo from the Event Log does not add the on-premises sync sentence ((bl)).
 
 Out of Office:
-- Holds its own copy of the browser time-zone read (queued: move it onto `Services/BrowserTimeZone.cs`; (ei)).
 - No cloud read-back yet (needs a dev check of what Exchange Online returns for schedule times; slice 5).
 - The lost-answer-then-refused-retry branch has no executed test ((br)).
 
@@ -974,12 +981,25 @@ As of `ef66da3b`.
   `reviewer-comparison.md`, "PACKAGE AA"): its seven repairs MERGED as `639bde12` (Delegation Report 1.1.6, Message
   Analysis 1.9.10, Event Log 1.5.15, MFA Reset 1.6.23; UNREVIEWED - gates and guard proofs only), one of them
   the supervisor's own brief error (a check that read no account names `Unknown`, not the page opener).
-- IN FLIGHT (dispatched 2026-12-03 from `397df362`, one Opus agent): package EE, `fix/queue-ee-small-pages`
-  (worktree `qee`, `brief-qee.md`) - Out of Office (the shared time-zone read; the rows after its second ask;
-  a missing test), Named Locations (logging inside the success closures; the display-name box), Defender's
-  copy of a shared sentence, the Verify separator from the catalog (go-item 13), Comms-10k (a failed CSV
-  download keeps the run's result; no sync interval named). A new change: one blind review and the write pass
-  after it merges.
+- MERGED 2026-12-03: package EE as `71f917bd`, app 2.37.82 (`b834b1ea`; Out of Office 1.2.12, Named Locations
+  1.6.15, Defender 1.6.25, Comms-10k 1.4.36): Out of Office reads the browser's zone through the shared piece
+  (nothing shown changes); Named Locations' five log lines can no longer fail a confirmed write; Defender uses
+  the shared vault sentence; Verify's separator comes from the catalog (go-item 13 - done); a failed Comms-10k
+  download is shown beside its control and keeps the run's result; no sync interval named. Shown already
+  right, with new tests: Out of Office's rows after its second ask; Named Locations' name box. Left: an
+  unreachable lost-answer branch in Out of Office's cloud write (defence only); Recipient Lookup holds its own
+  copy of the browser-zone read (display only). Its ONE blind review (general `qee` and the write pass
+  `qee-writes`, range `b42d195d..71f917bd`) returned NOT CLEAN, the two passes agreeing
+  (`.agents/review/queue-ee-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE EE"): eight
+  repairs are with the same agent on `fix/queue-ee-repairs` (worktree `qee2`), the first an older defect the
+  review surfaced - an Out of Office change whose answer was lost is mailed FAILED where README says NOT
+  CONFIRMED; two of them touch shared files (one log call each), so the base version is bumped at the merge.
+  No further pass after them.
+- IN FLIGHT (dispatched 2026-12-03 from `b834b1ea`, one Opus agent): package FF, `fix/queue-ff-tests` (worktree
+  `qff`, `brief-qff.md`), TEST CODE ONLY - the refusal-log scan sees wrapped returns; the held-await shape in
+  the "while in flight" tests; tripwires that match however a call is spelled; source scans that cannot fail;
+  the not-proven prompt assertion; four load-sensitive tests. A product defect a strengthened test exposes is
+  reported, not fixed there.
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
@@ -1244,7 +1264,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `c4a4fda4` (merged as `639bde12`): 13777 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `fd21113d` (merged as `71f917bd`): 13793 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
