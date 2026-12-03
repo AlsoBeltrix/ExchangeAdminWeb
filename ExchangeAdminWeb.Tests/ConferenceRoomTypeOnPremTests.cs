@@ -1455,10 +1455,38 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal("Add-MailboxFolderPermission was sent, and " + NotReceived + " Read back, the permission is in place.", step.Error);
     }
 
+    /// <summary>A read-back row whose rights are <paramref name="rights"/>, each a right of Exchange's own type, deserialized as remoting hands it back.</summary>
+    private static PSObject DeserializedRights(params string[] rights)
+    {
+        var row = new PSObject();
+        row.Properties.Add(new PSNoteProperty("User", Coordinators));
+        row.Properties.Add(new PSNoteProperty("AccessRights", rights.Select(right => new CalendarAccessRightsReadingTests.StandInRight(right)).ToArray()));
+        return (PSObject)PSSerializer.Deserialize(PSSerializer.Serialize(row, 3));
+    }
+
+    [Fact]
+    public async Task AReadBackOfSeveralReadableRights_IsReadAsThoseRights_AndIsNotTheLevelAsked()
+    {
+        TheStandardGroupsHoldEntries(without: Coordinators);
+        _h.FailsAfterApplying["Add-MailboxFolderPermission"] = AnswerLost();
+        _h.FolderPermissionReadBackRow.Add(DeserializedRights("Editor", "FolderVisible"));
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Equal(
+            "Whether the permission was added is not known: " + NotReceived
+            + " Read back afterwards, the user holds Editor, FolderVisible on the folder, not Editor."
+            + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
+            PermissionSteps(result)[^1].Error);
+    }
+
     [Theory]
     [InlineData("single without text")]
     [InlineData("no rights")]
     [InlineData("no rights property")]
+    [InlineData("the level asked, then a right without text")]
+    [InlineData("a right without text, then the level asked")]
     public async Task AReadBackRowWhoseRightsCannotBeRead_IsNeitherNoEntryNorNoRights_ButNotKnown(string shape)
     {
         TheStandardGroupsHoldEntries(without: Coordinators);
@@ -1467,6 +1495,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         {
             "single without text" => DeserializedSingleRight(""),
             "no rights" => CalendarAccessRightsReadingTests.Row("strings"),
+            "the level asked, then a right without text" => DeserializedRights("Editor", ""),
+            "a right without text, then the level asked" => DeserializedRights("", "Editor"),
             _ => new PSObject(),
         };
         if (shape == "no rights property")

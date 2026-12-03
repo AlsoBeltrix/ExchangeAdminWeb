@@ -3711,11 +3711,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     // The rights one folder permission row holds, each by its own text, read as Calendar Permissions reads them
     // (CalendarPermissionService.AccessRightsOf) in every shape Exchange answers them in: a collection, one text, or one
-    // right, live or deserialized. Null when the row's rights cannot be read - no rights on the row, or none with a text
-    // of its own - which is never taken for an entry that holds no rights or for no entry at all.
+    // right, live or deserialized. Null when the row's rights cannot be read - no rights on the row, or any one right
+    // without a text of its own - which is never taken for an entry that holds no rights, for no entry at all, or for
+    // the rights the readable ones name.
     private static List<string>? FolderRights(PSObject row)
     {
-        if (row.Properties["AccessRights"]?.Value is null)
+        var value = row.Properties["AccessRights"]?.Value;
+        if (value is null)
+            return null;
+        // Each right as the shared reader takes the value apart, so that one it drops for having no text is seen here.
+        List<object?> each = value switch
+        {
+            string or PSObject { BaseObject: string } => [value],
+            PSObject { BaseObject: System.Collections.IEnumerable many } => [.. many.Cast<object?>()],
+            System.Collections.IEnumerable many => [.. many.Cast<object?>()],
+            _ => [value],
+        };
+        if (each.Count == 0 || each.Any(right => string.IsNullOrWhiteSpace(right?.ToString())))
             return null;
         var rights = CalendarPermissionService.AccessRightsOf(row);
         return rights.Count == 0 ? null : rights;
