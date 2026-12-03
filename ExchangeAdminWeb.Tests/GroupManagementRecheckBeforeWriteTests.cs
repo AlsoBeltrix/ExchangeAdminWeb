@@ -137,7 +137,7 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
 
     // The batch's first ask granted, and the circuit then comes to hold another account - or is revoked - before the
     // first member's ask: that refusal is a re-ask's, so the member's row is recorded as the batch's own row is, under
-    // the account of the page, never under the account read at the re-ask nor as Unknown.
+    // the account the batch's first ask read, never under the account read at the re-ask nor as Unknown.
     [Theory]
     [InlineData("Add", false)]
     [InlineData("Remove", false)]
@@ -168,6 +168,120 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         Assert.Equal(byRevokingTheCircuit ? "Authorization" : WriteRefusal.AccountChangedStep, Text(member, "refusedAt"));
         Assert.Equal("operator", Text(member, "user"));
         Assert.Equal("operator", Text(batch, "user"));
+    }
+
+    // ---- every row and mail of a click names the account its first ask read, with that account's address -----------
+
+    public static TheoryData<string, bool> WritesSingleAndBatch() => new()
+    {
+        { "Add", false }, { "Remove", false }, { "Add", true }, { "Remove", true },
+    };
+
+    // The page opened under one account and the click - one member of a managed group, or a batch - made under another,
+    // who is allowed: every row, the administrators' mail and the manager's summary name the account that clicked.
+    [Theory]
+    [MemberData(nameof(WritesSingleAndBatch))]
+    public async Task AnAllowedWrite_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked(string write, bool batch)
+    {
+        var page = batch ? BatchPageFor(write) : PageFor(write);
+        SetField(page, "selectedGroup", ManagedFinance);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await (batch ? RunBatch(page, write) : Run(page, write));
+
+        Assert.Equal(batch ? People.Length : 1, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        Assert.Equal(1, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+        AssertEveryManagerSummaryNames(ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the click's rows, allowed or refused, carry the
+    // address of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData("Add", false, true, false)]
+    [InlineData("Remove", false, false, false)]
+    [InlineData("Add", true, true, false)]
+    [InlineData("Remove", true, false, false)]
+    [InlineData("Remove", false, false, true)]
+    [InlineData("Add", true, false, true)]
+    public async Task AWriteWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string write, bool batch, bool allowed, bool readNoAccount)
+    {
+        var page = batch ? BatchPageFor(write) : PageFor(write);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await (batch ? RunBatch(page, write) : Run(page, write));
+
+        Assert.Equal(allowed, _dir.Calls.Contains(MembershipDirectoryStandIn.WriteCall));
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // A later ask of the click refuses after the circuit came to hold yet another account - the service's ask before a
+    // single write, or a batch member's own ask - or after the circuit was revoked: every row of the click, the batch's
+    // included, names the account that clicked, with its address.
+    [Theory]
+    [InlineData("Add", false, false)]
+    [InlineData("Remove", false, true)]
+    [InlineData("Add", true, false)]
+    [InlineData("Remove", true, false)]
+    [InlineData("Add", true, true)]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string write, bool batch, bool byRevokingTheCircuit)
+    {
+        var page = batch ? BatchPageFor(write) : PageFor(write);
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        Action change = byRevokingTheCircuit ? _h.RevokeTheCircuit : () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+        if (batch)
+        {
+            // Each ask asks two policies: the second is the batch's last, once it has read the operator.
+            var asks = 0;
+            _h.OnEachAsk = () =>
+            {
+                if (++asks == 2)
+                    change();
+            };
+        }
+        else
+        {
+            AtTheMembershipRead(1, change);
+        }
+
+        await (batch ? RunBatch(page, write) : Run(page, write));
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        var refused = _h.AuditRows().Single(r => Text(r, "action") == ActionOf(write));
+        AssertRefusalRow(refused, byRevokingTheCircuit ? "Authorization" : WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        if (batch)
+            Assert.Single(_h.AuditRows(), r => Text(r, "action") == BatchActionOf(write));
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the write is made as it would have been, nothing escapes the
+    // handler, and its rows and mail name no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(WritesSingleAndBatch))]
+    public async Task AnAccountWhoseNameThrows_WritesAsItWouldHave_AndNamesNoAccount(string write, bool batch)
+    {
+        var page = batch ? BatchPageFor(write) : PageFor(write);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await (batch ? RunBatch(page, write) : Run(page, write));
+
+        Assert.Equal(batch ? People.Length : 1, _dir.Calls.Count(call => call == MembershipDirectoryStandIn.WriteCall));
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
+    // Each summary sent to a group's manager names the account and the address given.
+    private void AssertEveryManagerSummaryNames(string account, string address)
+    {
+        foreach (var mail in NSubstitute.SubstituteExtensions.ReceivedCalls(_h.Email).Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)))
+        {
+            Assert.Equal(account, mail.GetArguments()[1]);
+            Assert.Equal(address, mail.GetArguments()[2]);
+        }
     }
 
     // ---- one member ------------------------------------------------------------------------------------------------

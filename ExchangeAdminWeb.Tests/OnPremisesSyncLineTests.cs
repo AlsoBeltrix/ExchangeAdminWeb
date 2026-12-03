@@ -152,6 +152,7 @@ public sealed class OnPremisesSyncLineTests : IDisposable
         SetProperty(page, "Logger", NullLogger<GmPage>.Instance);
         SetProperty(page, "Progress", _progress);
         SetProperty(page, "Tickets", new TicketGate(DormantServiceNow()));
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", "CONTOSO\\operator");
         SetField(page, "clientIpAddress", "10.0.0.5");
         await Invoke(page, "SelectGroup", Finance);
