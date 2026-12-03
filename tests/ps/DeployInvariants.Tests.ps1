@@ -634,14 +634,14 @@ Describe 'deploy.ps1' {
         }
     }
 
-    It 'checks $LASTEXITCODE -ge 8 after every robocopy invocation' {
+    It 'fails every robocopy invocation whose exit code is outside 0 to 7 (negative or 8 and above)' {
         $invocations = $s.Ast.FindAll({
                 param($node)
                 $node -is [System.Management.Automation.Language.CommandAst] -and
                 $node.GetCommandName() -eq 'robocopy'
             }, $true)
         $invocations.Count | Should -BeGreaterThan 0
-        [regex]::Matches($s.Text, '\$LASTEXITCODE\s+-ge\s+8').Count |
+        [regex]::Matches($s.Text, '\$LASTEXITCODE\s+-lt\s+0\s+-or\s+\$LASTEXITCODE\s+-ge\s+8').Count |
             Should -BeGreaterOrEqual $invocations.Count
     }
 
@@ -2319,7 +2319,7 @@ Describe 'deploy.ps1' {
             $robocopyAt = -1; $checkAt = -1; $setAt = -1
             for ($i = 0; $i -lt $body.Count; $i++) {
                 if ($body[$i].Extent.Text -like '& robocopy*') { $robocopyAt = $i }
-                if ($body[$i] -is [System.Management.Automation.Language.IfStatementAst] -and $body[$i].Clauses[0].Item1.Extent.Text -eq '$LASTEXITCODE -ge 8') { $checkAt = $i }
+                if ($body[$i] -is [System.Management.Automation.Language.IfStatementAst] -and $body[$i].Clauses[0].Item1.Extent.Text -eq '$LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8') { $checkAt = $i }
                 if ($body[$i].Extent.Text -eq '$mirrorSucceeded = $true') { $setAt = $i }
             }
             $robocopyAt | Should -BeGreaterOrEqual 0
@@ -2387,7 +2387,7 @@ Describe 'deploy.ps1' {
             $script:cdt16Calls = New-Object System.Collections.Generic.List[string]
             $script:cdt16Exit = $Exit
             $script:cdt16StartThrows = $StartThrows
-            $root = Join-Path ([System.IO.Path]::GetTempPath()) ('cdt16_' + [guid]::NewGuid().ToString('N'))
+            $root = Join-Path $TestDrive ('cdt16_' + [guid]::NewGuid().ToString('N'))
             $StagingPath = Join-Path $root 'staging'
             $PublishPath = Join-Path $root 'publish'
             $ProjectRoot = Join-Path $root 'source'
@@ -2424,6 +2424,20 @@ Describe 'deploy.ps1' {
             $failedMirror.Thrown | Should -Match 'LEFT STOPPED'
             $failedMirror.Thrown | Should -Match ([regex]::Escape($failedMirror.Staging))
             $failedMirror.StagingLeft | Should -BeFalse
+
+            # Only 0 to 7 count as a complete mirror. A robocopy that crashed comes back with a
+            # negative code (-1073741819 is an access violation) and must fail exactly as 8 does.
+            foreach ($exit in -1073741819, 8, 16) {
+                $failed = & $run $branch $exit $false $false 6>$null
+                $failed.Calls | Should -BeExactly 'robocopy' -Because "a $branch mirror that exited $exit must leave the pool stopped"
+                $failed.Thrown | Should -Match ([regex]::Escape("robocopy failed with exit code $exit,"))
+                $failed.Thrown | Should -Match 'LEFT STOPPED'
+            }
+            foreach ($exit in 0, 1, 3, 7) {
+                $ok = & $run $branch $exit $false $false 6>$null
+                $ok.Thrown | Should -BeNullOrEmpty -Because "exit $exit is a robocopy success"
+                $ok.Calls | Should -BeExactly 'robocopy,start,manifest'
+            }
 
             $both = & $run $branch 1 $true $true 6>$null
             $both.Calls | Should -BeExactly 'robocopy,start'
@@ -3051,11 +3065,32 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $s.Ast.ParamBlock.Parameters.Name.VariablePath.UserPath | Should -Contain 'Apply'
     }
 
-    It 'gates robocopy on $Apply and checks exit code >= 8' {
+    It 'gates robocopy on $Apply and fails an exit code outside 0 to 7 (negative or 8 and above)' {
         $fn = Find-FunctionDefinition $s 'Invoke-RobocopyChecked'
         $fn | Should -Not -BeNullOrEmpty
         $fn.Extent.Text | Should -Match '-not \$Apply'
-        $fn.Extent.Text | Should -Match '-ge\s+8'
+        $fn.Extent.Text | Should -Match '\$exit\s+-lt\s+0\s+-or\s+\$exit\s+-ge\s+8'
+        $rollback = [regex]::Match($s.Text, '(?s)Rolling back prod binaries from backup.*?Rolled back prod binaries').Value
+        $rollback | Should -Match '\$LASTEXITCODE\s+-lt\s+0\s+-or\s+\$LASTEXITCODE\s+-ge\s+8' -Because 'the rollback mirror follows the same rule'
+    }
+
+    It 'runs Invoke-RobocopyChecked: a crashed robocopy''s negative code, 8 and 16 throw; 0, 1, 3 and 7 do not' {
+        foreach ($name in 'Invoke-RobocopyChecked', 'Write-Step', 'Write-Ok', 'Write-Plan') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        function robocopy { $global:LASTEXITCODE = $script:PromoteRobocopyExit }
+        $Apply = $true
+        $null = $Apply
+        foreach ($exit in -1073741819, 8, 16) {
+            $script:PromoteRobocopyExit = $exit
+            { Invoke-RobocopyChecked -RobocopyArgs @('source', 'destination') -Description 'Promoting dev binaries to prod' 6>$null } |
+                Should -Throw -ExpectedMessage "robocopy failed with exit code $exit during: Promoting dev binaries to prod"
+        }
+        foreach ($exit in 0, 1, 3, 7) {
+            $script:PromoteRobocopyExit = $exit
+            { Invoke-RobocopyChecked -RobocopyArgs @('source', 'destination') -Description 'Promoting dev binaries to prod' 6>$null } |
+                Should -Not -Throw -Because "exit $exit is a robocopy success"
+        }
     }
 
     It 'patches prod appsettings.json atomically via a temp file' {

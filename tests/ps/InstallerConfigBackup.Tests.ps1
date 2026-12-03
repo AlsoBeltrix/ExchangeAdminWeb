@@ -2174,3 +2174,40 @@ Describe 'sweep item 39: -NarrowPublishAcl replaces the publish folder''s ACL an
         $narrowIf.ElseClause.Extent.Text | Should -Match 'Set-DirectoryAcl -Path \$PublishPath -Identity \$appPoolIdentity -Rights \$publishRights'
     }
 }
+
+Describe 'the installer''s robocopy runner fails every exit code outside 0 to 7' {
+    # Only 0 to 7 are robocopy's success codes. A robocopy that crashed can come back with a
+    # negative code (-1073741819 is an access violation), and must fail as 8 and above do. The
+    # runner and the console helpers it calls are lifted from the installer and run with robocopy
+    # stood in; nothing is copied.
+    BeforeAll {
+        $script:RobocopyAst = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path $script:InstallerPath).Path, [ref]$null, [ref]$null)
+    }
+
+    It 'pins the rule in the runner' {
+        $fn = $script:RobocopyAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-RobocopyChecked' }, $true)
+        $fn | Should -Not -BeNullOrEmpty
+        $fn.Extent.Text | Should -Match '\$exitCode\s+-lt\s+0\s+-or\s+\$exitCode\s+-ge\s+8'
+    }
+
+    It 'runs the runner: a crashed robocopy''s negative code, 8 and 16 fail; 0, 1, 3 and 7 do not' {
+        foreach ($name in 'Invoke-RobocopyChecked', 'Write-Step', 'Write-Ok', 'Write-Plan', 'Write-Fail') {
+            $fn = $script:RobocopyAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        function robocopy { $global:LASTEXITCODE = $script:InstallerRobocopyExit }
+        $PlanOnly = $false
+        $null = $PlanOnly
+        foreach ($exit in -1073741819, 8, 16) {
+            $script:InstallerRobocopyExit = $exit
+            { Invoke-RobocopyChecked -Arguments @('source', 'destination') -Description 'Deploy application files' 6>$null } |
+                Should -Throw -ExpectedMessage "robocopy failed with exit code $exit during: Deploy application files"
+        }
+        foreach ($exit in 0, 1, 3, 7) {
+            $script:InstallerRobocopyExit = $exit
+            { Invoke-RobocopyChecked -Arguments @('source', 'destination') -Description 'Deploy application files' 6>$null } |
+                Should -Not -Throw -Because "exit $exit is a robocopy success"
+        }
+    }
+}
