@@ -2602,18 +2602,18 @@ fix it in IIS and retry.
 A stop is confirmed, not assumed: the scripts poll IIS until the pool reports Stopped. They wait
 60 seconds, and past that as long as IIS lets the worker exit - the pool's
 `processModel.shutdownTimeLimit` (90 seconds unless changed) plus 30 seconds - before refusing.
-The promotion restarts prod after any failure once it asked prod to stop, a stop that never
-confirmed included, except one: when the rollback does not complete, the pool is LEFT STOPPED and
-the error gives the robocopy command to restore from the backup by hand, with the rollback's own
-exclusions (the settings files, the database backup, `logs`, `config`). It rolls back only once the mirror has
-started. The rollback restores the
-binaries and leaves prod's `appsettings*.json` as they are, so an edit made after the backup
-survives. If the run attempted a write to `appsettings.json` (the `-CopyAppSettings` copy or the
-PathBase patch) and the file now differs, it is written back in place as it was just before the
-settings step (held in memory, not the backup's older copy) and read back, whether or not the
-binaries were restored; the rollback is complete only if both were. The promotion's verified config-database backup,
-`exchangeadmin.<timestamp>.db`, sits inside its binary backup folder, and the rollback excludes it
-by name, so it is never copied into prod's folder. `deploy.ps1` still leaves its
+The promotion rolls back only once the mirror has started. The rollback restores the binaries from
+the backup folder, leaving out prod's `appsettings*.json` (so an edit made after the backup
+survives) and the promotion's verified config-database backup, `exchangeadmin.<timestamp>.db`,
+which sits in that folder and is never copied into prod's. If the run attempted a write to
+`appsettings.json` (the `-CopyAppSettings` copy or the PathBase patch) and the file now differs, it
+is written back in place as it was just before the settings step (held in memory, not the backup's
+older copy) and read back, whether or not the binaries were restored. The rollback is complete
+only if the binaries were restored, the settings file is as it was, and a settings file that was
+there at the start is still a file. The promotion restarts prod after any failure once it asked
+prod to stop, a stop that never confirmed included, except an incomplete rollback: the pool is
+then LEFT STOPPED, and the error gives the robocopy command to restore by hand with the rollback's
+own exclusions (the settings files, the database backup, `logs`, `config`). `deploy.ps1` still leaves its
 pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to roll back
 to, and starting the pool would serve a mix of old and new files.
 
@@ -2632,8 +2632,9 @@ What this means day to day:
   to try a setting first; there is one set of settings, on purpose.
 - Promotion copies binaries only. It never copies, replaces or merges the config
   database, and its rollback never restores the database either (that would undo dev's
-  changes too). Every deploy of either instance first takes a verified backup of the
-  shared file into `<LogRoot>\ExchangeAdminWeb\ConfigBackups\config.<timestamp>.bak\`.
+  changes too). Each script takes a verified backup of the shared file first: `deploy.ps1`
+  into `<LogRoot>\ExchangeAdminWeb\ConfigBackups\config.<timestamp>.bak\`, the promotion into
+  its binary backup folder, `<BackupRoot>\ExchangeAdminWeb.backup.<timestamp>\exchangeadmin.<timestamp>.db`.
 - New database tables reach prod through the shared file: whichever instance starts
   first adds them, and the other accepts a database newer than itself. Schema changes
   are therefore additive-only.
