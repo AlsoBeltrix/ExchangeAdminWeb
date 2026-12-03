@@ -3153,6 +3153,17 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the database backup file was would be mirrored into prod. ONLY A REAL PROMOTION SHOWS: file locks held by
   IIS, the permissions a restored settings file gets, the messages under Windows PowerShell 5.1.
   `deploy.ps1`'s plan-mode line still prints "(exit 8 or more fails the deploy)" (queued, low).
+  (fc) THE SWEEP OF FINISHED BRANCHES IS DONE (2026-12-03). 61 local branches and their worktrees removed,
+  each only after a check made immediately before: the tip is an ancestor of master AND the merge commit
+  that brought it in has exactly the tree an automatic merge of its two parents gives (so the merge dropped
+  nothing), the worktree clean; `git worktree remove` and `git branch -d` without force. The supervisor's
+  clean `trial` worktree removed too. KEPT, and why: `fix/queue-v2-click-actor` (in flight);
+  `fix/queue-w-deploy-backup` (merged then REVERTED on master - the starting point if the owner wants the
+  deploy backup); `plan/deploy-binaries-backup`, `plan/operation-runner` and the scratch worktree `stryker`
+  (each waits on an open owner decision); `plan/delegate-settings-2` (parked by the owner);
+  `feat/promotion-swap` (dropped by the owner, shelved unmerged, no worktree); `fix/deploy-premirror-backup`
+  and `fix/deploy-premirror-backup-c` (earlier, unmerged attempts at the deploy backup; worktrees `dep`,
+  `dep-c`) - these last three go when the owner says so.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
