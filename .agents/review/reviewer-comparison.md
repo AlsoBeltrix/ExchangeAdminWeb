@@ -2084,8 +2084,50 @@ classification and how a denial is recorded. One combined supervisor gate at d83
 review: finding 10 (QUEUED, Mailbox Permissions) and the servicer grant on the directory's answer (QUEUED);
 finding 8 is slice 3's notice. Slice 3 is built on this and gets its own one review.
 
-## Session check on action, slice 3, merge 4555a33f - cross-family (Codex), RUNNING
+## Session check on action, slice 3, merge 4555a33f - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base e0444cd3 .. head 4555a33f;
-2026-12-02; one general pass with the fail-open lens. Until it returns and is triaged here the range is
-UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base e0444cd3 .. head
+4555a33f; 2026-12-02; one general pass with the fail-open lens; capability proof passed. Verbatim:
+`.agents/review/session-check-slice3-codex-2026-12-02.md`.
+
+Result: no CRITICAL; 5 HIGH, 3 MEDIUM, 2 LOW. Found sound: with a stable principal and answer the fast path
+checks the exact recorded answer and its age, and expiry at the interval forces a check; overlapping waiters
+share one check and start once, in order; a directory refusal marks the revocation before it audits and signs
+out; an ordinary could-not-be-made drops the batch, keeps the principal and grants, writes one audit line
+while the notice is up; disposal releases a wait; a provider that is not this app's is refused; the off switch
+bypasses the check.
+Triage by the supervisor (2026-12-02):
+
+IN THE CODE, REPAIRED NOW (one Opus agent, `brief-sca3r.md`):
+- 1 (HIGH, ADMITTED): the host's hand-over of a principal raises the generation before it publishes the new
+  authentication state, so a check started in between reads the NEW generation with the OLD principal and can
+  mark the tab fresh for the replacement on the old account's answer; and a refusal is applied with no
+  generation test, so an old account's "no" can end the replacement's session. Generation and state are
+  published as one snapshot; every outcome is applied only if its snapshot still owns the tab.
+- 2 (HIGH, ADMITTED): a batch keeps taking arrivals while it drains on a verdict computed once; an activity
+  that arrives after a removal was recorded elsewhere, or after the principal was replaced, runs on the old
+  confirmation. Membership closes when the verdict arrives; what arrives later is decided afresh, behind the
+  drain, in order.
+- 3 (HIGH, ADMITTED): an opened tab whose principal is not authenticated is answered Confirmed; an
+  authenticated principal whose account is ambiguous is released though nothing was confirmed for it
+  (`Prepare` still reads the primary SID across identities). Nothing is released for a principal with no one
+  identifiable account.
+- 7 (MEDIUM, ADMITTED): the 60 seconds are per step (the state read, then the directory check, both again on a
+  replaced principal), not for the wait as a whole. One deadline per batch.
+- 9 (LOW, ADMITTED): the timer's genuine confirmation does not take the notice down.
+- 10 (LOW, ADMITTED): the new tests leave live providers (and their timers) behind.
+
+A DESIGN QUESTION FOR THE OWNER (not repaired until he answers; recorded whole in `.agents/state.md`):
+- 4, 5, 6 and 8 are one thing. The gate cannot tell a click from the browser's other messages, so when a check
+  could not be made it drops them all - as the plan states. What the plan did not weigh: (4) a dropped tick or
+  typed value leaves the form on screen out of step with what the server holds, and a later confirmed write
+  uses the server's value (Cloud Password Reset's "require a change at next sign-in" box is the reviewer's
+  example); (5) ten dropped repaint acknowledgements stop the tab repainting for good - the browser never
+  sends them again - while clicks on that tab still run once the directory answers; (6) a dropped reply to a
+  download makes the server report a delivered file as failed and skip its audit row; (8) during an outage
+  every click or acknowledgement starts another lookup and another warning line. The supervisor's
+  recommendation: after a check that could not be made, the tab takes nothing further until it is reloaded,
+  and the notice says so. That changes what the owner approved ("try again in a moment"), so it is his.
+
+Repairs of 1, 2, 3, 7, 9, 10: verified by gates and guard proofs; no further Codex pass (spend rule):
+recorded UNREVIEWED, not clean.

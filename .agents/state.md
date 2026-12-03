@@ -2376,6 +2376,30 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   lookup started for <account> (Activity)" line (the timer's own reads still happen); then click once - exactly
   one gate line and at most one "Directory lookup started ... (Activity)" line. If an untouched tab that is sent
   nothing is seen to start a check, slice 4 does not start.
+  (dk) SLICE 3's REVIEW RETURNED AND TRIAGED (no CRITICAL; 5 HIGH, 3 MEDIUM, 2 LOW; verbatim
+  `.agents/review/session-check-slice3-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER 2.37.66
+  CARRIES THESE UNTIL REPAIRED. REPAIR DISPATCHED for review 1, 2, 3, 7, 9, 10 (one Opus agent, branch
+  `fix/session-check-slice3-repairs`, worktree `sca3r`, `brief-sca3r.md`): a check belongs to one principal
+  (generation and state published as one snapshot); a batch closes when its verdict arrives; nothing is
+  released for a principal with no one identifiable account; one deadline for the whole wait; the timer's
+  confirmation clears the notice; the tests dispose what they start.
+  OPEN OWNER DECISION (asked 2026-12-02; review 4, 5, 6, 8 wait for it; nothing is built for them yet):
+  WHAT A TAB DOES AFTER A CHECK THAT COULD NOT BE MADE. As built and as the plan says, when Active Directory
+  cannot be asked the tab drops whatever the browser had sent, shows "Access could not be verified ... Try again
+  in a moment", and carries on at the next click. The review found what that leaves behind, because the app
+  cannot tell a click from the browser's other messages and drops them all: (a) a box ticked or a value typed
+  during the failure is on the operator's screen but not on the server, so a later confirmed change can go out
+  with the OLD value - the reviewer's example is Cloud Password Reset's "require a change at next sign-in" box
+  showing ticked while the reset goes out without it; (b) after about ten dropped screen-update replies the tab
+  stops repainting for good, yet its buttons still act once Active Directory answers - the operator is clicking
+  on a screen that no longer shows what happens; (c) a file download that did arrive can be reported failed and
+  miss its audit row; (d) during an outage every click starts another directory lookup and another warning in
+  the log. SUPERVISOR'S RECOMMENDATION: after a check that could not be made, that tab takes nothing more until
+  the page is reloaded, and the notice says "Reload the page to continue" - no session is ended, nothing is
+  audited as a removal, a reload brings the page back as soon as Active Directory answers; the cost is a reload
+  of every tab that tried to do something (or was being sent updates) during the failure. THE ALTERNATIVES:
+  keep it as built and accept (a) to (d) as known limits; or hold what was sent and run it when Active
+  Directory answers (nothing is lost, but a click made during an outage can run minutes later, unannounced).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
