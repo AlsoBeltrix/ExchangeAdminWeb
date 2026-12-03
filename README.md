@@ -2623,8 +2623,10 @@ settings step failed on prod's own `appsettings.json` without `-CopyAppSettings`
 as it is, so prod will not start until it is corrected if it is not valid. After one that did not
 complete, the error says what the script knows of prod's folder: that this run changed nothing in
 it (neither copy could be launched); that the rollback's copy restored the old build and only the
-settings file is missing or unverified; or that it may be a mixture of new and old files (a copy
-may have partly run). When the start was confirmed it says IIS reports the pool started, which does
+settings file is missing or unverified; that the rollback's mirror restored the old build but
+prod's `appsettings.json` could not be brought back and may hold dev's settings, so the backup's
+copy is to be copied over it by name, not mirrored; or that it may be a mixture of new and old files
+(a copy may have partly run). When the start was confirmed it says IIS reports the pool started, which does
 not show that the application loads. For a possible mixture it says how to put the folder right by
 hand: make sure the pool is stopped before the copy, make prod's folder
 match the backup folder as a mirror does (removing what the promotion added), leaving out `logs`,

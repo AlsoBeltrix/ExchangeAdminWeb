@@ -2691,7 +2691,11 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
     It '-CopyAppSettings: a copy back of prod''s settings file that fails leaves the rollback not complete, and prod is still started' {
         $r = Invoke-TPromotion -CopyAppSettings $true -Step 'fails' -DevSettingsLookAlike $true -SettingsRestoreFails $true
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
-        $r.Thrown | Should -BeExactly (Get-TIncompleteVerdict -Run $r -CopySettings -Why "access to $($r.ProdSettings) is denied" -DbNote ", and the config database backup $($r.DbBackup), which is there")
+        $backupSettings = Join-Path $r.Backup 'appsettings.json'
+        # The mirror succeeded, so the verdict says the binaries are back and names the one file to copy by name.
+        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: access to $($r.ProdSettings) is denied. The rollback's mirror completed, so the old build was restored to prod's folder $($r.Prod), but prod's appsettings.json, $($r.ProdSettings), could not be brought back from the backup and may hold dev's settings: copy $backupSettings over it by name (a plain copy, not a mirror, which can skip it again), then recycle app pool 'Prod' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown.$script:TStartedAgain"
+        $r.Thrown | Should -Not -Match 'mixture|as a mirror does'
+        $r.Binary | Should -BeExactly 'old build'
         $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 
@@ -2701,6 +2705,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'prod is still started'
         $r.Thrown | Should -Match ([regex]::Escape("automatic rollback did not complete: the backup's copy of prod's appsettings.json, $(Join-Path $r.Backup 'appsettings.json'), is not there, so prod's appsettings.json was not brought back and may hold dev's settings"))
         $r.Thrown | Should -Not -Match 'was rolled back|were brought back from the backup too'
+        $r.Thrown | Should -Match ([regex]::Escape("$(Join-Path $r.Backup 'appsettings.json') is not there now, so put it back from the latest known-good production file, then recycle app pool 'Prod'")) -Because 'no copy is named that is not there'
         $r = Invoke-TPromotion -CopyAppSettings $true -Step 'fails' -SettingsRestoreWrong $true
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
         $r.Thrown | Should -Match ([regex]::Escape("automatic rollback did not complete: prod's appsettings.json, $($r.ProdSettings), does not match the backup's copy, $(Join-Path $r.Backup 'appsettings.json'), after it was copied back, so it may hold dev's settings"))

@@ -537,6 +537,8 @@ $rollbackError = $null
 $mirrorNotLaunched = $false
 $rollbackCopyAnswered = $false
 $rollbackCopySucceeded = $false
+# The rollback's mirror itself exited 0 to 7, whatever the copy back of the settings file then did.
+$rollbackMirrorSucceeded = $false
 $settingsMissingAtEnd = $false
 $settingsCheckError = $null
 $promotionError = $null
@@ -617,6 +619,7 @@ try {
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                     throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
                 }
+                $rollbackMirrorSucceeded = $true
                 # robocopy skips a file whose size and last-write time match the backup's, and the copy
                 # of dev's appsettings.json kept dev's time, so a dev file of the same size and time
                 # would stay. When prod had the file at the start, the one file the settings step
@@ -773,6 +776,13 @@ if ($promotionFailed) {
         # What this run is known to have done to prod's folder, and so whether a copy by hand is needed.
         $folderSaid = if ($rollbackCopySucceeded) {
             "The rollback's copy completed, so the old build was restored to prod's folder $prod, but its appsettings.json is $(if ($settingsMissingAtEnd) { 'missing' } else { 'unverified' })."
+        } elseif ($rollbackMirrorSucceeded) {
+            # Only the copy back of prod's appsettings.json failed. A mirror by hand could skip that
+            # file again, so it is named to be copied on its own.
+            $backupSettings = "$backup\appsettings.json"
+            $backupSettingsState = Get-RecoveryPathState -Path $backupSettings -PathType Leaf
+            $restoreBy = if ($backupSettingsState -eq 'is there') { "copy $backupSettings over it by name (a plain copy, not a mirror, which can skip it again)" } else { "$backupSettings $backupSettingsState, so put it back from the latest known-good production file" }
+            "The rollback's mirror completed, so the old build was restored to prod's folder $prod, but prod's appsettings.json, $prodAppSettings, could not be brought back from the backup and may hold dev's settings: $restoreBy, then recycle app pool '$ProdAppPoolName' if it is running, start it if it is stopped, or check its state in IIS first if that is unknown."
         } elseif ($mirrorNotLaunched -and -not $rollbackCopyAnswered) {
             "This run changed nothing in prod's folder ${prod}: the mirror's copy could not be launched, and no rollback copy ran. Nothing needs to be copied back."
         } else {
