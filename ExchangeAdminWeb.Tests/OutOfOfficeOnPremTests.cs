@@ -1478,6 +1478,55 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
     }
 
+    // An operator without the permission is refused before the target check looks the mailbox up, so they are never told
+    // whether it is protected. The fault enters at the first policy answer (the operator holds none), which the ask in
+    // front of the target check reads: the stand-in Exchange the validator resolves through is never asked.
+    [Fact]
+    public async Task AnOperatorWithoutThePermission_IsRefusedBeforeTheTargetCheckLooksTheMailboxUp()
+    {
+        var (page, email, service) = BuildPage(CloudAddress, Cloud);
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, CloudAddress, Cloud);
+        SetProperty(page, "Validator", _h.NothingProtectedValidator(resolver));
+        _authorized = false;
+
+        await SetOof(page);
+
+        Assert.Empty(resolver.ReceivedCalls());
+        Assert.Equal(1, _asks);
+        Assert.Equal(0, service.Connects);
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.Equal("Authorization denied.", shown.Message);
+        Assert.Contains("Authorization denied.", Rendered(page), StringComparison.Ordinal);
+        var row = SingleRow("OutOfOffice_Denied");
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, "Authorization", foundAtRecheck: false);
+        Assert.Empty(email.ReceivedCalls());
+        Assert.False(GetField<bool>(page, "isSetting"), "A refusal must not leave the form disabled.");
+    }
+
+    // The permission is withdrawn while the target check runs: the ask after it, in front of the location and state reads,
+    // refuses, and neither is read. The fault enters inside the validator, as it resolves the typed address through the
+    // stand-in Exchange; the next policy answer reads it.
+    [Fact]
+    public async Task PermissionWithdrawnDuringTheTargetCheck_IsRefusedBeforeTheLocationAndTheStateAreRead()
+    {
+        var (page, email, service) = BuildPage(CloudAddress, Cloud);
+        var resolver = ExchangeWriteHarness.ExchangeKnows(Typed, CloudAddress, Cloud);
+        resolver.When(r => r.ResolveRecipientAsync(Typed)).Do(_ => _authorized = false);
+        SetProperty(page, "Validator", _h.NothingProtectedValidator(resolver));
+
+        await SetOof(page);
+
+        Assert.NotEmpty(resolver.ReceivedCalls());
+        Assert.Equal(2, _asks);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Get-Mailbox"));
+        Assert.Empty(_h.CallsTo("Get-MailboxAutoReplyConfiguration"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal("Authorization denied.", GetField<PermissionResult>(page, "setResult").Message);
+        RecheckBeforeWriteHarness.AssertRefusalRow(SingleRow("OutOfOffice_Denied"), "Authorization", foundAtRecheck: true);
+        Assert.Empty(email.ReceivedCalls());
+    }
+
     // A check that could not be made is not a yes: refused the same way, in its own words.
     [Fact]
     public async Task AuthorizationThatCannotBeReadAtTheWrite_IsRefused_AndNothingIsWritten()
@@ -1551,12 +1600,12 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     public async Task PermissionWithdrawnAfterThePagesLastAsk_IsRefusedByTheServicesOwnAsk_AndNothingIsSent(bool onPrem, string how)
     {
         var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
-        _afterAsk = ask => { if (ask == 2) Withdraw(how); };
+        _afterAsk = ask => { if (ask == 3) Withdraw(how); };
 
         await SetOof(page);
 
-        // The first ask, the page's before the service, and the service's own.
-        Assert.Equal(3, _asks);
+        // The ask before the target check, the one after it, the page's before the service, and the service's own.
+        Assert.Equal(4, _asks);
         AssertRefusedWithNothingSent(page, email, SelfGrantRefusalRecord.ReauthorizationDenied);
     }
 
@@ -1568,11 +1617,11 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     public async Task TheCircuitMarkedRevokedDuringTheServicesAsk_IsRefused_ThoughItsOperatorWouldStillPass(bool onPrem)
     {
         var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
-        _afterAsk = ask => { if (ask == 3) Withdraw("mark"); };
+        _afterAsk = ask => { if (ask == 4) Withdraw("mark"); };
 
         await SetOof(page);
 
-        Assert.Equal(3, _asks);
+        Assert.Equal(4, _asks);
         Assert.True(_authorized);
         AssertRefusedWithNothingSent(page, email, SelfGrantRefusalRecord.ReauthorizationDenied);
     }
@@ -1583,11 +1632,11 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     public async Task APermissionWhoseStoreCannotBeReadAtTheServicesAsk_IsRefusedAsACheckNotMade_AndNothingIsSent(bool onPrem)
     {
         var (page, email, _) = onPrem ? BuildPage(OnPremAddress, OnPrem) : BuildPage(CloudAddress, Cloud);
-        _afterAsk = ask => { if (ask == 2) _permissionStoreUnreadable = true; };
+        _afterAsk = ask => { if (ask == 3) _permissionStoreUnreadable = true; };
 
         await SetOof(page);
 
-        Assert.Equal(3, _asks);
+        Assert.Equal(4, _asks);
         AssertRefusedWithNothingSent(page, email, AuthorizationRecheck.UnreadableNothingWritten);
     }
 
@@ -1601,7 +1650,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         await SetOof(page);
 
         Assert.Equal(3, service.Connects);
-        Assert.Equal(3, _asks);
+        Assert.Equal(4, _asks);
         AssertRefusedWithNothingSent(page, email, SelfGrantRefusalRecord.ReauthorizationDenied);
     }
 
@@ -1616,7 +1665,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         await SetOof(page);
 
         Assert.True(GetField<PermissionResult>(page, "setResult").Success);
-        Assert.Equal(3, _asks);
+        Assert.Equal(4, _asks);
         // The remote wrapper each on-premises command is sent in is recorded beside the command itself.
         var sequence = _sequence.Where(entry => entry != "Invoke-Command").ToList();
         var write = sequence.IndexOf("Set-MailboxAutoReplyConfiguration");
@@ -1640,7 +1689,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
 
         // The first attempt's command, which the dead session refused before it ran; none after it.
         Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
-        Assert.Equal(4, _asks);
+        Assert.Equal(5, _asks);
         Assert.Equal(SelfGrantRefusalRecord.ReauthorizationDenied, GetField<PermissionResult>(page, "setResult").Message);
         var row = Assert.Single(_h.AuditRows(), r => r.TryGetProperty("category", out var c) && c.GetString() == "OutOfOffice");
         Assert.Equal("OutOfOffice_Denied", row.GetProperty("action").GetString());
@@ -1665,7 +1714,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
 
         Assert.True(GetField<PermissionResult>(page, "setResult").Success, GetField<PermissionResult>(page, "setResult").Message);
         Assert.Equal(2, _h.CallsTo("Set-MailboxAutoReplyConfiguration").Count);
-        Assert.Equal(4, _asks);
+        Assert.Equal(5, _asks);
         Assert.Equal("Success", SingleRow("OutOfOffice_Set").GetProperty("result").GetString());
     }
 

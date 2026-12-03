@@ -579,7 +579,9 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
     [Fact]
     public async Task TheFirstChecksDenial_IsRecordedInItsOwnWords_WithTheRefusalFields()
     {
-        var (page, _) = BuildPage("auth", authorized: false);
+        // Not held at the first read of the signed-in account: that read is now the first ask's own, which is bounded, and
+        // a hold there would be the ask's time-out rather than the denial this test is about.
+        var (page, _) = BuildPage("write", authorized: false);
 
         await SetOof(page);
 

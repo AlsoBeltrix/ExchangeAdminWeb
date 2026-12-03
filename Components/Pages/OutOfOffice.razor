@@ -489,9 +489,9 @@
             }
 
             // What the auto-reply write is allowed on, stated once. Every ask of it reads the operator afresh and
-            // refuses when it throws, cannot read its store or does not answer. It is asked here, before the location
-            // and the state before are read; again before the service is called; and by the service itself as the
-            // last thing awaited before the command is sent.
+            // refuses when it throws, cannot read its store or does not answer. It is asked before the target check;
+            // again before the location and the state before are read; again before the service is called; and by the
+            // service itself as the last thing awaited before the command is sent.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an auto-reply write")
                 .Requiring("OutOfOffice", SelfGrantRefusalRecord.ReauthorizationDenied);
 
@@ -512,15 +512,29 @@
                 }
             }
 
+            // Asked first, on the same permission every later ask of this click uses, so an operator who may not change
+            // auto-replies is refused before the target check below looks the mailbox up on their behalf and tells them
+            // whether it is protected. Refused here, it is the same refusal the ask after the target check gives.
+            var askBeforeTheLookup = await permission.AskOperatorAsync();
+            if (!askBeforeTheLookup.Granted && askBeforeTheLookup.Refusal.CouldNotBeMade)
+            {
+                RefusePermission(askBeforeTheLookup.Refusal);
+                return;
+            }
+            if (!askBeforeTheLookup.Granted)
+            {
+                RefusePermission(askBeforeTheLookup.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" });
+                return;
+            }
+
             activity.Step("checking the target");
 
             // Own module id. This validator is shared with Mailbox Permissions and Calendar, so
             // borrowing one of theirs would let a grant there authorise Out of Office changes to
             // protected principals - the per-module boundary is the containment for this whole design.
             //
-            // The principal is read here rather than reused from below: this check runs BEFORE the
-            // first ask of the permission, and the servicer decision must be made against the current
-            // token wherever it is asked.
+            // The principal is read here rather than reused from the ask above: the servicer decision
+            // must be made against the current token wherever it is asked.
             var oofAuthState = await AuthStateProvider.GetAuthenticationStateAsync();
             var protectedValidation = await Validator.ValidateTargetMailboxAsync(
                 target, oofAuthState.User, ServicerModuleId);
@@ -551,8 +565,9 @@
             }
             if (!firstAsk.Granted)
             {
-                // The first check's denial, in its own words, through the same writer: its row carries where it was
-                // refused and that nothing was attempted, and - found at the first check - no re-check mark.
+                // The denial, in the same words as the ask before the target check gives, through the same writer: its
+                // row carries where it was refused and that nothing was attempted, and - found after that first ask had
+                // passed - the re-check mark.
                 RefusePermission(firstAsk.Refusal with { Message = "Authorization denied.", AuditDetail = "Authorization denied (re-check)" });
                 return;
             }
