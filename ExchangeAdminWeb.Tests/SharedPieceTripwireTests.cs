@@ -158,8 +158,6 @@ public sealed class SharedPieceTripwireTests
             homes: ["Services/SelfGrantRefusalRecord.cs"],
             allowed:
             [
-                new("Services/ADAttributeEditorUndoService.cs", 1,
-                    $"the two fields are added to the undo's own dictionary; waits on the same ruling ({RefusalSurvey} row 21)"),
                 new("Services/ConferenceRoomService.cs", 1,
                     $"WithRefusal adds the two fields to a dictionary handed in; waits on the same ruling ({RefusalSurvey} row 22)"),
                 new("Services/MigrationService.cs", 1,
