@@ -197,7 +197,9 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         await _h.RunAsync(page, "SaveProtectedPrincipals");
 
         Assert.Equal((DirectorySecret, ""), StoredSecrets());
-        var expected = "The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
+        // Each part's outcome: the rules and the directory-read credential saved, the Graph credential not, and why.
+        var expected = "The protection rules and the directory-read credential (Delinea Secret ID) were saved and are in effect, "
+            + "but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
             + Expected(how, afterAWrite: true);
         Assert.Contains(expected, SettingsPageHarness.RenderedText(page));
 
