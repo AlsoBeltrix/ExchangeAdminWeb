@@ -1770,6 +1770,79 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Empty(_h.Writes);
     }
 
+    public static TheoryData<string, bool> PagesAndServicerChanges => new()
+    {
+        { MailboxPage, true }, { MailboxPage, false }, { CalendarPage, true }, { CalendarPage, false },
+    };
+
+    // The circuit reconnects as the SAME account between the click's first ask and the target check, with its group claims
+    // changed: the servicer group of the page's module removed (removed) or newly granted (not removed). The target is a
+    // protected mailbox that lives on-premises, so a change allowed on it is staged for the on-premises confirmation. The
+    // target check goes by the operator the re-check made there returns - as read now: with the group removed the
+    // protected mailbox is refused, its location is not read and no confirmation is shown; with it granted the change is
+    // staged. The fault enters at the circuit's authentication state, whose first read (the first ask's) carries the
+    // claims of the click and every later read the changed ones; the validator's servicer check reads the group claim.
+    [Theory]
+    [MemberData(nameof(PagesAndServicerChanges))]
+    public async Task TheSameAccountReconnectedWithItsServicerGroupChanged_IsJudgedByItsClaimsAsReadAtTheTargetCheck(string page, bool removed)
+    {
+        const string entraObject = "5e5e5e5e-0000-4000-8000-0000000000a1";
+        const string servicerGroup = "S-1-5-21-1000-2000-3000-4444";
+        var targetAccount = _h.Forest.AddUser("shared", upn: Target, mail: Target, proxies: [$"SMTP:{Target}"]);
+        _h.GraphSids[entraObject] = targetAccount.Sid;
+        var resolver = ExchangeNamesTheAliasAsTheOperator();
+        resolver.ResolveRecipientAsync(Target).Returns(new ResolvedRecipient(Target, entraObject, "UserMailbox", ExistsOnPrem: true, ExchangeGuid: TargetMailbox));
+        new SectionAccessRepository(_h.ValidatorSectionStore).SaveAll(new Dictionary<string, string[]>
+        {
+            [ProtectedPrincipalServicerService.SectionKeyFor(page == MailboxPage ? "MailboxPermissions" : "CalendarPermissions")] = [servicerGroup],
+        });
+        var validator = _h.ProtectedValidator(resolver, new ProtectedPrincipalConfig { Users = [Target], UserIds = [$"{targetAccount.Sid}|{Target}"] });
+        var accountSid = _jdoe.FindFirst(ClaimTypes.PrimarySid)!.Value;
+        ClaimsPrincipal Operator(bool servicer) => new(new ClaimsIdentity(servicer
+            ? [new Claim(ClaimTypes.Name, Logon), new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.Role, servicerGroup)]
+            : [new Claim(ClaimTypes.Name, Logon), new Claim(ClaimTypes.PrimarySid, accountSid)], "Negotiate"));
+        var reads = 0;
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(_ =>
+            Task.FromResult(new AuthenticationState(Operator(Interlocked.Increment(ref reads) == 1 ? removed : !removed))));
+
+        using var pool = PoolWhereExchangeOnlineHoldsNoMailbox();
+        ComponentBase component = page == MailboxPage ? new MailboxPermissions() : new CalendarPermissions();
+        Wire(component, resolver, _h.Audit, page == MailboxPage ? NullLogger<MailboxPermissions>.Instance : NullLogger<CalendarPermissions>.Instance,
+            validator: validator);
+        Set(component, "AuthStateProvider", auth);
+        if (page == MailboxPage)
+        {
+            Set(component, "MailboxService", new OnPremMailboxService(_h, pool, WithAnOnPremServer()));
+            SetField(component, "grantFullAccess", true);
+            SetField(component, "grantSendAs", false);
+        }
+        else
+        {
+            Set(component, "CalendarService", new OnPremCalendarService(_h, pool, WithAnOnPremServer()));
+            SetField(component, "accessRight", CalendarAccessRight.Reviewer);
+        }
+        SetField(component, "affectedUser", Other);
+
+        await Call(component, "SubmitSingle");
+
+        Assert.True(reads >= 2, "the target check was reached without a second read of the circuit's account");
+        Assert.Equal(!removed, GetField<bool>(component, "onPremConfirmPending"));
+        Assert.Empty(_h.Writes);
+        if (removed)
+        {
+            var refused = Assert.IsType<PermissionResult>(GetField<PermissionResult>(component, "result"));
+            Assert.False(refused.Success);
+            Assert.Contains("protected", refused.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(_h.CallsTo("Get-Mailbox"));
+        }
+        else
+        {
+            Assert.Null(GetField<PermissionResult>(component, "result"));
+            Assert.NotEmpty(_h.CallsTo("Get-Mailbox"));
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Pages))]
     public async Task TheOnPremWrite_WhenNotAuthorized_IsRecordedAsFailed_NothingWasWritten(string page)

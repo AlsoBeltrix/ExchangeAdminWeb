@@ -27,8 +27,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   "Authorization could not be re-checked", never as a denial. In a CSV a refusal of the operator - a check that did not
   answer in time included - stops the rest of that row and every later row; a protected mailbox the operator may no
   longer service refuses its own row. The records, the mails and a run's digest name the account the first check
-  read, not the one the page was opened with; another account signed in by the time the mailbox is checked is refused
-  as "The signed-in account changed while this operation was running." with nothing looked up
+  read, not the one the page was opened with. The permission is asked again just before the mailbox is checked, and
+  the check goes by the account as that ask reads it, its group claims included; another account signed in by then is
+  refused as "The signed-in account changed while this operation was running." with nothing looked up
 
 ### Calendar Permissions
 - Set calendar sharing permissions (Owner, Editor, Reviewer, Limited Details, etc.)
@@ -59,8 +60,9 @@ ASP.NET Core 10 Blazor Server application for Exchange Online administration, ma
   answer in time included - refuses every later row; a protected mailbox the operator may no longer service refuses
   its own row. A Set sent and answered "no entry" whose Add is then refused is recorded as attempted, saying the Add
   was not sent. The records, the mails and a run's digest name the account the first check read, not the one the
-  page was opened with; another account signed in by the time the mailbox is checked is refused as "The signed-in
-  account changed while this operation was running." with nothing looked up
+  page was opened with. The permission is asked again just before the mailbox is checked, and the check goes by the
+  account as that ask reads it, its group claims included; another account signed in by then is refused as "The
+  signed-in account changed while this operation was running." with nothing looked up
 
 ### Exchange Migration (`/migration`)
 
@@ -92,7 +94,9 @@ Check migration eligibility and create move batches between Exchange Online and 
   batch ("Not authorized to StopMigrationUser on bob@...; it was not sent."), and the selection-wide "nothing was done"
   is only the banner of a refusal before the first write. Approve asks before each of its up to seven writes; one
   stopped after some of them says "stopped part-way" and names the steps applied and the steps not attempted, recorded
-  and mailed as that
+  and mailed as that. A single mailbox's action that throws is mailed as its record files it: FAILED when the command
+  was never sent; NOT CONFIRMED when it was sent and then threw, with "Whether the change was made could not be
+  confirmed ... Look at Migration Status before retrying." on the page and in the mail
 - **A selection's summary counts each outcome apart** - queued, stopped part-way, not confirmed, refused, not attempted
   - in the banner, the activity and the administrators' mail (a row per count beside `Succeeded`). A command whose
   answer never came back is "Not confirmed: Exchange's answer to the command was not received (...)", filed
@@ -415,8 +419,9 @@ lives first, and reads or writes on that side.
   module's configuration unreadable, or the vault returning no credential for the ID - each in its own words. Nothing
   is written, and no other module's credential is used.
 - **Permission:** the one `OutOfOffice` permission covers both sides; there is no separate on-premises permission.
-  It is checked after the ticket check and before the protected-principal check, so an operator without it is not
-  told whether a mailbox is protected; again after that check, before the location is read; again before the write
+  It is checked after the ticket check and before the protected-principal check, which is made for the account that
+  check verified, so an operator without it is not told whether a mailbox is protected; again after that check,
+  before its answer is shown and before the location is read; again before the write
   is called; and by the write itself as the last step before the command is sent - in Exchange Online with its
   connection held, and again if the connection pool runs the write once more on a fresh connection; on-premises once
   the write's session is open. Each check reads the app's own access settings afresh (the module enabled, its section
@@ -1267,8 +1272,9 @@ Dedicated bulk member replacement for broadcast distribution lists.
   current Comms-10k permission and enablement still gate access. A submission that fails with an
   error is never recorded as refused: if its job is in the store it is said as queued; if not, the
   outcome is not known (`Comms10k_Replace`, `Undetermined`, `Outcome` `CouldNotConfirm`, mailed as
-  outcome unknown) and the page says to check the list's members and Your jobs before replacing
-  again. Either way the confirmed upload is used up.
+  outcome unknown) and the page gives the job's id and says to check the list's members and Your
+  jobs before replacing again. Either way the confirmed upload, its validation and any member
+  preview are retired. A failed Preview is shown in the member list's card.
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.

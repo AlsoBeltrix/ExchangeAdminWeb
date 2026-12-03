@@ -2516,3 +2516,36 @@ the cross-tree half of 1 go with them) and the nine forward items repaired, none
 at a6eaae20 (13194 xUnit), MERGED 53755d24, app 2.37.76. No further Codex pass (spend rule): recorded
 UNREVIEWED, not clean. General 9 and 12 went to package Z's agent (9 done there; 12 dropped - a permission
 refusal); general 10 is queued as its own piece.
+
+OUTCOME, package Z review (2026-12-03): six items repaired on `fix/queue-z-repairs` (3f7e2275, 7fcf203b,
+6997d866, 923f630c, 7e4f878a, b539229d), none disputed. Gated by the agent on the branch with master merged
+(13210 xUnit; master's code unmoved since), MERGED e6a82451, app 2.37.77. No further Codex pass (spend rule):
+recorded UNREVIEWED, not clean.
+
+## Package U, the ops scripts' robocopy exit-code test (branch, before merge) - cross-family (Codex)
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 55c568d3 .. head
+b1611ae3; 2026-12-03; one general pass, made before the merge; capability proof passed. Verbatim:
+`.agents/review/robocopy-exit-codex-2026-12-03.md`.
+
+Result: THE CHANGE ITSELF IS FOUND CORRECT - "All five exit-code checks are correct": five direct robocopy
+calls in the repository's scripts, each reading the exit code at once in the invoking scope, 0 to 7 still
+success, a null rejected, no path feeding a string or array; both `deploy.ps1` branches and the installer
+throw before the mirror is marked successful (pool left stopped, no manifest); a crash during the
+promotion's first backup aborts before prod is stopped; the tests use the real function bodies and would
+fail on the old predicate; ASCII; `-PlanOnly` untouched (its preview line still says "8 or more").
+It then reports four defects that are NOT of this change - they are how `tools/promote-dev-to-prod.ps1`
+already recovers from a failed forward mirror (exit 8 or more), which a crash now also reaches:
+- 1 (HIGH, ADMITTED, older than the range): the promotion's rollback mirror does not exclude
+  `appsettings*.json` (the forward mirror does): a settings edit made on prod after the backup - a group
+  removed from the admin list - is overwritten with the earlier file, though the promotion never reached its
+  own settings step. Architectural Invariant 3 says a deploy never overwrites runtime configuration.
+- 2 (HIGH, ADMITTED, older): after a rollback that did NOT complete, the `finally` still starts prod's pool
+  over the partial restore (the new test pins that sequence).
+- 3 (MEDIUM, ADMITTED, older): the verified database backup is written INTO the binary backup folder, so a
+  rollback mirrors a copy of the configuration database into prod's publish root.
+- 4 (LOW, ADMITTED, older): the recovery warning names a verified database backup by a constructed path even
+  when there was no database to back up.
+Supervisor: the reviewed change merges as it is (a crash is better failed and rolled back than taken for a
+success). The four promotion-recovery defects become their own package (T), reviewed on its branch before it
+merges - they concern the PROD promotion and are to be repaired before the owner next promotes.

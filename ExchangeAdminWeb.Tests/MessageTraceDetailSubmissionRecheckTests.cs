@@ -40,6 +40,8 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
     private readonly JobAuthorizationStores _stores = new("MessageTrace", "MessageTrace", Search);
     private readonly BulkJobRepository _repository;
     private readonly BulkJobService _queue;
+    // Logs nothing unless a test arms it (JobChangedReportingFault).
+    private readonly JobChangedReportingFault _queueLog = new();
     private readonly AuditService _audit;
     private readonly CircuitRevocation _revocation = new();
     private ClaimsPrincipal _current = Operator(JobAuthorizationStores.GroupSid);
@@ -54,7 +56,7 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         new JobStoreMigrator(factory).Migrate();
         _repository = new BulkJobRepository(factory);
         _queue = new BulkJobService(null!, _repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(), config,
-            NullLogger<BulkJobService>.Instance);
+            _queueLog);
         // The job is only queued: no runner is started for it.
         typeof(BulkJobService).GetField("_pumpRunning", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_queue, true);
     }
@@ -248,6 +250,26 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         var shown = RenderedText(page);
         Assert.Contains("jdoe@contoso.test", shown, StringComparison.Ordinal);
         Assert.DoesNotContain("earlier@contoso.test", shown, StringComparison.Ordinal);
+        var row = Assert.Single(AuditRows());
+        Assert.Equal("Success", Text(row, "result"));
+    }
+
+    // The job is queued, and the queue's change event then fails twice over: a subscriber throws and the queue's log of it
+    // throws too. The fault enters inside the queue's Enqueue, after the job's row is committed. The export is the queued
+    // one - its notice shown - and its one record is the submission's success.
+    [Fact]
+    public async Task AChangeEventWhoseReportingThrowsAfterTheJobIsQueued_LeavesTheQueuedNotice_AndNoFailedSubmissionRow()
+    {
+        var page = OpenedPage();
+        _queueLog.Arm(_queue);
+
+        await Submit(page);
+
+        Assert.Equal(1, _queueLog.Reported);
+        Assert.Single(_repository.GetActive());
+        Assert.True(Field<bool>(page, "emailJobSubmitted"));
+        Assert.Null(Field<string>(page, "detailActionError"));
+        Assert.Contains("jdoe@contoso.test", RenderedText(page), StringComparison.Ordinal);
         var row = Assert.Single(AuditRows());
         Assert.Equal("Success", Text(row, "result"));
     }

@@ -352,14 +352,14 @@ public sealed partial class Comms10kRefusalTests
                 return document.RootElement.Clone();
             }).Where(e => actions.Contains(e.GetProperty("action").GetString())).ToArray();
 
-        public (BulkJobService Queue, BulkJobRepository Repository) JobQueue()
+        public (BulkJobService Queue, BulkJobRepository Repository) JobQueue(Microsoft.Extensions.Logging.ILogger<BulkJobService>? logger = null)
         {
             var factory = new ExchangeAdminWeb.Services.Storage.SqliteConnectionFactory(
                 Path.Combine(_root, "exchangeadmin-jobs.db"));
             new JobStoreMigrator(factory).Migrate();
             var repository = new BulkJobRepository(factory);
             var queue = new BulkJobService(null!, repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(), Config,
-                NullLogger<BulkJobService>.Instance);
+                logger ?? NullLogger<BulkJobService>.Instance);
             // Test the real persistence boundary without dispatching a background worker.
             SetField(queue, "_pumpRunning", true);
             return (queue, repository);

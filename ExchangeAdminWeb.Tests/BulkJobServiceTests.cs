@@ -724,11 +724,11 @@ public class BulkJobServiceTests
     /// nothing to do with. This goes through Enqueue on purpose: the other tests in this file
     /// call DrainQueueAsync directly and so never exercise how the pump task is started.
     /// </summary>
-    // A job whose row is committed runs, though the change event's reporting threw. The fault enters at a JobChanged
-    // subscriber that throws, and then at the runner's own log as it reports that subscriber - the one line RaiseChanged's
-    // catch writes - so the throw leaves Enqueue after the insert. The runner was idle, and no other job is queued after it.
+    // A job whose row is committed runs, and its submitter gets its id, though the change event's reporting threw. The
+    // fault enters at a JobChanged subscriber that throws, and then at the runner's own log as it reports that subscriber -
+    // the one line RaiseChanged's catch writes - after the insert. The runner was idle, and no other job is queued after it.
     [Fact]
-    public async Task AnIdleRunner_RunsAJobWhoseChangeEventReportingThrew_WithoutAnotherEnqueue()
+    public async Task AnIdleRunner_RunsAJobWhoseChangeEventReportingThrew_AndItsSubmitterGetsItsId()
     {
         // Each fails once - the enqueue's event - so the run that follows reports its own changes normally.
         var logger = new CapturingLogger();
@@ -747,12 +747,52 @@ public class BulkJobServiceTests
                 throw new InvalidOperationException("A subscriber failed.");
         };
 
-        Assert.Throws<InvalidOperationException>(() => h.Service.Enqueue(h.NewJob("j1", "SS")));
+        Assert.Equal("j1", h.Service.Enqueue(h.NewJob("j1", "SS")));
+        Assert.Equal(1, Volatile.Read(ref sinkFailed));
 
         await WaitUntil(() => h.Repository.Get("j1")?.Status == BulkJobStatus.Completed);
         // Run once: each of its two rows processed one time.
         lock (h.CreatedProcessors)
             Assert.Equal(2, h.CreatedProcessors.Sum(p => p.RowsProcessed));
+    }
+
+    // A cancel or a deletion that the store took is answered as taken, though the change event's reporting threw after
+    // it. The fault enters as in the test above: a JobChanged subscriber throws, and the runner's log of it throws too.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACommittedCancelOrDeletion_IsAnsweredAsDone_ThoughTheChangeEventsReportingThrew(bool delete)
+    {
+        var fault = new JobChangedReportingFault();
+        using var temp = new TempDir();
+        var factory = new SqliteConnectionFactory(Path.Combine(temp.Path, "exchangeadmin-jobs.db"));
+        new JobStoreMigrator(factory).Migrate();
+        var repository = new BulkJobRepository(factory);
+        var service = new BulkJobService(null!, repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(),
+            new ConfigurationBuilder().Build(), fault);
+        var job = new BulkJob
+        {
+            Id = "j1",
+            ModuleId = "M",
+            JobType = "T",
+            Status = BulkJobStatus.Queued,
+            SubmittedBy = "EXAMPLE\\jdoe",
+            SubmittedIp = "192.0.2.7",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
+        };
+        repository.Insert(job);
+        if (delete)
+            Assert.True(repository.TryFinish("j1", BulkJobStatus.Completed, null, DateTime.UtcNow, BulkJobStatus.Queued));
+        fault.Arm(service);
+
+        Assert.True(delete ? service.DeleteJob("M", "j1") : service.CancelJob("j1"));
+
+        Assert.Equal(1, fault.Reported);
+        if (delete)
+            Assert.Null(repository.Get("j1"));
+        else
+            Assert.Equal(BulkJobStatus.Cancelled, repository.Get("j1")!.Status);
     }
 
     [Fact]

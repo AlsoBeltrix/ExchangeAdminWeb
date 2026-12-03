@@ -341,17 +341,6 @@
     // SUCCESS audit. Assigned on every validation so one serviced action cannot label the next.
     private string? servicedNote;
 
-    // Whether the account signed in now is the one a click's first ask read, by account SID. A principal whose account
-    // cannot be read, or an ask that read none, is not.
-    private static bool IsTheClicksAccount(System.Security.Claims.ClaimsPrincipal now, System.Security.Claims.ClaimsPrincipal? asked)
-    {
-        var sid = ExchangeAdminWeb.Authorization.OperatorAccessCheck.AccountSidOf(now);
-        return now.Identity?.IsAuthenticated == true
-            && ExchangeAdminWeb.Authorization.OperatorAccessCheck.IsAccountSid(sid)
-            && asked is not null
-            && string.Equals(sid, ExchangeAdminWeb.Authorization.OperatorAccessCheck.AccountSidOf(asked), StringComparison.OrdinalIgnoreCase);
-    }
-
     private async Task SubmitSingle()
     {
         if (!authChecked) return;
@@ -369,6 +358,11 @@
             () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
                 isSet ? access.ToString() : null, false, ticket, errorDetail: refusal, extra: SelfGrantRefusalRecord.RefusalExtra(step)),
             Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord); // kd-40: a refusal before the target is checked - the re-authorization, the ticket - is the change's own Failed row, nothing attempted
+        // The same row for a refusal of the shared permission, with the refusal's own recorded words and fields.
+        string RefusedByTheAsk(WriteRefusal refusal) => SelfGrantRefusalRecord.Banner(refusal.Message,
+            () => Audit.LogCalendarPermission(currentUser, clientIpAddress, isSet ? "SetCalendar" : "RemoveCalendar", target, user,
+                isSet ? access.ToString() : null, false, ticket, errorDetail: refusal.Recorded, extra: refusal.Extra()),
+            Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord);
         isLoading = true;
         result = null;
         await Task.Yield();
@@ -405,13 +399,15 @@
             // Own module id, never Mailbox Permissions': the validator is shared, the grants are not.
             // Read here: this check runs before the authorization re-check that creates `authState`.
             using var directoryRead = DirectoryReadOperation.Begin();
-            var validationAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the target check and the self-grant check share one directory-read credential fetch
-            // The account signed in now must be the one the click's ask read: another account, or one that cannot be read,
-            // is refused here, before the target is looked up on anyone's behalf. The checks below then go by the account
-            // the ask verified.
-            if (!IsTheClicksAccount(validationAuthState.User, firstAsk.Operator))
-            { result = PermissionResult.Fail(RefusedAt(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep)); return; }
-            var clickAccount = firstAsk.Operator!;
+            // kd-88: the target check and the self-grant check share one directory-read credential fetch.
+            // The click's permission is asked again here, and the checks below go by the operator this ask returns, as read
+            // now - their group claims included, so a servicer grant is judged as it stands. Another account than the one the
+            // click's first ask read, an account that cannot be read, or a permission lost meanwhile is refused here, recorded
+            // with the refusal's own fields, before the target is looked up on anyone's behalf.
+            var recheck = await permission.AskOperatorAsync();
+            if (recheck.Refusal is { } refusedAtTheRecheck)
+            { result = PermissionResult.Fail(RefusedByTheAsk(refusedAtTheRecheck)); return; }
+            var clickAccount = recheck.Operator!;
             var validation = await Validator.ValidateTargetMailboxAsync(target, clickAccount, ServicerModuleId);
             servicedNote = validation.ServicedNote;
             var validationError = validation.Error;
@@ -732,12 +728,18 @@
             await using var stream = file.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024);
             // The re-authorised principal, so a servicer's CSV row is serviced exactly as their
             // single-target submit would be (pps-1).
-            var bulkAuthState = await AuthStateProvider.GetAuthenticationStateAsync();
-            // As the single change's: another account than the one the run's ask read, or one that cannot be read, is
-            // refused before the file is handed over; the rows are checked as the account the ask verified.
-            if (!IsTheClicksAccount(bulkAuthState.User, firstAsk.Operator))
-            { result = PermissionResult.Fail(RefusedAt(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep)); return; }
-            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, currentUser, Audit, Email, ipAddress, ticket, firstAsk.Operator!, permission);
+            // As the single change's: the run's permission asked again, refusing another account, one that cannot be read or
+            // a permission lost meanwhile before the file is handed over; the rows are checked as the operator it returns.
+            var recheck = await permission.AskOperatorAsync();
+            if (recheck.Refusal is { } refusedAtTheRecheck)
+            {
+                result = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(refusedAtTheRecheck.Message,
+                    () => Audit.LogCalendarPermission(currentUser, ipAddress, isSet ? "BulkSetCalendar" : "BulkRemoveCalendar", "Bulk", file.Name,
+                        "Multiple", false, ticket, errorDetail: refusedAtTheRecheck.Recorded, extra: refusedAtTheRecheck.Extra()),
+                    Logger, "Bulk", SelfGrantRefusalRecord.RefusedChangeRecord));
+                return;
+            }
+            var bulk = await CalendarService.ProcessCalendarPermissionsCsvAsync(stream, isSet, Validator, currentUser, Audit, Email, ipAddress, ticket, recheck.Operator!, permission);
             bulkResult = bulk;
             completedBulk = bulk;
 
@@ -853,19 +855,20 @@
             // the protection check immediately before the write regardless (pps-1). It also
             // produces the serviced note this path had no way to audit.
             using var directoryRead = DirectoryReadOperation.Begin();
-            var onPremAuthState = await AuthStateProvider.GetAuthenticationStateAsync(); // kd-88: the re-checks share one directory-read credential fetch
-            // As the single change's: another account than the one this click's ask read, or one that cannot be read, is
-            // refused - recorded as that ask's refusal is - before the target is looked up again.
-            if (!IsTheClicksAccount(onPremAuthState.User, firstAsk.Operator))
+            // kd-88: the re-checks share one directory-read credential fetch.
+            // As the single change's: the click's permission asked again, refusing another account, one that cannot be read
+            // or a permission lost meanwhile - recorded with the refusal's own fields - before the target is looked up
+            // again; the checks below go by the operator it returns, as read now.
+            var recheck = await permission.AskOperatorAsync();
+            if (recheck.Refusal is { } refusedAtTheRecheck)
             {
-                var changed = new WriteRefusal(AuthorizationRecheck.AccountChanged, WriteRefusal.AccountChangedStep);
-                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(changed.Message,
+                result = outcome = PermissionResult.Fail(SelfGrantRefusalRecord.Banner(refusedAtTheRecheck.Message,
                     () => Audit.LogCalendarPermission(currentUser, clientIpAddress, action, target, user, level, false, ticket,
-                        errorDetail: changed.Recorded),
+                        errorDetail: refusedAtTheRecheck.Recorded, extra: refusedAtTheRecheck.Extra()),
                     Logger, target, SelfGrantRefusalRecord.RefusedChangeRecord));
                 return;
             }
-            var clickAccount = firstAsk.Operator!;
+            var clickAccount = recheck.Operator!;
             var onPremValidation = await Validator.ValidateTargetMailboxAsync(
                 target, clickAccount, ServicerModuleId);
             if (onPremValidation.Error is not null)

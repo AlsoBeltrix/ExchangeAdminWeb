@@ -203,7 +203,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.11",
+            Version = "1.9.12",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -225,7 +225,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.11",
+            Version = "1.5.12",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -246,7 +246,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.27.27",
+            Version = "1.27.28",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -351,7 +351,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.7",
+            Version = "1.2.8",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -440,7 +440,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.32",
+            Version = "1.4.33",
             MainPermission = new(
                 "Access",
                 "Comms10k",

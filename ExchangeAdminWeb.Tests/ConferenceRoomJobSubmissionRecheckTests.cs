@@ -37,6 +37,8 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
     private readonly RecheckBeforeWriteHarness _r = new();
     private readonly BulkJobRepository _repository;
     private readonly BulkJobService _queue;
+    // Logs nothing unless a test arms it (JobChangedReportingFault).
+    private readonly JobChangedReportingFault _queueLog = new();
     private readonly CircuitRevocation _revocation = new();
     private Page? _page;
 
@@ -46,7 +48,7 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         new JobStoreMigrator(factory).Migrate();
         _repository = new BulkJobRepository(factory);
         _queue = new BulkJobService(null!, _repository, new BulkJobProcessorRegistry([]), new StubJobAuthorization(), new ConfigurationBuilder().Build(),
-            NullLogger<BulkJobService>.Instance);
+            _queueLog);
         // The job is only queued: no runner starts it.
         typeof(BulkJobService).GetField("_pumpRunning", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_queue, true);
     }
@@ -136,6 +138,26 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         Assert.Equal([JobAuthorizationStores.GroupSid], snapshot.AuthorizedGroups);
         Assert.Null(_stores.Authorization.Check(job));
         Assert.True(Banner().Success, Banner().Message);
+        Assert.Empty(_r.AuditRows());
+    }
+
+    // The job is queued, and the queue's change event then fails twice over: a subscriber throws and the queue's log of it
+    // throws too. The fault enters inside the queue's Enqueue, after the job's row is committed. The submission is the
+    // queued one - its banner a success, the file consumed so Apply is not offered again - and no failed row is filed.
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task AChangeEventWhoseReportingThrowsAfterTheJobIsQueued_LeavesTheSubmissionQueued(string apply)
+    {
+        _queueLog.Arm(_queue);
+
+        await Submit(apply);
+
+        Assert.Equal(1, _queueLog.Reported);
+        Assert.Single(_repository.GetActive());
+        Assert.True(Banner().Success, Banner().Message);
+        Assert.Contains("as a background job", RenderedText(), StringComparison.Ordinal);
+        Assert.True((bool)typeof(Page).GetField(apply == "ApplyFinderCsv" ? "finderApplied" : "typeApplied",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_page)!);
         Assert.Empty(_r.AuditRows());
     }
 
