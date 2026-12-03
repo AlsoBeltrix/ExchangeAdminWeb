@@ -1259,8 +1259,8 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
     [MemberData(nameof(EveryModuleAndDirection))]
     public async Task ThePage_AsksItsModulesPermission_BeforeEachRow_OnEitherSide_AndOneWithdrawnMidRunRefusesTheRest(bool mailbox, bool grant)
     {
-        // Held for the run's own check and the first row's two asks, then withdrawn.
-        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, (policy, before) => policy == ModulePolicy(mailbox) && before < 3,
+        // Held for the run's own two checks and the first row's two asks, then withdrawn.
+        var (bulk, banner, asked) = await ProcessBulkOnThePage(mailbox, grant, (policy, before) => policy == ModulePolicy(mailbox) && before < 4,
             Csv(mailbox, OnPremBox, CloudBox, OtherOnPremBox));
 
         Assert.Null(banner);
@@ -1270,9 +1270,10 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Contains(OnPremGuid.ToString("D"), ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo(Write(mailbox, grant))), "Identity")!.ToString(),
             StringComparison.Ordinal); // the first row's write alone
 
-        // The run's own check, then the module's policy for the first row - as it is routed and before its command - and for
-        // the row it refused - asked by the page of its own authorization service - and nothing after the refusal.
-        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
+        // The run's own two checks - at the click and before the file is handed over - then the module's policy for the first
+        // row - as it is routed and before its command - and for the row it refused - asked by the page of its own
+        // authorization service - and nothing after the refusal.
+        Assert.Equal([ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox), ModulePolicy(mailbox)], asked);
     }
 
     [Theory]
@@ -1285,7 +1286,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
         Assert.Single(OnPremWrites());
         Assert.Single(Rows(Action(mailbox, grant, onPrem: true)));
         Assert.Equal(2, _h.CallsTo(Write(mailbox, grant)).Count); // one per side
-        Assert.Equal(Enumerable.Repeat(ModulePolicy(mailbox), 5), asked); // the run's check, and each row as routed and before its command
+        Assert.Equal(Enumerable.Repeat(ModulePolicy(mailbox), 6), asked); // the run's two checks, and each row as routed and before its command
     }
 
     [Theory]
@@ -1361,7 +1362,7 @@ public sealed class PermissionCsvRowsByLocationTests : IDisposable
 
         var bulk = page[page.IndexOf("private async Task ProcessBulk()", StringComparison.Ordinal)..];
         bulk = bulk[..bulk.IndexOf("private async Task ExecuteOnPrem()", StringComparison.Ordinal)];
-        Assert.Contains(", firstAsk.Operator!, permission);",
+        Assert.Contains(", recheck.Operator!, permission);",
             bulk, StringComparison.Ordinal);
 
         // One permission covers a mailbox on either side: no policy of its own is asked for an on-premises one.

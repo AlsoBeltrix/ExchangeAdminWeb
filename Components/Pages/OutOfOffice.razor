@@ -490,7 +490,8 @@
 
             // What the auto-reply write is allowed on, stated once. Every ask of it reads the operator afresh and
             // refuses when it throws, cannot read its store or does not answer. It is asked before the target check;
-            // again before the location and the state before are read; again before the service is called; and by the
+            // again once that check has answered, before its answer is shown and before the location and the state
+            // before are read; again before the service is called; and by the
             // service itself as the last thing awaited before the command is sent.
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an auto-reply write")
                 .Requiring("OutOfOffice", SelfGrantRefusalRecord.ReauthorizationDenied);
@@ -533,28 +534,14 @@
             // borrowing one of theirs would let a grant there authorise Out of Office changes to
             // protected principals - the per-module boundary is the containment for this whole design.
             //
-            // The principal is read here rather than reused from the ask above: the servicer decision
-            // must be made against the current token wherever it is asked.
-            var oofAuthState = await AuthStateProvider.GetAuthenticationStateAsync();
+            // The target is checked for the account the ask above verified, as that ask read it: never for a principal
+            // read again here, which may be another account the ask never saw.
             var protectedValidation = await Validator.ValidateTargetMailboxAsync(
-                target, oofAuthState.User, ServicerModuleId);
-            servicedNote = protectedValidation.ServicedNote;
-            var protectedError = protectedValidation.Error;
-            if (protectedError != null)
-            {
-                setResult = PermissionResult.Fail(protectedError);
-                try
-                {
-                    Audit.LogModuleAction(currentUser, clientIpAddress,
-                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, protectedError);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning(ex, "Failed to write audit log for OOF protected-user denial on {Target}", target);
-                }
-                return;
-            }
+                target, askBeforeTheLookup.Operator, ServicerModuleId);
 
+            // Asked again once the check has answered and before anything it found is shown or acted on: an account
+            // that may not change auto-replies now - another account signed in meanwhile, or a permission withdrawn -
+            // is refused, and is not told whether the mailbox is protected.
             activity.Step("checking your permission");
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted && firstAsk.Refusal.CouldNotBeMade)
@@ -573,6 +560,23 @@
             }
 
             currentUser = firstAsk.Operator?.Identity?.Name is { Length: > 0 } asked ? asked : currentUser; // the rows and the mails name the account this ask read
+
+            servicedNote = protectedValidation.ServicedNote;
+            var protectedError = protectedValidation.Error;
+            if (protectedError != null)
+            {
+                setResult = PermissionResult.Fail(protectedError);
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress,
+                        "OutOfOffice_Denied", "OutOfOffice", target, false, request.Ticket, protectedError);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Failed to write audit log for OOF protected-user denial on {Target}", target);
+                }
+                return;
+            }
 
             // What the protected-principal check found of the mailbox joins what the write is allowed on: a protected
             // mailbox is written only while the operator may service it, decided again at every later ask from the

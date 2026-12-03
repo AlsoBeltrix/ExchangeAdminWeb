@@ -82,8 +82,9 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal(AuthorizationRecheck.AccountChanged, row.GetProperty("error").GetString());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
-        if (handler != "ExecuteOnPrem")
-            Assert.Equal(WriteRefusal.AccountChangedStep, row.GetProperty("refusedAt").GetString());
+        // The refusal's own fields on every path, the on-premises confirmation's included: where it was refused, that
+        // nothing was attempted, and that it was found at a re-check after the click's first ask had passed.
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
     }
 
     /// <summary>The page for <paramref name="handler"/>, its form filled as the operator left it, the circuit switching accounts after its first read.</summary>
