@@ -1,6 +1,6 @@
 # Review without a second model family: blind Claude review, mutation testing, and a record of what each catches
 
-Status: In progress - slice 1 (the review rule and the comparison record) done 2026-11-12 on the owner's rulings ("yes", then "we'll keep the new claude review process"); slices 2 and 3 (Stryker) await owner approval. The review switch itself was
+Status: In progress - slice 1 (the review rule and the comparison record) done 2026-11-12 on the owner's rulings ("yes", then "we'll keep the new claude review process"); slices 2 and 3 (Stryker) were taken as a go by the owner's triage of 2026-11-13 (`.agents/decisions.md`, item 3: "the Stryker trial and, if it runs, the set-up"); slice 2, the trial, was started 2026-12-03 in a scratch worktree with nothing committed. The review switch itself was
 authorised by the owner ruling of 2026-11-12 in `.agents/decisions.md`; this plan adds the tooling and writes it down.
 Owner: Michael
 Last verified against code: `4c421115` / 2026-11-12
