@@ -1,5 +1,6 @@
 using ExchangeAdminWeb.Services;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ExchangeAdminWeb.Tests;
@@ -50,8 +51,91 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetUserMethodsAsync("someone@contoso.test"));
 
-        Assert.Equal("MFA Reset Graph credentials not available.", refusal.Message);
+        Assert.Equal(
+            "Cannot retrieve MFA Reset Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
+    }
+
+    public static TheoryData<string, string> ModulesAndCauses()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var module in new[] { "MfaReset", "RiskyUsers", "IntuneDevices", "ServiceHealth" })
+            foreach (var cause in new[] { "no secret id", "not returned", "incomplete" })
+                data.Add(module, cause);
+        return data;
+    }
+
+    // Each of the four says why it has no Graph client, in the words the other Graph modules use - the Secret ID that is
+    // not set and where to set it, the secret the vault did not return, the secret short of a field - and nothing of the
+    // secret's value. MFA Reset, whose page does not log the read's failure, logs the same sentence.
+    [Theory]
+    [MemberData(nameof(ModulesAndCauses))]
+    public async Task EachGraphModule_WithoutAClient_NamesTheCause(string module, string cause)
+    {
+        if (cause != "no secret id")
+            _h.SetGraphSecretId(module, "42");
+        if (cause == "incomplete")
+        {
+            _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
+            _h.Network.Secrets[42]["Client Secret"] = "";
+        }
+        var mfaLog = new WarningLog<MfaResetService>();
+        var name = module switch
+        {
+            "MfaReset" => "MFA Reset",
+            "RiskyUsers" => "Risky Users",
+            "IntuneDevices" => "Intune Devices",
+            _ => "Service Health",
+        };
+        Func<Task> read = module switch
+        {
+            "MfaReset" => () => new MfaResetService(mfaLog, _h.Factory).GetUserMethodsAsync("someone@contoso.test"),
+            "RiskyUsers" => () => new RiskyUsersService(_h.ModuleConfig, _h.Factory).GetRiskyUsersAsync(new RiskyUserFilter(null, null, null)),
+            "IntuneDevices" => () => new IntuneDeviceService(_h.ModuleConfig, _h.Factory).SearchDevicesAsync("laptop"),
+            _ => () => new ServiceHealthService(_h.Factory).GetStatusAsync(),
+        };
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(read);
+
+        Assert.Equal(cause switch
+        {
+            "no secret id" => $"{name} module is not configured. Set Graph App Delinea Secret ID in Module Config.",
+            "not returned" => $"Cannot retrieve {name} Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            _ => "Graph API credentials incomplete in Secret Server.",
+        }, refusal.Message);
+        Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.Message, StringComparison.Ordinal);
+        Assert.Empty(_h.Network.GraphRequests);
+        if (module == "MfaReset")
+            Assert.Contains(mfaLog.Warnings, warning => warning.Contains(refusal.Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task MfaReset_TheResetWithoutAClient_SaysTheCause_AndRemovesNothing()
+    {
+        var result = await new MfaResetService(NullLogger<MfaResetService>.Instance, _h.Factory)
+            .ResetAllMethodsAsync("someone@contoso.test", WriteAuthorityStandIn.Allowing());
+
+        Assert.False(result.Success);
+        Assert.Equal("Could not read MFA methods - nothing was reset. MFA Reset module is not configured. Set Graph App Delinea Secret ID in Module Config.",
+            result.Message);
+        Assert.Empty(_h.Network.GraphRequests);
+    }
+
+    /// <summary>The warnings a service logged, each as its rendered message.</summary>
+    private sealed class WarningLog<T> : ILogger<T>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
     }
 
     [Theory]
