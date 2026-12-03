@@ -652,6 +652,36 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Contains("the sign-out is still owed", await Drawn(page), StringComparison.Ordinal);
     }
 
+    // Sign out again for an account disabled on both sides, its cloud account re-enabled - or no longer readable - while the
+    // revoke's ask is held: the revoke is made and said as made, and the sign-out is not closed on a state read before it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(null)]
+    public async Task SignOutAgain_TheAccountReEnabledWhileTheRevokesAskIsHeld_LeavesTheSignOutOwed(bool? cloudNow)
+    {
+        _cloudEnabled = false;
+        _enabledOnPremises = false;
+        var service = Service();
+        var confirmed = await ConfirmedAsShown(service, Account);
+        var permission = EmergencyDisablePermission.Granting(atEachAsk: () =>
+        {
+            // Past the read of the account's state: the ask is the revoke's.
+            if (_graphRequests.Count > 0)
+                _cloudEnabled = cloudNow;
+        });
+
+        var signOut = await service.SignOutAgainAsync(Account, Ticket, Operator, "10.0.0.1", permission, confirmed);
+
+        Assert.Contains("POST revokeSignInSessions", _graphCalls);
+        Assert.True(signOut.SessionsRevoked);
+        Assert.Equal(SecondSignOutOutcome.SignedOutNowStillOwed, signOut.Outcome);
+        Assert.Contains("so the sign-out is STILL OWED", signOut.Message, StringComparison.Ordinal);
+        Assert.Contains(cloudNow is null ? "the cloud account could not be read" : "the cloud shows it enabled", signOut.Message, StringComparison.Ordinal);
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SignOutNow");
+        Assert.Single(AuditRows(_h.Root), row => Text(row, "action") == "EmergencyDisable_SecondSignOutOwed");
+        Assert.Equal("STILL OWED", Assert.Single(Mails(), mail => mail.Recipients.Contains(SecurityTeam, StringComparison.Ordinal)).Details["Second sign-out"]);
+    }
+
     // And when it holds, the revoke is sent.
     [Fact]
     public void SignOutAgain_ThePermissionHolds_TheRevokeIsSent()

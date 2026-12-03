@@ -328,6 +328,11 @@ public static class SecondSignOutText
     /// A revoke made while the cloud still shows the account enabled: made, and not the last one owed. Never
     /// "done".
     /// </summary>
+    /// <summary>A revoke made whose account, read again after it, is not as the plan found it: the sign-out stays owed.</summary>
+    public static string RevokedNotSettled(string upn, string why) =>
+        $"The sign-in sessions of {upn} were revoked, but read again after the revoke {why.Trim().TrimEnd('.')}, so the sign-out is STILL OWED: "
+        + $"once the account is disabled, use {Control} again.";
+
     public static string SignedOutNowStillOwed(string upn, bool synced) => synced
         ? $"{upn} is disabled on-premises and the cloud still shows it enabled. Its sign-in sessions were revoked now: {WhatARevokeDoes}. "
           + "A further sign-out is STILL OWED once the cloud shows the account disabled: until the next directory sync the cloud account stays enabled, and new sign-in may remain possible."
@@ -3856,6 +3861,20 @@ public class EmergencyDisableService
                     $"{plan.State} Its sessions were not revoked. {revokeResult.Detail} The sign-out is still owed.",
                     plan.MatchedByName)),
             };
+            // Done only on a state read after the revoke: the account the plan found disabled may have been re-enabled while
+            // the ask waited, and can then sign in again. Read again - the cloud object, and the on-premises account it has -
+            // and anything but disabled, or a read that cannot be made, leaves the revoke made and the sign-out STILL OWED.
+            if (revoke == RevokeOutcome.Revoked && outcome == SecondSignOutOutcome.Done)
+            {
+                stage = "ReadStateAfterTheRevoke";
+                if (await NotSettledAfterTheRevokeAsync(target, cloud, graphClient) is { } notSettled)
+                {
+                    outcome = SecondSignOutOutcome.SignedOutNowStillOwed;
+                    message = Said(SecondSignOutText.RevokedNotSettled(upn, notSettled), plan.MatchedByName);
+                }
+                stage = "RevokeEntraSessions";
+            }
+
             // A revoke of another object than the one a disable left this sign-out owed for settles nothing owed for that
             // one: it is never "done", and the row, the owed row and the notice say the first is STILL OWED.
             var owedElsewhere = revoke == RevokeOutcome.Revoked && owedFor is { } owed
@@ -4129,6 +4148,26 @@ public class EmergencyDisableService
             _logger.LogError(ex, "The on-premises state of {Upn} could not be read for the sign-out", target.UserPrincipalName);
             return (null, ex.Message, "ReadADState");
         }
+    }
+
+    /// <summary>
+    /// Why a revoke that the plan said settles the sign-out does not, as the account reads after it: the cloud object
+    /// enabled or not readable, or its on-premises account enabled or not readable. Null when both are still disabled.
+    /// </summary>
+    private async Task<string?> NotSettledAfterTheRevokeAsync(ResolvedDirectoryPrincipal target, CloudAccount cloud, GraphTokenClient graphClient)
+    {
+        var cloudNow = await ReadCloudObjectAsync(graphClient, cloud.ObjectId, target.UserPrincipalName);
+        if (cloudNow.Object is not { } read)
+            return $"the cloud account could not be read ({(cloudNow.Problem ?? "no answer").Trim().TrimEnd('.')})";
+        if (read.Account.Enabled)
+            return "the cloud shows it enabled";
+        if (!HasOnPremisesHalf(target))
+            return null;
+
+        var (state, notRead, _) = await ReadOnPremisesForSignOutAsync(target);
+        return state is null ? $"its on-premises account could not be read ({(notRead ?? "no answer").Trim().TrimEnd('.')})"
+            : state.Enabled ? "it is enabled on-premises"
+            : null;
     }
 
     /// <summary>Whether the account has an on-premises object the directory can be asked about: one it names by GUID or by distinguished name.</summary>

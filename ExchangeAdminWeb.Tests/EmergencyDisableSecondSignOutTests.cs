@@ -1664,7 +1664,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.Done, signOut.Outcome);
         Assert.EndsWith(MatchedAndIncluded, signOut.Message, StringComparison.Ordinal);
-        Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
+        // The revoke, then the read that the account is still disabled before the sign-out is said done.
+        Assert.Equal([$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"GET /v1.0/users/{CloudId}"], _graphPaths[^2..]);
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
         Assert.Equal("MatchedByName", Text(row, "cloudAccount"));
@@ -1966,7 +1967,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         SetField(page, "includeNameOnlyMatchInSignOut", true);
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        Assert.Equal($"POST /v1.0/users/{CloudId}/revokeSignInSessions", _graphPaths[^1]);
+        Assert.Equal([$"POST /v1.0/users/{CloudId}/revokeSignInSessions", $"GET /v1.0/users/{CloudId}"], _graphPaths[^2..]);
         Assert.True(Field<(bool success, string message)?>(page, "operationResult")!.Value.success);
     }
 
@@ -2718,10 +2719,12 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
             + "are invalidated; access already issued can remain usable until it expires. The sign-out is done.",
             result.Message);
         Assert.Equal(SecurityNotificationOutcome.Sent, result.Notification);
-        Assert.Equal(["GET user", "POST revokeSignInSessions"], _graphCalls);
+        // The read, the revoke, and the read that the account is still disabled before the sign-out is said done.
+        Assert.Equal(["GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
 
-        // "Done" is not the cloud's word alone: the on-premises account was read too, by its GUID, and is disabled.
-        Assert.Equal([$"Get-ADUser|{Account.ObjectGuid}"], _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
+        // "Done" is not the cloud's word alone: the on-premises account was read too, by its GUID, and is disabled - before
+        // the revoke and again after it.
+        Assert.Equal([$"Get-ADUser|{Account.ObjectGuid}", $"Get-ADUser|{Account.ObjectGuid}"], _directoryCalls.Where(call => call.StartsWith("Get-ADUser|", StringComparison.Ordinal)));
 
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
@@ -3957,7 +3960,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         RunWithChangeWhileSuspended(() => Call(page, "CheckSignOutAgain"), () => { });
         RunWithChangeWhileSuspended(() => Call(page, "SignOutAgain"), () => { });
 
-        Assert.Equal(["GET user", "GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
         Assert.Null(Field<string>(page, "signOutPlan"));
         Assert.True(Field<(bool success, string message)?>(page, "operationResult")!.Value.success);
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(Assert.Single(AuditRows(_h.Root)), "action"));
@@ -4305,7 +4308,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         // One run's asks: the page's, the service's at the protection check, and - for the confirmed run - the revoke's.
         Assert.Equal(handler == "SignOutAgain" ? 3 : 2, _authorization.ReceivedCalls().Count());
-        string[] sent = handler == "SignOutAgain" ? ["GET user", "POST revokeSignInSessions"] : ["GET user"];
+        string[] sent = handler == "SignOutAgain" ? ["GET user", "POST revokeSignInSessions", "GET user"] : ["GET user"];
         Assert.Equal(sent, _graphCalls);
     }
 
@@ -4359,7 +4362,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.AwaitingConfirmation, check.Outcome);
         Assert.True(result.Done);
-        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
 
         var row = Assert.Single(AuditRows(_h.Root));
         Assert.Equal("EmergencyDisable_SecondSignOut", Text(row, "action"));
@@ -4374,7 +4377,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
 
         Assert.Equal(SecondSignOutOutcome.Refused, refused.Outcome);
         Assert.Equal("Target is a protected principal: listed as a protected user", refused.Message);
-        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions"], _graphCalls);
+        Assert.Equal(["GET user", "GET user", "POST revokeSignInSessions", "GET user"], _graphCalls);
     }
 
     private const string WhenToSignOutAgain =
