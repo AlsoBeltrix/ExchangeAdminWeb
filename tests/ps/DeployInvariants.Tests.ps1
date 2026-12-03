@@ -645,6 +645,44 @@ Describe 'deploy.ps1' {
             Should -BeGreaterOrEqual $invocations.Count
     }
 
+    It 'normalises -PublishPath once, before its first use, so the staging folder is always a sibling of the site folder' {
+        # The script-level statements that assign $PublishPath, run as the script runs them.
+        $assignments = @($s.Ast.EndBlock.Statements | Where-Object {
+                $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$PublishPath'
+            })
+        $assignments.Count | Should -Be 1
+        $firstUse = @($s.Ast.EndBlock.Statements | Where-Object {
+                -not [object]::ReferenceEquals($_, $assignments[0]) -and
+                -not ($_ -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and
+                $_.Find({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -eq 'PublishPath' }, $true)
+            })[0]
+        $assignments[0].Extent.StartOffset | Should -BeLessThan $firstUse.Extent.StartOffset -Because 'every later use must see the one spelling'
+        foreach ($name in 'Write-Fail', 'ConvertTo-DeployFolderPath') {
+            . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
+        }
+        $normalise = [scriptblock]::Create($assignments[0].Extent.Text + '; $PublishPath')
+        $site = Join-Path $TestDrive 'site'
+        $stagingDerivations = @([regex]::Matches($s.Text, '(?m)^\s*\$\w*[Ss]tagingPath = "\$PublishPath\.staging\.\$timestamp"\r?$'))
+        $stagingDerivations.Count | Should -Be 2 -Because 'the plan and the real run derive the staging folder from the normalised $PublishPath'
+        Push-Location -LiteralPath $TestDrive
+        try {
+            foreach ($spelling in "$site\", "$site/", "$site\.", "$site\\", "$TestDrive\other\..\site\", 'site\.', '.\site') {
+                $PublishPath = $spelling
+                $normalised = & $normalise 6>$null
+                $normalised | Should -BeExactly $site -Because "'$spelling' names the site folder"
+                $staging = "$normalised.staging.20261203000000"
+                Split-Path -Parent $staging | Should -BeExactly $TestDrive -Because "the staging folder for '$spelling' must sit beside the site folder, not inside it"
+            }
+        } finally {
+            Pop-Location
+        }
+        $root = [System.IO.Path]::GetPathRoot($TestDrive)
+        $PublishPath = $root
+        { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
+        $PublishPath = "$root."
+        { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
+    }
+
     It 'fails on dotnet publish errors' {
         $s.Text | Should -Match 'dotnet publish failed'
     }

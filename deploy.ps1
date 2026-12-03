@@ -104,6 +104,26 @@ function Write-PlanRefusal {
     }
 }
 
+function ConvertTo-DeployFolderPath {
+    # The site folder as one absolute spelling: resolved against PowerShell's current location (a
+    # relative path), made absolute with its dot segments removed, and without trailing separators.
+    # The staging folder is "<site folder>.staging.<timestamp>", a sibling only when the site folder is
+    # spelled this way: "D:\site\." or "D:\site\" would put it inside the site folder, where the mirror
+    # purges it while copying from it. A drive root has nothing beside it, so it is refused.
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { Write-Fail "-PublishPath is required. Nothing was deployed." }
+    try {
+        $full = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    } catch {
+        Write-Fail "-PublishPath '$Path' cannot be resolved to a folder ($($_.Exception.Message)). Nothing was deployed."
+    }
+    $folder = $full.TrimEnd('\', '/')
+    if ($folder -eq [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')) {
+        Write-Fail "-PublishPath '$Path' is a drive root ($full). The staging folder is made beside the site folder, and a drive root has nothing beside it. Nothing was deployed."
+    }
+    return $folder
+}
+
 # icacls is a native exe: $ErrorActionPreference = "Stop" does NOT catch its failures,
 # and "| Out-Null" discards the error text too, so a denied/failed grant printed nothing
 # and the next Write-Success falsely reported the ACL was set. Route every icacls call
@@ -352,7 +372,9 @@ Import-Module (Join-Path $PSScriptRoot 'tools\JobStateWarning.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'tools\AppPoolControl.psm1') -Force
 
 if (-not $PathBase) { $PathBase = "/$AppAlias" }
-$PublishPath = $PublishPath.TrimEnd('\', '/')
+# One spelling of the site folder for every later use: the staging folder made beside it, the folder
+# comparisons, the mirror's target.
+$PublishPath = ConvertTo-DeployFolderPath -Path $PublishPath
 
 # --- Detect mode ---
 
