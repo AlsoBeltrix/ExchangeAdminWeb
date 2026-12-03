@@ -425,6 +425,35 @@ public sealed class MailboxPermissionSendAsOnPremMailboxTests : IDisposable
             ? $"No change: {user} already had FullAccess on {Typed} (Exchange reported nothing to grant)."
             : $"No change: {user} did not have FullAccess on {Typed} (Exchange reported nothing to remove).",
             MailboxPermissionService.SaidAsChanged(result, user, Typed, grant).Message);
+        Assert.Equal($"No change was made: FullAccess was {(grant ? "already in place" : "already absent")}.",
+            MailboxPermissionService.AdminMailChanges(result, grant));
+    }
+
+    // Full Access answered as changing nothing, Send As changed: the administrators' mail names each, in its Changes row.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeWithOneRightChangedAndOneAlreadyAsAsked_MailsTheAdministratorsWhichIsWhich(bool grant)
+    {
+        _h.AddMailbox(Primary, Mailbox);
+        _h.Warnings[grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"] = grant
+            ? "The appropriate access control entry is already present on the object."
+            : "Can't remove the access control entry on the object because the ACE isn't present.";
+
+        var result = await Change(new Service(_h), grant, NotSynced(), null, fullAccess: true, user: TypedTrustee,
+            onPremGrantee: OnPremGrantee.Bound(GranteeAccount));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(["FullAccess"], result.UnchangedRights);
+        Assert.Equal(["SendAs"], result.ChangedRights);
+        var said = $"Changed: SendAs. Not changed, {(grant ? "already in place" : "already absent")}: FullAccess.";
+        Assert.Equal(said, MailboxPermissionService.AdminMailChanges(result, grant));
+        Assert.Equal(said, PermissionChangeNotifier.AdminMailRows(Typed, TypedTrustee, "FullAccess+SendAs", MailboxPermissionService.AdminMailChanges(result, grant))["Changes"]);
+
+        // A change that changed every right it named, or that failed, has no such row.
+        Assert.Null(MailboxPermissionService.AdminMailChanges(PermissionResult.Ok(), grant));
+        Assert.Null(MailboxPermissionService.AdminMailChanges(PermissionResult.Fail("refused"), grant));
+        Assert.False(PermissionChangeNotifier.AdminMailRows(Typed, TypedTrustee, "FullAccess", null).ContainsKey("Changes"));
     }
 
     [Fact]

@@ -2205,6 +2205,34 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
         Assert.Contains("<tr><td>Error</td><td style=\"color: red;\">the &lt;banner&gt;</td></tr>", body, StringComparison.Ordinal);
     }
 
+    // A Full Access change Exchange answered as changing nothing - already in place, or already absent - is a success
+    // whose mail says no change was made, on both the cloud and the on-premises change; the page says "No change".
+    [Theory]
+    [InlineData("cloud", true)]
+    [InlineData("cloud", false)]
+    [InlineData("onprem", true)]
+    [InlineData("onprem", false)]
+    public async Task TheAdministratorsMail_OfAMailboxChangeThatChangedNothing_SaysNoChangeWasMade(string caller, bool grant)
+    {
+        _h.Warnings[grant ? "Add-MailboxPermission" : "Remove-MailboxPermission"] = grant
+            ? "The appropriate access control entry is already present on the object."
+            : "Can't remove the access control entry on the object because the ACE isn't present.";
+        var email = EmailWhere(null);
+
+        var (result, _) = caller == "cloud"
+            ? await Submit(MailboxPage, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, grantee: Other, email: email, removal: !grant)
+            : await ConfirmOnPrem(MailboxPage, Other, ExchangeNamesTheAliasAsTheOperator(), _h.Audit, email, removal: !grant);
+
+        Assert.True(result.Success, result.Message);
+        Assert.StartsWith("No change:", result.Message, StringComparison.Ordinal);
+        var said = $"No change was made: FullAccess was {(grant ? "already in place" : "already absent")}.";
+        var mail = Assert.Single(email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments();
+        Assert.Equal(said, ((IReadOnlyDictionary<string, string>)mail[5]!)["Changes"]);
+        var (subject, body) = Assert.Single(PermissionAdminMail.Sent(email));
+        Assert.Contains(" - SUCCESS - ", subject, StringComparison.Ordinal);
+        Assert.Contains($"<tr><td>Changes</td><td>{said}</td></tr>", body, StringComparison.Ordinal);
+    }
+
     // Only outcomes not known: NOT CONFIRMED under the action as it is. A right that failed beside one not known: FAILED,
     // the action marked so the mail still says part of it may have been made.
     [Fact]

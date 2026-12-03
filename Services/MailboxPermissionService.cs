@@ -1243,6 +1243,22 @@ public class MailboxPermissionService : ExchangeServiceBase
             : rights;
 
     /// <summary>
+    /// What a single change's administrator mail says, in its Changes row, when Exchange answered a right of a change that
+    /// succeeded as already as asked: that no change was made when that is every right, otherwise which rights were
+    /// changed and which were already so. Null for every other result - the mail's status and rights say it all.
+    /// </summary>
+    internal static string? AdminMailChanges(PermissionResult result, bool grant)
+    {
+        if (!result.Success || result.UnchangedRights is not { Count: > 0 } unchanged)
+            return null;
+        var already = grant ? "already in place" : "already absent";
+        var changed = result.ChangedRights;
+        return changed.Count == 0
+            ? $"No change was made: {string.Join(", ", unchanged)} {(unchanged.Count == 1 ? "was" : "were")} {already}."
+            : $"Changed: {string.Join(", ", changed)}. Not changed, {already}: {string.Join(", ", unchanged)}.";
+    }
+
+    /// <summary>
     /// What the administrators' mail says of a side found as asked after an error: the grantee and the owner are told
     /// nothing of it, and why.
     /// </summary>

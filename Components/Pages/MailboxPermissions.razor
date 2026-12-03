@@ -572,7 +572,7 @@
                     currentUser, ipAddress, mailAction,
                     opResult.Success, ticket,
                     PermissionChangeNotifier.AdminMailRows(target, user,
-                        MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)),
+                        MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide), MailboxPermissionService.AdminMailChanges(opResult, isAdd)),
                     opResult.Success ? null : opResult.Message, outcomeUnknown: notKnown);
                 }
                 catch (Exception notifyEx)
@@ -975,7 +975,7 @@
                 currentUser, clientIpAddress, opResult.Unconfirmed ? mailAction : isPartial ? $"{action}_PARTIAL" : action,
                 opResult.Success, ticket,
                 PermissionChangeNotifier.AdminMailRows(target, user,
-                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)),
+                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide), MailboxPermissionService.AdminMailChanges(opResult, isAdd)),
                 opResult.Success ? null : opResult.Message, outcomeUnknown: notKnown);
             }
             catch (Exception notifyEx)

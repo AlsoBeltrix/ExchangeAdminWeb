@@ -3290,7 +3290,8 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
   Succeeded; Out of Office: Mailbox). Mailbox and Calendar Permissions send Target Mailbox, Affected User and Permission
   Type (for a CSV run: "Bulk Operation", the file and its row count). A change or run whose only outcomes not done are
   not known is sent under NOT CONFIRMED with its own action; one with a failure beside them is sent under FAILED as
-  `<action>_UNCONFIRMED`
+  `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a right as already as asked carries a
+  Changes row: "No change was made" when that is every right, otherwise which rights were changed and which were not
 
 **User Notifications (optional):**
 - Set `NotifyUsersOnPermissionGrant: true` to enable

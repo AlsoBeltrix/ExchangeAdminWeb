@@ -40,16 +40,22 @@ public static class PermissionChangeNotifier
 
     /// <summary>
     /// The rows a permission change's administrator notification carries beside its action and status: the mailbox or
-    /// calendar, the user whose access it is, and the permission - for a CSV run, the file and its row count.
+    /// calendar, the user whose access it is, and the permission - for a CSV run, the file and its row count - and, when
+    /// given, <paramref name="changes"/>: which rights were changed and which were already as asked.
     /// </summary>
     public static IReadOnlyDictionary<string, string> AdminMailRows(string targetMailbox, string affectedUser,
-        string permissionType) =>
-        new Dictionary<string, string>
+        string permissionType, string? changes = null)
+    {
+        var rows = new Dictionary<string, string>
         {
             ["Target Mailbox"] = targetMailbox,
             ["Affected User"] = affectedUser,
             ["Permission Type"] = permissionType,
         };
+        if (changes is not null)
+            rows["Changes"] = changes;
+        return rows;
+    }
 
     /// <summary>
     /// aud-a70 (15). The administrator notification of a single change its handler's catch files Undetermined - a write that
