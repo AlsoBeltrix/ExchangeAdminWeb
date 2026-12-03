@@ -81,6 +81,32 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         AssertRefused(page, TraceDenied, TraceDenied);
     }
 
+    // The circuit carries another account at the click than the page was opened with, and the submission's first ask
+    // refuses it: the refusal row names that account, not the page's; one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var page = OpenedPage();
+        if (readNoAccount)
+        {
+            _current = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\asmith")], "Negotiate"));
+        }
+        else
+        {
+            _current = Operator(JobAuthorizationStores.GroupSid, "EXAMPLE\\asmith", OtherAccountSid);
+            _stores.Allow(Search, OtherSid);
+        }
+
+        await Submit(page);
+
+        Assert.Empty(_repository.GetActive());
+        var row = Assert.Single(AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(readNoAccount ? "Unknown" : "asmith", Text(row, "user"));
+    }
+
     // The circuit is revoked after the page opened - its principal replaced, as the membership revalidation does - and
     // the page-load principal it kept still holds everything: the submission reads the operator afresh and is refused.
     [Fact]

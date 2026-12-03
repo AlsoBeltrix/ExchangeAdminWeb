@@ -1448,7 +1448,8 @@
             if (!firstAsk.Granted)
             {
                 detailActionError = firstAsk.Refusal.Message;
-                Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
+                // Recorded under the account this ask read, not the one that opened the page.
+                Audit.LogLookupAction(firstAsk.AccountRead ?? "Unknown", clientIpAddress, "MessageTrace_DetailEmailJob", target, false, firstAsk.Refusal.Recorded,
                     ticket, firstAsk.Refusal.Extra());
                 return;
             }
