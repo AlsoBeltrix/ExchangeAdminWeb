@@ -2832,6 +2832,23 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   report export still queue; on Bulk Jobs, cancel and remove a job, then again after the AdminBulkJobs grant
   is removed (the banner, the job untouched, a refusal row); Splunk searches on `refusedAt=*` still find the
   Event Log undo's and Migration's ticket refusal rows (their field ORDER changed).
+  (el) PACKAGE X's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 7 HIGH / 4 MEDIUM / 3 LOW, write pass 2
+  HIGH / 2 MEDIUM / 1 LOW; verbatim `.agents/review/queue-x-codex-2026-12-03.md`). MASTER 2.37.74 CARRIES THESE
+  UNTIL THE REPAIR MERGES - AD Group Management, Conference Rooms, Migration and the directory pickers are not
+  ready for the dev deployment before it does. THE FOREST-WIDE CATALOG SEARCHES ARE BEING TAKEN BACK OUT
+  (go-item 20 stays owed, to be redone on a plan that hardens each consumer first): with them an excluded
+  mailbox in another tree is judged eligible for migration, a nesting cycle across trees passes, a
+  `DOMAIN\name` protected-user entry stores a namesake from another tree, a room is added to an unrelated
+  group carrying the list's address, and two same-named groups show identical rows. REPAIRED FORWARD by the
+  same agent (one Opus, branch `fix/queue-x-repairs`, worktree `qxr`, `brief-qx-repairs.md`, nine items): the
+  bulk add carries the previewed member's objectGUID; Conference Rooms writes to the group its preflight
+  bound; an on-premises room-list add whose read-back fails is outcome unknown; AD Group Management does not
+  claim, or notify, a change its own write did not make; the name-based group resolver stops on ambiguity;
+  Migration re-reads the browser's zone at staging and at confirmation; README's "search that misses nothing";
+  three tests. GIVEN TO PACKAGE Z's AGENT (it is in `Comms10k.razor`): a job control whose page is left during
+  the final ask deletes the job and skips its audit row; the ordinary denial's audit error text; one
+  source-position test. QUEUED AS ITS OWN PIECE (found three times now): a click refused at its first ask is
+  recorded under the account that opened the page (the shared piece returns no operator on a refusal).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
