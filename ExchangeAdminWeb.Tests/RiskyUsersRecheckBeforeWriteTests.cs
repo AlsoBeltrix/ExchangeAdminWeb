@@ -55,6 +55,75 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- every row and mail of a remediation names the account its first ask read, with that account's address -------
+
+    // The page opened under one account and the dismissal clicked under another, who is allowed: the row and the mail name
+    // the account that clicked.
+    [Fact]
+    public async Task AnAllowedDismissal_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        var page = PageWithATicket();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Contains(Dismiss, _h.Graph.Requests);
+        Assert.NotEmpty(_h.AdminNotices());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the row, allowed or refused, carries the address
+    // of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ADismissalWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        var page = PageWithATicket();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Equal(allowed, _h.Graph.Requests.Contains(Dismiss));
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // A later ask of the same click refuses after the circuit came to hold yet another account: the refusal is recorded
+    // under the account that clicked, with its address.
+    [Fact]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked()
+    {
+        var page = PageWithATicket();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        _h.DuringTheProtectionCheck = () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        AssertRefusalRow(Assert.Single(_h.AuditRows()), "AccountChanged", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the dismissal completes as it would have, nothing escapes the
+    // handler, and its row and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_DismissesAsItWouldHave_AndNamesNoAccount()
+    {
+        var page = PageWithATicket();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Contains(Dismiss, _h.Graph.Requests);
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
     // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
     // afresh can see.
     [Theory]

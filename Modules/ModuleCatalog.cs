@@ -671,7 +671,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.18",
+            Version = "1.6.19",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",
