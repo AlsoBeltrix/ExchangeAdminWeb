@@ -3097,6 +3097,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   mirror succeeded and the settings file that was there is still a file; otherwise the pool left stopped;
   the verdict in words. ONE LAST Codex pass follows; a finding that stands as HIGH leaves the branch
   unmerged and puts the question to the owner (it would become item 6 of OPEN OWNER DECISIONS).
+  (ez) PACKAGE T, THE LAST PASS (branch tip ac01cbda, Pester 722; verbatim
+  `.agents/review/promotion-recovery-r3-codex-2026-12-03.md`): the reviewer finds the rollback's mechanism
+  SOUND - the exit-code check, the exclusions, when the pool is started, the successful path, retention -
+  and the tests real. Its eight findings are about what the script SAYS (two it labels HIGH: the verdict
+  "Prod has been restored from backup" after a rollback that deliberately leaves the settings files alone,
+  and a by-hand instruction that says "copy" where it must say "mirror"), one dry-run condition and one
+  test filter. Supervisor's triage: none stands as HIGH - nothing wrong is done on disk and the pool is not
+  started wrongly; they are repaired as wording by the same agent, verified by gates and guard proofs, NO
+  fourth pass. Then the supervisor gates the branch with master merged in and merges it. ONE BEHAVIOUR THE
+  OWNER SHOULD KNOW, following from "a deploy never overwrites runtime configuration": if prod's
+  `appsettings.json` is edited into something invalid while a promotion runs and the promotion then fails,
+  master put the older file back and prod came up; the branch leaves the edit, starts the pool, and says
+  that prod will not start until the file is corrected. NOT REPAIRED, recorded: robocopy may skip a settings
+  file of equal size and time (as on master); a robocopy that cannot be launched leaves the site stopped.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
