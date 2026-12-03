@@ -268,13 +268,28 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     /// the account's recorded answer and still usable under the rule, and the tab has not been handed a principal since.
     /// A tab whose last check had nothing to confirm is never fresh. Takes no allocation and waits for nothing.
     /// </summary>
-    internal bool IsFreshForActivity()
+    internal bool IsFreshForActivity() => FreshHandOver() is not null;
+
+    /// <summary>The hand-over the tab is fresh under, or null when it is not fresh (<see cref="IsFreshForActivity"/>).</summary>
+    internal object? FreshHandOver()
     {
         var fresh = Volatile.Read(ref _fresh);
         return fresh is not null
             && ReferenceEquals(fresh.Handed, Volatile.Read(ref _handed))
-            && ReferenceEquals(_accessCheck.UsableAnswerFor(fresh.UserSid), fresh.Answer);
+            && ReferenceEquals(_accessCheck.UsableAnswerFor(fresh.UserSid), fresh.Answer)
+                ? fresh.Handed
+                : null;
     }
+
+    /// <summary>
+    /// True while <paramref name="handOver"/> - the hand-over a confirmation was made under - is still the tab's and the tab
+    /// is open: what waited on that confirmation may still be released.
+    /// </summary>
+    internal bool StillHolds(object? handOver) =>
+        handOver is not null && ReferenceEquals(handOver, Volatile.Read(ref _handed)) && !IsClosed;
+
+    /// <summary>True once the tab is disposed.</summary>
+    internal bool IsClosed => _disposed.IsCancellationRequested;
 
     /// <summary>
     /// The check made for what the browser sends on an opened tab that is not fresh (<see cref="CircuitRevocationGate"/>):
@@ -290,10 +305,10 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     /// place of - a confirmation, a refusal or one that could not be made - counts for nothing, and the tab's current principal
     /// is checked instead.
     /// </remarks>
-    internal async Task<ActivityCheckOutcome> CheckForActivityAsync()
+    internal async Task<ActivityCheck> CheckForActivityAsync()
     {
         if (!_options.Enabled)
-            return ActivityCheckOutcome.Confirmed;
+            return new ActivityCheck(ActivityCheckOutcome.Confirmed, Volatile.Read(ref _handed));
 
         var cancellationToken = _disposed.Token;
         while (true)
@@ -354,7 +369,7 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                         Volatile.Write(ref _fresh, new Freshness(userSid, answer, handed!));
 
                     ClearNotice();
-                    return ActivityCheckOutcome.Confirmed;
+                    return new ActivityCheck(ActivityCheckOutcome.Confirmed, handed);
 
                 case AccessCheckOutcome.Refused:
                     Revoke(

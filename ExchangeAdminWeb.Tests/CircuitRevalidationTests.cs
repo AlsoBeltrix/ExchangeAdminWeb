@@ -1435,6 +1435,87 @@ public class CircuitRevalidationTests
         Assert.Equal(2, gate.ChecksStarted);
     }
 
+    // A tab whose answer has aged out, two activities held on its check, and something done - while the first of them runs on
+    // the confirmation - before one more activity arrives. Returns what ran once all three have been answered.
+    private static async Task<System.Collections.Concurrent.ConcurrentQueue<string>> DuringTheDrainAsync(
+        Harness h, Action<MembershipRevalidatingAuthenticationStateProvider> meanwhile)
+    {
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Func<CircuitInboundActivityContext, Task>? handler = null;
+        Task? late = null;
+        handler = Recording(gate, ran, () =>
+        {
+            if (ran.Count == 2 && late is null)
+            {
+                meanwhile(provider);
+                late = Send(handler!, "late");
+            }
+        });
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var waited = new[] { Send(handler, "a"), Send(handler, "b") };
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Task.WhenAll(waited).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.NotNull(late);
+        await late.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        return ran;
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityArrivingAfterARemovalWasRecordedDuringTheDrain_IsNotRunOnTheOldConfirmation()
+    {
+        using var h = new Harness();
+
+        // Another tab records that the account has left the group; then the tab sends one more thing.
+        var ran = await DuringTheDrainAsync(h, _ =>
+        {
+            h.Clock.Advance(TimeSpan.FromSeconds(1));
+            h.AccessCheck.Record(OperatorSid, Membership(enabled: true, DomainUsersSid), h.Clock.GetTimestamp());
+        });
+
+        // What waited on the confirmation ran; the late one was decided on its own, on the removal, and the session ended.
+        Assert.Equal(["first", "a", "b"], ran.ToArray());
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task APrincipalHandedOverDuringTheDrain_HasWhatIsLeftDecidedForIt_InOrder()
+    {
+        using var h = new Harness();
+
+        // The replacement holds a group the directory does not show it in.
+        var ran = await DuringTheDrainAsync(h, provider =>
+        {
+            h.DirectoryReturnsFor(OtherOperatorSid, enabled: true, DomainUsersSid);
+            SignIn(provider, OtherOperator(SectionGroupSid));
+        });
+
+        // The old confirmation released nothing after the hand-over: what was left, and the late one, were refused for it.
+        Assert.Equal(["first", "a"], ran.ToArray());
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal([SectionGroupSid], RemovedSids(audit));
+        Assert.Equal(OtherOperatorName, audit.GetProperty("target").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ATabClosedDuringTheDrain_RunsNothingMore()
+    {
+        using var h = new Harness();
+
+        var ran = await DuringTheDrainAsync(h, provider => ((IDisposable)provider).Dispose());
+
+        Assert.Equal(["first", "a"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Empty(h.AuditEvents());
+    }
+
     [Fact(Timeout = 20000)]
     public async Task OnAnEndedTab_EverythingIsDropped()
     {
