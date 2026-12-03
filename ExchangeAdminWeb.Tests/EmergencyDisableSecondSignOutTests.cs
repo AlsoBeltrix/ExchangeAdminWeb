@@ -163,6 +163,9 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
     // The cloud disable is in the tenant whatever Entra ID answers it, or no answer to it comes back at all; and
     // whether a read of the account after it is answered.
     private bool _cloudDisableIsMadeAllTheSame;
+
+    // The cloud disable's connection is never made: the request provably never left.
+    private bool _cloudDisableNeverConnects;
     private bool _cloudDisableConnectionDrops;
     private bool _cloudReadAfterTheDisableFails;
     private bool _cloudDisableWasSent;
@@ -4864,6 +4867,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         if (request.Method == HttpMethod.Patch)
         {
             _graphCalls.Add("PATCH user");
+            if (_cloudDisableNeverConnects)
+                throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection could be made.");
             _cloudDisableWasSent = true;
 
             // The tenant applies the value the PATCH carries - whatever it is - when the write lands.

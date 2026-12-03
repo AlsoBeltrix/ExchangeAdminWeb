@@ -527,6 +527,33 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         Assert.Contains(RecheckBeforeWriteHarness.OtherServicerGroup, held[1], StringComparison.Ordinal);
     }
 
+    // No directory write went out (their sessions could not be opened), the cloud disable's connection was never made, and
+    // the revoke's ask refuses: nothing reached either directory, so the run closes as one that wrote nothing - its closing
+    // row marked as attempting nothing, and no notice - not as a partial run.
+    [Fact]
+    public void AGraphWriteProvenNotSent_IsNotASendOfTheRun()
+    {
+        using var circuit = new RecheckBeforeWriteHarness();
+        _synced = false;
+        _writeSessionsCannotBeOpened = true;
+        _cloudDisableNeverConnects = true;
+        var page = PageOverACircuit(circuit);
+        _atStep = next =>
+        {
+            if (next == "RevokeEntraSessions")
+                Withdraw(circuit, Withdrawal.Denied);
+        };
+
+        RunWithChangeWhileSuspended(() => Call(page, "ExecuteDisable"), () => { });
+
+        Assert.Contains("PATCH user", _graphCalls);
+        Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
+        Assert.DoesNotContain(_directoryCalls, call => call.StartsWith("Set-", StringComparison.Ordinal));
+        var closing = ClosingRow();
+        Assert.False(closing.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Empty(Mails());
+    }
+
     // A protected account whose servicer entry cannot be read when the run asks: a check that could not be made, said and
     // recorded as that - never as the protected account's refusal - and nothing is written.
     [Fact]

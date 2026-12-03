@@ -3578,10 +3578,24 @@ public class EmergencyDisableService
             return new SentWrite<GraphWriteAttempt>(null, new GraphWriteAttempt(GraphWriteStage.NotSent, null, null, ex));
         }
 
-        var sent = await AuthorizationRecheck.SendAsync(run.Authority, _logger, write, () =>
+        // A send of the run only once it may have reached Graph: answered, or sent and not answered. One proven never to have
+        // left is not; one that throws is not known not to have left, and counts. An earlier send is never un-counted.
+        var sent = await AuthorizationRecheck.SendAsync(run.Authority, _logger, write, async () =>
         {
-            run.Went();
-            return request.AttemptAsync();
+            GraphWriteAttempt attempt;
+            try
+            {
+                attempt = await request.AttemptAsync();
+            }
+            catch
+            {
+                run.Went();
+                throw;
+            }
+
+            if (attempt.Stage != GraphWriteStage.NotSent)
+                run.Went();
+            return attempt;
         });
         return sent;
     }
