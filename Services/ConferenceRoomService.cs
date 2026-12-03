@@ -1736,7 +1736,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                           .AddParameter("Identity", calFolderPath)
                           .AddParameter("User", user)
                           .AddParameter("Confirm", false);
-                        var removal = SendWrite(ps, tracker, CalendarPermissionService.AnsweredNoPermissionEntry, recheck);
+                        var removal = SendWrite(ps, tracker, CalendarPermissionService.AnsweredNoPermissionEntry, recheck, sent);
                         if (removal.Answer == WriteAnswer.Taken)
                         {
                             removed++;
@@ -1765,9 +1765,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                                 continue;
                             }
 
-                            removalErrors.Add($"{user}: {Sentence(removal.Said)} " + (listedAgain is null
-                                ? "The folder could not be listed again, so whether the entry is gone is not known."
-                                : "Listed again, the folder still holds the entry."));
+                            // Not listed again, whether the entry is gone is not known: its own outcome, and the session
+                            // is not asked for the removals after it, as for one sent and not answered.
+                            if (listedAgain is null)
+                            {
+                                var notKnown = $"{Sentence(removal.Said)} The folder could not be listed again, so whether the entry is gone is not known.";
+                                removalErrors.Add($"{user}: {notKnown}");
+                                unansweredRemoval = (user, notKnown);
+                                break;
+                            }
+
+                            removalErrors.Add($"{user}: {Sentence(removal.Said)} Listed again, the folder still holds the entry.");
                             notRemoved++;
                             continue;
                         }
@@ -1843,7 +1851,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
             // The booking policy is what the rest of the apply configures a room for: refused, or sent and not answered,
             // the apply stops here.
-            var booking = SendWrite(ps, tracker, recheck: recheck);
+            var booking = SendWrite(ps, tracker, recheck: recheck, ledger: sent);
             if (booking.Answer != WriteAnswer.Taken)
             {
                 sent.Settle(BookingPolicy, booking.Answer);
@@ -1874,7 +1882,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 if (mailTip != null)
                     tagCommand.AddParameter("MailTip", mailTip);
                 tagCommand.AddParameter("ErrorAction", "Stop");
-                var tagAnswer = SendWrite(ps, tracker, recheck: recheck);
+                var tagAnswer = SendWrite(ps, tracker, recheck: recheck, ledger: sent);
 
                 var tagStage = mailTip != null ? TagAndMailTipStage : TagStage;
                 result.Steps.Add(tagAnswer.Answer == WriteAnswer.Taken
@@ -1919,7 +1927,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                       .AddParameter("Identity", room.Identity)
                       .AddParameter("MailTip", null)
                       .AddParameter("ErrorAction", "Stop");
-                    var clearing = SendWrite(ps, tracker, recheck: recheck);
+                    var clearing = SendWrite(ps, tracker, recheck: recheck, ledger: sent);
 
                     result.Steps.Add(clearing.Answer == WriteAnswer.Taken
                         ? new RoomOperationStep { Stage = MailTipStage, Success = true }
@@ -1947,7 +1955,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             sent.Begin(CalendarPermissions);
             _operationTrace?.Step("SetCalendarPermissions", backend: "EXO", command: "Set-MailboxFolderPermission", target: calFolderPath);
             var (permissionsSet, permissionsTotal, unansweredPermission, permissionsAlready, withheldPermission, permissionsRefused) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
-                arbiterEmail, arbiterEchoedAs, result, recheck);
+                arbiterEmail, arbiterEchoedAs, result, recheck, sent);
 
             // Step 7: ExecConfCoordinators for all non-CEO rooms
             if (roomType != RoomType.CEO)
@@ -1955,7 +1963,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 permissionsTotal++;
                 if (unansweredPermission is null && withheldPermission is null)
                 {
-                    var coordinators = SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result, recheck: recheck);
+                    var coordinators = SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result, recheck: recheck, ledger: sent);
                     if (coordinators.AlreadyInPlace is { } inPlace)
                         permissionsAlready.Add(inPlace);
                     else if (coordinators.Answer == WriteAnswer.Taken)
@@ -2009,7 +2017,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("Identity", room.Identity)
                   .AddParameter("TimeZone", timezone)
                   .AddParameter("ErrorAction", "Stop");
-                var zone = SendWrite(ps, tracker, recheck: recheck);
+                var zone = SendWrite(ps, tracker, recheck: recheck, ledger: sent);
                 if (zone.Answer != WriteAnswer.Taken)
                 {
                     sent.Settle(TimeZoneWrite, zone.Answer);
@@ -2024,7 +2032,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                   .AddParameter("WorkingHoursTimeZone", timezone)
                   .AddParameter("WorkDays", "None")
                   .AddParameter("ErrorAction", "Stop");
-                var hours = SendWrite(ps, tracker, recheck: recheck);
+                var hours = SendWrite(ps, tracker, recheck: recheck, ledger: sent);
                 if (hours.Answer != WriteAnswer.Taken)
                 {
                     sent.Settle(WorkingHoursWrite, hours.Answer);
@@ -2074,15 +2082,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
             // Stopped before Exchange Online took anything, and nothing sent is unanswered: a failure, in the error's own
             // words - with what Exchange Online answered is already in place, when anything is.
-            if (sent.Written.Count == 0 && sent.Unknown.Count == 0)
+            // Refused at the first write's ask, no write command having been sent: the refusal it is.
+            if (withheldBy is not null && !sent.AnyIssued)
             {
-                // Refused at the first write's ask, nothing having been written: the refusal it is.
-                if (withheldBy is not null)
-                {
-                    result.RecheckRefusal = withheldBy;
-                    result.Message = withheldBy.Message;
-                    return result;
-                }
+                result.RecheckRefusal = withheldBy;
+                result.Message = withheldBy.Message;
+                return result;
+            }
+            // A command was sent before the refusal, whatever it came to: the apply is recorded and told as one that
+            // sent it, never as a refusal that sent nothing.
+            result.WriteSent = sent.AnyIssued;
+            if (withheldBy is null && sent.Written.Count == 0 && sent.Unknown.Count == 0)
+            {
                 result.Message = sent.AlreadyInPlaceSaid is { } alreadyThere
                     ? $"{failure} {alreadyThere}{onPremises}"
                     : synced ? $"{failure}{onPremises}" : error;
@@ -2361,6 +2372,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>The write under way, when one is.</summary>
         public string? UnderWay { get; private set; }
 
+        /// <summary>
+        /// Whether any write command was handed to Exchange Online, whatever it came to - taken, refused, answered as
+        /// already in place, or not answered. False only for an apply that sent none.
+        /// </summary>
+        public bool AnyIssued { get; private set; }
+
+        public void Issued() => AnyIssued = true;
+
         public void Plan(string what) => _pending.Add(what);
 
         public void Begin(string what) => UnderWay = what;
@@ -2465,7 +2484,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <see cref="SentWrite.Named"/> - whatever else the failure shows. Null for a write that has none.
     /// </param>
     private static SentWrite SendWrite(PowerShell ps, ConnectionErrorTracker apply, Func<Exception, ConnectionErrorTracker, bool>? named = null,
-        CommandRecheck? recheck = null)
+        CommandRecheck? recheck = null, WriteLedger? ledger = null)
     {
         // The operator's permission, asked on this thread with the write built, immediately before it is sent: refused,
         // the write is not sent.
@@ -2474,6 +2493,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             ps.Commands.Clear();
             return new SentWrite(WriteAnswer.Withheld, WithheldBecause(recheck!.Refusal!), null);
         }
+
+        // Issued from here, whatever it comes to.
+        ledger?.Issued();
 
         var own = new ConnectionErrorTracker();
         try
@@ -3317,7 +3339,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private PermissionRun SetCalendarPermissionsForType(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, RoomType type, string site,
-        string arbiterEmail, IReadOnlyCollection<string> arbiterEchoedAs, RoomOperationResult result, CommandRecheck? recheck)
+        string arbiterEmail, IReadOnlyCollection<string> arbiterEchoedAs, RoomOperationResult result, CommandRecheck? recheck,
+        WriteLedger? ledger = null)
     {
         var permissions = CalendarPermissionsForType(type, site, arbiterEmail).ToList();
         var set = 0;
@@ -3326,7 +3349,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         foreach (var (user, accessRights) in permissions)
         {
             var permission = SetCalendarPermission(ps, tracker, calFolderPath, user, accessRights, result,
-                string.Equals(user, arbiterEmail, StringComparison.OrdinalIgnoreCase) ? arbiterEchoedAs : null, recheck);
+                string.Equals(user, arbiterEmail, StringComparison.OrdinalIgnoreCase) ? arbiterEchoedAs : null, recheck, ledger);
             if (permission.AlreadyInPlace is { } inPlace)
                 alreadyInPlace.Add(inPlace);
             else if (permission.Answer == WriteAnswer.Taken)
@@ -3353,7 +3376,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private static PermissionAnswer SetCalendarPermission(
         PowerShell ps, ConnectionErrorTracker tracker,
         string calFolderPath, string user, string accessRights,
-        RoomOperationResult result, IReadOnlyCollection<string>? echoedAs = null, CommandRecheck? recheck = null)
+        RoomOperationResult result, IReadOnlyCollection<string>? echoedAs = null, CommandRecheck? recheck = null,
+        WriteLedger? ledger = null)
     {
         var stage = $"Permission: {user} -> {accessRights}";
         ps.AddCommand("Set-MailboxFolderPermission")
@@ -3364,7 +3388,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         Func<Exception, ConnectionErrorTracker, bool> answeredNoEntry = echoedAs is { Count: > 0 }
             ? (failure, sentOn) => CalendarPermissionService.AnsweredNoPermissionEntry(failure, sentOn, echoedAs)
             : CalendarPermissionService.AnsweredNoPermissionEntry;
-        var set = SendWrite(ps, tracker, answeredNoEntry, recheck);
+        var set = SendWrite(ps, tracker, answeredNoEntry, recheck, ledger);
         if (set.Answer == WriteAnswer.Taken)
         {
             result.Steps.Add(new RoomOperationStep { Stage = stage, Success = true });
@@ -3413,7 +3437,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
           .AddParameter("AccessRights", accessRights)
           .AddParameter("User", user)
           .AddParameter("ErrorAction", "Stop");
-        var add = SendWrite(ps, tracker, recheck: recheck);
+        var add = SendWrite(ps, tracker, recheck: recheck, ledger: ledger);
         // An Add that did not grant the permission keeps both commands' words: its own, and the Set's answer it followed.
         var followed = $" It followed Set-MailboxFolderPermission, which answered: {Sentence(set.Said)}";
         if (add.Answer == WriteAnswer.Withheld)

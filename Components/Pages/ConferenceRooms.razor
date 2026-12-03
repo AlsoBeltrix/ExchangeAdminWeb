@@ -1558,8 +1558,9 @@
                     op.Complete(r.Success, r.Message);
 
                     // The operator's permission refused the first write at its ask: nothing was sent, and the row is the
-                    // refusal it is, mailed to no one. One refused after a write is the partial the rows record below.
-                    if (r.RecheckRefusal is { } refusedFirst && !r.Partial)
+                    // refusal it is, mailed to no one. One refused after a command was sent - whatever it came to - is
+                    // recorded and mailed below as what it is.
+                    if (r.RecheckRefusal is { } refusedFirst && !r.Partial && !r.WriteSent)
                     {
                         AuditPermissionRefusal("ConferenceRooms_SetType", email, ticket, refusedFirst);
                         return r;
@@ -1584,7 +1585,8 @@
                     // as that, on a row of its own, as Room Finder's City/State/Country are; and so is a mail tip.
                     await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow,
-                        mailTipConfirmed: r.OnPremMailTip is { State: RoomTypeOnPremState.ConfirmedInPlace } tipInPlace ? tipInPlace.Reason : null);
+                        mailTipConfirmed: r.OnPremMailTip is { State: RoomTypeOnPremState.ConfirmedInPlace } tipInPlace ? tipInPlace.Reason : null,
+                        outcomeUnknown: r.Undetermined);
                     return r;
                 });
         }

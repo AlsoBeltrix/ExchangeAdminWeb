@@ -1331,9 +1331,10 @@ Room mailbox metadata configuration and booking policy management.
   the job's owner and the authorization snapshot the job runner re-checks are those of the account that ask read, and a
   snapshot that cannot be read queues nothing. Each ask reads the app's own permission stores (module
   enabled, section access) and whether the session has been revoked; a removal from a directory group is detected by the
-  next successful session re-check (see Session Revalidation). A refusal before the first write sends nothing and is
-  recorded as a refusal (`refusedAt`, `foundAtRecheck`), mailed to no one; one after a write is the partial it is, naming
-  what was written and what was not attempted. An ask that could not be made says "Authorization could not be
+  next successful session re-check (see Session Revalidation). A refusal before the first write command sends nothing
+  and is recorded as a refusal (`refusedAt`, `foundAtRecheck`), mailed to no one; one after a command was sent - even one
+  Exchange refused or answered as already in place - is recorded and mailed as what it is, naming what was written, not
+  written and not attempted. An ask that could not be made says "Authorization could not be
   re-checked", never a denial. No protected-principal check applies to Conference Rooms.
 - **Where the room type tag is written.** Applying a type writes the booking policy, calendar permissions and time zone in
   Exchange Online, then the tag `RoomType:<type>` (Exchange's `CustomAttribute9`). Where the tag goes is decided per room
@@ -1482,7 +1483,9 @@ Room mailbox metadata configuration and booking policy management.
     Exchange Online answers with "no existing permission entry" is followed by listing the folder again: an entry the
     folder no longer holds is listed apart ("no calendar permission of <user> (<Exchange's words>)"), its step is not
     failed by it and the apply goes on; one the folder still holds is a removal that failed ("... Listed again, the
-    folder still holds the entry.") - a room is never told as rid of an earlier holder's entry on that answer alone.
+    folder still holds the entry."); a folder that cannot be listed again leaves the removal's outcome not known ("whether
+    the entry is gone is not known"), and the apply stops there as at a removal not answered, filed `Undetermined`. A room
+    is never told as rid of an earlier holder's entry on that answer alone.
     An `Add-MailboxFolderPermission` that Exchange Online refuses is read back: with the rights asked for in place the
     permission is listed apart ("the calendar permission of <user> (<Exchange's words>)") and its step, done, says
     "Add-MailboxFolderPermission was refused: ... Read back, the permission is in place: it is not counted as written

@@ -296,9 +296,14 @@ public class RoomOperationResult
     public string Message { get; set; } = "";
 
     // The operator's permission, asked again immediately before a write, refused it: that write and every one after it
-    // in the operation were not sent. Null when no ask refused. With nothing written before it (Partial false), the
-    // operation is the refusal it is: recorded as one, and mailed to no one.
+    // in the operation were not sent. Null when no ask refused. With nothing sent before it (Partial and WriteSent
+    // false), the operation is the refusal it is: recorded as one, and mailed to no one.
     public ExchangeAdminWeb.Services.WriteRefusal? RecheckRefusal { get; set; }
+
+    // A write command was sent to Exchange before the operation stopped, whatever it came to - refused, answered as
+    // already in place, or not answered included. With it set, a refusal at a later ask is not the refusal of an
+    // operation that sent nothing.
+    public bool WriteSent { get; set; }
 
     public List<RoomOperationStep> Steps { get; set; } = [];
     public bool AdAttributeFixRequired { get; set; }
