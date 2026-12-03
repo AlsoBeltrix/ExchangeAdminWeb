@@ -212,14 +212,18 @@
         !busy &&
         discoveryResult?.ImplicatedMachines.Count > 0 &&
         TicketGate.IsPresent(ticketNumber) &&
-        string.Equals(typedConfirmation, "LOG OFF", StringComparison.Ordinal);
+        ConfirmationTyped;
+
+    // The phrase typed in any case, spaces around it ignored - the rule Intune Devices' typed confirmation follows.
+    private bool ConfirmationTyped =>
+        string.Equals(typedConfirmation.Trim(), "LOG OFF", StringComparison.OrdinalIgnoreCase);
 
     private bool CanExecuteSweep =>
         !busy &&
         !string.IsNullOrWhiteSpace(sweepUsers) &&
         (!string.IsNullOrWhiteSpace(searchBase) || !string.IsNullOrWhiteSpace(extraComputers)) &&
         TicketGate.IsPresent(ticketNumber) &&
-        string.Equals(typedConfirmation, "LOG OFF", StringComparison.Ordinal);
+        ConfirmationTyped;
 
     protected override async Task OnInitializedAsync()
     {

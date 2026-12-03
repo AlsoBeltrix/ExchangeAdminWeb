@@ -2142,7 +2142,8 @@ implicated or scoped domain computers. Disabled by default; both permissions fai
 - Log selected accounts off the implicated source machines
 - Scoped sweep: log accounts off every machine in an OU/computer list (with a
   `MaxSweepTargets` cap and a WinRM fan-out throttle)
-- Dry-run by default; execution requires a ticket number and typed "LOG OFF" confirmation
+- Dry-run by default; execution requires a ticket number and typed "LOG OFF" confirmation (any case, spaces around it
+  ignored, as Intune Devices' typed confirmation)
 - An execute request asks the operator's `Access` and `Logoff` permission first, through the same shared permission
   the send asks again, then is checked for its ticket - all before any credential is fetched or directory read. The
   operation is bound to the signed-in account that first ask read: it is audited and mailed under that account, and
