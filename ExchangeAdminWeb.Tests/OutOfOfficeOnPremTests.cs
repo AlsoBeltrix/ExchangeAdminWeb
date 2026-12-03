@@ -1317,6 +1317,53 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Empty(email.ReceivedCalls());
     }
 
+    // A second account, without the permission, is signed in on the circuit once the first account's ask has passed: the
+    // protected mailbox is checked for the account that ask verified, and the ask made once the check has answered refuses
+    // the second account before the check's answer is shown - it is never told the mailbox is protected. The fault enters
+    // either after the first ask's answer (the harness's hook on the policy answer) or inside the target check, as the
+    // validator resolves the typed address through the stand-in Exchange.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherAccountSignedInBeforeOrDuringTheTargetCheck_IsRefused_AndNotToldTheMailboxIsProtected(bool duringTheCheck)
+    {
+        const string entraObject = "5e5e5e5e-0000-4000-8000-000000000001";
+        var account = _h.Forest.AddUser("onprem", upn: OnPremAddress, mail: OnPremAddress, proxies: ["SMTP:" + OnPremAddress]);
+        _h.GraphSids[entraObject] = account.Sid;
+        var exchange = Substitute.For<IIdentityResolver>();
+        exchange.ResolveRecipientAsync(Arg.Any<string>()).Returns((ResolvedRecipient?)null);
+        exchange.ResolveRecipientAsync(Typed).Returns(new ResolvedRecipient(OnPremAddress, entraObject, "MailUser", ExistsOnPrem: true, ExchangeGuid: OnPrem));
+        var (page, email, service) = BuildPage(OnPremAddress, OnPrem);
+        SetProperty(page, "Validator", _h.ProtectedValidator(exchange,
+            new ProtectedPrincipalConfig { Users = [OnPremAddress], UserIds = [$"{account.Sid}|{OnPremAddress}"] }));
+        void SignInTheSecondAccount()
+        {
+            _operatorNow = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, "CONTOSO\\second"), new Claim(ClaimTypes.PrimarySid, "S-1-5-21-1000-2000-3000-1999")], "test"));
+            _authorized = false;
+        }
+        if (duringTheCheck)
+            exchange.When(r => r.ResolveRecipientAsync(Typed)).Do(_ => SignInTheSecondAccount());
+        else
+            _afterAsk = ask => { if (ask == 1) SignInTheSecondAccount(); };
+
+        await SetOof(page);
+
+        var protectedAnswer = $"Access denied: {Typed} is protected and cannot be modified through this interface.";
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.NotEqual(protectedAnswer, shown.Message);
+        Assert.DoesNotContain("is protected", Rendered(page), StringComparison.Ordinal);
+        Assert.Equal(2, _asks);
+        var row = SingleRow("OutOfOffice_Denied");
+        Assert.NotEqual(protectedAnswer, row.GetProperty("error").GetString());
+        Assert.Equal(JsonValueKind.False, row.GetProperty("mutationAttempted").ValueKind);
+        Assert.Equal(0, service.Connects);
+        Assert.Empty(_h.CallsTo("Get-Mailbox"));
+        Assert.Empty(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Empty(email.ReceivedCalls());
+    }
+
     // On-premises Exchange holds the address as a remote mailbox - a cloud mailbox's on-premises record - and Exchange
     // Online does not answer to it: the location read says cloud, so its settings are asked of Exchange Online and
     // never read on-premises, and what Exchange Online answers is what is shown.

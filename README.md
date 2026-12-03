@@ -415,8 +415,9 @@ lives first, and reads or writes on that side.
   module's configuration unreadable, or the vault returning no credential for the ID - each in its own words. Nothing
   is written, and no other module's credential is used.
 - **Permission:** the one `OutOfOffice` permission covers both sides; there is no separate on-premises permission.
-  It is checked after the ticket check and before the protected-principal check, so an operator without it is not
-  told whether a mailbox is protected; again after that check, before the location is read; again before the write
+  It is checked after the ticket check and before the protected-principal check, which is made for the account that
+  check verified, so an operator without it is not told whether a mailbox is protected; again after that check,
+  before its answer is shown and before the location is read; again before the write
   is called; and by the write itself as the last step before the command is sent - in Exchange Online with its
   connection held, and again if the connection pool runs the write once more on a fresh connection; on-premises once
   the write's session is open. Each check reads the app's own access settings afresh (the module enabled, its section
