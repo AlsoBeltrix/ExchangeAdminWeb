@@ -898,7 +898,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.26",
+            Version = "1.7.27",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",

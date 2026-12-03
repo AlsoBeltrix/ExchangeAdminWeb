@@ -146,6 +146,30 @@ public sealed class AttributeEditorPageSaveAuditTests : IDisposable
         Assert.Empty(_h.Notices);
     }
 
+    // The page opened under another account and the save refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASaveRefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var alex = _h.Ad.AddAlex();
+        var page = PageShowing(alex, Title());
+        SetField(page, "currentUser", "EXAMPLE\\opened-the-page");
+        if (readNoAccount)
+            _operator = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\no-account-sid")], "TestAuth"));
+        else
+            _granted.Remove("ADAttributeEditor");
+
+        await ConfirmSave(page);
+
+        Assert.Empty(_h.Ad.Sets);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
+        Assert.Equal(WriteRefusal.AuthorizationStep, Text(record, "refusedAt"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(record, "user"));
+    }
+
     // Sweep item 41. The ticket was gated only by the Save button's markup, and SaveAsync has no ticket step: it is now checked
     // behind the button - presence by the shared rule, then ServiceNow where enabled - before the authorization re-check.
     [Theory]
