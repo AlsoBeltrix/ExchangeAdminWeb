@@ -107,8 +107,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             _h.SetGraphSecretId(module, "42");
         if (cause == "incomplete")
         {
+            // The secret keeps its client secret and lacks its tenant: the value is in the vault's answer, and must not
+            // reach the refusal or a log.
             _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
-            _h.Network.Secrets[42]["Client Secret"] = "";
+            _h.Network.Secrets[42].Remove("Tenant ID");
         }
         var mfaLog = new WarningLog<MfaResetService>();
         var name = module switch
@@ -136,11 +138,25 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             "unreadable" => Unreadable(name),
             _ => "Graph API credentials incomplete in Secret Server.",
         }, refusal.Message);
-        Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.ToString(), StringComparison.Ordinal);
+        Assert.All(mfaLog.Lines, line => Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, line, StringComparison.Ordinal));
+        Assert.All(LogFiles(), text => Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, text, StringComparison.Ordinal));
         Assert.Empty(_h.Network.GraphRequests);
         if (module == "MfaReset")
-            Assert.Contains(mfaLog.Warnings, warning => warning.Contains(refusal.Message, StringComparison.Ordinal));
+            Assert.Equal($"MFA Reset has no Graph client: {refusal.Message}", Assert.Single(mfaLog.Warnings));
     }
+
+    /// <summary>The text of every file the harness's logs wrote under its folder.</summary>
+    private IEnumerable<string> LogFiles() =>
+        Directory.EnumerateFiles(_h.Root, "*", SearchOption.AllDirectories)
+            .Where(path => !path.EndsWith(".db", StringComparison.OrdinalIgnoreCase) && !path.Contains(".db-", StringComparison.OrdinalIgnoreCase))
+            .Select(path =>
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            })
+            .ToList();
 
     [Fact]
     public async Task MfaReset_TheResetWithoutAClient_SaysTheCause_AndRemovesNothing()
@@ -183,10 +199,12 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             throw new FormatException("the stand-in logging provider failed");
     }
 
-    /// <summary>The warnings a service logged, each as its rendered message.</summary>
+    /// <summary>What a service logged: the warnings, each as its rendered message, and every line of any level with its exception.</summary>
     private sealed class WarningLog<T> : ILogger<T>
     {
         public List<string> Warnings { get; } = [];
+
+        public List<string> Lines { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -194,8 +212,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            var line = formatter(state, exception);
+            Lines.Add(exception is null ? line : $"{line} {exception}");
             if (logLevel == LogLevel.Warning)
-                Warnings.Add(formatter(state, exception));
+                Warnings.Add(line);
         }
     }
 
