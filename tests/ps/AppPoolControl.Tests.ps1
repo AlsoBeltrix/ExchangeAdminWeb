@@ -2308,6 +2308,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                     # later rewrite of the file shows.
                     Set-Content -LiteralPath $script:TProdSettings -Value $script:TEdit
                     (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc = [datetime]::new(2001, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+                    $script:TEditBytes = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($script:TProdSettings))
                 }
                 if ($script:TVanish) { Remove-Item -LiteralPath $script:TProdSettings -Force }
                 if ($script:TNoBackup) { Remove-Item -LiteralPath $backup -Recurse -Force }
@@ -2338,7 +2339,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             $script:TVanish = $SettingsVanish
             # Recorded by the script's preflight, before the lifted region.
             $settingsFileAtStart = -not $NoProdSettings; $null = $settingsFileAtStart
-            $script:TAfterMirror = $null; $script:TBeforeFailure = $null
+            $script:TAfterMirror = $null; $script:TBeforeFailure = $null; $script:TEditBytes = $null
             $script:settingsWriteAttempted = $false
             $Apply = $true; $ProdAppPoolName = 'Prod'
             $prodAppSettings = Join-Path $prod 'appsettings.json'; $devAppSettings = Join-Path $dev 'appsettings.json'
@@ -2368,6 +2369,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 OriginalBytes = [Convert]::ToBase64String($script:TOriginalBytes)
                 BeforeFailure = $script:TBeforeFailure
                 AfterMirror = $script:TAfterMirror
+                EditBytes = $script:TEditBytes
                 ProdSettings = $script:TProdSettings
                 Beside = @(Get-ChildItem -LiteralPath $prod -Force -File | Where-Object { $_.Name -ne 'appsettings.json' -and $_.Name -like 'appsettings*' }).Count
                 SettingsWrittenUtc = $(if (Test-Path -LiteralPath $script:TProdSettings) { (Get-Item -LiteralPath $script:TProdSettings).LastWriteTimeUtc } else { $null })
@@ -2386,12 +2388,15 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Binary | Should -BeExactly 'old build' -Because 'the rollback restores the binaries'
         $r.Added | Should -BeFalse -Because 'the rollback purges what only the new build has'
         $r.Settings | Should -BeExactly '{"v":"an administrator removed a group"}' -Because 'the promotion never changed appsettings.json, so the rollback must not put the backup''s older copy back'
+        $r.SettingsBytes | Should -BeExactly $r.EditBytes -Because 'byte for byte as the administrator left it'
     }
 
     It 'a settings step that writes and then fails is undone to the file as it was just before that step - an edit made after the backup included' {
         $r = Invoke-TPromotion -Settings 'failsAfterWrite' -EditSettingsAfterBackup '{"v":"an administrator removed a group"}'
         $r.Thrown | Should -Match 'failed and was rolled back'
+        $r.AfterMirror | Should -BeExactly 'the new build, which is longer'
         $r.Binary | Should -BeExactly 'old build'
+        $r.SettingsBytes | Should -BeExactly $r.EditBytes -Because 'byte for byte as it was just before the settings step'
         $r.Settings | Should -BeExactly '{"v":"an administrator removed a group"}' -Because 'the undo of the settings step is the file as it was just before it, not the backup''s older copy and not the step''s'
         $r.Output | Should -Match ([regex]::Escape("Put prod's appsettings.json back as it was before this promotion's settings step (read back and matched)"))
         $r.Output | Should -Not -Match 'appsettings.json from the backup'
@@ -2483,7 +2488,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r = Invoke-TPromotion -Settings 'editsThenFails'
         $r.Thrown | Should -Match 'failed and was rolled back'
         $r.Binary | Should -BeExactly 'old build'
-        $r.Settings | Should -BeExactly '{"v":"edited during the step"}' -Because 'this run attempted no write, so the rollback does not touch the file'
+        $r.SettingsBytes | Should -BeExactly ([Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes('{"v":"edited during the step"}'))) -Because 'this run attempted no write, so the rollback does not touch the file'
         $r.SettingsWrittenUtc | Should -Be ([datetime]::new(2002, 2, 2, 0, 0, 0, [System.DateTimeKind]::Utc)) -Because 'the file was not written by the rollback'
         $r.Output | Should -Not -Match 'Put prod''s appsettings.json back|left as it is'
         $r.Beside | Should -Be 0
