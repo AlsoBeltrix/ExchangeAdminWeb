@@ -320,26 +320,29 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
     }
 
     // The service's logger throws on every line it writes: a write Graph confirmed stays confirmed - shown as done,
-    // recorded Success and mailed as a success - and nothing of the log's failure reaches the page.
+    // recorded Success and mailed as a success - and nothing of the log's failure reaches the page. The line the write
+    // logs is still attempted: each of the five writes, the IP and the country create and update and the delete.
     [Theory]
-    [MemberData(nameof(Writes))]
-    public async Task AConfirmedWrite_WhoseServiceLoggerThrows_IsStillDone_OnThePage_InTheRow_AndInTheMail(string write)
+    [InlineData("Create", false, "Created IP location 'Head office'.", "Created IP named location 'Head office' (id=" + LocationId + ")")]
+    [InlineData("Create", true, "Created country location 'Head office'.", "Created country named location 'Head office'")]
+    [InlineData("Update", false, "Updated 'Head office'.", "Updated IP named location 'Head office' (id=" + LocationId + ")")]
+    [InlineData("Update", true, "Updated 'Head office'.", "Updated country named location 'Head office' (id=" + LocationId + ")")]
+    [InlineData("Delete", false, "Deleted 'Head office'.", "Deleted named location 'Head office' (id=" + LocationId + ")")]
+    public async Task AConfirmedWrite_WhoseServiceLoggerThrows_IsStillDone_OnThePage_InTheRow_AndInTheMail(
+        string write, bool country, string said, string logged)
     {
         var page = PageFor();
-        SetProperty(page, "LocationService", new NamedLocationsService(new ThrowingLogger(), _h.GraphClientsFor("NamedLocations")));
+        var logger = new ThrowingLogger();
+        SetProperty(page, "LocationService", new NamedLocationsService(logger, _h.GraphClientsFor("NamedLocations")));
 
-        await Run(page, write);
+        await (country ? RunCountry(page, write) : Run(page, write));
 
         Assert.Contains(RequestOf(write), _h.Graph.Requests);
+        Assert.Contains(logged, logger.Attempted);
         var shown = Shown(page);
         Assert.True(shown.Success, shown.Message);
         Assert.False(shown.OutcomeUnknown);
-        Assert.Equal(write switch
-        {
-            "Create" => "Created IP location 'Head office'.",
-            "Update" => "Updated 'Head office'.",
-            _ => "Deleted 'Head office'.",
-        }, shown.Message);
+        Assert.Equal(said, shown.Message);
         var row = Assert.Single(_h.AuditRows());
         Assert.Equal($"NamedLocations_{write}", Text(row, "action"));
         Assert.Equal("Success", Text(row, "result"));
@@ -380,8 +383,31 @@ public sealed class NamedLocationsRecheckBeforeWriteTests : IDisposable
         public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
 
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
-            Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Attempted)
+                Attempted.Add(formatter(state, exception));
             throw new InvalidOperationException("The logging provider failed.");
+        }
+
+        /// <summary>Every line the service tried to write, recorded before the provider failed it.</summary>
+        public List<string> Attempted { get; } = [];
+    }
+
+    // A country location's create or update, through the same handler as an IP location's.
+    private static Task RunCountry(Page page, string write)
+    {
+        SetField(page, "editingLocation", write == "Create" ? null : new NamedLocation
+        {
+            Id = LocationId,
+            DisplayName = Office.DisplayName,
+            LocationType = NamedLocationType.Country,
+            CountryCodes = ["GB"],
+        });
+        SetField(page, "formType", "country");
+        SetField(page, "formDisplayName", Office.DisplayName);
+        SetField(page, "formCountryCodes", "GB");
+        return Call(page, "SaveLocation");
     }
 
     private static string RequestOf(string write) => write switch

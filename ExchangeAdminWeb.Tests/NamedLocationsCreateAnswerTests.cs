@@ -39,7 +39,8 @@ public sealed class NamedLocationsCreateAnswerTests : IDisposable
         var data = new TheoryData<string, string>();
         foreach (var form in new[] { "ip", "country" })
         {
-            foreach (var body in new[] { """{"id":42}""", "[1,2]", "not json", "" })
+            // The last: an id that parses as a JSON string and cannot be decoded (an unpaired escaped surrogate).
+            foreach (var body in new[] { """{"id":42}""", "[1,2]", "not json", "", """{"id":"\uD800"}""" })
                 data.Add(form, body);
         }
 
