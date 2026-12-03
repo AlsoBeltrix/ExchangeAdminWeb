@@ -20,10 +20,10 @@ at the tip.
 
 - Base app version 2.37.81 since `ef66da3b` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13756 passed, SUPERVISOR-RUN on `82c88014` (package AA with master
-  merged in; merged as `80638b4c`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
-  diff-check and ASCII clean (same tip). Pester 734 passed, 0 failed, supervisor-run
-  from a fresh shell on `469dac15`, one C# test line before that tip (no PowerShell file differs).
+- Last gates, as of the commits named: xUnit 13756 passed and Pester 752 passed, 0 failed (from a fresh shell),
+  both SUPERVISOR-RUN on `38c098a7` (package CC with master merged in; merged as `57883a68`, merged tree equal
+  to that tip); Release build 0 errors; format, diff-check and ASCII clean (same tip). The build's warning
+  count was last read as 17 on `82c88014`.
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
   No entry records a deployment since; the entries of 2026-12-01 say nothing was deployed by the session.
@@ -428,6 +428,9 @@ Promotion to prod (not a dev check; carried so it is not lost):
      is ever taken up] what `autoStart` reads after a deploy stopped the pool; whether a pool with `autoStart`
      false and `startMode` AlwaysRunning stays stopped across `iisreset`; the shape
      `Get-ItemProperty ... -Name autoStart` returns under 5.1.
+112. [package CC, `57883a68`; shown by the first dev deployment itself] under Windows PowerShell 5.1 the
+     deploy's new check of where the config database lies runs and does not refuse a database outside the site
+     folder or under its `config` folder; the plan (`-PlanOnly`) prints the check's answer.
 
 ### 3. OPEN OWNER DECISIONS
 
@@ -678,15 +681,23 @@ Deploy and promotion scripts:
 - Prod started without its `appsettings.json` (when it went missing during a failed promotion) follows from the
   owner's ruling; the verdict says the file is missing and how to put it back. The review notes the app would
   then open its instance-local config database. Not changed.
-- Robocopy may skip a settings file of equal size and time under `-CopyAppSettings` (as before; (ez), (fb)).
-- A folder standing where the database backup file was would be mirrored into prod ((fb)).
-- `deploy.ps1`'s plan-mode line still prints "(exit 8 or more fails the deploy)" (queued, low; (es), (eu), (fb);
-  verified at `6f472a01`, `deploy.ps1` line 631).
-- Pre-existing in `deploy.ps1`: a `-PublishPath` ending in a separator puts the STAGING folder inside the site
-  folder ((dr)).
-- Today's mirror would delete a config database kept inside the site folder outside `config\` (follows from the
-  documented purge; not observed; (ed)). The promotion's retention selects folders by name pattern ((ed);
-  package T left retention untouched - `unverified` whether that is still a defect).
+- REPAIRED in package CC (`57883a68`; its nine review repairs are UNREVIEWED): the plan line's exit-code rule;
+  a publish path that put staging inside the site folder (the real hole was a path ending in `\.`; a plain
+  trailing separator was already handled); a folder standing where the database backup file was; a settings
+  file robocopy could skip (now copied back by name and compared byte for byte); a config database inside the
+  folder a mirror replaces (refused by deploy, promotion and installer, as spelled and on disk).
+- The promotion's backup clean-up picks folders by name pattern and age of last write: a folder of that name
+  the script did not make counts, can push a real backup out, and is deleted with the rest (package CC, read
+  only; not changed). Whether deleting a junction of that name under Windows PowerShell 5.1 empties its target
+  is `unverified`.
+- The scripts read the database setting from `appsettings.json` alone. The app also takes it from
+  `appsettings.<Environment>.json`, environment variables (which IIS can set in `web.config`) and the command
+  line (`Program.cs`, the default configuration sources) - a value set there is unseen by the backup and by the
+  new refusal (package CC, read only; whether any host has one is `unverified`).
+- Left from package CC's review: an edit made by hand to prod's settings files during the seconds of a rollback
+  is overwritten by it (the run is undoing a replacement it was told to make). If dev's database setting names
+  a file inside dev's folder outside `config\`, the forward mirror copies that live file into prod (a copy,
+  not a deletion; observed by the agent, not changed).
 
 Shared pieces and the audit trail:
 - A queued job's `SubmittedIp` is still the page-load address (Message Trace, Migration's report export,
@@ -711,6 +722,11 @@ Shared pieces and the audit trail:
   `6f472a01` Admin Settings, Module Config and Exchange Online Config take the row address through
   `ClientInfo.AuditAddressFor(firstAsk.AccountRead)` (circuit, else the account's last seen, else "Unknown"),
   per packages V repairs and V2 ((fa), (ff)). `unverified` that every row on them goes through it.
+- App-wide (package AA's write review, 2026-12-03): an operation recorded Undetermined shows as Failed in the
+  diagnostics trace's completion row (Event Log with Show diagnostics) and counts as failed in usage telemetry -
+  both take a yes/no from the audit result. Left; belongs with the uniform changes of owner decision 3.
+- MFA Reset sends its delete through the buffered Graph send: a status whose body breaks off is read as "no
+  answer came back" and the reset stops there (package AA's review; older than it; left).
 - The test-only seam `BulkJobService.AfterTheInsert` (internal; nothing in the app sets it; (et)).
 - The Comms-10k ordinary job-control denial's audit error text stays "Authorization denied." (the older
   sentence was dropped when the permission system refused the test edit; an audit search keyed on the old
@@ -938,14 +954,17 @@ As of `ef66da3b`.
   and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
   success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
   administrator notices changes with it. Package CC's review on its branch returned NOT CLEAN
-  (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): nine repairs are with
-  its agent, and it merges after them. Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
+  (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): its nine repairs were made and
+  package CC MERGED as `57883a68` (PowerShell and documents only; no app version change; Pester 752). Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
   Event Log 1.5.14, MFA Reset 1.6.22; no base version change): the two report pages keep their own check and
   their rows name the account it read; Downloadable Reports says an unreadable store as unreadable and refuses
   when its check throws; the Event Log undo's rows before its check name the page's account; an MFA delete
   answered 202 or 203 is not confirmed rather than removed, and a failed audit write no longer fails a reset
   (the phone ordering was already right). Its ONE blind review (general `qaa` and the write pass `qaa-writes`,
-  range `a0981a6e..80638b4c`) is running.
+  range `a0981a6e..80638b4c`) returned NOT CLEAN (`.agents/review/queue-aa-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`, "PACKAGE AA"): seven repairs are with the same agent on `fix/queue-aa-repairs`
+  (worktree `qaa2`), one of them the supervisor's own brief error (a check that read no account must name
+  `Unknown`, not the page opener); no further pass after them.
 - IN FLIGHT (dispatched 2026-12-03 from `397df362`, one Opus agent): package EE, `fix/queue-ee-small-pages`
   (worktree `qee`, `brief-qee.md`) - Out of Office (the shared time-zone read; the rows after its second ask;
   a missing test), Named Locations (logging inside the success closures; the display-name box), Defender's
@@ -1217,9 +1236,8 @@ Last results, each with its commit, as the supervising session recorded them:
 
 - Full suite as of `82c88014` (merged as `80638b4c`): 13756 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
-- Pester: 734 passed, 0 failed, AGENT-RUN from a fresh shell on the promotion-fix tip `56ec39af` (merged as
-  `97458486` with no code change on master in between). PSScriptAnalyzer counts on the two changed files equal
-  their counts at the branch base.
+- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `38c098a7` (merged as `57883a68`).
+  PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
   `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)). Rewriting them needs the owner's authority.

@@ -104,6 +104,44 @@ function Write-PlanRefusal {
     }
 }
 
+function ConvertTo-DeployFolderPath {
+    # The site folder as one absolute spelling: resolved against PowerShell's current location (a
+    # relative path), made absolute with its dot segments removed, and without trailing separators.
+    # The staging folder is "<site folder>.staging.<timestamp>", a sibling only when the site folder is
+    # spelled this way: "D:\site\." or "D:\site\" would put it inside the site folder, where the mirror
+    # purges it while copying from it. A drive root has nothing beside it, so it is refused. On disk the
+    # staging folder's parent must not be the site folder or inside it either: a site folder that is a
+    # junction to its own parent, or to a drive root, would put staging inside the folder it replaces.
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { Write-Fail "-PublishPath is required. Nothing was deployed." }
+    # A path of another provider (HKLM:\..., Env:\...) resolves to a name GetFullPath would read as a
+    # folder under the process directory, so only the FileSystem provider's paths are taken.
+    $provider = $null
+    $drive = $null
+    try {
+        $native = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    } catch {
+        Write-Fail "-PublishPath '$Path' cannot be resolved to a folder ($($_.Exception.Message)). Nothing was deployed."
+    }
+    if ($null -eq $provider -or $provider.Name -ne 'FileSystem') {
+        Write-Fail "-PublishPath '$Path' is not a folder on disk: it is a path of the $(if ($provider) { $provider.Name } else { 'unknown' }) provider. Nothing was deployed."
+    }
+    try {
+        $full = [System.IO.Path]::GetFullPath($native)
+    } catch {
+        Write-Fail "-PublishPath '$Path' cannot be resolved to a folder ($($_.Exception.Message)). Nothing was deployed."
+    }
+    $folder = $full.TrimEnd('\', '/')
+    if ($folder -eq [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')) {
+        Write-Fail "-PublishPath '$Path' is a drive root ($full). The staging folder is made beside the site folder, and a drive root has nothing beside it. Nothing was deployed."
+    }
+    $stagingParent = [System.IO.Path]::GetDirectoryName($folder)
+    if (@(Get-PathBelowFolder -Path $stagingParent -Folder $folder -PhysicalPath ${function:Resolve-FinalPhysicalPath}).Count -gt 0) {
+        Write-Fail "-PublishPath '$Path' ($folder) is, on disk, the folder that holds it or a folder above it (a junction or a link), so the staging folder made beside it, in '$stagingParent', would be inside the folder the mirror replaces. Deploy to the folder's real location. Nothing was deployed."
+    }
+    return $folder
+}
+
 # icacls is a native exe: $ErrorActionPreference = "Stop" does NOT catch its failures,
 # and "| Out-Null" discards the error text too, so a denied/failed grant printed nothing
 # and the next Write-Success falsely reported the ACL was set. Route every icacls call
@@ -352,7 +390,9 @@ Import-Module (Join-Path $PSScriptRoot 'tools\JobStateWarning.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'tools\AppPoolControl.psm1') -Force
 
 if (-not $PathBase) { $PathBase = "/$AppAlias" }
-$PublishPath = $PublishPath.TrimEnd('\', '/')
+# One spelling of the site folder for every later use: the staging folder made beside it, the folder
+# comparisons, the mirror's target.
+$PublishPath = ConvertTo-DeployFolderPath -Path $PublishPath
 
 # --- Detect mode ---
 
@@ -575,6 +615,8 @@ if ($PlanOnly) {
         $planConfigDbPath = Resolve-ConfigDbPath -PublishPath $servingFolder
         $planDbPresent = Test-IsSqliteConfigDbPresent -DbPath $planConfigDbPath
         $planStoreRead = $true
+        $planMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $planConfigDbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+        if ($planMirrorRefusal) { Write-PlanRefusal $planMirrorRefusal }
     } catch {
         Write-PlanRefusal "the config database's path cannot be read from $servingFolder ($($_.Exception.Message))."
         $planConfigStorePathSetting = $null
@@ -628,7 +670,7 @@ if ($PlanOnly) {
         }
     }
     Write-Plan "Stop app pool $AppPoolName, and refuse to deploy unless IIS confirms it Stopped"
-    Write-Plan "robocopy $planStagingPath $PublishPath /MIR /XF appsettings*.json /XD logs config (exit 8 or more fails the deploy)"
+    Write-Plan "robocopy $planStagingPath $PublishPath /MIR /XF appsettings*.json /XD logs config (exit codes 0 to 7 succeed; 8 or more, or a negative code from a robocopy that crashed, fail the deploy)"
     Write-Plan "$(if ($planIsUpgrade) { 'Reconcile the configuration: warnings only, appsettings.json is not changed' } else { "Generate appsettings.json at $configPath$(if ($planConfigStorePathSetting) { ", keeping ConfigStore:Path $planConfigStorePathSetting" })" })"
     Write-Plan "Start app pool $AppPoolName and confirm IIS reports it Started; write the deployment manifest to $PublishPath"
     Write-Plan "Remove the staging folder $planStagingPath"
@@ -639,6 +681,15 @@ if ($PlanOnly) {
     Write-Host ""
     return
 }
+
+# --- The config database is out of the mirror's reach ---
+
+# The mirror below removes every file the new build lacks from -PublishPath, except under folders
+# named config or logs. A config database the application opens elsewhere inside that folder would be
+# deleted, so the run refuses before anything is written. The path is the one the backup step reads; a
+# file that cannot be read refuses here, as it would there.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+if ($mirrorRefusal) { Write-Fail "$mirrorRefusal Nothing was deployed." }
 
 # --- Backups taken before anything is configured ---
 
@@ -976,6 +1027,10 @@ try {
         # a missing DB just means the first start has not happened yet.
         $configStorePathSetting = Get-ConfigStorePathSetting -PublishPath $PublishPath
         $configDbPath = Resolve-ConfigDbPath -PublishPath $PublishPath
+        # The file was read again here, after the publish, so the database it names now is checked
+        # again before it is backed up; the pool has not been asked to stop yet.
+        $backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configDbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+        if ($backupMirrorRefusal) { Write-Fail "$backupMirrorRefusal ($configPath changed while this run published.) Nothing was deployed." }
         if ($configStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $configDbPath)) {
             Write-Fail "ConfigStore:Path in $configPath names '$configDbPath' but no database exists there. The app will not start against a missing shared database (it never creates one). Fix the key, restore the file, or run tools\Move-ConfigDbToShared.ps1 to create the shared database. Nothing was deployed."
         }
@@ -1276,6 +1331,10 @@ try {
         # the app at it and the app never creates a configured database (cdt-9). A fresh install has no
         # key, so this cannot fire there.
         $configDbPath = Resolve-ConfigDbPath -PublishPath $servingFolder
+        # The file was read again here, after the publish, so the database it names now is checked
+        # again before it is backed up; the pool has not been asked to stop yet.
+        $backupMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configDbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+        if ($backupMirrorRefusal) { Write-Fail "$backupMirrorRefusal ($servingConfigPath changed while this run published.) Nothing was deployed." }
         if ($configStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $configDbPath)) {
             Write-Fail "ConfigStore:Path in $servingConfigPath names '$configDbPath' but no database exists there. The app will not start against a missing shared database (it never creates one). Fix the key, restore the file, or run tools\Move-ConfigDbToShared.ps1 to create the shared database. Nothing was deployed."
         }
