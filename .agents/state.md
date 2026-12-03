@@ -2730,10 +2730,10 @@ lines not marked otherwise were carried as they stood.
     `aud-a26l` says its check blocks the attribute editor's deploy.
   - `mde-9` changed a duplicate-row behaviour that `mde-3` recorded as deliberate. It serves his
     every-rejection-reported ruling, but he was never asked.
-  - Queue 4 is owner-marked DONE, yet `MessageTraceSearch` is still inert: declared in
-    `Modules/ModuleCatalog.cs` and named by no page, service or authorization file, while
-    `docs/MessageTracePermissionSplit-Plan.md` reads APPROVED and IN PROGRESS with slices 2-4
-    unstarted. Re-verified 2026-11-12 as of `a88b1885` (grep).
+  - Queue 4 (the Message Trace permission split): SETTLED IN CODE. Slices 2 to 4 of
+    `docs/MessageTracePermissionSplit-Plan.md` merged at c0b897c4 (2026-11-16, Message Analysis 1.9.0);
+    `MessageTraceSearch` is asked by the Message Analysis page, the reports page and the queued export
+    (re-verified 2026-12-02 at 076ef81d). The earlier line here that called it inert is withdrawn.
 - **SharedConfigDb record flags:** the decision says SQLite `data_version` / next read; the
   implementation uses the store's change token with a throttle. The additive-only rule has
   operative homes in the decision, guidance and test but not in the Constitution.
