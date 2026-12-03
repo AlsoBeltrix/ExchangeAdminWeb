@@ -103,7 +103,9 @@ Check migration eligibility and create move batches between Exchange Online and 
   you type ("Times are in your browser's time zone, ..."). It used to be read in the server's zone, so a time typed
   out of that habit now lands at that clock time in yours. Exchange is still told UTC, shown beside the box. A zone
   the browser does not report, or this server cannot resolve, is shown as the reason in place of the box and nothing
-  can be scheduled (the other batch actions still work); a time the clocks skip or repeat in your zone is refused
+  can be scheduled (the other batch actions still work); a time the clocks skip or repeat in your zone is refused.
+  The zone is read again when Schedule completion is staged and at Confirm; one changed since the time was typed is
+  shown with the instant the time now names, nothing is sent, and Confirm is asked for again
 - **A create asks your permission again immediately before each of its writes.** The `MigrationCreate` permission is
   asked when you click Create, before the mailboxes' protection checks, and again - with the connection held, after
   those checks and the batch-name check - before `New-MigrationBatch`, `Start-MigrationBatch` and the auto-complete
