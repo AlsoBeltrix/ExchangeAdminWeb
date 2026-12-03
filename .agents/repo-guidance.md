@@ -54,9 +54,12 @@ which should win. Do not silently choose whichever source is convenient.
 - PowerShell lint: `Invoke-ScriptAnalyzer -Path . -Recurse`
 - PowerShell tests: `Invoke-Pester tests/ps`
 - Dev deploy: `./tools/deploy-pipeline.ps1 -Dev` from an ELEVATED shell (it stops/creates IIS
-  app pools). The pipeline is the entry point, not `deploy.ps1` directly: it takes the verified
-  SQLite backup, enforces a clean tree unless `-AllowDirty`, and supports `-PlanOnly`. Prod is the
-  same script with `-Prod`. Generic install:
+  app pools). The pipeline is the entry point, not `deploy.ps1` directly: with `-Dev` it runs
+  `deploy.ps1` (which takes the verified SQLite backup itself) and passes `-PlanOnly` through; it
+  does NOT itself check the source tree on `-Dev`. Prod is the same script with `-Prod`: it
+  promotes the dev build without rebuilding, and refuses one that was built from a dirty tree
+  unless `-AllowDirty` (verified against `tools/deploy-pipeline.ps1` 2026-12-02; an earlier wording
+  here said the pipeline enforces a clean tree on a dev deploy - it does not). Generic install:
   `tools/Install-ExchangeAdminWeb.ps1`.
 - Deploy-host dependency: none beyond the ASP.NET Core Hosting Bundle. The deploy, promote,
   cutover and installer scripts take the verified online backup of the config database by

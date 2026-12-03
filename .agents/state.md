@@ -2673,6 +2673,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   report export refuse an empty snapshot and queue nothing (three tests that expected the job queued and then
   refused by the runner now expect nothing queued). A THIRD Opus agent (`brief-qx3.md`) has the catalog
   searches' search base and Migration's typed time (with Migration's one version bump).
+  (ed) THE DEPLOY-BACKUP PLAN IS DRAFTED (`docs/DeployBinariesBackup-Plan.md`, branch
+  `plan/deploy-binaries-backup`, 576daa4e, Fable planner 488K tokens; NOT merged, NOT approved; its Codex
+  plan review running). Its shape: no retention and no deletion by name (the only tree the script removes is
+  the copy the same run made); the site folder resolved once, staging and the copy derived as siblings, and
+  roots, overlap, links inside the tree and a config database inside the mirrored tree refused before anything
+  is copied; one deploy of a folder at a time by a lock file; a record written before the pool stops that
+  makes a retry fall back to the earlier copy, never to a half-replaced folder; every robocopy call through
+  one function (exit 0 to 7 of a started process only); a restore only after a launched, failed mirror, from
+  a copy that matched its inventory just before and believed only when the site folder matches it just after;
+  no command printed for a human to run; three slices. ITS CHOICE FOR THE OWNER: after a restore that checked
+  out, (A) start the app again on the old build (the planner's recommendation) or (B) leave it stopped; a
+  smaller shape (C) keeps the copy and never restores it by itself (not recommended). FOUND BY THE PLANNER
+  WHILE READING, QUEUED (none changed): `tools/promote-dev-to-prod.ps1` and
+  `tools/Install-ExchangeAdminWeb.ps1` test robocopy with "8 or more" too (a crashed robocopy's negative code
+  passes); the promotion's retention selects folders by name pattern and its rollback is unchecked; today's
+  mirror would delete a config database kept inside the site folder outside `config\` (it follows from the
+  documented purge; not observed). GUIDANCE CORRECTED by the supervisor: `.agents/repo-guidance.md` said the
+  pipeline enforces a clean tree on a dev deploy; read against `tools/deploy-pipeline.ps1`, `-Dev` runs
+  `deploy.ps1` and checks nothing of the source tree itself - the dirty-tree refusal is the promotion's.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
