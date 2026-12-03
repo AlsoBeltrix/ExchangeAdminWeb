@@ -2692,6 +2692,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   documented purge; not observed). GUIDANCE CORRECTED by the supervisor: `.agents/repo-guidance.md` said the
   pipeline enforces a clean tree on a dev deploy; read against `tools/deploy-pipeline.ps1`, `-Dev` runs
   `deploy.ps1` and checks nothing of the source tree itself - the dirty-tree refusal is the promotion's.
+  (ee) THE PHASE 4 PLAN, REVISION 3 (`docs/OperationRunner-Plan.md` on `plan/operation-runner`, 82fcbc4f;
+  planner total 780K tokens; all 14 findings of the second review accepted; NOT merged, NOT approved; its THIRD
+  Codex plan review running). Now a table per module. The honest size: the order rule changes 25 handlers on
+  12 pages (19 gain an opening permission ask before the ticket check - nothing is moved or removed; 7 take
+  the asked account for a target check); the unexpected-failure record (`CheckFailedBeforeWrite`, written
+  through each module's own writer, no `refusedAt`, only the exception's type name logged) changes 41 handlers
+  on 21 pages; the trace lifecycle changes the shared service and two call sites. Two defects fixed in scope
+  (Comms-10k after its job is committed; Cloud Password Reset after the password changed - one NEW alert, NOT
+  CONFIRMED, when it cannot tell whether a changed password was delivered). The three admin pages are out.
+  Ten slices by module family, each with its own review. The runner: six candidate actions on five handlers,
+  each must pass a five-case test on its real page; the planner expects three handlers to pass (M365's two,
+  Named Locations' delete) and DHCP's two not to; fewer than three - the runner is NOT built, which departs
+  from the owner's "then the runner" and is said in the exec summary. THE PLANNER'S OWN JUDGEMENT: the runner
+  is marginal; it would not argue with stopping at slice 8. Its one question for the owner is unchanged
+  (does anything outside the app key on failure mails, audit action names or trace timing). Found while
+  reading, QUEUED: a successful attribute undo whose log line throws is recorded failed
+  (`ADAttributeEditorUndoService.cs` about 369-396); a Migration action whose write throws mails no one
+  (`Migration.razor` about 3793).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
