@@ -532,6 +532,46 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         Assert.Equal(noCircuitAddress ? "Unknown" : ClickActorCases.CircuitAddress, Text(row, "ip"));
     }
 
+    // A refusal is on the page before the account's name is read: whatever the name read does, it cannot hold the
+    // refusal off the page. The name read sees the refusal already shown.
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("unreadable")]
+    public async Task ARefusedReport_IsShownBeforeTheAccountsNameIsRead(string ask)
+    {
+        var service = Build(cloudTrustees: ["both.sides@contoso.test"]);
+        var page = PageFor(service);
+        string? shownAtTheNameRead = "(the name was never read)";
+        var reads = 0;
+        var clicker = new System.Security.Claims.ClaimsPrincipal(new ObservedNameIdentity(ClickActorCases.Clicker, () =>
+        {
+            if (reads++ == 0)
+                shownAtTheNameRead = Field<DelegationReportResult>(page, "result")?.Error;
+        }));
+        DelegationReportPageAuthorization.Answer(page, AnswerOf(ask),
+            () => Task.FromResult(new AuthenticationState(clicker)), OpenedByTheOpener(noCircuitAddress: false));
+
+        await Call(page, "RunReport");
+
+        var refusal = ask == "denied" ? Page.ReportDenied : Page.PermissionUnreadable;
+        Assert.Equal(refusal, shownAtTheNameRead);
+        Assert.Equal(ClickActorCases.RowUser(ClickActorCases.Clicker), Text(Assert.Single(AuditRows(_temp.Path)), "user"));
+    }
+
+    /// <summary>A signed-in account named <paramref name="name"/>, which runs <paramref name="atRead"/> whenever its name is read.</summary>
+    private sealed class ObservedNameIdentity(string name, Action atRead) : System.Security.Claims.ClaimsIdentity(
+        [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, ClickActorCases.ClickerSid)], "test")
+    {
+        public override string? Name
+        {
+            get
+            {
+                atRead();
+                return name;
+            }
+        }
+    }
+
     private Page PageFor(DelegationReportService service)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Audit:LogRoot"] = _temp.Path }).Build();

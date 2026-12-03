@@ -282,7 +282,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.1.5",
+            Version = "1.1.6",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",

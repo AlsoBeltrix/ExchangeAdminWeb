@@ -613,6 +613,55 @@ public sealed class MessageTraceSearchPermissionTests : IDisposable
         }
     }
 
+    // A refusal takes the list off the page and is shown before the account's name is read: whatever the name read does,
+    // it cannot leave the earlier list on screen. The name read sees the list already gone and the refusal shown.
+    [Theory]
+    [InlineData("Refresh")]
+    [InlineData("Download")]
+    public async Task DownloadableReports_ARefusalClearsTheListBeforeTheAccountsNameIsRead(string handler)
+    {
+        var jobId = SeedExportWithItsFile();
+        ReportsPage? page = null;
+        var armed = false;
+        (int Listed, string? Shown) atTheNameRead = (-1, null);
+        var clicker = new ClaimsPrincipal(new ObservedNameIdentity(ClickActorCases.Clicker, () =>
+        {
+            // The first read of the name once the page is open is the click's.
+            if (armed && page is not null && atTheNameRead.Listed < 0)
+                atTheNameRead = (Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!.Count, Field<string>(page, "error"));
+        }));
+        page = ReportsFor(clicker);
+        var policy = NSubstitute.Substitute.For<IAuthorizationService>();
+        NSubstitute.SubstituteExtensions.Returns(
+            policy.AuthorizeAsync(NSubstitute.Arg.Any<ClaimsPrincipal>(), NSubstitute.Arg.Any<object?>(), Search),
+            Task.FromResult(AuthorizationResult.Success()), Task.FromResult(AuthorizationResult.Success()),
+            Task.FromResult(AuthorizationResult.Failed()));
+        PageAuthorizationStandIn.SignIn(page, clicker, policy);
+        await Call(page, "OnInitializedAsync").WaitAsync(Bound, TestContext.Current.CancellationToken);
+        Assert.Single(Field<IReadOnlyList<MessageTraceExportListItem>>(page, "items")!);
+        armed = true;
+
+        await (handler == "Download" ? Call(page, "Download", jobId) : Call(page, "Refresh"))
+            .WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal((0, ExportsDenied), atTheNameRead);
+        Assert.Empty(_browser.FileNames);
+    }
+
+    /// <summary>A signed-in account named <paramref name="name"/>, which runs <paramref name="atRead"/> whenever its name is read.</summary>
+    private sealed class ObservedNameIdentity(string name, Action atRead) : ClaimsIdentity(
+        [new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid)], "test")
+    {
+        public override string? Name
+        {
+            get
+            {
+                atRead();
+                return name;
+            }
+        }
+    }
+
     /// <summary>A signed-in account holding <paramref name="groupSid"/>, whose name throws when it is read.</summary>
     private sealed class NameThrowingIdentity(string groupSid) : ClaimsIdentity(
         [new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid), new Claim(ClaimTypes.GroupSid, groupSid)], "test")

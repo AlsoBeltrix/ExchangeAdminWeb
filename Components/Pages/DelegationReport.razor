@@ -207,11 +207,17 @@
         // section access removed. Asked afresh here, before anything is read and before an activity is opened for a
         // read; an answer that could not be had refuses. The ask never throws. Every row of this click names the account
         // the ask read, at that account's address; Unknown when the ask read none.
-        var (refusal, actor, actorAddress) = await ReportRefusalAsync();
+        // A refusal is shown before the account's name is read, so nothing the name read does can hold it off the page.
+        var (refusal, read) = await ReportRefusalAsync();
         if (refusal is not null)
         {
             result = new DelegationReportResult { EmailAddress = target, Error = refusal };
             isLoading = false;
+        }
+
+        var (actor, actorAddress) = ActorOf(read);
+        if (refusal is not null)
+        {
             Audit.LogLookupAction(actor, actorAddress, "DelegationReport", target, false, refusal,
                 extra: SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.AuthorizationRefusalStep));
             return;
@@ -267,12 +273,10 @@
     /// <summary>What a report is refused with when whether the operator may run it could not be read.</summary>
     internal const string PermissionUnreadable = "Your permission to run the Delegation Report could not be checked, so nothing was read. Try again.";
 
-    // The refusal - null when the operator may run the report now - and the account the click's rows name, with its
-    // address. A store that could not be read, and an ask that throws, refuse: an answer that could not be had is not a
-    // yes. The account is the one the ask decided on, its name read only once the decision is made and best-effort (a
-    // name that cannot be read is Unknown), so the read can change no decision; an ask that threw before it read an
-    // account names Unknown, at the address kept for no account.
-    private async Task<(string? Refusal, string Actor, string ActorAddress)> ReportRefusalAsync()
+    // The refusal - null when the operator may run the report now - and the principal the ask decided on, null when it
+    // read none. A store that could not be read, and an ask that throws, refuse: an answer that could not be had is not
+    // a yes.
+    private async Task<(string? Refusal, System.Security.Claims.ClaimsPrincipal? Read)> ReportRefusalAsync()
     {
         System.Security.Claims.ClaimsPrincipal? read = null;
         string? refusal;
@@ -289,8 +293,16 @@
             refusal = PermissionUnreadable;
         }
 
+        return (refusal, read);
+    }
+
+    // The account the click's rows name, with its address: the principal the ask decided on, its name read once the
+    // decision is made and best-effort (a name that cannot be read is Unknown), so the read can change no decision; an
+    // ask that read no principal names Unknown, at the address kept for no account.
+    private (string Actor, string ActorAddress) ActorOf(System.Security.Claims.ClaimsPrincipal? read)
+    {
         var name = OperatorRecheck.NameOf(read);
-        return (refusal, name ?? "Unknown", ClientInfo.AuditAddressFor(name));
+        return (name ?? "Unknown", ClientInfo.AuditAddressFor(name));
     }
 
     private static string? JoinedOrNull(params string?[] problems) =>

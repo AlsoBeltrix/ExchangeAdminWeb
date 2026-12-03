@@ -169,15 +169,21 @@
             refusal = SearchUnreadable;
         }
 
+        // A refusal takes the list off the page and is shown before the name is read, so nothing the name read does can
+        // leave an earlier list on screen.
+        if (refusal is not null)
+        {
+            refusals++;
+            items = Array.Empty<MessageTraceExportListItem>();
+            error = refusal;
+        }
+
         var name = OperatorRecheck.NameOf(read);
         var actor = name ?? "Unknown";
         var actorAddress = ClientInfo.AuditAddressFor(name);
         if (refusal is null)
             return (true, actor, actorAddress);
 
-        refusals++;
-        items = Array.Empty<MessageTraceExportListItem>();
-        error = refusal;
         try
         {
             Audit.LogLookupAction(actor, actorAddress, action, target, false, refusal, ticket,
