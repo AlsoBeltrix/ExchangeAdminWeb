@@ -2702,7 +2702,8 @@ operator's Windows group membership.
 An open tab keeps its Windows sign-in for as long as it stays connected, so the app re-checks
 it against Active Directory: once when the tab connects, then every
 `Authentication:RevalidationInterval` (aud-a29b) - and every page request before the page is
-rendered (aud-a29g), and every permission policy the app evaluates.
+rendered (aud-a29g), every permission policy the app evaluates, and whatever the browser sends on
+an open tab once the answer that tab was confirmed on is older than the interval.
 
 ```json
 "Authentication": {
@@ -2844,6 +2845,25 @@ rendered (aud-a29g), and every permission policy the app evaluates.
   ended by its own next check; once any check, a tab's or a page request's, has read the removal,
   every reload is refused. Until one has, a reload within one interval of the last confirming read
   is still rendered. The off-switch turns this check off too.
+- **What an open tab sends** - a click, typing, a navigation inside the tab, the browser's reply to
+  a repaint or to a prompt, a piece of an upload - is checked the same way, all alike, whenever the
+  tab is not fresh: fresh means its last check was confirmed on the account's current answer, that
+  answer's lookup started less than `RevalidationInterval` ago, and the tab has not reconnected
+  since. A fresh tab's activity runs at once. Otherwise it waits for the tab's one check (normally
+  no lookup, or one directory read; at most 60 seconds), and what waited runs in the order it was
+  sent. When the directory says no, nothing that waited runs and the session ends as above (audit
+  trigger `Activity`). When the check cannot be made, nothing that waited runs, nothing is retried,
+  and the session is NOT ended: the tab shows "Access could not be verified with Active Directory
+  just now, so what you asked for was not carried out. Try again in a moment. If a run was under
+  way, check its results before retrying." until its next confirmed check, and writes one audit
+  line (reason `Unverified`, trigger `Activity`) when the notice comes up, none while it stays.
+  The next thing the browser sends tries again. A reply that is not run stops what waited on it: a
+  repaint's after-render work, a prompt's result (the page's call times out after a minute), an
+  upload (it fails); a navigation that is not run can show the error banner with its Reload. A tab
+  that is only being repainted (the status bar, a job list) is checked at most once per interval
+  while updates arrive; a tab that is sent nothing sends nothing. A tab whose sign-in holds none of
+  the groups the app grants through is checked on every activity, without a directory lookup. With the
+  off-switch set nothing is checked; a tab whose sign-in state is not this app's runs nothing.
 - Under Kerberos a reload brings back the same group list until Windows renews its ticket, so an
   operator who keeps being signed out after their access was restored should sign out of Windows
   and back in.

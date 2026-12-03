@@ -28,8 +28,9 @@
 {
     @* NO SPINNER. No module draws its own progress (owner ruling 2026-10-02,
        `.agents/decisions.md`), and nothing replaces this one: GroupAuthorizationHandler is
-       synchronous end to end, so the check finishes faster than a frame and a bar line
-       flickering inside a single render is noise, not information.
+       quick while the account's directory answer is usable, so the check normally finishes faster
+       than a frame and a bar line flickering inside a single render is noise, not information;
+       with no usable answer it waits for one directory lookup.
        The GUARD stays and must stay - it is what stops the page rendering before the check
        has passed, which is refusal, not progress. *@
     return;
