@@ -1105,6 +1105,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     private static RoomOperationStep NotConfirmedStep(string stage, string why) =>
         new() { Stage = stage, Success = false, NotConfirmed = true, Error = $"Not confirmed: {why}" };
 
+    // Whether a failed write's own record files it as a refusal of something that already exists - by its category,
+    // never its words.
+    private static bool RefusedAsAlreadyThere(Exception failure)
+    {
+        for (var (cause, depth) = (failure, 0); cause is not null && depth < 16; cause = cause.InnerException, depth++)
+        {
+            if ((cause as IContainsErrorRecord)?.ErrorRecord is { CategoryInfo.Category: ErrorCategory.ResourceExists })
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// The room's place read back once, on the connection Set-Place was sent on, after Set-Place was sent and not
     /// answered: null when it shows every value Set-Place sent; otherwise what the read showed, as a sentence. A read that
@@ -1371,17 +1383,27 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     }
                     alreadyInList = true;
                     var addFailed = ResolveFailure(addFailure).primary.Trim().TrimEnd('.');
+                    // The add was sent by GUID, so a refusal that quotes the room or the list reads as one about something
+                    // else. It is read again with the names this apply resolved for the two - never what was typed - so
+                    // that a refusal naming them is Exchange's answer; one naming anything else stays not known.
+                    var answered = IsAnsweredError(addFailure, ["Add-DistributionGroupMember"],
+                        [.. addTracker.Sent, .. new[] { roomPrimary, room.PrimarySmtpAddress, roomListName, list.PrimarySmtpAddress, list.Guid, listGuid }.OfType<string>()]);
                     result.Steps.Add(new RoomOperationStep
                     {
                         Stage = $"Already in '{roomListName}'",
                         Success = true,
-                        // Exchange's answer that the room is there already is said only of a failure that is its answer:
-                        // one whose outcome is not known says that, and what the read showed.
+                        // Exchange's answer that the room is there already is said only of a refusal of that kind; another
+                        // refusal is said in Exchange's words, then what the read found; one whose outcome is not known
+                        // says that, and what the read showed. None of them is recorded as added by this row.
                         Error = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost
                             ? $"Add-DistributionGroupMember was sent, and {AnswerNotReceived} ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
-                            : NotAnswered(addFailure, addTracker) is { } sentNotAnswered
-                                ? $"Add-DistributionGroupMember was sent, and {sentNotAnswered.NotKnownBecause} Read back, the room is on the list. It is not recorded as added by this row."
-                                : $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row.",
+                            : answered && RefusedAsAlreadyThere(addFailure)
+                                ? $"{AlreadyInPlaceLead} Add-DistributionGroupMember failed ({addFailed}), and read back the room is on the list. It is not recorded as added by this row."
+                                : answered
+                                    ? $"Add-DistributionGroupMember was refused ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row."
+                                    : NotAnswered(addFailure, addTracker) is { } sentNotAnswered
+                                        ? $"Add-DistributionGroupMember was sent, and {sentNotAnswered.NotKnownBecause} Read back, the room is on the list. It is not recorded as added by this row."
+                                        : $"Add-DistributionGroupMember was refused ({addFailed}). Read back, the room is on the list. It is not recorded as added by this row.",
                     });
                 }
                 finally

@@ -1650,9 +1650,12 @@ Room mailbox metadata configuration and booking policy management.
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
   Exchange Online; if Exchange Online refuses that add as on-prem-mastered all the same, the row says so and adds
   nothing on-prem. A cloud add (`Add-DistributionGroupMember`) that fails is followed by reading the list's members
-  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and, for a failure that is
-  Exchange Online's refusal, says "Exchange answered that it is already in place: Add-DistributionGroupMember failed
-  (<Exchange's words>), and read back the room is on the list. It is not recorded as added by this row." - or, when
+  again: a list that holds the room is not a failed row - its step is "Already in '<list>'" and, for Exchange Online's
+  refusal of the add as already there (by its category; a name it quotes must be the room's or the list's as this
+  apply resolved them), says "Exchange answered that it is already in place: Add-DistributionGroupMember failed
+  (<Exchange's words>), and read back the room is on the list. It is not recorded as added by this row."; for a
+  refusal of another kind, "Add-DistributionGroupMember was refused (<Exchange's words>). Read back, the room is on the
+  list. It is not recorded as added by this row." - or, when
   the failure shows that no answer came back, or is an error that does not show whether the add took effect,
   "Add-DistributionGroupMember was sent, and <why its outcome is not known> (<the failure's words>). Read back, the
   room is on the list. It is not recorded as added by this row." - and one that
