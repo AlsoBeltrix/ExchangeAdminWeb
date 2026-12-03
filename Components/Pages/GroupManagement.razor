@@ -686,7 +686,8 @@
             // the member's and the group's servicer grants - as the last thing it awaits before the write.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
-                return await RefusedRowAsync("GroupManagement_AddMember", group, memberLabel, ticket, addExtra, firstAsk.Refusal, sendAdminEmail, "Member Added", memberLabel);
+                return await RefusedRowAsync("GroupManagement_AddMember", group, memberLabel, ticket, addExtra, firstAsk.Refusal, sendAdminEmail, "Member Added", memberLabel,
+                    firstAsk.AccountRead ?? "Unknown");
 
             // Protected-principal enforcement lives in GroupManagementService.AddMemberAsync
             // (CheckProtectedAsync plus the unconditional resolved-principal gate, gmn-6): it
@@ -873,7 +874,8 @@
             // Asked here first, before the lookups made on the operator's behalf; the service asks again last: see AddOneAsync.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
-                return await RefusedRowAsync("GroupManagement_RemoveMember", group, listed.DisplayName, ticket, removeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", member);
+                return await RefusedRowAsync("GroupManagement_RemoveMember", group, listed.DisplayName, ticket, removeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", member,
+                    firstAsk.AccountRead ?? "Unknown");
 
             // Protected-principal enforcement lives in GroupManagementService.RemoveMemberAsync
             // (CheckProtectedAsync plus the unconditional resolved-principal gate, gmn-6); see
@@ -1074,8 +1076,10 @@
         }
     }
 
+    // A refusal at the click's first ask passes refusedAccount, the account that ask read, which the row names instead of
+    // the one that opened the page.
     private void AuditBatch(string action, GroupInfo group, string ticket, bool success, string? errorDetail, int requested, int done, int notDone, IReadOnlyList<string> memberLines, string? refusedAt = null,
-        WriteRefusal? refusal = null, AuditResult? filedAs = null)
+        WriteRefusal? refusal = null, AuditResult? filedAs = null, string? refusedAccount = null)
     {
         var extra = new Dictionary<string, object?> { ["requested"] = requested, ["done"] = done, ["notDone"] = notDone, ["members"] = memberLines };
 
@@ -1090,7 +1094,7 @@
 
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "GroupManagement", group.Name, success, ticket, errorDetail, extra, filedAs);
+            Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, action, "GroupManagement", group.Name, success, ticket, errorDetail, extra, filedAs);
         }
         catch (Exception auditEx)
         {
@@ -1123,16 +1127,18 @@
     /// <summary>
     /// A member's write that an authorization refusal stopped with nothing sent: its row, recorded by what refused, and -
     /// only for a protected member or group the operator may not service - the administrators' notice. A refused or
-    /// uncheckable permission is announced to nobody.
+    /// uncheckable permission is announced to nobody. A refusal at the click's first ask passes
+    /// <paramref name="refusedAccount"/>, the account that ask read, which the row and the notice name instead of the one
+    /// that opened the page.
     /// </summary>
     private async Task<BulkRowOutcome> RefusedRowAsync(string action, GroupInfo group, string label, string ticket, Dictionary<string, object?> extra,
-        WriteRefusal refusal, bool sendAdminEmail, string mailField, string mailValue)
+        WriteRefusal refusal, bool sendAdminEmail, string mailField, string mailValue, string? refusedAccount = null)
     {
         foreach (var (key, value) in refusal.Extra())
             extra[key] = value;
         try
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, action, "GroupManagement", group.Name, false, ticket, refusal.Recorded, extra);
+            Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, action, "GroupManagement", group.Name, false, ticket, refusal.Recorded, extra);
         }
         catch (Exception auditEx)
         {
@@ -1143,7 +1149,7 @@
         {
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, action, false, ticket,
+                await Email.SendAdminNotificationAsync(refusedAccount ?? currentUser, clientIpAddress, action, false, ticket,
                     new Dictionary<string, string> { ["Group"] = group.Name, [mailField] = mailValue }, refusal.Recorded);
             }
             catch
@@ -1207,7 +1213,8 @@
             if (!firstAsk.Granted)
             {
                 opResult = completed = PermissionResult.Fail(firstAsk.Refusal.Message);
-                AuditBatch(action, group, ticket, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, refusal: firstAsk.Refusal);
+                AuditBatch(action, group, ticket, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, refusal: firstAsk.Refusal,
+                    refusedAccount: firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 
@@ -1401,7 +1408,8 @@
             if (!firstAsk.Granted)
             {
                 opResult = completed = PermissionResult.Fail(firstAsk.Refusal.Message);
-                AuditBatch(action, group, ticket, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, refusal: firstAsk.Refusal);
+                AuditBatch(action, group, ticket, false, firstAsk.Refusal.Recorded, rows.Count, 0, 0, notAttempted, refusal: firstAsk.Refusal,
+                    refusedAccount: firstAsk.AccountRead ?? "Unknown");
                 return;
             }
 

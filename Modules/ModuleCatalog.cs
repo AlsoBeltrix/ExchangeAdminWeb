@@ -395,7 +395,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.16.18",
+            Version = "2.16.19",
             MainPermission = new(
                 "Access",
                 "GroupManagement",
