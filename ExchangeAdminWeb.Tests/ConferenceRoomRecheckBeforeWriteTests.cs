@@ -730,18 +730,24 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         };
 
         var apply = RecheckBeforeWriteHarness.Call(_page.Value, "SetupSingleRoom");
-        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
         typeof(RecheckBeforeWriteHarness).GetProperty(nameof(RecheckBeforeWriteHarness.CurrentOperator))!
             .SetValue(_r, RecheckBeforeWriteHarness.SignedIn(Intruder, "S-1-5-21-1000-2000-3000-1009"));
         var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
         {
-            Id = "j1", ModuleId = "ConferenceRooms", JobType = "SetMetadata_Bulk", Ticket = RecheckBeforeWriteHarness.Ticket,
-            SubmittedBy = RecheckBeforeWriteHarness.Operator, SubmittedIp = "10.0.0.5", PayloadJson = "{}", SubmittedAtUtc = DateTime.UtcNow,
+            Id = "j1",
+            ModuleId = "ConferenceRooms",
+            JobType = "SetMetadata_Bulk",
+            Ticket = RecheckBeforeWriteHarness.Ticket,
+            SubmittedBy = RecheckBeforeWriteHarness.Operator,
+            SubmittedIp = "10.0.0.5",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
         };
         // No job store is handed to this page: the control's ask is what matters here, and its store call then fails.
         await Assert.ThrowsAnyAsync<Exception>(() => RecheckBeforeWriteHarness.Call(_page.Value, "CancelJob", job));
         release.Set();
-        await apply.WaitAsync(TimeSpan.FromSeconds(60));
+        await apply.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 
         Assert.Contains("Set-Place", Sent());
         var row = Assert.Single(FinderRows());
