@@ -1458,9 +1458,23 @@
                 return;
             }
 
-            // The job's owner: the account the ask read, or, when it read none, the account the page was opened with.
-            var submitter = firstAsk.AccountRead is { Length: > 0 } askedName ? askedName : currentUser;
+            // The job's owner: the account the ask read. When the ask read no name, the name the page was opened with is the
+            // owner only if the ask read the very account the page was opened under; otherwise nobody checked can be named
+            // as the owner, and nothing is queued - a check that could not be made.
             var submitterSid = firstAsk.Operator.FindFirst(System.Security.Claims.ClaimTypes.PrimarySid)?.Value;
+            string submitter;
+            if (firstAsk.AccountRead is { Length: > 0 } askedName)
+                submitter = askedName;
+            else if (!string.IsNullOrEmpty(submitterSid) && string.Equals(submitterSid, operatorSid, StringComparison.OrdinalIgnoreCase))
+                submitter = currentUser;
+            else
+            {
+                var unnamed = WriteRefusal.NotMade(atRecheck: false);
+                detailActionError = unnamed.Message;
+                Audit.LogLookupAction(actor, actorAddress, "MessageTrace_DetailEmailJob", target, false, unnamed.Recorded, ticket,
+                    unnamed.Extra());
+                return;
+            }
             var submitterEmail = userEmail;
             if (!string.Equals(submitterSid, operatorSid, StringComparison.OrdinalIgnoreCase))
             {

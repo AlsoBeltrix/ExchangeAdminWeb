@@ -337,7 +337,9 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
 
         await Submit(page);
 
-        Assert.Single(_repository.GetActive());
+        var job = Assert.Single(_repository.GetActive());
+        Assert.Equal("EXAMPLE\\asmith", job.SubmittedBy);
+        Assert.Equal("EXAMPLE\\asmith", job.SubmittedByDisplay);
         Assert.Equal("Success", Text(Assert.Single(AuditRows()), "result"));
         AssertTheRowNames("asmith", noCircuitAddress ? AsmithAddress : "10.0.0.5");
     }
@@ -386,15 +388,21 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
         AssertTheRowNames("asmith", AsmithAddress);
     }
 
-    // A signed-in account whose name throws when read: the submission completes as it would have, nothing escapes the
-    // handler, and its row names no account rather than the page-opener. Every policy is granted by a stand-in that reads
-    // nothing of the principal, since the application's own handler reads the operator's name itself, inside the ask.
-    [Fact]
-    public async Task AnAccountWhoseNameThrows_SubmitsAsItWouldHave_AndNamesNoAccount()
+    // A signed-in account whose name throws when read, and so the ask read no name: nothing escapes the handler, and its
+    // row names no account rather than the page-opener. Of the very account the page was opened under, the job is queued
+    // and owned by the name the page was opened with; of another account, no name of a checked account can own the job,
+    // so nothing is queued and the submission is refused as a check that could not be made. Every policy is granted by a
+    // stand-in that reads nothing of the principal, since the application's own handler reads the operator's name itself,
+    // inside the ask.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAccountWhoseNameThrows_IsOwnedByThePagesNameOnlyWhenItIsThePagesAccount(bool thePagesAccount)
     {
         var page = OpenedPage();
         _current = new ClaimsPrincipal(new NameThrowingIdentity(
-            [new Claim(ClaimTypes.PrimarySid, OtherAccountSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)]));
+            [new Claim(ClaimTypes.PrimarySid, thePagesAccount ? RecheckBeforeWriteHarness.OperatorSid : OtherAccountSid),
+                new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)]));
         var granting = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
         granting.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
             .Returns(Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success()));
@@ -402,10 +410,21 @@ public sealed class MessageTraceDetailSubmissionRecheckTests : IDisposable
 
         await Submit(page);
 
-        Assert.Single(_repository.GetActive());
-        Assert.True(Field<bool>(page, "emailJobSubmitted"));
-        Assert.Equal("Success", Text(Assert.Single(AuditRows()), "result"));
         AssertTheRowNames("Unknown", "10.0.0.5");
+        var row = Assert.Single(AuditRows());
+        if (thePagesAccount)
+        {
+            var job = Assert.Single(_repository.GetActive());
+            Assert.Equal("EXAMPLE\\jdoe", job.SubmittedBy);
+            Assert.Equal("EXAMPLE\\jdoe", job.SubmittedByDisplay);
+            Assert.True(Field<bool>(page, "emailJobSubmitted"));
+            Assert.Equal("Success", Text(row, "result"));
+        }
+        else
+        {
+            Assert.Empty(_repository.GetActive());
+            AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+        }
     }
 
     private sealed class NameThrowingIdentity(IEnumerable<Claim> claims) : ClaimsIdentity(claims, "test")
