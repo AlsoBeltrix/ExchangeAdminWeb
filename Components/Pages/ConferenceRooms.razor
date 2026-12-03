@@ -1882,6 +1882,12 @@
                     || !SectionAccess.TryGetGroupsForSection("ConferenceRooms", out var grantedGroups))
                     return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
 
+                // A snapshot that grants none of the operator's groups - the grant removed after the policy read it - is a
+                // refusal of the operator: the runner would refuse every row, so nothing is queued.
+                var snapshot = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(ask.Operator, "ConferenceRooms", grantedGroups);
+                if (snapshot.AuthorizedGroups.Count == 0)
+                    return Task.FromResult<WriteRefusal?>(new WriteRefusal("Authorization denied.", WriteRefusal.AuthorizationStep, AtRecheck: true));
+
                 job = new ExchangeAdminWeb.Services.Jobs.BulkJob
                 {
                     Id = jobId,
@@ -1892,8 +1898,7 @@
                     SubmittedByDisplay = name,
                     SubmittedIp = submittedIp,
                     Ticket = ticket,
-                    AuthSnapshotJson = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot.Capture(
-                        ask.Operator, "ConferenceRooms", grantedGroups).ToJson(),
+                    AuthSnapshotJson = snapshot.ToJson(),
                     PayloadJson = payloadJson,
                     SubmittedAtUtc = submittedAt,
                 };

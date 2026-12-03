@@ -186,11 +186,14 @@ public sealed class ConferenceRoomCsvApplyCompletionTests : IDisposable
         Set(page, "AuthorizationService", Authorization(granted));
         Set(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Set(page, "BulkJobs", _jobs);
-        // The submission's snapshot reads the section store as it is asked: a healthy, empty one.
+        // The submission's snapshot reads the section store as it is asked: a healthy one granting a group the operator
+        // holds - a snapshot that grants none of the operator's groups queues nothing.
         var env = Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
         env.ContentRootPath.Returns(_h.Dir);
+        var sections = new SectionAccessRepository(TestConfigStore.Create(_h.Dir));
+        sections.SaveAll(new Dictionary<string, string[]> { ["ConferenceRooms"] = [RecheckBeforeWriteHarness.ServicerGroup] });
         Set(page, "SectionAccess", new SectionAccessService(_h.Config, NullLogger<SectionAccessService>.Instance, env,
-            new ExchangeAdminWeb.Modules.ModuleCatalog(), new SectionAccessRepository(TestConfigStore.Create(_h.Dir))));
+            new ExchangeAdminWeb.Modules.ModuleCatalog(), sections));
         Set(page, "Logger", NullLogger<Page>.Instance);
         Set(page, "Progress", _progress);
         SetField(page, "currentUser", @"CONTOSO\operator");

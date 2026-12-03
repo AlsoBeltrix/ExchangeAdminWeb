@@ -104,6 +104,23 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         AssertRefused(apply, AuthorizationRecheck.UnreadableNothingWritten);
     }
 
+    // The policies pass and the grant is removed before the snapshot reads the section store: the snapshot holds none of
+    // the operator's groups, so the runner would refuse every row - a refusal of the operator, and nothing is queued.
+    [Theory]
+    [MemberData(nameof(Applies))]
+    public async Task AGrantRemovedBetweenThePolicyAndTheSnapshot_QueuesNothing_AndIsADenial(string apply)
+    {
+        var store = TestConfigStore.Create(_temp.Path);
+        new SectionAccessRepository(store).SaveAll(new Dictionary<string, string[]> { ["ConferenceRooms"] = ["S-1-5-21-1000-2000-3000-9999"] });
+        var env = Substitute.For<IWebHostEnvironment>();
+        env.ContentRootPath.Returns(_temp.Path);
+
+        await Submit(apply, sections: new SectionAccessService(new ConfigurationBuilder().Build(),
+            NullLogger<SectionAccessService>.Instance, env, new ExchangeAdminWeb.Modules.ModuleCatalog(), new SectionAccessRepository(store)));
+
+        AssertRefused(apply, "Authorization denied.");
+    }
+
     // The page was opened under another name; the job is of the operator the submission's ask read, with that ask's
     // snapshot, which the runner accepts.
     [Theory]

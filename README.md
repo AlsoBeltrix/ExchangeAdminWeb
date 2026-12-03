@@ -1328,8 +1328,9 @@ Room mailbox metadata configuration and booking policy management.
   before each write it sends - each removal of an existing calendar permission, the booking policy, the tag and mail tip
   (or their clearing), each calendar permission, the time zone, the working hours and, for a synced room, the mail tip
   on-premises and the tag on the room's AD account. A CSV apply asks it again as the last step before its job is queued;
-  the job's owner and the authorization snapshot the job runner re-checks are those of the account that ask read, and a
-  snapshot that cannot be read queues nothing. A job's Cancel and Remove ask it again at the job store's write, the
+  the job's owner and the authorization snapshot the job runner re-checks are those of the account that ask read; a
+  snapshot that cannot be read queues nothing ("could not be re-checked"), and one that grants none of the operator's
+  groups queues nothing either, as a denial. A job's Cancel and Remove ask it again at the job store's write, the
   claim made where the write is issued. Each ask reads the app's own permission stores (module
   enabled, section access) and whether the session has been revoked; a removal from a directory group is detected by the
   next successful session re-check (see Session Revalidation). A refusal before the first write command sends nothing
