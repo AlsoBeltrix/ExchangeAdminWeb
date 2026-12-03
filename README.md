@@ -2615,7 +2615,8 @@ still a file; a check that cannot be made counts as not complete. Then prod is s
 pool is LEFT STOPPED rather than serve a part-old, part-new folder, and the error names the backup
 folder and what to copy from it by hand: the binaries, never its `logs` or `config` folders or the
 database backup, and the settings files only in the `-CopyAppSettings` case above. After a failure
-before the mirror, a stop that never confirmed included, prod is started again. `deploy.ps1` still
+before the mirror, prod is started again only if the promotion had asked it to stop (a stop that
+never confirmed included); a refusal before that starts nothing. `deploy.ps1` still
 leaves its pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to
 roll back to, and starting the pool would serve a mix of old and new files.
 
