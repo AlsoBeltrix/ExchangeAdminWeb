@@ -521,6 +521,7 @@ public sealed class ConferenceRoomPageTests : IDisposable
         SetProperty(page, "RoomService", new ConferenceRoomService(_h.Pool, null!, _h.ModuleConfig, null!, _h.Trace, _h.Config,
             NullLogger<ConferenceRoomService>.Instance));
         SetProperty(page, "Audit", _h.Audit);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = OperatorIp });
         SetProperty(page, "Email", Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance));
         SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));
         SetProperty(page, "AuthStateProvider", Authentication());
