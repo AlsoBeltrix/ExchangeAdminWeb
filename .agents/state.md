@@ -3004,6 +3004,12 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   (`brief-qt.md`), reviewed on its branch before it merges, TO BE REPAIRED BEFORE THE OWNER NEXT PROMOTES TO
   PROD; they do not touch a dev deployment. Package U merges after master is merged into its branch and the
   gate re-run. PACKAGE V (`brief-qv.md`) STARTED on `fix/queue-v-row-actor`.
+  (eu) PACKAGE U MERGED (merge 9660660b, as reviewed; no app version change - scripts and their Pester tests
+  only). Supervisor gate on the branch with master (2.37.77) merged, f0f21a76: build 17 warnings, xUnit 13210,
+  format, diff-check, ASCII, Pester 707 passed, 0 failed. `deploy.ps1`, the promotion and the installer now
+  fail a robocopy exit code outside 0 to 7. LEFT: the plan-mode line of `deploy.ps1` still prints "(exit 8 or
+  more fails the deploy)". PACKAGE T STARTED (one Opus agent, branch `fix/queue-t-promotion-recovery`,
+  `brief-qt.md`): the four promotion-recovery defects; NOT to merge before its Codex review on the branch.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.

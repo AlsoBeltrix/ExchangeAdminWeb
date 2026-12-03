@@ -2549,3 +2549,5 @@ already recovers from a failed forward mirror (exit 8 or more), which a crash no
 Supervisor: the reviewed change merges as it is (a crash is better failed and rolled back than taken for a
 success). The four promotion-recovery defects become their own package (T), reviewed on its branch before it
 merges - they concern the PROD promotion and are to be repaired before the owner next promotes.
+
+OUTCOME, package U (2026-12-03): MERGED 9660660b as reviewed (no repair; the review's verdict on the range was 'all five exit-code checks are correct'). Supervisor-gated on the branch with master merged, f0f21a76: build 17 warnings, xUnit 13210, format, diff-check, ASCII, Pester 707 passed. No app version change (scripts and their Pester tests only). The four older promotion-recovery defects are package T.
