@@ -188,7 +188,7 @@ function Set-AppsettingsPathBase {
         return
     }
 
-    $json =Get-Content -LiteralPath $AppSettingsPath -Raw | ConvertFrom-Json
+    $json = Get-Content -LiteralPath $AppSettingsPath -Raw | ConvertFrom-Json
     if (-not (Get-Member -InputObject $json -Name Application -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
         $json | Add-Member -NotePropertyName Application -NotePropertyValue ([pscustomobject]@{})
     }
