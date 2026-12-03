@@ -2222,7 +2222,37 @@ Supervisor (2026-12-02): the draft is NOT put to the owner. It goes back to the 
 finding checked against the code by the planner (accepted, or disputed with the lines), the supervisor then
 checks the disputed ones; the corrected plan gets one more plan review before its exec summary goes to him.
 
-## Package W, deploy.ps1's binaries backup and rollback, merge 74361f57 - cross-family (Codex), RUNNING
+## Package W, deploy.ps1's binaries backup and rollback, merge 74361f57 - cross-family (Codex), its one review
 
-Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 69d543ce .. head 74361f57;
-2026-12-02; one general pass. Until it returns and is triaged here the range is UNREVIEWED, not clean.
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind; base 69d543ce .. head
+74361f57; 2026-12-02; one general pass; capability proof passed. Verbatim:
+`.agents/review/deploy-binaries-backup-codex-2026-12-02.md`.
+
+Result: 1 CRITICAL, 7 HIGH, 4 MEDIUM, 1 LOW. Found sound: for ordinary disjoint folders the copy directions
+and the exclusions are right; the backup is taken before the pool stops and its ordinary failure throws before
+a stop is asked; an ordinary failed mirror reaches the rollback, leaves the pool stopped and fails the deploy;
+a failure after a complete mirror is not rolled back; the fresh-install branch is untouched; `-PlanOnly`
+copies nothing; ASCII; no environment literal added.
+Triage by the supervisor (2026-12-02): every finding is ADMITTED in substance - none depends on this
+environment's shape, and the script runs on a host that serves production.
+- 1 (CRITICAL): retention deletes, recursively and with no exclusions, any sibling folder whose NAME matches
+  `<site leaf>.binaries.<14 digits>` - one an administrator made, or one another site is served from.
+- 2 (HIGH): a site path spelled with a dot segment puts the backup inside the folder being mirrored.
+- 3 (HIGH): the copies follow junctions out of the site folder.
+- 4 (HIGH): two deploys of one site can prune each other's rollback copy; a name collision within a second.
+- 5 (HIGH): after a failed restore, a retry backs up the mixed folder and can later "restore" it as good.
+- 6 (HIGH): a restore from a backup that lost a file deletes the live copy and still says restored.
+- 7 (HIGH): a config database kept inside the site folder outside `config\` is copied and can be written
+  back over the live one.
+- 8 (HIGH): a negative native exit code (a crashed robocopy) passes the "8 or more" test as success.
+- 9 to 13 (MEDIUM, LOW): restored files lose explicit permissions; a mirror that never launched triggers the
+  rollback; the failure message can name a backup that is not there and prints an unquoted command; retention
+  runs before the last checks that can still fail the deploy; the plan and README overstate "nothing changed".
+
+OUTCOME: NOT repaired in place. The merge was REVERTED on master (b86272e7): the tree outside `.agents` is
+again what it was at 69d543ce, and `deploy.ps1` is the script the owner has been running. The item (the
+owner's go-item 15) stays owed and is redone on a written plan that answers these thirteen findings (a record
+of the backups the script itself made, bound to the site; resolved paths and refusal of overlap; a
+reparse-point policy; one deploy of a site at a time; an inventory checked before a destructive restore; the
+database's resolved path; exit codes 0 to 7 only), with a plan review and a code review before it merges.
+The branch `fix/queue-w-deploy-backup` is kept as the starting point.

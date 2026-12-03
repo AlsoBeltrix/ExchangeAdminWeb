@@ -2590,6 +2590,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   whole Pester suite 715 passed, no new ScriptAnalyzer finding) stand - master changed no PowerShell file
   after. REVIEW RUNNING: Codex general pass on 69d543ce..74361f57. UNTIL IT IS TRIAGED AND REPAIRED the owner
   should not rely on the new rollback: the dev deployment waits for it.
+  (dx) PACKAGE W REVERTED ON MASTER (b86272e7, a revert of merge 74361f57). Its review (verbatim
+  `.agents/review/deploy-binaries-backup-codex-2026-12-02.md`) found 1 CRITICAL and 7 HIGH: the retention step
+  deletes any sibling folder whose name merely matches the backup's pattern; a site path with a dot segment
+  puts the backup inside the mirrored folder; the copies follow junctions; two deploys can prune each other's
+  rollback copy; a retry after a failed restore can later restore a mixed folder as good; a restore from an
+  incomplete copy deletes live files and says restored; a config database kept in the site folder outside
+  `config\` can be written back over the live one; a crashed robocopy's negative exit code passes as success.
+  `deploy.ps1`, its tests and README are again exactly as at 69d543ce - THE SCRIPT THE OWNER HAS BEEN RUNNING;
+  the dev deployment does not wait on this item. Go-item 15 STAYS OWED: it is redone on a written plan that
+  answers the thirteen findings, with a plan review and a code review before it merges (branch
+  `fix/queue-w-deploy-backup` kept as the starting point; not started yet). PROCESS DEVIATION, the
+  supervisor's: the revert commit's message was set with `git commit --amend` on the commit just made (not
+  pushed, message only) - an amend needs the owner's authority under AGENTS.md; do not do it again (use
+  `git revert --no-commit` and commit with the message).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
