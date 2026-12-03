@@ -5,6 +5,23 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-02 - Three guidance rules written down (plan row 5.5; the owner's go of 2026-11-13, item 14)
+
+`docs/SharedPiecesAndSlop-Plan.md` row 5.5 named three guidance changes "so the sprawl does not return", each an
+owner decision; the owner's triage of 2026-11-13 ("the correct thing, regardless of time or effort") took them
+as a go (that entry, item 14). They were not written down until now. They are, as rules of this repo
+(`.agents/repo-guidance.md`, Earned Practices, carries them):
+
+1. **Comments explain the code to a reader who has never seen `.agents/`.** No finding IDs, no history, no "used
+   to", in any line a change adds or edits. A change strips such comments from the methods it touches and nowhere
+   else - no mass rewrite. (The plan's rule 5, made permanent.)
+2. **Module version comments are not kept.** `Modules/ModuleCatalog.cs` carries each module's current version
+   and no per-version history; git has the history.
+3. **A closed finding's record is its commit message plus one row in the review index, not a file** - unless
+   the finding is HIGH or CRITICAL, which keeps its file.
+
+The wording of the three is the plan's; the placement in the guidance is the supervisor's.
+
 ### 2026-12-02 - Owner: the session-check-on-action plan is approved
 
 The exec summary of `docs/SessionCheckOnAction-Plan.md` (revision 2) was put to the owner whole, in one message,

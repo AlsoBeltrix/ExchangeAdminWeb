@@ -2498,6 +2498,59 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   D1, B2, B5 rows as the packages land. THEN: the Stryker trial (go-item 3); the owner's answer on what a tab
   does after a check that could not be made, and its repair; the final sweep of worktrees and branches; the ONE
   reminder; the owner's dev deployment; slice 4 and Delinea slice 3 after it.
+  (dp) SESSION CHECK SLICE 3's REVIEW REPAIRS MERGED 82ed5c05 (app 2.37.69 at 61c809ac; no module version).
+  The agent's gate stands (it merged master 2.37.68; only records and one plan header changed on master
+  after): build 17 warnings; 12864 xUnit = 12849 + 15; format; diff-check; ASCII; the merged tree differs from
+  the gated one only in `docs/MessageTracePermissionSplit-Plan.md`'s header. Six items, one commit each: (1)
+  the host's hand-over publishes the principal and its hand-over as ONE reference (`_handed`, replacing the
+  generation counter); a check's outcome - confirmation, refusal, the notice - is applied only if that
+  reference is still the tab's, otherwise the tab's current principal is checked; (2) one arrival-order queue,
+  a batch is what was queued when its verdict arrived, later arrivals wait behind the drain and are then
+  decided afresh, each release bound to the tab being open and under the checked hand-over; (3) an
+  unauthenticated principal, or one `AccountSidOf` cannot name, is never Confirmed at the gate, and `Prepare`
+  reads the account through `AccountSidOf`; (4) one deadline (`LookupTimeout` from the batch's first activity)
+  for the state read, the check and any re-decision - at its end Unverified, "The access check did not finish
+  within N seconds."; (5) the timer's genuine confirmation of the tab's current principal clears the notice,
+  its fallback does not; (6) the test harness disposes every provider it made. SUPERVISOR'S DECISION on item
+  3's side effect: because `Prepare` is shared, a principal of two identities is now refused by the OPEN check
+  (revoked), a page request (403) and the timer too - accepted: it is the closed direction, it is the
+  one-account rule slice 2's repairs already apply in the handler and the re-check, and no production path
+  gives a principal a second identity. An unauthenticated principal is still opened as "nothing to confirm"
+  by the open check (unchanged) and passes nothing at the gate. Two existing tests re-pointed their injected
+  throw at the account read (subject and assertions unchanged). No review pass (repair): UNREVIEWED, not
+  clean. STILL OPEN from this review: 4, 5, 6, 8 - the owner's decision (entry (dk)).
+  (dq) FAMILY H COMPLETE ON ITS BRANCH (`fix/recheck-before-write-2h`, three Opus agents; the third's tip
+  949e8abe; the supervisor merged master 2.37.69 in at d889a346 and its gate is running): the three Verify
+  services are handed a `WriteAuthority` by the page and ask nothing themselves; every `ApplyVerifyWrite`
+  attempt (the retry after `IgnoresChanged` included - the first attempt is rolled back whole inside the
+  store's transaction, so a refusal at the retry says nothing was written) and every `RecordPress` goes
+  through `SendOnPoolAsync`; Module Config's config pane uses the either-or; Replace's directory lookup runs
+  after the first ask; the settings-save tripwire finds a wrapped declaration and fails below a stated floor
+  (14); README's Admin Settings section rewritten for all three pages. FOUND, NOT REPAIRED:
+  `RefusalAuditTests.EveryRefusalReturnHasItsLogImmediatelyAbove` matches a refusal return on one line only
+  (Emergency Disable, AD Attribute Editor) - QUEUED.
+  (dr) PACKAGE W HANDED BACK (branch `fix/queue-w-deploy-backup`, dedf5a2d, NOT merged): `deploy.ps1`'s
+  upgrade path copies the binaries beside the site folder (`<site folder>.binaries.<timestamp>`, the mirror's
+  exclusions, so no runtime configuration) BEFORE the pool is stopped - a backup that fails stops the deploy
+  with nothing changed and the app still running; a mirror that started and did not complete is rolled back
+  from it and the deploy FAILS saying whether the restore succeeded, the pool left stopped either way; after a
+  successful deploy the newest backup is kept and older ones removed (a failed removal warns); `-PlanOnly`
+  describes all three and copies nothing. The script was never run: 12 new Pester tests over functions lifted
+  by AST, `TestDrive:` only; the whole Pester suite 715 passed; no new ScriptAnalyzer finding. The supervisor
+  read the diff: the flow is as stated; the agent is removing record references from its new comments. NOT
+  COVERED, on record: Ctrl+C during the mirror (no rollback); the fresh-install / `-Force` path (no backup);
+  the pool is not restarted after a successful rollback (start it by hand or re-run); pre-existing: a
+  `-PublishPath` ending in a separator puts the STAGING folder inside the site folder. Merge after family H,
+  then its one review. WHAT THE OWNER SEES AT HIS NEXT DEV DEPLOY: a new step "Backing up the binaries" before
+  "Stopping app pool", a sibling folder `<dev folder>.binaries.<timestamp>` (room for one extra copy of the
+  build is needed), and from the second deploy on "Older binaries backup removed".
+  (ds) THE PHASE 4 PLAN IS DRAFTED (`docs/OperationRunner-Plan.md` on branch `plan/operation-runner`, 03e26e24,
+  Fable planner, 557K tokens; NOT merged, NOT approved). Read against today's code it finds 49 write actions,
+  of which 9 fit one runner as they are; it proposes three fixes everywhere first (one trace scope properly
+  ended; one record for a check that throws before the write; one order - permission, then ticket) and then
+  the runner for the nine, and puts ONE choice to the owner: A, all four steps, or B, stop after the three
+  fixes. Its Codex plan review is running; its exec summary goes to the owner after that review and after his
+  open answer on the tab question - one question at a time. No code follows before his answer.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2564,7 +2617,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.68). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.69). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
@@ -2730,10 +2783,10 @@ lines not marked otherwise were carried as they stood.
     `aud-a26l` says its check blocks the attribute editor's deploy.
   - `mde-9` changed a duplicate-row behaviour that `mde-3` recorded as deliberate. It serves his
     every-rejection-reported ruling, but he was never asked.
-  - Queue 4 is owner-marked DONE, yet `MessageTraceSearch` is still inert: declared in
-    `Modules/ModuleCatalog.cs` and named by no page, service or authorization file, while
-    `docs/MessageTracePermissionSplit-Plan.md` reads APPROVED and IN PROGRESS with slices 2-4
-    unstarted. Re-verified 2026-11-12 as of `a88b1885` (grep).
+  - Queue 4 (the Message Trace permission split): SETTLED IN CODE. Slices 2 to 4 of
+    `docs/MessageTracePermissionSplit-Plan.md` merged at c0b897c4 (2026-11-16, Message Analysis 1.9.0);
+    `MessageTraceSearch` is asked by the Message Analysis page, the reports page and the queued export
+    (re-verified 2026-12-02 at 076ef81d). The earlier line here that called it inert is withdrawn.
 - **SharedConfigDb record flags:** the decision says SQLite `data_version` / next read; the
   implementation uses the store's change token with a throttle. The additive-only rule has
   operative homes in the decision, guidance and test but not in the Constitution.

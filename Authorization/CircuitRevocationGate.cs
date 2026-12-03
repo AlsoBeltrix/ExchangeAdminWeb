@@ -74,8 +74,8 @@ public sealed class CircuitRevocationGate : CircuitHandler
     // This app's provider, or null when the circuit has another: then, with the switch on, nothing the browser sends runs.
     private readonly MembershipRevalidatingAuthenticationStateProvider? _provider;
 
-    // The opened tab's activities waiting on its check, in arrival order; null when none waits. Written under _sync.
-    private Batch? _waiting;
+    // The opened tab's activities waiting to be decided, in arrival order; null when none waits. Written under _sync.
+    private Queue<WaitingActivity>? _waiting;
     private int _checksStarted;
     private int _uncheckedLogged;
 
@@ -172,13 +172,13 @@ public sealed class CircuitRevocationGate : CircuitHandler
     private async Task WaitForCheckAsync(CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next)
     {
         var waiting = new WaitingActivity(context, next, ExecutionContext.Capture());
-        Batch? started = null;
+        var start = false;
         var passNow = false;
         lock (_sync)
         {
-            if (_waiting is { } batch)
+            if (_waiting is { } queue)
             {
-                batch.Queue.Enqueue(waiting);
+                queue.Enqueue(waiting);
             }
             else if (_provider!.IsFreshForActivity())
             {
@@ -187,9 +187,10 @@ public sealed class CircuitRevocationGate : CircuitHandler
             }
             else
             {
-                started = new Batch();
-                started.Queue.Enqueue(waiting);
+                var started = new Queue<WaitingActivity>();
+                started.Enqueue(waiting);
                 Volatile.Write(ref _waiting, started);
+                start = true;
             }
         }
 
@@ -199,51 +200,95 @@ public sealed class CircuitRevocationGate : CircuitHandler
             return;
         }
 
-        if (started is not null)
-            _ = RunCheckAsync(started);
+        if (start)
+            _ = DecideWaitingAsync();
 
         var run = await waiting.Turn.Task.ConfigureAwait(false);
         if (run is not null)
             await run.ConfigureAwait(false);
     }
 
-    // The tab's one check for a batch, then the batch answered in arrival order: started one after another on a
-    // confirmation, each dropped otherwise. Whatever joins the batch before it is answered is answered with it.
-    private async Task RunCheckAsync(Batch batch)
+    // What waits, decided a batch at a time in arrival order. A batch is what has arrived when its verdict does: passed if
+    // the tab is fresh then, otherwise decided by one check. From its verdict on a batch takes no more - what arrives later
+    // waits behind it and is decided on its own - and each of its activities is released only while the tab is open, not
+    // ended, and still under the hand-over the verdict was made for; handed another principal part-way, what is left of the
+    // batch is decided again, ahead of what came later. Refused or Unverified: the batch is dropped, and nothing is retried.
+    private async Task DecideWaitingAsync()
+    {
+        // When the batch being decided again began: what is left of a batch keeps the batch's one deadline.
+        long? carried = null;
+        while (true)
+        {
+            long since;
+            lock (_sync)
+            {
+                if (_waiting!.Count == 0)
+                {
+                    Volatile.Write(ref _waiting, null);
+                    return;
+                }
+
+                since = carried ?? _waiting.Peek().Arrived;
+                carried = null;
+            }
+
+            var verdict = !Ended && _provider!.FreshHandOver() is { } fresh
+                ? new ActivityCheck(ActivityCheckOutcome.Confirmed, fresh)
+                : await CheckOnceAsync(since).ConfigureAwait(false);
+
+            int batch;
+            lock (_sync)
+                batch = _waiting!.Count;
+
+            var confirmed = verdict.Outcome == ActivityCheckOutcome.Confirmed;
+            for (var i = 0; i < batch; i++)
+            {
+                var ended = Ended;
+                if (confirmed && !ended && !_provider!.StillHolds(verdict.HandOver))
+                {
+                    carried = since;
+                    break;
+                }
+
+                WaitingActivity next;
+                lock (_sync)
+                    next = _waiting!.Dequeue();
+
+                next.Turn.TrySetResult(confirmed && !ended ? Start(next) : null);
+            }
+
+            if (verdict.Outcome == ActivityCheckOutcome.Refused)
+                _ = Refuse();
+        }
+    }
+
+    // The tab is ended, or closed: nothing it sent may run from here.
+    private bool Ended => _revocation.IsRevoked || _provider!.IsClosed;
+
+    // One check for the tab's current principal, ending when LookupTimeout has passed since the batch's first activity
+    // arrived (since, a Stopwatch timestamp): one deadline for the whole wait. Never throws.
+    private async Task<ActivityCheck> CheckOnceAsync(long since)
     {
         Interlocked.Increment(ref _checksStarted);
         _logger.LogInformation("Access check started for an open tab's activity (the tab was not fresh)");
 
-        ActivityCheckOutcome outcome;
+        using var deadline = new CancellationTokenSource();
+        var left = _options.LookupTimeout - System.Diagnostics.Stopwatch.GetElapsedTime(since);
+        if (left > TimeSpan.Zero)
+            deadline.CancelAfter(left);
+        else
+            deadline.Cancel();
+
         try
         {
-            outcome = await _provider!.CheckForActivityAsync().ConfigureAwait(false);
+            return await _provider!.CheckForActivityAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             // The check does not throw; were it to, nothing that waited may run.
             _logger.LogError(ex, "The access check for an open tab's activity failed");
-            outcome = ActivityCheckOutcome.Unverified;
+            return ActivityCheckOutcome.Unverified;
         }
-
-        var confirmed = outcome == ActivityCheckOutcome.Confirmed;
-        while (true)
-        {
-            WaitingActivity? next;
-            lock (_sync)
-            {
-                if (!batch.Queue.TryDequeue(out next))
-                {
-                    Volatile.Write(ref _waiting, null);
-                    break;
-                }
-            }
-
-            next.Turn.TrySetResult(confirmed && !_revocation.IsRevoked ? Start(next) : null);
-        }
-
-        if (outcome == ActivityCheckOutcome.Refused)
-            _ = Refuse();
     }
 
     // Starts one activity in the flow it arrived in, so whatever it reads of that flow (the usage session) is as it was.
@@ -284,11 +329,6 @@ public sealed class CircuitRevocationGate : CircuitHandler
         return Task.CompletedTask;
     }
 
-    private sealed class Batch
-    {
-        public Queue<WaitingActivity> Queue { get; } = new();
-    }
-
     private sealed class WaitingActivity(
         CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next, ExecutionContext? flow)
     {
@@ -297,6 +337,9 @@ public sealed class CircuitRevocationGate : CircuitHandler
         public Func<CircuitInboundActivityContext, Task> Next { get; } = next;
 
         public ExecutionContext? Flow { get; } = flow;
+
+        // When it arrived, as a Stopwatch timestamp: a batch's deadline runs from its first activity's arrival.
+        public long Arrived { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
 
         public Task? Started { get; set; }
 
@@ -384,4 +427,13 @@ internal enum ActivityCheckOutcome
 
     /// <summary>The tab closed while it waited: what waited is dropped and nothing is written.</summary>
     Closed,
+}
+
+/// <summary>
+/// A check's outcome, and on a confirmation the hand-over it was made under: what waited on it is released only while that
+/// hand-over is still the tab's (<see cref="MembershipRevalidatingAuthenticationStateProvider.StillHolds"/>).
+/// </summary>
+internal readonly record struct ActivityCheck(ActivityCheckOutcome Outcome, object? HandOver = null)
+{
+    public static implicit operator ActivityCheck(ActivityCheckOutcome outcome) => new(outcome);
 }

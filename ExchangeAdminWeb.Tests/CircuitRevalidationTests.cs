@@ -41,6 +41,8 @@ public class CircuitRevalidationTests
     private const string NamedAdminGroupSid = DomainSid + "-5004";
     private const string LaterGrantedGroupSid = DomainSid + "-5005";
     private const string OtherTeamSid = DomainSid + "-5006";
+    private const string OtherOperatorSid = DomainSid + "-1106";
+    private const string OtherOperatorName = @"CONTOSO\other";
     private const string NamedAdminGroup = @"CONTOSO\App-Admins";
 
     // ------------------------------------------------------------------ the verdict
@@ -1433,6 +1435,87 @@ public class CircuitRevalidationTests
         Assert.Equal(2, gate.ChecksStarted);
     }
 
+    // A tab whose answer has aged out, two activities held on its check, and something done - while the first of them runs on
+    // the confirmation - before one more activity arrives. Returns what ran once all three have been answered.
+    private static async Task<System.Collections.Concurrent.ConcurrentQueue<string>> DuringTheDrainAsync(
+        Harness h, Action<MembershipRevalidatingAuthenticationStateProvider> meanwhile)
+    {
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        Func<CircuitInboundActivityContext, Task>? handler = null;
+        Task? late = null;
+        handler = Recording(gate, ran, () =>
+        {
+            if (ran.Count == 2 && late is null)
+            {
+                meanwhile(provider);
+                late = Send(handler!, "late");
+            }
+        });
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var waited = new[] { Send(handler, "a"), Send(handler, "b") };
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Task.WhenAll(waited).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.NotNull(late);
+        await late.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        return ran;
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityArrivingAfterARemovalWasRecordedDuringTheDrain_IsNotRunOnTheOldConfirmation()
+    {
+        using var h = new Harness();
+
+        // Another tab records that the account has left the group; then the tab sends one more thing.
+        var ran = await DuringTheDrainAsync(h, _ =>
+        {
+            h.Clock.Advance(TimeSpan.FromSeconds(1));
+            h.AccessCheck.Record(OperatorSid, Membership(enabled: true, DomainUsersSid), h.Clock.GetTimestamp());
+        });
+
+        // What waited on the confirmation ran; the late one was decided on its own, on the removal, and the session ended.
+        Assert.Equal(["first", "a", "b"], ran.ToArray());
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task APrincipalHandedOverDuringTheDrain_HasWhatIsLeftDecidedForIt_InOrder()
+    {
+        using var h = new Harness();
+
+        // The replacement holds a group the directory does not show it in.
+        var ran = await DuringTheDrainAsync(h, provider =>
+        {
+            h.DirectoryReturnsFor(OtherOperatorSid, enabled: true, DomainUsersSid);
+            SignIn(provider, OtherOperator(SectionGroupSid));
+        });
+
+        // The old confirmation released nothing after the hand-over: what was left, and the late one, were refused for it.
+        Assert.Equal(["first", "a"], ran.ToArray());
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal([SectionGroupSid], RemovedSids(audit));
+        Assert.Equal(OtherOperatorName, audit.GetProperty("target").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ATabClosedDuringTheDrain_RunsNothingMore()
+    {
+        using var h = new Harness();
+
+        var ran = await DuringTheDrainAsync(h, provider => ((IDisposable)provider).Dispose());
+
+        Assert.Equal(["first", "a"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Empty(h.AuditEvents());
+    }
+
     [Fact(Timeout = 20000)]
     public async Task OnAnEndedTab_EverythingIsDropped()
     {
@@ -1577,6 +1660,111 @@ public class CircuitRevalidationTests
         Assert.Equal([OtherTeamSid], RemovedSids(Assert.Single(h.AuditEvents()).RootElement));
     }
 
+    // A tab opened for one account, its answer aged out, and the next activity's check held on that account's lookup.
+    private static async Task<(MembershipRevalidatingAuthenticationStateProvider Provider, Task Waiting,
+        TaskCompletionSource<OperatorDirectoryMembership> OldAnswer, System.Collections.Concurrent.ConcurrentQueue<string> Ran)>
+        HeldCheckForTheOldAccountAsync(Harness h)
+    {
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        var (asked, answer) = h.DirectoryAnswersLaterFor(OperatorSid);
+        var waiting = Send(handler, "waiting");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        return (provider, waiting, answer, ran);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheOldAccountRefusedAfterTheHandOver_DoesNotEndTheReplacementsSession()
+    {
+        using var h = new Harness();
+        var (provider, waiting, oldAnswer, ran) = await HeldCheckForTheOldAccountAsync(h);
+
+        // The hand-over completes while the old account's check waits; then the directory says the old account is disabled.
+        h.DirectoryReturnsFor(OtherOperatorSid, enabled: true, SectionGroupSid);
+        SignIn(provider, OtherOperator(SectionGroupSid));
+        oldAnswer.SetResult(Membership(enabled: false, SectionGroupSid));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        // The old account's "no" counted for nothing: the replacement was checked, confirmed, and what waited ran.
+        Assert.Equal(["first", "waiting"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Empty(h.AuditEvents());
+        Assert.True(provider.IsFreshForActivity());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheOldAccountUnverifiedAfterTheHandOver_RaisesNoNoticeForTheReplacement()
+    {
+        using var h = new Harness();
+        var (provider, waiting, oldAnswer, ran) = await HeldCheckForTheOldAccountAsync(h);
+
+        h.DirectoryReturnsFor(OtherOperatorSid, enabled: true, SectionGroupSid);
+        SignIn(provider, OtherOperator(SectionGroupSid));
+        oldAnswer.SetException(new InvalidOperationException("The controller did not answer (stand-in)."));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first", "waiting"], ran.ToArray());
+        Assert.False(h.Notice.IsRaised);
+        Assert.Empty(h.AuditEvents());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ACheckStartedInsideTheHandOver_IsMadeForTheReplacement_AndTheOldAccountsAnswerMakesNothingFresh()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        // The old account's answer is still usable. The activity arrives inside the hand-over, after the tab's principal has
+        // moved and before the framework's own state has; the replacement's lookup fails.
+        h.Directory.GetMembershipAsync(OtherOperatorSid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+        Task? sent = null;
+        provider.HandingOver = () => sent ??= Send(handler, "inside the hand-over");
+        SignIn(provider, OtherOperator(SectionGroupSid));
+        provider.HandingOver = null;
+        Assert.NotNull(sent);
+        await sent.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.False(provider.IsFreshForActivity());
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ACheckStartedAfterTheHandOver_AsksForTheReplacementsAccountOnly()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        var (asked, answer) = h.DirectoryAnswersLaterFor(OtherOperatorSid);
+        SignIn(provider, OtherOperator(SectionGroupSid));
+        var waiting = Send(handler, "after the hand-over");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.False(waiting.IsCompleted);
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first", "after the hand-over"], ran.ToArray());
+        Assert.True(provider.IsFreshForActivity());
+        Assert.NotNull(h.AccessCheck.UsableAnswerFor(OtherOperatorSid));
+    }
+
     [Fact(Timeout = 20000)]
     public async Task ATabWithNothingToConfirm_IsNeverFresh()
     {
@@ -1596,6 +1784,162 @@ public class CircuitRevalidationTests
         Assert.False(provider.IsFreshForActivity());
         Assert.Equal(0, DirectoryCalls(h));
         Assert.Empty(h.AccessCheck.RecordedAccountSids);
+    }
+
+    [Fact]
+    public void TheHarness_DisposesEveryProviderItMade()
+    {
+        var h = new Harness();
+        var made = new[] { h.Provider(), h.Provider(shareAnswers: true) };
+        h.Dispose();
+
+        Assert.All(made, provider => Assert.True(provider.IsClosed));
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheTimersOwnConfirmationOfTheTabsPrincipal_TakesTheNoticeDown()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (_, provider) = await OpenedTabAsync(h, user);
+        Assert.True(h.Notice.TryRaise());
+
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+
+        Assert.False(h.Notice.IsRaised);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheTimersFallbackToAnOlderAnswer_LeavesTheNoticeUp()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (_, provider) = await OpenedTabAsync(h, user);
+        Assert.True(h.Notice.TryRaise());
+
+        // The read fails; the open check's answer stands in for it.
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+        Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task OneDeadlineCoversTheWholeWait_AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft()
+    {
+        var timeout = TimeSpan.FromSeconds(3);
+        using var h = new Harness(lookupTimeout: timeout);
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        // A hand-over whose state comes late, then a directory that does not answer.
+        var state = new TaskCompletionSource<AuthenticationState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((IHostEnvironmentAuthenticationStateProvider)provider).SetAuthenticationState(state.Task);
+        var (asked, _) = h.DirectoryAnswersLater();
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        var waiting = Send(handler, "held");
+        await Task.Delay(timeout * 0.8, Ct);
+        state.SetResult(new AuthenticationState(Operator(SectionGroupSid)));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        waited.Stop();
+
+        // Ended at the one deadline from the activity's arrival, not a lookup's time after the state came.
+        Assert.True(waited.Elapsed < timeout * 1.5, $"The wait took {waited.Elapsed.TotalSeconds:0.0} s.");
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Equal("Unverified", Assert.Single(h.AuditEvents()).RootElement.GetProperty("reason").GetString());
+    }
+
+    // A principal whose name is one identity's while its account and groups are another's.
+    private static ClaimsPrincipal TwoIdentities()
+    {
+        var named = new ClaimsIdentity("Negotiate", ClaimTypes.Name, ClaimTypes.Role);
+        named.AddClaim(new Claim(ClaimTypes.Name, OperatorName));
+        var other = new ClaimsIdentity("Negotiate", ClaimTypes.Name, ClaimTypes.Role);
+        other.AddClaim(new Claim(ClaimTypes.PrimarySid, OperatorSid));
+        other.AddClaim(new Claim(ClaimTypes.GroupSid, SectionGroupSid));
+        return new ClaimsPrincipal([named, other]);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnOpenedTabHandedAnUnauthenticatedPrincipal_RunsNothingItSends()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        SignIn(provider, new ClaimsPrincipal(new ClaimsIdentity()));
+        await Send(handler, "anonymous").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        // Never confirmed: what it sent is not run, nothing is ended, and the notice is up.
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(provider.IsFreshForActivity());
+        Assert.Equal("Unverified", Assert.Single(h.AuditEvents()).RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnOpenedTabHandedAPrincipalOfTwoIdentities_RunsNothingOnTheOtherIdentitysAnswer()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        // The other identity's account has a usable answer that would confirm it.
+        SignIn(provider, TwoIdentities());
+        await Send(handler, "two identities").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(provider.IsFreshForActivity());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheSessionComparison_ConfirmsNothingForAPrincipalOfTwoIdentities()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.AccessCheck.Record(OperatorSid, Membership(enabled: true, SectionGroupSid), h.Clock.GetTimestamp());
+
+        var result = await h.AccessCheck.CheckAsync(TwoIdentities(), new HashSet<AuthorizationGrant>(), "test", Ct);
+
+        Assert.Equal(AccessCheckOutcome.Unverified, result.Outcome);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheCircuitOpenCheck_EndsAPrincipalOfTwoIdentities()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, TwoIdentities());
+
+        Assert.False(await provider.CheckAtCircuitOpenAsync());
+        Assert.Equal(CircuitRevocationReason.LookupFailed, h.Revocation.Reason);
+        Assert.Equal(0, DirectoryCalls(h));
     }
 
     [Fact(Timeout = 20000)]
@@ -2206,6 +2550,8 @@ public class CircuitRevalidationTests
 
     private static ClaimsPrincipal Operator(params string[] groupSids) => Principal(OperatorSid, OperatorName, groupSids);
 
+    private static ClaimsPrincipal OtherOperator(params string[] groupSids) => Principal(OtherOperatorSid, OtherOperatorName, groupSids);
+
     private static void SignIn(MembershipRevalidatingAuthenticationStateProvider provider, ClaimsPrincipal user) =>
         ((IHostEnvironmentAuthenticationStateProvider)provider).SetAuthenticationState(
             Task.FromResult(new AuthenticationState(user)));
@@ -2360,6 +2706,25 @@ public class CircuitRevalidationTests
             return (asked, answer);
         }
 
+        /// <summary><see cref="DirectoryAnswersLater"/> for one account only.</summary>
+        public (TaskCompletionSource Asked, TaskCompletionSource<OperatorDirectoryMembership> Answer) DirectoryAnswersLaterFor(string userSid)
+        {
+            var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answer = new TaskCompletionSource<OperatorDirectoryMembership>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Directory.GetMembershipAsync(userSid, AnyDomain, AnyToken).Returns(_ =>
+            {
+                asked.TrySetResult();
+                return answer.Task;
+            });
+            return (asked, answer);
+        }
+
+        /// <summary>What the directory answers for one account, at once.</summary>
+        public void DirectoryReturnsFor(string userSid, bool enabled, params string[] groupSids) =>
+            Directory.GetMembershipAsync(userSid, AnyDomain, AnyToken).Returns(
+                Task.FromResult(new OperatorDirectoryMembership(
+                    new HashSet<string>(groupSids, StringComparer.OrdinalIgnoreCase), enabled)));
+
         public CircuitRevocationGate Gate(AuthenticationStateProvider provider) =>
             new(Revocation, provider, Options, GateLogFactory.CreateLogger<CircuitRevocationGate>());
 
@@ -2387,11 +2752,18 @@ public class CircuitRevalidationTests
         /// The circuit's provider. <paramref name="shareAnswers"/>: its open check's revalidator shares its answers with
         /// <see cref="AccessCheck"/>, as the two singletons do in the app.
         /// </summary>
-        public MembershipRevalidatingAuthenticationStateProvider Provider(ILoggerFactory? loggerFactory = null, bool shareAnswers = false) =>
-            new(
+        public MembershipRevalidatingAuthenticationStateProvider Provider(ILoggerFactory? loggerFactory = null, bool shareAnswers = false)
+        {
+            var provider = new MembershipRevalidatingAuthenticationStateProvider(
                 loggerFactory ?? NullLoggerFactory.Instance,
                 shareAnswers ? new CircuitMembershipRevalidator(Directory, Inventory(), Options, accessCheck: AccessCheck) : Revalidator(),
                 Revocation, Options, Audit, ClientInfo, AccessCheck, Notice);
+            _providers.Add(provider);
+            return provider;
+        }
+
+        // Every provider made here, each with its revalidation timer: disposed with the harness, before its store goes.
+        private readonly List<MembershipRevalidatingAuthenticationStateProvider> _providers = [];
 
         public JsonDocument[] AuditEvents()
         {
@@ -2408,6 +2780,13 @@ public class CircuitRevalidationTests
                 .ToArray();
         }
 
-        public void Dispose() => _temp.Dispose();
+        public void Dispose()
+        {
+            foreach (var provider in _providers)
+                ((IDisposable)provider).Dispose();
+
+            _gateLogFactory?.Dispose();
+            _temp.Dispose();
+        }
     }
 }

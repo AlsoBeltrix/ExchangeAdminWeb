@@ -565,9 +565,10 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
 
         var saved = h.StoredModuleConfig("MailboxPermissions").Contains("4242", StringComparison.Ordinal);
         Assert.Equal(directory == "confirmed", saved);
+        // A directory that cannot answer is a check that could not be made, said in those words; a refusal is the denial.
         if (!saved)
         {
-            Assert.Equal("You are not authorized to configure this module.",
+            Assert.Equal(directory == "unreadable" ? AuthorizationRecheck.UnreadableNothingWritten : "You are not authorized to configure this module.",
                 SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "statusMessage"));
         }
     }
@@ -591,7 +592,7 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.Equal(directory == "confirmed", stored.Rows.Any(row => row.Name == "department"));
         if (directory != "confirmed")
         {
-            Assert.Equal("You are not authorized to save the attribute allowlist.",
+            Assert.Equal(directory == "unreadable" ? AuthorizationRecheck.UnreadableNothingWritten : "You are not authorized to save the attribute allowlist.",
                 SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "allowlistError"));
         }
     }
@@ -602,13 +603,19 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
     [InlineData("unreadable")]
     public async Task ModuleConfig_AModuleAdminsVerify_IsDecidedOnTheDirectorysAnswer(string directory)
     {
-        using var h = DelegatedAdmin("EmergencyDisable", directory, out var user);
+        using var h = DelegatedAdmin("EmergencyDisable", directory, out _);
+        h.ModuleConfig.SaveModuleConfig("EmergencyDisable", new Dictionary<string, string> { ["LockdownOuDn"] = "OU=Gone,DC=contoso,DC=com" });
+        h.ModuleConfigVerifier = SettingsRecheck.NoDirectoryVerifier();
+        var page = h.OpenModuleConfig("EmergencyDisable");
         h.AdminAllowed = false;
-        var actions = new ModuleConfigVerifyActions(h.ModuleConfig, h.ModuleAdminAccess, h.Authorization, h.Audit, NullLogger.Instance);
 
-        var allowed = await actions.AuthorizePressAsync(user, h.AdminName, SettingsPageHarness.Ip, new ModuleConfigVerifyScope("EmergencyDisable"));
+        // The press's first ask, on the page: the module admin grant decided on the directory's answer.
+        await h.RunAsync(page, "VerifyConfigAsync");
 
+        var allowed = h.AuditEvents().Any(e => SettingsRecheck.Text(e, "section") == ModuleConfigVerifyActions.Section && SettingsRecheck.Text(e, "result") == "Success");
         Assert.Equal(directory == "confirmed", allowed);
+        if (directory == "unreadable")
+            Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "configVerifyMessage"));
     }
 
     // ---- one account per decision -----------------------------------------------------------------------------------------

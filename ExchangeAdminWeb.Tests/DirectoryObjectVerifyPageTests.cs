@@ -194,7 +194,7 @@ public sealed class DirectoryObjectVerifyPageTests : IDisposable
         SettingsPageHarness.SetField(page, typeof(AdminSettingsPage), "ppVerifyReport", new VerifyReport(DateTimeOffset.UtcNow, [acted], []));
         var written = new TaskCompletionSource<VerifyActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Func<ProtectedPrincipalVerifyActions, System.Security.Claims.ClaimsPrincipal, string, Task<VerifyActionResult>> act = (_, _, _) =>
+        Func<ProtectedPrincipalVerifyActions, WriteAuthority, string, string, Task<VerifyActionResult>> act = (_, _, _, _) =>
         {
             asked.TrySetResult();
             return written.Task;
