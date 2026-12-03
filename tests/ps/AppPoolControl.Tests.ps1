@@ -2340,6 +2340,14 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         Split-Path -Parent $named | Should -BeExactly $r.Root -Because 'it sits beside the binary backup'
     }
 
+    It 'with no config database to back up, the rollback message says so and names no backup' {
+        $r = Invoke-TPromotion -Mirror 'fails' -ConfigDb $false
+        $r.Thrown | Should -Match 'failed and was rolled back'
+        $r.Output | Should -Not -Match 'A verified pre-promotion backup is at' -Because 'no backup was taken, so none can be named'
+        $r.Output | Should -Match 'There was no config database at \S+exchangeadmin\.db when this promotion started, so none was backed up'
+        @(Get-ChildItem -LiteralPath $r.Root -Recurse -Force -Filter 'exchangeadmin.*.db').Count | Should -Be 0
+    }
+
     It 'retention removes the config-database backup together with its binary backup' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\..\tools\promote-dev-to-prod.ps1')).Path, [ref]$null, [ref]$null)
         $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OldBackups' }, $true)

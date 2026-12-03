@@ -3162,8 +3162,8 @@ Describe 'tools/promote-dev-to-prod.ps1' {
             -Because 'rollback must not overwrite the config DB'
         $rollbackBlock | Should -Not -Match 'Test-SqliteConfigDbIntegrity' `
             -Because 'nothing is restored, so nothing is re-checked'
-        $rollbackBlock | Should -Match 'Write-Warn .*NOT restored by the rollback.*\$verifiedDb' `
-            -Because 'the operator must be told where the verified backup is'
+        $rollbackBlock | Should -Match '(?s)if \(\$prodDbBackup\) \{\s*Write-Warn .*NOT restored by the rollback.*\$prodDbBackup' `
+            -Because 'the operator must be told where the verified backup is - the path the backup helper returned'
     }
 
     It 'keeps every remaining step behind the -Apply gate (plan mode prints, never acts)' {

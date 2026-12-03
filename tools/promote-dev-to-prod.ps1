@@ -461,6 +461,7 @@ if ($prodConfigStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath 
 # The database backup is written beside the binary backup, not inside it: the rollback mirrors the
 # binary backup into prod's folder, and a copy of the production configuration must not land there.
 # Retention (Remove-OldBackups) removes it together with the binary backup of the same timestamp.
+$prodDbBackup = $null
 if ($Apply) {
     $prodDbBackup = Backup-SqliteConfigDb -DbPath $prodConfigDbPath -DestDir $backupRootResolved -Timestamp $timestamp -AppPath $dev
     if ($prodDbBackup) { Write-Ok "Config DB ($prodConfigDbPath) backed up (verified) to $prodDbBackup" }
@@ -554,8 +555,12 @@ try {
                         Write-Ok "Removed the appsettings.json this promotion's settings step wrote: prod had none before it"
                     }
                 }
-                $verifiedDb = Join-Path $backupRootResolved "exchangeadmin.${timestamp}.db"
-                Write-Warn "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $verifiedDb should you decide to restore it by hand - stop BOTH app pools first."
+                # The path the backup helper returned, or nothing when there was no database to back up.
+                if ($prodDbBackup) {
+                    Write-Warn "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $prodDbBackup should you decide to restore it by hand - stop BOTH app pools first."
+                } else {
+                    Write-Warn "There was no config database at $prodConfigDbPath when this promotion started, so none was backed up; the rollback does not touch the config database."
+                }
                 $rolledBack = $true
                 Write-Ok "Rolled back prod binaries to pre-promotion state"
             }
