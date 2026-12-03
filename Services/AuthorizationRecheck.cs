@@ -348,7 +348,9 @@ public sealed class WritePermission
     private readonly ImmutableList<Func<WriteAsk, Task<WriteRefusal?>>> _also;
     private readonly AskCounter _asks;
 
-    private sealed record Policy(string Name, string Denied, string? AuditDetail);
+    // Otherwise is set for a requirement of RequiringEither only: that requirement, and no other, is held by the alternative
+    // for an operator who does not hold the policy.
+    private sealed record Policy(string Name, string Denied, string? AuditDetail, Func<WriteAsk, Task<WriteRefusal?>>? Otherwise = null);
 
     // Counted across a permission and everything built from it: the first ask is the write's check, each later one a re-check.
     // Every ask is also held to the signed-in account the first ask read: one operation runs on one account's authority.
@@ -429,7 +431,10 @@ public sealed class WritePermission
     /// that it could not be decided (<see cref="WriteRefusal.CouldNotBeMade"/>) - with the other not granting, the ask is one
     /// that could not be made, never a denial and never a grant. The alternative runs on the thread pool and must only read.
     /// </summary>
-    /// <param name="policy">The policy that allows the write on its own; wherever this permission asks it, it is asked as this either-or.</param>
+    /// <param name="policy">
+    /// The policy that allows the write on its own. Only this requirement is answered as the either-or: another requirement
+    /// of the same policy, and an <see cref="Also"/> that asks it, are answered by the policy alone.
+    /// </param>
     /// <param name="otherwise">Asked only of an operator who does not hold <paramref name="policy"/>.</param>
     /// <param name="denied">What an operator who holds neither is shown.</param>
     /// <param name="auditDetail">What that refusal's row records; <paramref name="denied"/> when not given.</param>
@@ -437,55 +442,48 @@ public sealed class WritePermission
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(policy);
         ArgumentNullException.ThrowIfNull(otherwise);
-        var either = new EitherPolicy(_authorization, policy, operatorNow => otherwise(new WriteAsk(operatorNow, held => HoldsAsync(operatorNow, held))));
-        return new(_authState, either, _revocation, _logger, _write, _policies.Add(new Policy(policy, denied, auditDetail)), _also, _asks, Bound);
+        return new(_authState, _authorization, _revocation, _logger, _write,
+            _policies.Add(new Policy(policy, denied, auditDetail, otherwise)), _also, _asks, Bound);
     }
 
-    // The authorization a RequiringEither permission asks: the one it was built on, with its policy answered as the
-    // either-or. Granted when the policy is held or the alternative grants; the policy's own failure, which the ask reads
-    // as the denial, when the policy is refused and the alternative refuses; and a throw - the ask could not be made -
-    // when a part could not be read and the other does not grant.
-    private sealed class EitherPolicy(IAuthorizationService inner, string policy, Func<ClaimsPrincipal, Task<WriteRefusal?>> otherwise)
-        : IAuthorizationService
+    // Whether the operator holds a requirement: its policy, or - for a requirement of RequiringEither - its policy or its
+    // alternative. Held when the policy is held or the alternative grants; not held when the policy is refused and the
+    // alternative refuses; and a throw - the ask could not be made - when a part could not be read and the other does not
+    // grant.
+    private async Task<bool> HoldsAsync(ClaimsPrincipal operatorNow, Policy policy)
     {
-        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements) =>
-            inner.AuthorizeAsync(user, resource, requirements);
+        if (policy.Otherwise is not { } otherwise)
+            return await HoldsAsync(operatorNow, policy.Name);
 
-        public async Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
+        // A policy that throws could not be read, as one whose store could not be: the alternative may still grant.
+        AuthorizationResult? held;
+        try
         {
-            if (!string.Equals(policyName, policy, StringComparison.Ordinal))
-                return await inner.AuthorizeAsync(user, resource, policyName);
-
-            // A policy that throws could not be read, as one whose store could not be: the alternative may still grant.
-            AuthorizationResult? held;
-            try
-            {
-                held = await inner.AuthorizeAsync(user, resource, policyName);
-            }
-            catch (Exception)
-            {
-                held = null;
-            }
-
-            if (held is { Succeeded: true })
-                return held;
-
-            WriteRefusal? alternative;
-            try
-            {
-                alternative = await otherwise(user);
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException($"The alternative to the {policy} permission could not be decided.", ex);
-            }
-
-            if (alternative is null)
-                return AuthorizationResult.Success();
-            if (held is null || alternative.CouldNotBeMade || AuthorizationStoreUnreadable.IsWhy(held))
-                throw new InvalidOperationException($"Neither the {policy} permission nor its alternative could be decided.");
-            return held;
+            held = await _authorization.AuthorizeAsync(operatorNow, policy.Name);
         }
+        catch (Exception)
+        {
+            held = null;
+        }
+
+        if (held is { Succeeded: true })
+            return true;
+
+        WriteRefusal? alternative;
+        try
+        {
+            alternative = await otherwise(new WriteAsk(operatorNow, other => HoldsAsync(operatorNow, other)));
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"The alternative to the {policy.Name} permission could not be decided.", ex);
+        }
+
+        if (alternative is null)
+            return true;
+        if (held is null || alternative.CouldNotBeMade || AuthorizationStoreUnreadable.IsWhy(held))
+            throw new InvalidOperationException($"Neither the {policy.Name} permission nor its alternative could be decided.");
+        return false;
     }
 
     /// <summary>
@@ -599,7 +597,7 @@ public sealed class WritePermission
         account = AccountOf(operatorNow);
         foreach (var policy in _policies)
         {
-            if (!await HoldsAsync(operatorNow, policy.Name))
+            if (!await HoldsAsync(operatorNow, policy))
                 return Refused(policy);
         }
 
