@@ -2816,6 +2816,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the owner's item 3: Cloud Password Reset's two defects (they add values to a published audit field list
   closed by his decision of 2026-09-10). QUEUED AFTER IT: about thirty pages take the audit row's address by
   the page-load account's name.
+  (ek) PACKAGE X MERGED 65e99fbc (app 2.37.74 at 572c498f; Admin Bulk Jobs 1.2.6, Comms-10k 1.4.31, Message
+  Analysis 1.9.4, AD Group Management 2.16.17, Conference Rooms 2.22.6, Migration 1.27.25). SUPERVISOR-GATED at
+  07e18fcf (master 2.37.73 merged in): build 17 warnings; 13169 xUnit = 13118 + 51; format; diff-check; ASCII;
+  merged tree identical outside `.agents`. What it holds: entries (dv), (ec) and (ei). WITH THIS EVERY WRITE
+  PAGE THE RE-CHECK SURVEY LISTED IS ON THE SHARED PERMISSION (D1 complete; the plan ledger's D1, B2 and B5
+  rows are to be brought up to date by the supervisor). REVIEW RUNNING: Codex general pass and narrow write
+  pass on 87381a1a..65e99fbc. PACKAGE Z STARTED (one Opus agent, branch `fix/queue-z`, worktree `qz`).
+  OWNER'S DEV CHECKS for package X: a group picker, an AD Group Management search, a room-list add and a
+  Migration eligibility check still find objects in every domain (the empty search base at the catalog is
+  from Microsoft's documentation and three sites that already used it; not probed here); Migration's schedule
+  label shows the browser's zone and a typed time lands at that clock time there; a Comms-10k replace submits
+  and its Cancel and Delete work for an operator with access, and are refused - nothing queued or changed -
+  once the Comms-10k grant is removed while the page is open; a Message Analysis detail export and a Migration
+  report export still queue; on Bulk Jobs, cancel and remove a job, then again after the AdminBulkJobs grant
+  is removed (the banner, the job untouched, a refusal row); Splunk searches on `refusedAt=*` still find the
+  Event Log undo's and Migration's ticket refusal rows (their field ORDER changed).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2882,7 +2898,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.73). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.74). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

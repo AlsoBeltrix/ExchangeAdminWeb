@@ -2411,3 +2411,9 @@ piece). Gates on the merged tree at da6349df (13093 xUnit), MERGED a9e0758a, app
 OUTCOME, package Y review (2026-12-03): the eight admitted items repaired, none disputed. Gates on the merged
 tree at 0c4202db (13118 xUnit), MERGED aaebf99c, app 2.37.73. No further Codex pass (spend rule): recorded
 UNREVIEWED, not clean.
+
+## Package X, merge 65e99fbc - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 87381a1a .. head 65e99fbc;
+2026-12-03; a general pass and a narrow write pass. Until both return and are triaged here the range is
+UNREVIEWED, not clean.
