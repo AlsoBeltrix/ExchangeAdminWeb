@@ -660,6 +660,8 @@ Describe 'deploy.ps1' {
         foreach ($name in 'Write-Fail', 'ConvertTo-DeployFolderPath') {
             . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
         }
+        Import-Module (Join-Path $RepoRoot 'tools/SqliteConfigBackup.psm1') -Force
+        Import-Module (Join-Path $RepoRoot 'tools/AppPoolControl.psm1') -Force
         $normalise = [scriptblock]::Create($assignments[0].Extent.Text + '; $PublishPath')
         $site = Join-Path $TestDrive 'site'
         $stagingDerivations = @([regex]::Matches($s.Text, '(?m)^\s*\$\w*[Ss]tagingPath = "\$PublishPath\.staging\.\$timestamp"\r?$'))
@@ -682,6 +684,21 @@ Describe 'deploy.ps1' {
         { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
         $PublishPath = "$root."
         { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is a drive root*"
+
+        # On disk: a site folder that is a junction to the folder holding it puts staging inside it.
+        $holder = Join-Path $TestDrive 'junction holder'
+        New-Item -ItemType Directory -Path $holder -Force | Out-Null
+        $loop = Join-Path $holder 'site'
+        New-Item -ItemType Junction -Path $loop -Target $holder | Out-Null
+        try {
+            $PublishPath = $loop
+            { & $normalise 6>$null } | Should -Throw -ExpectedMessage "*is, on disk, the folder that holds it or a folder above it*would be inside the folder the mirror replaces*"
+            $PublishPath = Join-Path $holder 'real site'
+            & $normalise 6>$null | Should -BeExactly (Join-Path $holder 'real site') -Because 'an ordinary folder, existing or not, is a sibling of its staging folder on disk too'
+        } finally {
+            [System.IO.Directory]::Delete($loop)
+            Remove-Module AppPoolControl -Force -ErrorAction SilentlyContinue
+        }
     }
 
     It 'fails on dotnet publish errors' {
@@ -1125,7 +1142,7 @@ Describe 'deploy.ps1' {
             ${function:Set-AclChecked} = { param([Parameter(Position = 0)]$Path, [Parameter(Position = 1)]$Identity, [Parameter(Position = 2)]$Rights) $script:cdt42Calls.Add("grant($Path|$Identity|$Rights)") }
             # The config-database path check between the plan block and the backups: the database is under config\.
             ${function:Resolve-ConfigDbPath} = { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
-            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder) $null = $DbPath, $SiteFolder }
+            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder, $PhysicalPath) $null = $DbPath, $SiteFolder, $PhysicalPath }
 
             $run = {
                 param([string]$Iis, [bool]$Allow)
@@ -1212,7 +1229,7 @@ Describe 'deploy.ps1' {
             ${function:Copy-Item} = { param([Parameter(Position = 0)]$Path, [Parameter(Position = 1)]$Destination) $script:cdt45Calls.Add("Copy-Item($Path|$Destination)") }
             # The config-database path check between the plan block and the backups: the database is under config\.
             ${function:Resolve-ConfigDbPath} = { param($PublishPath) "$PublishPath\config\exchangeadmin.db" }
-            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder) $null = $DbPath, $SiteFolder }
+            ${function:Get-ConfigDbMirrorRefusal} = { param($DbPath, $SiteFolder, $PhysicalPath) $null = $DbPath, $SiteFolder, $PhysicalPath }
 
             $run = {
                 param([string]$Iis)
@@ -2833,8 +2850,9 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
 
     Context 'a run of the plan block, with every writer and read stubbed' {
         BeforeAll {
-            # The real path check; every other config-database helper is stood in below.
+            # The real path check and the resolver it is handed; every other config-database helper is stood in below.
             Import-Module (Join-Path $RepoRoot 'tools\SqliteConfigBackup.psm1') -Force
+            Import-Module (Join-Path $RepoRoot 'tools\AppPoolControl.psm1') -Force
             foreach ($name in 'Write-Step', 'Write-Plan', 'Write-PlanRefusal', 'Write-Warn', 'Write-Success', 'Get-PlatformTokenUrlNotAppliedWarning') {
                 . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text))
             }
@@ -4088,7 +4106,9 @@ Describe 'tools/deploy-pipeline.ps1: dev is stale only when its build inputs dif
 Describe 'a config database inside the folder a mirror replaces, outside config\ and logs\, is refused before anything changes' {
     BeforeAll {
         Import-Module (Join-Path $RepoRoot 'tools\SqliteConfigBackup.psm1') -Force
+        Import-Module (Join-Path $RepoRoot 'tools\AppPoolControl.psm1') -Force
         $script:Site = Join-Path $TestDrive 'site'
+        $script:OnDisk = ${function:Resolve-FinalPhysicalPath}
 
         function Get-ScriptLevelStatement {
             # The one script-level statement whose text starts with $Prefix, and its index.
@@ -4156,20 +4176,47 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
 
     It 'Get-ConfigDbMirrorRefusal refuses a database the mirror would purge, and only that' {
         foreach ($inside in "$Site\exchangeadmin.db", "$Site\data\exchangeadmin.db", "$Site/data/x.db", "$Site\app\..\data\x.db", "$Site\configs\x.db") {
-            Get-ConfigDbMirrorRefusal -DbPath $inside -SiteFolder "$Site\" | Should -Match "is inside '.*site\\' and outside its config and logs folders" -Because "'$inside' would be purged"
+            Get-ConfigDbMirrorRefusal -DbPath $inside -SiteFolder "$Site\" -PhysicalPath $OnDisk | Should -Match "is inside '.*site\\' and outside its config and logs folders" -Because "'$inside' would be purged"
         }
         foreach ($safe in "$Site\config\exchangeadmin.db", "$Site\CONFIG\x.db", "$Site\logs\x.db", "$Site\sub\config\x.db", "$TestDrive\shared\exchangeadmin.db", "$($Site)Dev\exchangeadmin.db", "$TestDrive\site.db") {
-            Get-ConfigDbMirrorRefusal -DbPath $safe -SiteFolder $Site | Should -BeNullOrEmpty -Because "the mirror cannot reach '$safe'"
+            Get-ConfigDbMirrorRefusal -DbPath $safe -SiteFolder $Site -PhysicalPath $OnDisk | Should -BeNullOrEmpty -Because "the mirror cannot reach '$safe'"
         }
-        $message = Get-ConfigDbMirrorRefusal -DbPath "$Site\data\exchangeadmin.db" -SiteFolder $Site
+        $message = Get-ConfigDbMirrorRefusal -DbPath "$Site\data\exchangeadmin.db" -SiteFolder $Site -PhysicalPath $OnDisk
         $message | Should -BeExactly "The config database '$Site\data\exchangeadmin.db' is inside '$Site' and outside its config and logs folders, and the mirror that replaces that folder's files removes every file the new build lacks, so it would delete the database. Move the database outside the site folder, or under '$Site\config', and point ConfigStore:Path at it, then re-run."
-        { Get-ConfigDbMirrorRefusal -DbPath "$Site\da`0ta\x.db" -SiteFolder $Site } | Should -Throw -ExpectedMessage "Cannot tell whether the config database*Refusing to mirror over a folder that may hold it*"
+        { Get-ConfigDbMirrorRefusal -DbPath "$Site\da`0ta\x.db" -SiteFolder $Site -PhysicalPath $OnDisk } | Should -Throw -ExpectedMessage "Cannot tell whether the config database*Refusing to mirror over a folder that may hold it*"
+    }
+
+    It 'compares on disk too: a database reached through a junction or a short name that lands inside the site folder is refused' {
+        $site = Join-Path $TestDrive 'physical site with a long name'
+        New-Item -ItemType Directory -Path (Join-Path $site 'data') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $site 'config') -Force | Out-Null
+        $alias = Join-Path $TestDrive 'shared alias'
+        New-Item -ItemType Junction -Path $alias -Target (Join-Path $site 'data') | Out-Null
+        $outside = Join-Path $TestDrive 'outside'
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        $configAlias = Join-Path $TestDrive 'config alias'
+        New-Item -ItemType Junction -Path $configAlias -Target (Join-Path $site 'config') | Out-Null
+        try {
+            Get-ConfigDbMirrorRefusal -DbPath "$alias\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -Match "The config database '.*shared alias\\live\.db' is inside" -Because 'the junction lands in the site folder''s data folder'
+            Get-ConfigDbMirrorRefusal -DbPath "$alias\new\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -Not -BeNullOrEmpty -Because 'a folder not made yet is placed through its nearest existing ancestor'
+            Get-ConfigDbMirrorRefusal -DbPath "$configAlias\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -BeNullOrEmpty -Because 'on disk it is under the site folder''s config folder'
+            Get-ConfigDbMirrorRefusal -DbPath "$outside\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -BeNullOrEmpty
+            Get-ConfigDbMirrorRefusal -DbPath "$site\data\live.db" -SiteFolder $alias -PhysicalPath { $null } | Should -BeNullOrEmpty -Because 'a resolver that answers nothing leaves the spelled comparison'
+            $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($site).ShortPath
+            if ($short -ne $site) {
+                Get-ConfigDbMirrorRefusal -DbPath "$short\data\live.db" -SiteFolder $site -PhysicalPath $OnDisk | Should -Not -BeNullOrEmpty -Because "the short name $short is the site folder"
+                Get-ConfigDbMirrorRefusal -DbPath "$site\data\live.db" -SiteFolder $short -PhysicalPath $OnDisk | Should -Not -BeNullOrEmpty
+            }
+        } finally {
+            [System.IO.Directory]::Delete($alias)
+            [System.IO.Directory]::Delete($configAlias)
+        }
     }
 
     It 'deploy.ps1 refuses after the plan block and before its first write, with the database the backup step reads' {
         $s = Get-ScriptUnderTest 'deploy.ps1'
         $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
-        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}'
         $planAt = (Get-ScriptLevelStatement $s 'if ($PlanOnly) {').Index
         $backupDirAt = (Get-ScriptLevelStatement $s '$BackupDir = Join-Path $LogRoot').Index
         $check.Index | Should -BeGreaterThan $planAt
@@ -4182,7 +4229,7 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
     It 'the promotion refuses before it backs up, stops or mirrors anything, in a dry run too' {
         $s = Get-ScriptUnderTest 'tools/promote-dev-to-prod.ps1'
         $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
-        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $prod) -SiteFolder $prod -PhysicalPath ${function:Resolve-FinalPhysicalPath}'
         $check.Index | Should -BeLessThan (Get-ScriptLevelStatement $s 'Invoke-RobocopyChecked -Description "Backing up prod publish folder"').Index
         $check.All[$check.Index + 1].Extent.Text | Should -Match '^if \(\$mirrorRefusal\) \{ Write-Fail ' -Because 'not gated on -Apply: the dry run refuses as the real run does'
         $thrown = Invoke-LiftedRefusal -Script $s -DbPath "$Site\exchangeadmin.db" -Vars @{ prod = $Site }
@@ -4193,9 +4240,12 @@ Describe 'a config database inside the folder a mirror replaces, outside config\
     It 'the installer refuses the database it decided on, in plan and apply mode, before anything is written' {
         $s = Get-ScriptUnderTest 'tools/Install-ExchangeAdminWeb.ps1'
         $check = Get-ScriptLevelStatement $s '$mirrorRefusal = Get-ConfigDbMirrorRefusal'
-        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath'
+        $check.Statement.Extent.Text | Should -BeExactly '$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}'
         $check.Index | Should -BeGreaterThan (Get-ScriptLevelStatement $s '$configStorePlan = Resolve-ConfigStorePlan').Index -Because 'it checks the database the run decided on'
-        $check.Index | Should -BeLessThan (Get-ScriptLevelStatement $s 'Write-Host "ExchangeAdminWeb installer"').Index -Because 'before the banner, the elevation check and every change'
+        $check.Index | Should -Be ((Get-ScriptLevelStatement $s 'Import-Module (Join-Path $PSScriptRoot ''AppPoolControl.psm1'')').Index + 1) -Because 'right after the module whose resolver it is handed'
+        $iisStep = @(for ($i = 0; $i -lt $check.All.Count; $i++) { if ($check.All[$i].Extent.Text -like 'if ($PlanOnly) {*Write-Plan "Import WebAdministration*') { $i } })
+        $iisStep.Count | Should -Be 1
+        $check.Index | Should -BeLessThan $iisStep[0] -Because 'before the first IIS step and every change'
         $block = [scriptblock]::Create($check.Statement.Extent.Text + "`n" + $check.All[$check.Index + 1].Extent.Text)
         foreach ($name in 'Write-Fail', 'Write-Plan') { . ([scriptblock]::Create((Find-FunctionDefinition $s $name).Extent.Text)) }
         $PublishPath = $Site

@@ -430,11 +430,12 @@ namespace AppPoolControlNative
 '@
 
 function Resolve-FinalPhysicalPath {
-    # cdt-46. The final spelling of a folder that exists, as the filesystem resolves it: 8.3 short
+    # The final spelling of a folder that exists, as the filesystem resolves it: 8.3 short
     # names expanded to long ones, junctions and symbolic links followed, the case on disk. $null when
     # the path cannot be opened - it does not exist, access is denied - or the type cannot be compiled,
     # so a caller falls back to the lexical comparison and fails closed. Takes a comparable form
-    # (ConvertTo-ComparablePhysicalPath) and returns one, trailing separators dropped. Not exported.
+    # (ConvertTo-ComparablePhysicalPath) and returns one, trailing separators dropped. Exported for
+    # the config-database and staging checks, which hand it to tools\SqliteConfigBackup.psm1.
     param([string]$Path)
 
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
@@ -451,6 +452,8 @@ function Resolve-FinalPhysicalPath {
     if ([string]::IsNullOrWhiteSpace($final)) { return $null }
     return $final.TrimEnd('\', '/')
 }
+
+Export-ModuleMember -Function Resolve-FinalPhysicalPath
 
 function Test-SamePhysicalFolder {
     # cdt-44. True when two spellings name the same folder: both through

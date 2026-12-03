@@ -933,14 +933,6 @@ $sharedConfigDir = $null
 if ($configStorePlan.Path) {
     $sharedConfigDir = Split-Path -Parent $configStorePlan.Path
 }
-# The mirror removes every file the new build lacks from the publish folder, except under folders named
-# config or logs, so a config database decided above that lies elsewhere inside it would be deleted.
-# Refused in plan and apply mode alike, before anything is written.
-$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath
-if ($mirrorRefusal) {
-    if ($PlanOnly) { Write-Plan "REFUSED: $mirrorRefusal" }
-    Write-Fail "$mirrorRefusal Nothing was changed."
-}
 
 Write-Host ""
 Write-Host "ExchangeAdminWeb installer" -ForegroundColor Magenta
@@ -967,6 +959,16 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 # environment-specific deploy tooling (Architectural Invariant 1). Imported outside the
 # PlanOnly guard because the identity decision below is reported during a dry run too.
 Import-Module (Join-Path $PSScriptRoot 'AppPoolControl.psm1') -Force
+
+# The mirror removes every file the new build lacks from the publish folder, except under folders named
+# config or logs, so a config database decided above that lies inside it elsewhere - as spelled or on
+# disk, through a junction or a short name - would be deleted. Refused in plan and apply mode alike,
+# before anything is written.
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $configStorePlan.DbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
+if ($mirrorRefusal) {
+    if ($PlanOnly) { Write-Plan "REFUSED: $mirrorRefusal" }
+    Write-Fail "$mirrorRefusal Nothing was changed."
+}
 
 # cdt-59. The shared warning about active bulk jobs before a pool stops, which the promotion and the
 # cutover use too. It ships beside this script and names no host, domain or configuration, so

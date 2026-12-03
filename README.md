@@ -2670,8 +2670,11 @@ What this means day to day:
   shared database silently.
 - The deploy, promotion and installer refuse, before changing anything, when the database
   an instance opens is inside the folder they mirror over but outside its `config\` and
-  `logs\` folders: the mirror removes every file the new build lacks, so it would delete
-  it. Keep the database outside the site folder, or under its `config\`.
+  `logs\` folders, as spelled or on disk (through a junction or a short name): the mirror
+  removes every file the new build lacks, so it would delete it. Keep the database outside
+  the site folder, or under its `config\`. `deploy.ps1` also refuses a `-PublishPath` that
+  is, on disk, the folder holding it or one above it, where its staging folder would land
+  inside the folder it replaces.
 - The bulk-job database (`config\exchangeadmin-jobs.db`) stays per instance.
 
 A single instance without `ConfigStore:Path` keeps using its own `config\exchangeadmin.db`,

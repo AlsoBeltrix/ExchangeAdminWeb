@@ -109,7 +109,9 @@ function ConvertTo-DeployFolderPath {
     # relative path), made absolute with its dot segments removed, and without trailing separators.
     # The staging folder is "<site folder>.staging.<timestamp>", a sibling only when the site folder is
     # spelled this way: "D:\site\." or "D:\site\" would put it inside the site folder, where the mirror
-    # purges it while copying from it. A drive root has nothing beside it, so it is refused.
+    # purges it while copying from it. A drive root has nothing beside it, so it is refused. On disk the
+    # staging folder's parent must not be the site folder or inside it either: a site folder that is a
+    # junction to its own parent, or to a drive root, would put staging inside the folder it replaces.
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { Write-Fail "-PublishPath is required. Nothing was deployed." }
     try {
@@ -120,6 +122,10 @@ function ConvertTo-DeployFolderPath {
     $folder = $full.TrimEnd('\', '/')
     if ($folder -eq [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')) {
         Write-Fail "-PublishPath '$Path' is a drive root ($full). The staging folder is made beside the site folder, and a drive root has nothing beside it. Nothing was deployed."
+    }
+    $stagingParent = [System.IO.Path]::GetDirectoryName($folder)
+    if (@(Get-PathBelowFolder -Path $stagingParent -Folder $folder -PhysicalPath ${function:Resolve-FinalPhysicalPath}).Count -gt 0) {
+        Write-Fail "-PublishPath '$Path' ($folder) is, on disk, the folder that holds it or a folder above it (a junction or a link), so the staging folder made beside it, in '$stagingParent', would be inside the folder the mirror replaces. Deploy to the folder's real location. Nothing was deployed."
     }
     return $folder
 }
@@ -597,7 +603,7 @@ if ($PlanOnly) {
         $planConfigDbPath = Resolve-ConfigDbPath -PublishPath $servingFolder
         $planDbPresent = Test-IsSqliteConfigDbPresent -DbPath $planConfigDbPath
         $planStoreRead = $true
-        $planMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $planConfigDbPath -SiteFolder $PublishPath
+        $planMirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath $planConfigDbPath -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
         if ($planMirrorRefusal) { Write-PlanRefusal $planMirrorRefusal }
     } catch {
         Write-PlanRefusal "the config database's path cannot be read from $servingFolder ($($_.Exception.Message))."
@@ -670,7 +676,7 @@ if ($PlanOnly) {
 # named config or logs. A config database the application opens elsewhere inside that folder would be
 # deleted, so the run refuses before anything is written. The path is the one the backup step reads; a
 # file that cannot be read refuses here, as it would there.
-$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath
+$mirrorRefusal = Get-ConfigDbMirrorRefusal -DbPath (Resolve-ConfigDbPath -PublishPath $servingFolder) -SiteFolder $PublishPath -PhysicalPath ${function:Resolve-FinalPhysicalPath}
 if ($mirrorRefusal) { Write-Fail "$mirrorRefusal Nothing was deployed." }
 
 # --- Backups taken before anything is configured ---
