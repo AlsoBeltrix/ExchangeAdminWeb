@@ -724,6 +724,37 @@ public class BulkJobServiceTests
     /// nothing to do with. This goes through Enqueue on purpose: the other tests in this file
     /// call DrainQueueAsync directly and so never exercise how the pump task is started.
     /// </summary>
+    // A job whose row is committed runs, though the change event's reporting threw. The fault enters at a JobChanged
+    // subscriber that throws, and then at the runner's own log as it reports that subscriber - the one line RaiseChanged's
+    // catch writes - so the throw leaves Enqueue after the insert. The runner was idle, and no other job is queued after it.
+    [Fact]
+    public async Task AnIdleRunner_RunsAJobWhoseChangeEventReportingThrew_WithoutAnotherEnqueue()
+    {
+        // Each fails once - the enqueue's event - so the run that follows reports its own changes normally.
+        var logger = new CapturingLogger();
+        var sinkFailed = 0;
+        logger.AfterEachLine = () =>
+        {
+            if (logger.Entries[^1].Message.Contains("JobChanged subscriber threw", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref sinkFailed, 1) == 0)
+                throw new InvalidOperationException("The log sink failed.");
+        };
+        using var h = new Harness(logger);
+        var subscriberFailed = 0;
+        h.Service.JobChanged += _ =>
+        {
+            if (Interlocked.Exchange(ref subscriberFailed, 1) == 0)
+                throw new InvalidOperationException("A subscriber failed.");
+        };
+
+        Assert.Throws<InvalidOperationException>(() => h.Service.Enqueue(h.NewJob("j1", "SS")));
+
+        await WaitUntil(() => h.Repository.Get("j1")?.Status == BulkJobStatus.Completed);
+        // Run once: each of its two rows processed one time.
+        lock (h.CreatedProcessors)
+            Assert.Equal(2, h.CreatedProcessors.Sum(p => p.RowsProcessed));
+    }
+
     [Fact]
     public async Task Pump_DoesNotInheritTheEnqueueingCircuitsUsageSession()
     {

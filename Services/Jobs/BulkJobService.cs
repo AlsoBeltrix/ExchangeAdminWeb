@@ -194,8 +194,16 @@ public sealed class BulkJobService
         ArgumentNullException.ThrowIfNull(job);
         job.Status = BulkJobStatus.Queued;
         _repository.Insert(job);
-        RaiseChanged(job.Id);
-        EnsurePump();
+        // The row is committed, so the job must run: the pump is kicked whatever the change event's subscribers, or the
+        // reporting of one that threw, do - a throw there still reaches the caller, after the kick.
+        try
+        {
+            RaiseChanged(job.Id);
+        }
+        finally
+        {
+            EnsurePump();
+        }
         return job.Id;
     }
 

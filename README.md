@@ -1258,7 +1258,11 @@ Dedicated bulk member replacement for broadcast distribution lists.
   **Your jobs** on this page shows all your active replacements and paged retained history,
   including job messages, ticket/times and recorded Resolve/Replace stage outcomes. A Completed
   job may contain failures or no recorded stages. Missing AD credentials do not hide history;
-  current Comms-10k permission and enablement still gate access.
+  current Comms-10k permission and enablement still gate access. A submission that fails with an
+  error is never recorded as refused: if its job is in the store it is said as queued; if not, the
+  outcome is not known (`Comms10k_Replace`, `Undetermined`, `Outcome` `CouldNotConfirm`, mailed as
+  outcome unknown) and the page says to check the list's members and Your jobs before replacing
+  again. Either way the confirmed upload is used up.
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.

@@ -845,7 +845,20 @@
                     SourceFileName = approved.SourceFileName,
                     ApprovedMemberFingerprint = approved.MemberFingerprint,
                 });
-            var (jobId, submitRefused) = await SubmitReplaceJobAsync(permission, payloadJson, ticket);
+            // The job's id is made here, before the submission, so that a submission that throws can still be looked up.
+            var jobId = Guid.NewGuid().ToString("N");
+            WriteRefusal? submitRefused;
+            try
+            {
+                (_, submitRefused) = await SubmitReplaceJobAsync(permission, payloadJson, ticket, jobId);
+            }
+            catch (Exception submitEx)
+            {
+                // An exception out of the submission is not a refusal: the job may have been queued before it was thrown.
+                await SubmissionThrewAsync(jobId, submitter, ticket, submissionActor, submitEx);
+                return;
+            }
+
             if (submitRefused is not null)
             {
                 DenyOwnedJobs(submitRefused);
@@ -853,19 +866,7 @@
                 return;
             }
 
-            Logger.LogInformation("Comms-10k replace submitted as job {JobId} by {User}", jobId, submitter);
-            result = null;
-            submittedNotice = $"Job {jobId} keeps running if you close this tab. Read its durable outcome in Your jobs on this page.";
-
-            parsedEmails = new();
-            originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
-            confirmation = null;
-            rejectedBeforeLookup = new();
-            resolveResult = null;
-            duplicateRows = new();
-            preview = null;
-            historyPage = 0;
-            await LoadOwnedJobsAsync();
+            await ReplaceQueuedAsync(jobId, submitter);
         }
         catch (Exception ex)
         {
@@ -874,6 +875,87 @@
             await RefuseReplaceAsync(ex.Message, ticket, submissionActor);
         }
         finally { isLoading = false; }
+    }
+
+    // The replace is queued. The approved upload is consumed and the notice stored first; nothing after it can change that
+    // the job is queued - a log line that throws is ignored, and a job list that cannot be reloaded says so on its own.
+    private async Task ReplaceQueuedAsync(string jobId, string submitter)
+    {
+        confirmation = null;
+        result = null;
+        submittedNotice = $"Job {jobId} keeps running if you close this tab. Read its durable outcome in Your jobs on this page.";
+        AuthorizationRecheck.Report(() => Logger.LogInformation("Comms-10k replace submitted as job {JobId} by {User}", jobId, submitter));
+
+        parsedEmails = new();
+        originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
+        rejectedBeforeLookup = new();
+        resolveResult = null;
+        duplicateRows = new();
+        preview = null;
+        historyPage = 0;
+        try
+        {
+            await LoadOwnedJobsAsync();
+        }
+        catch (Exception ex)
+        {
+            AuthorizationRecheck.Report(() => Logger.LogWarning(ex, "Comms-10k job list reload failed after job {JobId} was queued", jobId));
+            jobsLoadError = "Could not load your jobs. Refresh to try again.";
+        }
+    }
+
+    internal const string SubmissionOutcomeUnknown =
+        "Whether the replace was queued is not known, and it may already have run. Look at the list's members and at Your jobs before replacing again.";
+
+    // The submission threw. The job store is read for the job's id: found, the job was queued and is said as queued. Not
+    // found - it may have run and been removed already - or not readable, the outcome is not known: recorded Undetermined,
+    // mailed as outcome unknown, never as refused before any change. Either way the approved upload is consumed, so the
+    // same confirmation cannot be pressed again.
+    private async Task SubmissionThrewAsync(string jobId, string submitter, string ticket, string actor, Exception submitEx)
+    {
+        confirmation = null;
+        BulkJob? queued = null;
+        try
+        {
+            queued = BulkJobs.GetOwnedJob(Comms10kReplaceProcessor.ModuleName, Comms10kReplaceJobPayload.JobType, submitter, jobId);
+        }
+        catch (Exception readEx)
+        {
+            AuthorizationRecheck.Report(() => Logger.LogError(readEx, "Comms-10k job {JobId} could not be looked up after its submission threw", jobId));
+        }
+
+        if (queued is not null)
+        {
+            AuthorizationRecheck.Report(() => Logger.LogWarning(submitEx, "Comms-10k submission of job {JobId} threw after the job was queued", jobId));
+            await ReplaceQueuedAsync(jobId, submitter);
+            return;
+        }
+
+        var reason = $"{SubmissionOutcomeUnknown} ({submitEx.Message})";
+        result = new Comms10kUpdateResult { Success = false, Outcome = Comms10kOutcome.CouldNotConfirm, Message = reason };
+        try
+        {
+            Audit.LogModuleAction(actor, clientIpAddress, "Comms10k_Replace", "Comms10k",
+                uploadedFileName ?? "uploaded list", false, ticket, reason,
+                extra: new Dictionary<string, object?>
+                {
+                    ["Outcome"] = Comms10kOutcome.CouldNotConfirm.ToString(),
+                    ["result"] = nameof(AuditResult.Undetermined),
+                });
+        }
+        catch (Exception ex) { AuthorizationRecheck.Report(() => Logger.LogError(ex, "Comms-10k unknown-submission audit failed")); }
+        try
+        {
+            await Email.SendAdminNotificationAsync(actor, clientIpAddress, "Comms10k_Replace", false, ticket,
+                new Dictionary<string, string>
+                {
+                    ["Target Group"] = "Comms-10k",
+                    ["Stage"] = "submission",
+                    ["Outcome"] = Comms10kOutcome.CouldNotConfirm.ToString(),
+                    ["Detail"] = reason,
+                }, reason, outcomeUnknown: true);
+        }
+        catch (Exception ex) { AuthorizationRecheck.Report(() => Logger.LogError(ex, "Comms-10k unknown-submission notification failed")); }
     }
 
     private const string AuthorizationDenied = "Authorization denied.";
@@ -901,9 +983,9 @@
     /// snapshot that holds none of the operator's groups, is a denial. Either way nothing is queued. Answers the job id, or
     /// the refusal.
     /// </summary>
-    private async Task<(string? JobId, WriteRefusal? Refusal)> SubmitReplaceJobAsync(WritePermission permission, string payloadJson, string ticket)
+    private async Task<(string? JobId, WriteRefusal? Refusal)> SubmitReplaceJobAsync(WritePermission permission, string payloadJson, string ticket,
+        string jobId)
     {
-        var jobId = Guid.NewGuid().ToString("N");
         var submittedAt = DateTime.UtcNow;
         var submittedIp = clientIpAddress;
         BulkJob? job = null;
