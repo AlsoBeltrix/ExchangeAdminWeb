@@ -715,6 +715,39 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
+    // The cloud command is sent and its answer lost, and the permission is withdrawn straight after the service's ask, so
+    // an attempt made again would be refused. None is made: a lost answer is never sent again. The change stays one whose
+    // outcome is unknown - on the page, in the row and in the administrators' mail - never a refusal with nothing written
+    // and never a failed change.
+    [Fact]
+    public async Task ACloudChangeWhoseAnswerIsLost_ThenWithdrawn_IsNotSentAgain_AndStaysAnUnknownOutcome()
+    {
+        var (page, email, _) = BuildPage(CloudAddress, Cloud);
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] =
+            new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+        _afterAsk = ask => { if (ask == 4) _authorized = false; };
+
+        await SetOof(page);
+
+        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        Assert.Equal(4, _asks);
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.True(shown.Unconfirmed);
+        Assert.StartsWith($"Whether the auto-reply of {Typed} was changed could not be confirmed:", shown.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was written", shown.Message, StringComparison.Ordinal);
+        Assert.Contains(shown.Message, Rendered(page), StringComparison.Ordinal);
+        Assert.DoesNotContain(_h.AuditRows(), r => r.TryGetProperty("action", out var a) && a.GetString() == "OutOfOffice_Denied");
+        var row = SingleRow("OutOfOffice_Set");
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        Assert.False(row.TryGetProperty("mutationAttempted", out _));
+        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
+        Assert.Equal("SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
+        Assert.Equal(false, notice[3]);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
     // ---- a state Exchange did not report -----------------------------------------------------------
 
     /// <summary>What the stand-in read answers for a mailbox seeded with it: an auto-reply configuration with no state.</summary>
