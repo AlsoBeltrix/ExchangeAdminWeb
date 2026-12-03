@@ -2607,8 +2607,8 @@ confirmed included, except one: when the rollback does not complete, the pool is
 the error names the backup to restore from by hand. It rolls back only once the mirror has
 started. The rollback restores the
 binaries and leaves prod's `appsettings*.json` as they are, so an edit made after the backup
-survives; only when the promotion's own settings step had started is `appsettings.json` put back
-from the backup's copy. The promotion's verified config-database backup,
+survives. If the promotion's own settings step had started and changed `appsettings.json`, the
+file is put back as it was just before that step (held in memory, not the backup's older copy). The promotion's verified config-database backup,
 `exchangeadmin.<timestamp>.db`, sits in the backup root beside its binary backup, so a rollback
 never copies it into prod's folder; retention removes the two together. `deploy.ps1` still leaves its
 pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to roll back
