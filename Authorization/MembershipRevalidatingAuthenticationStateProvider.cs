@@ -48,6 +48,7 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     internal const string TriggerCircuitOpened = "CircuitOpened";
     internal const string TriggerStartup = "Startup";
     internal const string TriggerPageRequest = "PageRequest";
+    internal const string TriggerActivity = "Activity";
     internal const string ReasonDisabled = "Disabled";
     internal const string SystemActor = "System";
     internal const string SystemAddress = "localhost";
@@ -91,13 +92,24 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     // collected with its copy.
     private readonly ConditionalWeakTable<ClaimsPrincipal, ClaimsPrincipal> _copies = new();
 
+    private readonly OperatorAccessCheck _accessCheck;
+    private readonly CircuitAccessNotice _notice;
+
+    // What makes this tab fresh for what its browser sends: the answer its last confirmed check rested on, for which account,
+    // and under which principal. Null when its last check confirmed nothing, or refused, or could not be made. The generation
+    // moves every time the host hands the tab a principal, so a confirmation never outlives the principal it was made for.
+    private Freshness? _fresh;
+    private int _generation;
+
     public MembershipRevalidatingAuthenticationStateProvider(
         ILoggerFactory loggerFactory,
         CircuitMembershipRevalidator revalidator,
         CircuitRevocation revocation,
         CircuitRevalidationOptions options,
         AuditService audit,
-        ClientInfoService clientInfo)
+        ClientInfoService clientInfo,
+        OperatorAccessCheck accessCheck,
+        CircuitAccessNotice notice)
         : base(loggerFactory)
     {
         _revalidator = revalidator;
@@ -105,6 +117,8 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
         _options = options;
         _audit = audit;
         _clientInfo = clientInfo;
+        _accessCheck = accessCheck;
+        _notice = notice;
         _logger = loggerFactory.CreateLogger<MembershipRevalidatingAuthenticationStateProvider>();
     }
 
@@ -129,6 +143,11 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     // kd-90: the principal is copied here, inside the request that carries its token, before anything needs to read it.
     void IHostEnvironmentAuthenticationStateProvider.SetAuthenticationState(Task<AuthenticationState> authenticationStateTask)
     {
+        // A principal handed to the tab ends what made it fresh: what it sends next is checked for this principal, and a
+        // check under way for the one before confirms nothing.
+        Interlocked.Increment(ref _generation);
+        Volatile.Write(ref _fresh, null);
+
         if (!_revocation.IsRevoked && authenticationStateTask.IsCompletedSuccessfully)
             _ = Copy(authenticationStateTask.Result.User, out _);
 
@@ -234,6 +253,151 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
             return false;
         }
     }
+
+    /// <summary>
+    /// True when what this tab's browser sends may pass with no check: its last check confirmed on an answer that is still
+    /// the account's recorded answer and still usable under the rule, and the tab has not been handed a principal since.
+    /// A tab whose last check had nothing to confirm is never fresh. Takes no allocation and waits for nothing.
+    /// </summary>
+    internal bool IsFreshForActivity()
+    {
+        var fresh = Volatile.Read(ref _fresh);
+        return fresh is not null
+            && fresh.Generation == Volatile.Read(ref _generation)
+            && ReferenceEquals(_accessCheck.UsableAnswerFor(fresh.UserSid), fresh.Answer);
+    }
+
+    /// <summary>
+    /// The check made for what the browser sends on an opened tab that is not fresh (<see cref="CircuitRevocationGate"/>):
+    /// the session comparison of the tab's principal and the grants it was confirmed through. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// Confirmed: the grants join what the tab is held to, the tab is fresh on that answer, the notice is taken down.
+    /// Refused: the tab is revoked exactly as any other refusal - mark, warning, one audit line, anonymous principal.
+    /// Unverified: nothing about the tab changes - it is not ended, its principal is untouched, its grants are as they were -
+    /// and the notice is raised; the first time it comes up the tab writes one warning and one audit line, and none while it
+    /// stays up. Closed: the tab was disposed while it waited; nothing is written. A check that confirms for a principal the
+    /// tab has since been replaced is not a confirmation: the tab's current principal is checked instead.
+    /// </remarks>
+    internal async Task<ActivityCheckOutcome> CheckForActivityAsync()
+    {
+        if (!_options.Enabled)
+            return ActivityCheckOutcome.Confirmed;
+
+        var cancellationToken = _disposed.Token;
+        while (true)
+        {
+            if (_revocation.IsRevoked)
+                return ActivityCheckOutcome.Refused;
+
+            if (cancellationToken.IsCancellationRequested)
+                return ActivityCheckOutcome.Closed;
+
+            // Read before the principal, so a principal handed over from here on makes this check's confirmation stale.
+            var generation = Volatile.Read(ref _generation);
+            ClaimsPrincipal? user = null;
+            ClaimsPrincipal? copy = null;
+            AccessCheckResult result;
+            try
+            {
+                user = (await GetAuthenticationStateAsync().WaitAsync(_options.LookupTimeout, cancellationToken).ConfigureAwait(false)).User;
+                copy = Copy(user, out var unreadable);
+                if (copy is null)
+                {
+                    result = AccessCheckResult.Unverified(
+                        $"The signed-in principal could not be read, so its access cannot be re-checked: {unreadable}");
+                }
+                else if (copy.Identity?.IsAuthenticated != true)
+                {
+                    // Nothing to confirm, as when the tab opened: passed, never made fresh by it.
+                    ClearNotice();
+                    return ActivityCheckOutcome.Confirmed;
+                }
+                else
+                {
+                    result = await _accessCheck.CheckAsync(copy, CapturedGrants, TriggerActivity, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return ActivityCheckOutcome.Closed;
+            }
+            catch (Exception ex)
+            {
+                result = AccessCheckResult.Unverified($"The access check failed unexpectedly: {ex.Message}");
+            }
+
+            switch (result.Outcome)
+            {
+                case AccessCheckOutcome.Confirmed:
+                    if (generation != Volatile.Read(ref _generation))
+                        continue;
+
+                    lock (_grantsSync)
+                        _grants.UnionWith(result.Grants);
+
+                    if (!result.NothingToConfirm && result.Answer is { } answer && OperatorAccessCheck.AccountSidOf(copy!) is { } userSid)
+                        Volatile.Write(ref _fresh, new Freshness(userSid, answer, generation));
+
+                    ClearNotice();
+                    return ActivityCheckOutcome.Confirmed;
+
+                case AccessCheckOutcome.Refused:
+                    Revoke(
+                        user,
+                        new MembershipRevalidationResult(result.RefusalReason, result.RemovedGroupSids, result.Detail),
+                        TriggerActivity);
+                    SetAuthenticationState(Anonymous);
+                    return ActivityCheckOutcome.Refused;
+
+                default:
+                    RaiseNotice(user, result.Detail);
+                    return ActivityCheckOutcome.Unverified;
+            }
+        }
+    }
+
+    // Unverified on an open tab: the notice, and - only when it comes up - one warning and one audit line. Nothing else.
+    private void RaiseNotice(ClaimsPrincipal? user, string detail)
+    {
+        bool raised;
+        try
+        {
+            raised = _notice.TryRaise();
+        }
+        catch (Exception ex)
+        {
+            // Changed is raised only once the notice has come up, so a handler's throw means it did.
+            _logger.LogError(ex, "Showing the access notice failed");
+            raised = true;
+        }
+
+        if (!raised)
+            return;
+
+        var account = AccountOf(user);
+        _logger.LogWarning(
+            "Access for {User} could not be verified ({Trigger}); what the tab sent was not run and the session stays open. {Detail}",
+            account, TriggerActivity, detail);
+
+        WriteAuditLine(
+            _audit, _logger, account, _clientInfo.IpAddress, OperatorAccessCheck.UnverifiedReason,
+            Array.Empty<string>(), detail, TriggerActivity);
+    }
+
+    private void ClearNotice()
+    {
+        try
+        {
+            _notice.Clear();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Taking down the access notice failed");
+        }
+    }
+
+    private sealed record Freshness(string UserSid, AccountAnswer Answer, int Generation);
 
     /// <summary>
     /// The gate's backstop (aud-a29c): the open check did not answer within the gate's hold, so the
