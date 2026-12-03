@@ -298,6 +298,23 @@ public sealed class ModuleConfigRecheckBeforeWriteTests : IDisposable
             SettingsPageHarness.RenderedText(page));
     }
 
+    // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
+    // read, and carries the circuit's own address.
+    [Fact]
+    public async Task AConfigSave_ClickedUnderAnotherAccount_IsRecordedWithThatAccountAndTheCircuitsAddress()
+    {
+        var page = ConfigEntered();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+
+        await _h.RunAsync(page, "SaveConfigAsync");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
     // ---- Module admins (SaveModuleAdminsAsync) -------------------------------------------------
 
     [Theory]

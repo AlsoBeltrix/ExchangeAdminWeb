@@ -142,6 +142,23 @@ public sealed class ExchangeOnlineConfigRecheckBeforeWriteTests : IDisposable
         Assert.Equal(_h.AdminSam, Text(record, "user"));
     }
 
+    // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
+    // read, and carries the circuit's own address.
+    [Fact]
+    public async Task AConnectionSave_ClickedUnderAnotherAccount_IsRecordedWithThatAccountAndTheCircuitsAddress()
+    {
+        var page = ConnectionEntered();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+
+        await _h.RunAsync(page, "SaveExoConfig");
+
+        var record = _h.AuditEvents()[0];
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
     private ExchangeOnlineConfigPage StatusToggled()
     {
         var page = _h.OpenExchangeOnlineConfig();

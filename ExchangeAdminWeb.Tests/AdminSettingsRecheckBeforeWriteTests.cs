@@ -98,6 +98,23 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
     }
 
+    // The page loaded under one account and the save clicked under another: the row names the account the save's first ask
+    // read, and carries the circuit's own address - not one looked up by the page-load account's name.
+    [Fact]
+    public async Task ALogLevelSave_ClickedUnderAnotherAccount_IsRecordedWithThatAccountAndTheCircuitsAddress()
+    {
+        var page = LevelChosen();
+        _h.ClientInfo.IpAddress = "10.0.0.9";
+        _h.ChangeTheAccount();
+
+        await _h.RunAsync(page, "SaveLogLevel");
+
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("someone-else", Text(record, "user"));
+        Assert.Equal("10.0.0.9", Text(record, "ip"));
+    }
+
     // ---- Protected principals (SaveProtectedPrincipals) ----------------------------------------
 
     [Theory]

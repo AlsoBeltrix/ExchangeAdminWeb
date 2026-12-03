@@ -825,7 +825,7 @@
         // aud-a28h. Every save on this page records each refusal and its catch, not only a success:
         // a refused or failed attempt to change who can use a module, or who is protected, left no
         // trace. Read above the try, so the catch has the ip too.
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -963,7 +963,7 @@
         await Task.Yield();
 
         const string section = "ExtendedLogLevel";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -1334,7 +1334,7 @@
         ppReplaceTarget = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
@@ -1548,7 +1548,7 @@
             if ((asked ?? await AskForVerifyActionAsync(VerifyPermission("a protected principals Verify action", VerifyActionDenied))) is not { } granted)
                 return;
 
-            var ip = ClientInfo.GetIpForUser(currentUser);
+            var ip = ClientInfo.IpAddress;
             var result = await act(VerifyActions(), granted.Authority, granted.PerformedBy, ip);
             ppVerifyMessage = result.Message;
             ppVerifyIsError = !result.Succeeded;
@@ -1597,7 +1597,7 @@
         if (firstAsk.Granted)
             return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser);
 
-        Audit.LogSettingsSaveRefused(Logger, currentUser, ClientInfo.GetIpForUser(currentUser), ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+        Audit.LogSettingsSaveRefused(Logger, currentUser, ClientInfo.IpAddress, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
         ppVerifyMessage = firstAsk.Refusal.Message;
         ppVerifyIsError = true;
         return null;
@@ -1730,7 +1730,7 @@
         await Task.Yield();
 
         const string section = "ProtectedPrincipals";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {

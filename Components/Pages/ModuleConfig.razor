@@ -1582,7 +1582,7 @@
         // module admins - who can reach and run a module - used to leave no trace. The section and ip
         // are worked out above the try so the catch has them.
         var section = $"ModuleConfig:{moduleId}";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -1766,7 +1766,7 @@
         await Task.Yield();
 
         var section = $"Module:{moduleId}";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -1929,7 +1929,7 @@
         statusMessage = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -2195,7 +2195,7 @@
         statusMessage = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -2878,7 +2878,7 @@
         SetGroupVerifyMessage(store, null, false);
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
@@ -2990,7 +2990,7 @@
         await Task.Yield();
         try
         {
-            var ip = ClientInfo.GetIpForUser(currentUser);
+            var ip = ClientInfo.IpAddress;
             // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
             var (authority, performedBy, refused) = await AskForVerifyAsync(
                 GroupVerifyPermission($"a {store} Verify {action}", GroupVerifyActionDenied), ModuleGroupVerifyActions.SectionOf(store), ip);
@@ -3268,7 +3268,7 @@
         configVerifyPendingRemove = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no lookup; and again as the last step before the
@@ -3390,7 +3390,7 @@
         await Task.Yield();
         try
         {
-            var ip = ClientInfo.GetIpForUser(currentUser);
+            var ip = ClientInfo.IpAddress;
             // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
             var (authority, performedBy, refused) = await AskForVerifyAsync(
                 ConfigVerifyPermission(scope.ModuleId, $"a module configuration Verify {action}", ConfigVerifyActionDenied),
@@ -3586,7 +3586,7 @@
         // itself. Everything after it is SaveAllowlistAndAudit, which re-checks the store, records
         // each outcome and returns it without throwing, so the catch below is reached only from the
         // re-check and writes the one record for that attempt. The page writes no other record.
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // What the save is allowed on, stated once: the Admin Settings policy, or this module's admin grant where the
