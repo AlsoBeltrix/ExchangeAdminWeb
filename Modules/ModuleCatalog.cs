@@ -592,7 +592,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.13",
+            Version = "1.6.14",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
