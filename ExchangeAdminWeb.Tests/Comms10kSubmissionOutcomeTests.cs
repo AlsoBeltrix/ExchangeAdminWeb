@@ -92,6 +92,74 @@ public sealed partial class Comms10kRefusalTests
         Assert.Equal(0, fixture.C5NotificationCount);
     }
 
+    // What the administrator sees of an outcome that is not known, read from the rendered page. The fault enters as in the
+    // test above: the queue's hook after the insert removes the row and throws, so the page's read finds no job. Before the
+    // click the validation panel and a loaded member preview are drawn (so the test can see them); after it, neither is:
+    // nothing says the list has not changed or to fix and re-upload the file, and the notice and the job's id are drawn.
+    // With preview: a Preview that then fails - its credential read throwing at the test's stand-in vault - is said beside
+    // the member list, and the notice is still drawn, with no "Nothing was changed.".
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnknownOutcome_IsDrawnWithItsJobId_AndNothingOnThePageSaysTheListIsUnchanged(bool previewFailsAfterwards)
+    {
+        using var fixture = new Fixture();
+        using var progress = new ExchangeAdminWeb.Services.Progress.ActivityProgressService();
+        var (queue, _) = ThrowingQueue(fixture, removeTheRow: true);
+        string? queuedId = null;
+        var lose = queue.AfterTheInsert!;
+        queue.AfterTheInsert = id => { queuedId = id; lose(id); };
+        var page = ConfirmedPage(fixture, queue);
+        SetPageProperty(page, "Comms10kService", fixture.Service);
+        SetPageProperty(page, "Progress", progress);
+        SetField(page, "authChecked", true);
+        SetField(page, "preview", new Comms10kMemberList
+        {
+            GroupName = "Comms-10k", TotalCount = 1,
+            Members = [new Comms10kMember { Email = "previewed@example.test", DisplayName = "Previewed Member" }],
+        });
+        var before = SubmissionRenderText(page);
+        Assert.Contains("The distribution list has", before, StringComparison.Ordinal);
+        Assert.Contains("previewed@example.test", before, StringComparison.Ordinal);
+
+        await InvokeReplace(page);
+        if (previewFailsAfterwards)
+        {
+            fixture.BeforeCredentialResponse = () => throw new HttpRequestException("The stand-in vault is unreachable.");
+            await InvokePage(page, "LoadPreview");
+        }
+
+        var shown = SubmissionRenderText(page);
+        Assert.NotNull(queuedId);
+        Assert.Contains(Page.SubmissionOutcomeUnknown, shown, StringComparison.Ordinal);
+        Assert.Contains(queuedId!, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("The distribution list has", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Fix the file and re-upload", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("list unchanged", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nothing was changed.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("previewed@example.test", shown, StringComparison.Ordinal);
+        if (previewFailsAfterwards)
+            Assert.Contains("Could not read the member list", shown, StringComparison.Ordinal);
+    }
+
+#pragma warning disable BL0006 // the render tree is read as the renderer reads it
+    private static string SubmissionRenderText(Page page)
+    {
+        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [builder]);
+        (typeof(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder).GetMethod("AssertTreeIsValid", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [page]);
+        var frames = builder.GetFrames();
+        return string.Join(" ", frames.Array.Take(frames.Count).Select(frame => frame.FrameType switch
+        {
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text => frame.TextContent,
+            Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup => frame.MarkupContent,
+            _ => "",
+        }));
+    }
+#pragma warning restore BL0006
+
     // A refusal the submission returns - here the module disabled between the first ask and the enqueue's - is still the
     // refusal it was, with its row and its mail.
     [Fact]

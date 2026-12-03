@@ -181,6 +181,10 @@
                     </div>
                 </div>
                 <div class="card-body">
+                    @if (previewError != null)
+                    {
+                        <div class="alert alert-danger py-2">Could not read the member list: @previewError</div>
+                    }
                     @if (preview != null)
                     {
                         <p class="text-muted mb-2"><small>Showing @preview.Members.Count of @preview.TotalCount total members</small></p>
@@ -317,6 +321,8 @@
     private const long UploadSizeLimitBytes = 16 * 1024 * 1024;
 
     private Comms10kMemberList? preview;
+    // Why the last Preview of the member list failed, shown in the member list's card.
+    private string? previewError;
     private List<string> parsedEmails = new();
     // Query addresses stay trimmed; rejected rows retain the first occurrence's original text.
     private Dictionary<string, string> originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
@@ -405,12 +411,15 @@
         {
             var loaded = await Comms10kService.GetMembersAsync(limit: 25);
             preview = loaded;
+            previewError = null;
 
             // Reads the local rather than the preview field, which costs one line and removes
             // the post-await live-read question entirely instead of answering it.
             activity.Complete(true, $"{loaded.TotalCount:N0} member(s) in the list.");
         }
-        catch (Exception ex) { result = new Comms10kUpdateResult { Success = false, Message = ex.Message }; }
+        // A read's failure is said beside the member list: it must not replace a replace's result or notice, nor put up a
+        // replace result of its own ("Nothing was changed.").
+        catch (Exception ex) { previewError = ex.Message; }
         finally { isLoading = false; }
     }
 
@@ -886,12 +895,7 @@
         submittedNotice = $"Job {jobId} keeps running if you close this tab. Read its durable outcome in Your jobs on this page.";
         AuthorizationRecheck.Report(() => Logger.LogInformation("Comms-10k replace submitted as job {JobId} by {User}", jobId, submitter));
 
-        parsedEmails = new();
-        originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
-        rejectedBeforeLookup = new();
-        resolveResult = null;
-        duplicateRows = new();
-        preview = null;
+        RetireTheUpload();
         historyPage = 0;
         try
         {
@@ -902,6 +906,20 @@
             AuthorizationRecheck.Report(() => Logger.LogWarning(ex, "Comms-10k job list reload failed after job {JobId} was queued", jobId));
             jobsLoadError = "Could not load your jobs. Refresh to try again.";
         }
+    }
+
+    // Once a replace has been submitted - queued, or with an outcome that is not known - the upload it was made from, its
+    // validation ("the list has not changed", "fix the file and re-upload") and the member preview read before it no
+    // longer describe the list, so none of them is shown again.
+    private void RetireTheUpload()
+    {
+        parsedEmails = new();
+        originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
+        rejectedBeforeLookup = new();
+        resolveResult = null;
+        duplicateRows = new();
+        preview = null;
+        previewError = null;
     }
 
     internal const string SubmissionOutcomeUnknown =
@@ -931,7 +949,8 @@
             return;
         }
 
-        var reason = $"{SubmissionOutcomeUnknown} ({submitEx.Message})";
+        var reason = $"{SubmissionOutcomeUnknown} The job's id, if it was queued: {jobId}. ({submitEx.Message})";
+        RetireTheUpload();
         result = new Comms10kUpdateResult { Success = false, Outcome = Comms10kOutcome.CouldNotConfirm, Message = reason };
         try
         {
