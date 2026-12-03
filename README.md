@@ -2602,20 +2602,21 @@ fix it in IIS and retry.
 A stop is confirmed, not assumed: the scripts poll IIS until the pool reports Stopped. They wait
 60 seconds, and past that as long as IIS lets the worker exit - the pool's
 `processModel.shutdownTimeLimit` (90 seconds unless changed) plus 30 seconds - before refusing.
-The promotion rolls back only once the mirror has started. The rollback restores the binaries from
-the backup folder, leaving out prod's `appsettings*.json` (so an edit made after the backup
-survives) and the promotion's verified config-database backup, `exchangeadmin.<timestamp>.db`,
-which sits in that folder and is never copied into prod's. If the run attempted a write to
-`appsettings.json` (the `-CopyAppSettings` copy or the PathBase patch) and the file now differs, it
-is written back in place as it was just before the settings step (held in memory, not the backup's
-older copy) and read back, whether or not the binaries were restored. The rollback is complete
-only if the binaries were restored, the settings file is as it was, and a settings file that was
-there at the start is still a file. The promotion restarts prod after any failure once it asked
-prod to stop, a stop that never confirmed included, except an incomplete rollback: the pool is
-then LEFT STOPPED, and the error gives the robocopy command to restore by hand with the rollback's
-own exclusions (the settings files, the database backup, `logs`, `config`). `deploy.ps1` still leaves its
-pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to roll back
-to, and starting the pool would serve a mix of old and new files.
+The promotion rolls back only once the mirror has started, by mirroring its backup folder back over
+prod's, never `logs` or `config`. Prod's settings files (`appsettings*.json`) are left as they are,
+so an edit made after the backup survives - except when the run was started with
+`-CopyAppSettings` and had reached its settings step: it was told to replace prod's settings with
+dev's, so they come back from the backup (and one the copy created where prod had none is removed).
+The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
+is excluded by its full path, so the rollback never copies it into the site folder. The rollback is
+complete only if its robocopy exits 0 to 7 and an `appsettings.json` that was there at the start is
+still a file; a check that cannot be made counts as not complete. Then prod is started; otherwise its
+pool is LEFT STOPPED rather than serve a part-old, part-new folder, and the error names the backup
+folder and what to copy from it by hand: the binaries, never its `logs` or `config` folders or the
+database backup, and the settings files only in the `-CopyAppSettings` case above. After a failure
+before the mirror, a stop that never confirmed included, prod is started again. `deploy.ps1` still
+leaves its pool stopped after a failed mirror (cdt-16): it keeps no copy of the previous build to
+roll back to, and starting the pool would serve a mix of old and new files.
 
 **Default URL:** `http://yourserver/ExchangeAdminWeb`
 
@@ -2632,9 +2633,11 @@ What this means day to day:
   to try a setting first; there is one set of settings, on purpose.
 - Promotion copies binaries only. It never copies, replaces or merges the config
   database, and its rollback never restores the database either (that would undo dev's
-  changes too). Each script takes a verified backup of the shared file first: `deploy.ps1`
-  into `<LogRoot>\ExchangeAdminWeb\ConfigBackups\config.<timestamp>.bak\`, the promotion into
-  its binary backup folder, `<BackupRoot>\ExchangeAdminWeb.backup.<timestamp>\exchangeadmin.<timestamp>.db`.
+  changes too). Each script takes a verified backup of the shared file first, as
+  `exchangeadmin.<timestamp>.db`: `deploy.ps1` into
+  `<LogRoot>\ExchangeAdminWeb\ConfigBackups\config.<timestamp>.bak\` on an upgrade, or
+  `config.<timestamp>.pre-force.bak\` on a deploy that replaces an existing configuration (`-Force`);
+  the promotion into its binary backup folder, `<BackupRoot>\ExchangeAdminWeb.backup.<timestamp>\`.
 - New database tables reach prod through the shared file: whichever instance starts
   first adds them, and the other accepts a database newer than itself. Schema changes
   are therefore additive-only.
