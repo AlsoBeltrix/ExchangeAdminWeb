@@ -1201,7 +1201,7 @@
                     }
 
                     AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
-                        undetermined: r.Undetermined, actor: actor, address: actorAddress); // a City/State/Country write whose read-back could not be made is filed Undetermined
+                        undetermined: r.Undetermined, actor: actor, address: actorAddress, applied: r); // a City/State/Country write whose read-back could not be made is filed Undetermined
                     // A row whose outcome is not known is mailed as that, not as a failure.
                     await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed,
                         outcomeUnknown: r.Undetermined, actor: actor, address: actorAddress, applied: r);
@@ -2040,7 +2040,7 @@
         try
         {
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, action, target, false, ticket, errorDetail: refusal.Recorded,
-                extra: refusal.Extra());
+                extra: ConferenceRoomService.WithPartiallyWritten(refusal.Extra(), null));
         }
         catch (Exception ex)
         {
@@ -2053,7 +2053,7 @@
         try
         {
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, action, target, false, ticket, errorDetail: refusal,
-                extra: SelfGrantRefusalRecord.RefusalExtra(refusedAt));
+                extra: ConferenceRoomService.WithPartiallyWritten(SelfGrantRefusalRecord.RefusalExtra(refusedAt), null));
         }
         catch (Exception ex)
         {
@@ -2063,18 +2063,18 @@
     private void AuditFinderAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false,
-        bool undetermined = false, string? actor = null, string? address = null)
+        bool undetermined = false, string? actor = null, string? address = null, RoomOperationResult? applied = null)
     {
         try
         {
-            var extra = ConferenceRoomService.WithUndetermined(
+            var extra = ConferenceRoomService.WithPartiallyWritten(ConferenceRoomService.WithUndetermined(
                 ConferenceRoomService.WithRefusal(
                     ConferenceRoomService.WithAttributesConfirmed(
                         ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
                             membershipConfirmed),
                         attributesConfirmed),
                     refusedAt),
-                undetermined);
+                undetermined), applied);
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: cancelled ? AuditService.FiledCancelled(extra) : extra);
@@ -2090,11 +2090,11 @@
     {
         try
         {
-            var extra = ConferenceRoomService.WithUndetermined(
+            var extra = ConferenceRoomService.WithPartiallyWritten(ConferenceRoomService.WithUndetermined(
                 ConferenceRoomService.WithRefusal(
                     ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
                     refusedAt),
-                undetermined);
+                undetermined), applied);
             // What the apply's own row records of the mail tip beside its values: whether the change was made, and the
             // object a synced room's mail tip was written on, named as the mail tip's.
             if (applied is not null)

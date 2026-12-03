@@ -146,7 +146,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                         oldValues: tipOld, newValues: newValues,
                         room: room, writtenDirectoryObject: r.WrittenDirectoryObject, membershipConfirmed: r.DirectoryMembershipConfirmed,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, refusedAt: r.RefusedBeforeWrite, undetermined: r.Undetermined,
-                        applied: isFinder ? null : r);
+                        applied: isFinder ? null : r, outcome: r);
                     // A synced room's on-premises side of a Room Type row has a row of its own, as on the page.
                     if (!isFinder)
                     {
@@ -339,7 +339,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         try
         {
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, actionAudit, target, false, job.Ticket ?? "",
-                errorDetail: refusal, extra: ConferenceRoomService.WithRefusal(null, ConferenceRoomService.TicketRefusalStep));
+                errorDetail: refusal, extra: ConferenceRoomService.WithPartiallyWritten(
+                    ConferenceRoomService.WithRefusal(null, ConferenceRoomService.TicketRefusalStep), null));
         }
         catch (Exception ex)
         {
@@ -353,7 +354,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         string? error = null, Dictionary<string, object?>? newValues = null, ValidatedMailbox? room = null,
         string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null,
         bool cancelled = false, string? refusedAt = null, bool undetermined = false, Dictionary<string, object?>? oldValues = null,
-        RoomOperationResult? applied = null)
+        RoomOperationResult? applied = null, RoomOperationResult? outcome = null)
     {
         try
         {
@@ -365,9 +366,9 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // confirmed in place after a write error, likewise (aud-a2q).
             _audit.LogConferenceRoomAction(job.SubmittedBy, job.SubmittedIp, action, target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
-                extra: Filed(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
+                extra: Filed(ConferenceRoomService.WithPartiallyWritten(WithMailTip(ConferenceRoomService.WithUndetermined(ConferenceRoomService.WithRefusal(ConferenceRoomService.WithAttributesConfirmed(
                     ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), membershipConfirmed),
-                    attributesConfirmed), refusedAt), undetermined), applied), cancelled));
+                    attributesConfirmed), refusedAt), undetermined), applied), outcome), cancelled));
         }
         catch (Exception ex)
         {

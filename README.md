@@ -1631,7 +1631,11 @@ Room mailbox metadata configuration and booking policy management.
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
     counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
     mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
-  - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
+  - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
+    and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
+    `true` when the apply wrote at least one change and did not complete - its `result` stays `Failed`, or
+    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise.
+    Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row. An apply that could not

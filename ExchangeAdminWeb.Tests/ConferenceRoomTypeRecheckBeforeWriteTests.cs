@@ -80,6 +80,7 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
         Assert.Equal(0, _r.AdminNotifications());
         Assert.Contains("Authorization denied.", RenderedText());
+        AssertPartiallyWritten(false);
     }
 
     [Fact]
@@ -130,6 +131,7 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         }
         Assert.Equal("Success", RecheckBeforeWriteHarness.Text(MainRow(), "result"));
         Assert.Equal(1, _r.AdminNotifications());
+        AssertPartiallyWritten(false);
     }
 
     // ---- a write whose outcome is not known ----
@@ -163,9 +165,11 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
     [Theory]
     [InlineData("working hours refused")]
     [InlineData("a permission refused, a later one not answered")]
+    [InlineData("working hours refused, synced")]
     public async Task AnApplyThatWroteSomeOfWhatItSetOutTo_IsMailedPartial_WithEachKindOfOutcomeApart(string how)
     {
-        var notKnown = how != "working hours refused";
+        var synced = how.EndsWith("synced", StringComparison.Ordinal);
+        var notKnown = how == "a permission refused, a later one not answered";
         if (notKnown)
         {
             _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Anonymous"] = ExchangeWriteHarness.Refused("The stand-in refuses Anonymous.");
@@ -175,10 +179,18 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         else
             _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The stand-in refuses the working hours.");
 
-        var banner = await ApplyTheType(synced: false);
+        var banner = await ApplyTheType(synced);
 
         Assert.True(banner.Partial, banner.Message);
         Assert.Equal(notKnown, banner.Undetermined);
+        // The on-premises side's own rows carry the apply's fact too.
+        AssertPartiallyWritten(true);
+        if (synced)
+        {
+            Assert.NotEmpty(SideRows(ConferenceRoomService.RoomTypeSideWrite));
+            Assert.Equal(ConferenceRoomService.PartialNotice, Assert.Single(_r.AdminNoticeStates()));
+            return;
+        }
         Assert.Equal(notKnown ? ConferenceRoomService.PartialNotConfirmedNotice : ConferenceRoomService.PartialNotice, Assert.Single(_r.AdminNoticeStates()));
         var mail = Assert.Single(_r.AdminMails());
         Assert.Contains(notKnown ? " - PARTIAL - NOT CONFIRMED - " : " - PARTIAL - ", mail.Subject, StringComparison.Ordinal);
@@ -202,6 +214,15 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         }
         Assert.Equal("nothing", details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
         Assert.Equal(notKnown ? "Undetermined" : "Failed", RecheckBeforeWriteHarness.Text(MainRow(), "result"));
+        AssertPartiallyWritten(true);
+    }
+
+    // Every row of the apply's action says, as a JSON boolean, whether the apply wrote part and did not complete.
+    private void AssertPartiallyWritten(bool expected)
+    {
+        Assert.NotEmpty(TypeRows());
+        Assert.All(TypeRows(), row => Assert.Equal(expected ? JsonValueKind.True : JsonValueKind.False,
+            row.GetProperty(ConferenceRoomService.PartiallyWrittenAuditKey).ValueKind));
     }
 
     // ---- a write after the first ----

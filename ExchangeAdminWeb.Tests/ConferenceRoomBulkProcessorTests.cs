@@ -351,7 +351,9 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Equal("Room 'ghost@x' not found.", outcome.Message);
         Assert.Empty(f.Rooms.FinderCalls);
         f.Audit.Received().LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetMetadata_Bulk",
-            "ghost@x", false, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(), newValues: Arg.Any<Dictionary<string, object?>?>());
+            "ghost@x", false, "INC1", errorDetail: Arg.Any<string?>(), oldValues: Arg.Any<Dictionary<string, object?>?>(), newValues: Arg.Any<Dictionary<string, object?>?>(),
+            // A refused row wrote nothing: its only extra field is partiallyWritten, false.
+            extra: Arg.Is<Dictionary<string, object?>?>(e => e != null && e.Count == 1 && Equals(e[ConferenceRoomService.PartiallyWrittenAuditKey], false)));
     }
 
     [Fact]
@@ -858,6 +860,11 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
         Assert.Equal((BulkJobRowStatus.Partial, "Outcome unknown (counted as partial). Not known."), (unknown.Status, unknown.Message));
         Assert.Equal((BulkJobRowStatus.Partial, "Part written."), (partial.Status, partial.Message));
+        // Each row's audit says whether it wrote part and did not complete, as a boolean of its own.
+        foreach (var room in new[] { "room1@x", "room2@x" })
+            f.Audit.Received(1).LogConferenceRoomAction("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", room, false, Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<Dictionary<string, object?>?>(), Arg.Any<Dictionary<string, object?>?>(),
+                Arg.Is<Dictionary<string, object?>?>(e => e != null && Equals(e[ConferenceRoomService.PartiallyWrittenAuditKey], true)));
         Assert.True(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 0, unknown)));
         Assert.False(ConferenceRoomBulkProcessor.IsOutcomeUnknown(Row(job, 1, partial)));
 

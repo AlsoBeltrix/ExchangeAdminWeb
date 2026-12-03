@@ -5389,6 +5389,23 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         return extra;
     }
 
+    /// <summary>
+    /// The <c>extra</c> key, on every audit row of a Room Finder or Room Type apply, saying whether the apply wrote at
+    /// least one change and did not complete: a JSON boolean, false on a success, a refusal and an apply that wrote nothing.
+    /// </summary>
+    public const string PartiallyWrittenAuditKey = "partiallyWritten";
+
+    /// <summary>
+    /// <paramref name="extra"/>, created when absent, with <see cref="PartiallyWrittenAuditKey"/>: true when
+    /// <paramref name="applied"/> wrote at least one change and did not complete; false otherwise, and for no result.
+    /// </summary>
+    public static Dictionary<string, object?> WithPartiallyWritten(Dictionary<string, object?>? extra, RoomOperationResult? applied)
+    {
+        extra ??= new Dictionary<string, object?>();
+        extra[PartiallyWrittenAuditKey] = applied is { Success: false, Partial: true };
+        return extra;
+    }
+
     /// <summary>The <c>extra</c> key naming which on-premises write a side's row records.</summary>
     public const string SideWriteAuditKey = "sideWrite";
 
@@ -5418,8 +5435,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var nothingDue = result.OnPremMailTip is { State: RoomTypeOnPremState.NotManaged }
             && result.MailTip is { Action: RoomMailTipAction.NotManaged, New: null };
         LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremMailTip, MailTipSideWrite, tipNew, tipOld,
-            WithMailTipOutcome(null, result, onPremises: true), nothingDue);
-        LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremRoomType, RoomTypeSideWrite, newValues);
+            WithPartiallyWritten(WithMailTipOutcome(null, result, onPremises: true), result), nothingDue);
+        LogOnPremSide(audit, performedBy, ipAddress, action, target, ticket, room, result.OnPremRoomType, RoomTypeSideWrite, newValues,
+            more: WithPartiallyWritten(null, result));
     }
 
     /// <summary>
