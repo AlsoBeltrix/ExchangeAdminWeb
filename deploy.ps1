@@ -628,7 +628,7 @@ if ($PlanOnly) {
         }
     }
     Write-Plan "Stop app pool $AppPoolName, and refuse to deploy unless IIS confirms it Stopped"
-    Write-Plan "robocopy $planStagingPath $PublishPath /MIR /XF appsettings*.json /XD logs config (exit 8 or more fails the deploy)"
+    Write-Plan "robocopy $planStagingPath $PublishPath /MIR /XF appsettings*.json /XD logs config (exit codes 0 to 7 succeed; 8 or more, or a negative code from a robocopy that crashed, fail the deploy)"
     Write-Plan "$(if ($planIsUpgrade) { 'Reconcile the configuration: warnings only, appsettings.json is not changed' } else { "Generate appsettings.json at $configPath$(if ($planConfigStorePathSetting) { ", keeping ConfigStore:Path $planConfigStorePathSetting" })" })"
     Write-Plan "Start app pool $AppPoolName and confirm IIS reports it Started; write the deployment manifest to $PublishPath"
     Write-Plan "Remove the staging folder $planStagingPath"

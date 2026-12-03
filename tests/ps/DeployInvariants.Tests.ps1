@@ -2856,6 +2856,13 @@ Describe 'deploy.ps1 -PlanOnly: every step printed, only the reads made (sweep i
             $r.Out | Should -Match 'Plan complete \(UPGRADE\).*0 refusal'
         }
 
+        It 'the plan''s mirror line states the exit-code rule the real mirror applies: a negative code fails too' {
+            $r = & $RunPlan @{ poolExists = $true }
+            $line = "PLAN robocopy $TestDrive\publish.staging.20261109000000 $TestDrive\publish /MIR /XF appsettings*.json /XD logs config (exit codes 0 to 7 succeed; 8 or more, or a negative code from a robocopy that crashed, fail the deploy)"
+            @($r.Out -split "`r?`n") | Should -Contain $line
+            $r.Out | Should -Not -Match 'exit 8 or more fails' -Because 'the real run fails a negative code as well'
+        }
+
         It 'prints the refusals a real run would make, and still writes nothing' {
             $r = & $RunPlan @{ poolExists = $true; existingApplication = [pscustomobject]@{ applicationPool = 'OtherPool'; PhysicalPath = "$TestDrive\publish" } } -Serves { throw 'folder also served by OtherPool' }
             @($r.Events | Where-Object { $_ -like 'WRITE *' }) | Should -BeNullOrEmpty
