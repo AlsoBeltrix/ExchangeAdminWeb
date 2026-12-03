@@ -171,6 +171,29 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The page opened under another account and the run refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var page = PageFor(2);
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        else
+            _h.Permitted = false;
+
+        await Call(page, "RunApply");
+
+        Assert.Empty(_dir.Calls);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("LicensingUpdates_Update", Text(row, "action"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // The order is the rule: the service's ask comes after the account's re-read and everything before it, and only the
     // write follows it. The write goes, by the account's objectGUID, and is confirmed by the read-back.
     [Fact]
