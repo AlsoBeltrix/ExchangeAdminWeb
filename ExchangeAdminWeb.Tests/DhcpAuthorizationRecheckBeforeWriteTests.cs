@@ -123,6 +123,31 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The page opened under another account and the change refused at its first ask: the refusal row names the account the
+    // ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData("Authorize", false)]
+    [InlineData("Deauthorize", false)]
+    [InlineData("Authorize", true)]
+    [InlineData("Deauthorize", true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(string change, bool readNoAccount)
+    {
+        var page = PageFor();
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        else
+            _h.Permitted = false;
+
+        await Run(page, change);
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"DHCP_{change}", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // The order is the rule: the domain controller is found before the service's ask, and only the change follows it.
     [Theory]
     [MemberData(nameof(Changes))]

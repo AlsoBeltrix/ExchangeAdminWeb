@@ -697,7 +697,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.11",
+            Version = "1.9.12",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
