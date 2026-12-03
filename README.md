@@ -2606,8 +2606,10 @@ The promotion rolls back only once the mirror has started, by mirroring its back
 prod's, never `logs` or `config`. Prod's settings files (`appsettings*.json`) are left as they are,
 so an edit made after the backup survives - except when the run was started with
 `-CopyAppSettings` and had reached its settings step: it was told to replace prod's settings with
-dev's, so the rollback mirror then includes them, and robocopy's own comparison of size and time
-decides which it copies back from the backup (one the copy created where prod had none is removed).
+dev's, so the rollback mirror then includes them (one the copy created where prod had none is
+removed), and the backup's `appsettings.json` is then copied over prod's by name, because robocopy
+skips a file whose size and time match and dev's copy keeps dev's time. A copy back that fails
+leaves the rollback not complete.
 The verified config-database backup, `exchangeadmin.<timestamp>.db`, sits in the backup folder and
 is excluded by its full path as a file and as a folder, so the rollback copies nothing from that
 path into the site folder, whatever stands there. The rollback is

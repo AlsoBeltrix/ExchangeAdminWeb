@@ -542,7 +542,7 @@ try {
     if (-not $Apply) {
         Write-Plan "Config database at $prodConfigDbPath is shared with dev and is NOT copied or replaced by promotion"
         $planSettings = if ($CopyAppSettings) {
-            "/XF appsettings*.json if the mirror fails (prod's settings files are left as they are), and no settings exclusion if the settings step fails (prod's settings files come back from the backup, undoing the copy of dev's)"
+            "/XF appsettings*.json if the mirror fails (prod's settings files are left as they are), and no settings exclusion if the settings step fails (prod's settings files come back from the backup, and its appsettings.json is then copied back by name, undoing the copy of dev's)"
         } else {
             "/XF appsettings*.json (prod's settings files are left as they are)"
         }
@@ -593,6 +593,14 @@ try {
                 # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
                 if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                     throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
+                }
+                # robocopy skips a file whose size and last-write time match the backup's, and the copy
+                # of dev's appsettings.json kept dev's time, so a dev file of the same size and time
+                # would stay. The one file the settings step replaced is copied back by name; a copy
+                # that fails leaves the rollback not complete.
+                $backupAppSettings = Join-Path $backup 'appsettings.json'
+                if ($CopyAppSettings -and $settingsStepReached -and (Test-Path -LiteralPath $backupAppSettings -PathType Leaf)) {
+                    Copy-Item -LiteralPath $backupAppSettings -Destination $prodAppSettings -Force -ErrorAction Stop
                 }
                 $rollbackCopySucceeded = $true
             }
