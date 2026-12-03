@@ -32,6 +32,29 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         RiskState = "atRisk",
     };
 
+    // The page opened under another account and the remediation refused at its first ask: the refusal row names the
+    // account the ask read, not the page-load account; and one that read no usable account says Unknown.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_IsRecordedUnderTheAccountTheAskRead(bool readNoAccount)
+    {
+        var page = PageWithATicket();
+        SetField(page, "currentUser", "CONTOSO\\opened-the-page");
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        else
+            _h.Permitted = false;
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Empty(_h.Graph.Requests);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(readNoAccount ? "Unknown" : "operator", Text(row, "user"));
+        Assert.Equal(0, _h.AdminNotifications());
+    }
+
     // Withdrawn either way: the grant taken away, or the circuit revoked - which only an ask that reads the operator
     // afresh can see.
     [Theory]
