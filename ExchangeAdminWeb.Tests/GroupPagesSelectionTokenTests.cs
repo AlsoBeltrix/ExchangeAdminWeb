@@ -66,6 +66,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
 
         var first = Invoke(page, "SelectGroup", Alpha);
         await groups.DetailsGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        Assert.False(first.IsCompleted, "the first group's load finished before the second view could land beside it");
 
         await Invoke(page, "SelectGroup", Beta);
 
@@ -166,6 +167,7 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
 
         var load = Invoke(page, "LoadMembers");
         await groups.MembersGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        Assert.False(load.IsCompleted, "the member load finished before the click could land beside it");
 
         await Invoke(page, "SelectGroup", Payroll);
 

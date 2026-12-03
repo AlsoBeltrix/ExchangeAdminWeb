@@ -41,16 +41,22 @@ public class GlobalProgressWiringTests
         Assert.NotEmpty(singletonTypes);
 
         var offenders = new List<string>();
+        var scanned = new List<string>();
         foreach (var file in EnumerateSource())
         {
             var typeName = Path.GetFileNameWithoutExtension(file);
             if (!singletonTypes.Contains(typeName, StringComparer.Ordinal))
                 continue;
 
+            scanned.Add(typeName);
             var source = StripComments(File.ReadAllText(file));
             if (Regex.IsMatch(source, @"\bIActivityProgress\b"))
                 offenders.Add(typeName);
         }
+
+        // The scan reads a singleton's own source file; one that finds none has checked nothing.
+        Assert.Contains("ModuleEnablementService", scanned);
+        Assert.Contains("SectionAccessService", scanned);
 
         Assert.True(offenders.Count == 0,
             "These types are registered AddSingleton and reference the per-circuit progress "
@@ -419,14 +425,37 @@ public class GlobalProgressWiringTests
         }
     }
 
+    // The pages the theory above holds to the status frame.
+    private static readonly string[] AdoptedPages =
+    [
+        "RiskyUsers.razor", "ServiceHealth.razor", "DelegationReport.razor", "BitLockerRecovery.razor", "MessageTrace.razor",
+        "Comms10k.razor", "EmergencyDisable.razor", "LicensingUpdates.razor", "MfaReset.razor", "OutOfOffice.razor",
+        "BlockedSenders.razor", "CloudPasswordReset.razor", "ADAttributeEditor.razor", "TrueLastLogon.razor",
+        "DefenderEndpointDevices.razor", "NamedLocations.razor", "DhcpAuthorization.razor", "MailboxPermissions.razor",
+        "CalendarPermissions.razor", "GroupManagement.razor", "M365GroupManagement.razor", "IntuneDevices.razor",
+        "ConferenceRooms.razor", "SelfServiceGroups.razor",
+    ];
+
+    [Fact]
+    public void TheAdoptedPageList_IsTheTheorysList()
+    {
+        var theory = typeof(GlobalProgressWiringTests).GetMethod(nameof(AnAdoptedModuleReportsItsWorkToTheStatusFrame))!
+            .GetCustomAttributes(typeof(InlineDataAttribute), false).Cast<InlineDataAttribute>()
+            .Select(a => (string)a.Data[0]!).ToList();
+        Assert.Equal(theory.Order(StringComparer.Ordinal), AdoptedPages.Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public void NoAdoptedModuleBeginsAnActivityWithoutUsing()
     {
         var offenders = new List<string>();
+        var beginning = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var file in Directory.GetFiles(Path.Combine(RepoRoot(), "Components", "Pages"), "*.razor"))
         {
             var source = StripComments(File.ReadAllText(file));
+            if (Regex.IsMatch(source, @"\w+\s*=\s*Progress\.Begin\("))
+                beginning.Add(Path.GetFileName(file));
 
             // `Progress.Begin` without `using` means nothing guarantees the activity ends. The
             // frame would keep showing it after the operation returned - the exact stranded-
@@ -444,6 +473,10 @@ public class GlobalProgressWiringTests
                 offenders.Add($"{Path.GetFileName(file)}:{line}");
             }
         }
+
+        // Every adopted page begins an activity, so the scan must have seen each of them do it.
+        var unseen = AdoptedPages.Where(page => !beginning.Contains(page)).ToList();
+        Assert.True(unseen.Count == 0, "the scan saw no Progress.Begin in: " + string.Join(", ", unseen));
 
         Assert.True(offenders.Count == 0,
             "Progress.Begin must always be assigned with `using var`, or the activity can "
@@ -478,6 +511,8 @@ public class GlobalProgressWiringTests
     public void NoPageDrawsItsOwnSpinnerWhileTheAuthorizationCheckRuns()
     {
         var offenders = new List<string>();
+        var guarded = new List<string>();
+        var unread = new List<string>();
 
         foreach (var file in Directory.GetFiles(Path.Combine(RepoRoot(), "Components", "Pages"), "*.razor"))
         {
@@ -488,10 +523,19 @@ public class GlobalProgressWiringTests
             // progress - and nothing replaces these, because GroupAuthorizationHandler is
             // synchronous end to end and the check finishes faster than a frame. The guard
             // itself stays; it is refusal, not progress.
-            var guard = Regex.Match(source, @"@if \(!authChecked\)\s*\{(.*?)\n\s*return;", RegexOptions.Singleline);
+            // The guard's own block: from its brace to the return that closes it, never past a line that closes a block.
+            var guard = Regex.Match(source, @"@if \(!authChecked\)\s*\{((?:(?!\n\s*\}).)*?)\n\s*return\s*;\s*\n\s*\}", RegexOptions.Singleline);
+            if (guard.Success)
+                guarded.Add(Path.GetFileName(file));
+            else if (source.Contains("@if (!authChecked)", StringComparison.Ordinal))
+                unread.Add(Path.GetFileName(file));
             if (guard.Success && guard.Groups[1].Value.Contains("spinner-border", StringComparison.Ordinal))
                 offenders.Add(Path.GetFileName(file));
         }
+
+        // A page with the guard whose shape the scan cannot read is a page it does not check.
+        Assert.NotEmpty(guarded);
+        Assert.True(unread.Count == 0, "the authorization guard of these pages was not read by the scan: " + string.Join(", ", unread));
 
         Assert.True(offenders.Count == 0,
             "The authorization guard must render nothing - the status bar is the only place "

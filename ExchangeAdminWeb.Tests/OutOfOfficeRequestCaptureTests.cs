@@ -824,6 +824,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         var first = SetOof(page);
         Assert.True(await _entered.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken),
             "The first submit never reached the write - this test is stale.");
+        Assert.False(first.IsCompleted, "The first submit finished before the second could land beside it.");
 
         Task second;
         try
