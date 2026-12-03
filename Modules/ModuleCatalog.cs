@@ -480,7 +480,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.21",
+            Version = "1.6.22",
             MainPermission = new(
                 "Access",
                 "MfaReset",

@@ -325,19 +325,18 @@
 
     private async Task ExecuteReset()
     {
-        // Sweep item 42 (kd-72's shape). A second click while this runs is ignored, not run beside it: the button is
-        // disabled meanwhile, but the browser's copy of that is one round trip stale. The flag is raised before the
-        // first await and lowered in the finally, as it was. rev-d2: and resetInProgress, raised here and lowered only when the
-        // whole handler - its notification included - has finished.
+        // A second click while this runs is ignored, not run beside it: the button is disabled meanwhile, but the
+        // browser's copy of that is one round trip stale. isLoading is raised before the first await and lowered in the
+        // finally; resetInProgress is raised here and lowered only when the whole handler - its notification included -
+        // has finished.
         if (isLoading || resetInProgress) return;
         resetInProgress = true;
 
-        // kd-46. Captured at handler entry, ABOVE the raise and above the yield below, which is a real
-        // yield back to the message loop: the ticket box binds on oninput and its disabled attribute
-        // reaches the browser one round trip late, so a keystroke landing in that window used to change
-        // the ticket this handler validated, audited and emailed - a different ticket from the one on
-        // screen when the operator clicked Reset. The listed user and the method list travel with it, so
-        // the audit row, the bar's label and the reset all describe one reviewed account.
+        // Captured at handler entry, ABOVE the raise and above the yield below, which is a real yield back to the
+        // message loop: the ticket box binds on oninput and its disabled attribute reaches the browser one round trip
+        // late, so a keystroke landing in that window must not change the ticket this handler validates, audits and
+        // emails. The listed user and the method list travel with it, so the audit row, the bar's label and the reset
+        // all describe one reviewed account.
         var upn = listedUpn ?? "";
         var ticket = ticketNumber;
         var methodsAtClick = methods;
@@ -347,15 +346,14 @@
         resetConfirmPending = false;
         await Task.Yield();
 
-        // A13: the user whose methods are on screen, NOT the editable box. Re-reading the box
-        // here is how a reset aimed at the account the operator reviewed landed on whatever
-        // they had typed since.
+        // The user whose methods are on screen, NOT the editable box: a reset aimed at the account the operator
+        // reviewed must not land on whatever they have typed since.
         if (string.IsNullOrWhiteSpace(upn))
         {
             // Nothing is listed, so there is no reviewed account to act on. Fail closed rather
             // than fall back to the box, which is the defect this guard exists to stop.
             isLoading = false;
-            resetInProgress = false; // rev-d2: this exit ends the handler
+            resetInProgress = false; // this exit ends the handler
             result = new MfaResetResult { Success = false, Message = "List the user's methods again before resetting." };
             return;
         }
@@ -373,13 +371,12 @@
         var actorAddress = clientIpAddress;
 
         // One Graph delete per registered method, and the method count is known from the list the
-        // operator is looking at. Opened HERE, above the try, rather than at the Graph call it used
-        // to sit on: the slowest thing the operator waits on is the protected-principal resolve
-        // below, not the reset. That resolve is a Delinea credential fetch, then an AD search
-        // behind a throttle that waits up to 30 seconds, then - on a cloud-only target, which is
-        // this module's ORDINARY input - the Exchange fallback this codebase documents as 10 to 15
-        // seconds. All of it used to run with the bar idle (docs/ProgressCoverage-Plan.md S3, the
-        // fifth of the nine partials). Every refusal inside the try is now inside the window too.
+        // operator is looking at. Opened HERE, above the try, rather than at the Graph call: the
+        // slowest thing the operator waits on is the protected-principal resolve below, not the
+        // reset. That resolve is a Delinea credential fetch, then an AD search behind a throttle
+        // that waits up to 30 seconds, then - on a cloud-only target, which is this module's
+        // ORDINARY input - the Exchange fallback, documented as 10 to 15 seconds. Every refusal
+        // inside the try is inside the window too.
         using var activity = Progress.Begin(
             "MFA Reset", $"Resetting MFA methods for {upn}",
             methodsAtClick is null ? ActivitySize.Unknown : ActivitySize.Items(methodsAtClick.Count));
@@ -514,15 +511,26 @@
             // when it matters. A reset that did not remove every method - stopped part-way, or refused
             // a delete by Graph - is recorded as the failed reset it is, with what became of each method; one with a
             // method whose outcome is not known is filed Undetermined instead (OutcomeExtra).
-            Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, reset.Success, ticket,
-                errorDetail: reset.Success ? null : reset.Message,
-                removedCount: reset.RemovedCount,
-                totalMethods: reset.TotalMethods,
-                // The kinds of the methods the reset found and processed when it ran, not of the list at the click.
-                methodTypes: reset.Methods.Select(m => m.Type).ToArray(),
-                extra: OutcomeExtra(servicedAuditDetail, reset));
+            // The reset has happened: a row that cannot be written, or a log line whose provider throws, must not reach
+            // the catch below, which would show, record and mail it as a failed reset.
+            try
+            {
+                Audit.LogMfaResetAction(actor, actorAddress, "MfaReset_Execute", upn, reset.Success, ticket,
+                    errorDetail: reset.Success ? null : reset.Message,
+                    removedCount: reset.RemovedCount,
+                    totalMethods: reset.TotalMethods,
+                    // The kinds of the methods the reset found and processed when it ran, not of the list at the click.
+                    methodTypes: reset.Methods.Select(m => m.Type).ToArray(),
+                    extra: OutcomeExtra(servicedAuditDetail, reset));
+            }
+            catch (Exception ex)
+            {
+                AuthorizationRecheck.Report(() => Logger.LogError(ex,
+                    "The audit row of the MFA reset for {Target} (ticket {Ticket}) could not be written: {Result}", upn, ticket, reset.Message));
+            }
 
-            Logger.LogInformation("User {Admin} reset MFA for {Target} (ticket {Ticket}): {Result}", actor, upn, ticket, reset.Message);
+            AuthorizationRecheck.Report(() => Logger.LogInformation(
+                "User {Admin} reset MFA for {Target} (ticket {Ticket}): {Result}", actor, upn, ticket, reset.Message));
         }
         catch (Exception ex)
         {
@@ -571,16 +579,14 @@
             }
 
             // Completed LAST, below the administrator notification, so the frame does not read
-            // Idle while an email is still in flight. This is the closing end of the same fix:
-            // the Complete used to sit immediately after the Graph reset, which left the send -
-            // the last remote call this handler makes - outside the window.
+            // Idle while an email - the last remote call this handler makes - is still in flight.
             try
             {
                 activity.Complete(completedOk, completedOk ? null : completed?.Message);
             }
             finally
             {
-                // rev-d2: lowered LAST, when nothing of this handler is left to run - the notification above included.
+                // Lowered LAST, when nothing of this handler is left to run - the notification above included.
                 resetInProgress = false;
             }
         }

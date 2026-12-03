@@ -850,6 +850,51 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         }
     }
 
+    // ---- what follows a reset cannot turn it into a failed one ------------------------------------------------
+
+    // A reset that removed every method stays the reset it was when what follows it throws - its outcome row cannot be
+    // written (no audit writer at all stands in for one that throws), or the provider of its completion log line throws:
+    // shown and mailed as removed, recorded once where a row can be written, and nothing escapes the handler.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AResetThatRemovedEveryMethod_StaysRemoved_WhenWhatFollowsItThrows(bool theRowCannotBeWritten)
+    {
+        var page = PageWithMethodsListed();
+        if (theRowCannotBeWritten)
+            SetProperty(page, "Audit", null!);
+        else
+            SetProperty(page, "Logger", new InformationThrowingLogger());
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        var shown = Shown(page);
+        Assert.True(shown.Success, shown.Message);
+        Assert.Equal(MfaResetOutcome.Removed, shown.Outcome);
+        var (mailedAsSuccess, mailedError) = Assert.Single(_h.AdminNotices());
+        Assert.True(mailedAsSuccess);
+        Assert.Null(mailedError);
+        if (theRowCannotBeWritten)
+            Assert.Empty(_h.AuditRows());
+        else
+            Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+    }
+
+    private sealed class InformationThrowingLogger : Microsoft.Extensions.Logging.ILogger<Page>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Information)
+                throw new InvalidOperationException("The logging provider failed.");
+        }
+    }
+
     // The reset lists the methods again when it runs and removes what it finds then. Three were listed at the click and
     // one is found at the run: the row's method types are of the one the reset processed, not of the three on screen.
     [Fact]
