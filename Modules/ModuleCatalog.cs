@@ -420,7 +420,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.12",
+            Version = "1.9.13",
             MainPermission = new(
                 "Access",
                 "M365GroupManagement",
@@ -592,7 +592,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.12",
+            Version = "1.6.13",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
