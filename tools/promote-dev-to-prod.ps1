@@ -116,11 +116,19 @@ function Remove-OldBackups {
         Select-Object -Skip $Retention
 
     foreach ($old in $oldBackups) {
+        # The verified config-database backup of the same promotion sits beside its binary backup,
+        # named for the same timestamp, and goes with it.
+        $oldDb = Join-Path $resolvedRoot ("exchangeadmin.{0}.db" -f $old.Name.Substring('ExchangeAdminWeb.backup.'.Length))
         if (-not $Apply) {
             Write-Plan "Remove-Item '$($old.FullName)' -Recurse -Force"
+            if (Test-Path -LiteralPath $oldDb -PathType Leaf) { Write-Plan "Remove-Item '$oldDb' -Force" }
         } else {
             Remove-Item -LiteralPath $old.FullName -Recurse -Force
             Write-Ok "Removed old backup $($old.Name)"
+            if (Test-Path -LiteralPath $oldDb -PathType Leaf) {
+                Remove-Item -LiteralPath $oldDb -Force
+                Write-Ok "Removed old config database backup $(Split-Path -Leaf $oldDb)"
+            }
         }
     }
 }
@@ -438,7 +446,7 @@ Invoke-RobocopyChecked -Description "Backing up prod publish folder" -RobocopyAr
 
 # The publish-folder backup above includes config/ via robocopy, but a robocopy of a LIVE WAL
 # database can be torn/inconsistent - so additionally capture a verified online backup of the
-# config DB prod opens into the same backup folder. That DB is the file named by prod's
+# config DB prod opens into the backup root. That DB is the file named by prod's
 # ConfigStore:Path when set (the database SHARED with dev - promotion never copies or replaces
 # it, decision 2026-09-04), else prod's own config\exchangeadmin.db. With the key set the file
 # MUST exist - a missing shared database stops the promotion here, before anything changes,
@@ -450,12 +458,15 @@ $prodConfigDbPath = Resolve-ConfigDbPath -PublishPath $prod
 if ($prodConfigStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $prodConfigDbPath)) {
     Write-Fail "Prod's ConfigStore:Path names '$prodConfigDbPath' but no database exists there. Prod will not start against a missing shared database (the app never creates one). Fix the key or restore the file before promoting. Nothing was changed."
 }
+# The database backup is written beside the binary backup, not inside it: the rollback mirrors the
+# binary backup into prod's folder, and a copy of the production configuration must not land there.
+# Retention (Remove-OldBackups) removes it together with the binary backup of the same timestamp.
 if ($Apply) {
-    $prodDbBackup = Backup-SqliteConfigDb -DbPath $prodConfigDbPath -DestDir $backup -Timestamp $timestamp -AppPath $dev
+    $prodDbBackup = Backup-SqliteConfigDb -DbPath $prodConfigDbPath -DestDir $backupRootResolved -Timestamp $timestamp -AppPath $dev
     if ($prodDbBackup) { Write-Ok "Config DB ($prodConfigDbPath) backed up (verified) to $prodDbBackup" }
 } else {
     $configDbToolPlan = Resolve-ConfigDbTool -AppPath $dev -PlanOnly
-    Write-Plan "Verified online backup of the config DB at $prodConfigDbPath (if present) into $backup via $($configDbToolPlan.Summary) backup"
+    Write-Plan "Verified online backup of the config DB at $prodConfigDbPath (if present) to $(Join-Path $backupRootResolved "exchangeadmin.$timestamp.db"), beside the binary backup and outside the folder a rollback mirrors, via $($configDbToolPlan.Summary) backup"
     # Sweep item 12: whether the real run would refuse to run the tool from the dev folder.
     Write-Plan $configDbToolPlan.AclSummary
 }
@@ -543,7 +554,7 @@ try {
                         Write-Ok "Removed the appsettings.json this promotion's settings step wrote: prod had none before it"
                     }
                 }
-                $verifiedDb = Join-Path $backup "exchangeadmin.${timestamp}.db"
+                $verifiedDb = Join-Path $backupRootResolved "exchangeadmin.${timestamp}.db"
                 Write-Warn "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $verifiedDb should you decide to restore it by hand - stop BOTH app pools first."
                 $rolledBack = $true
                 Write-Ok "Rolled back prod binaries to pre-promotion state"

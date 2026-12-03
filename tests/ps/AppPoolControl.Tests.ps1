@@ -2139,12 +2139,13 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
 
             $Apply = $true; $ProdAppPoolName = 'Prod'; $CopyAppSettings = $false
             $dev = Join-Path $TestDrive 'dev'; $prod = Join-Path $TestDrive 'prod'
-            $backup = Join-Path $TestDrive 'backup'
+            $backupRootResolved = $TestDrive
+            $backup = Join-Path $backupRootResolved 'backup'
             New-Item -ItemType Directory -Path $backup -Force | Out-Null
             $prodAppSettings = Join-Path $prod 'appsettings.json'; $devAppSettings = Join-Path $dev 'appsettings.json'
             $ProdPathBase = '/Prod'; $ProdPublicBaseUrl = $null; $timestamp = '20261109'
             $prodConfigDbPath = 'D:\shared\exchangeadmin.db'; $planIisUnavailable = $null
-            $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $timestamp, $prodConfigDbPath, $planIisUnavailable
+            $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $timestamp, $prodConfigDbPath, $planIisUnavailable, $backupRootResolved
             $thrown = $null
             try { . $script:S38Region 6>$null } catch { $thrown = $_.Exception.Message }
             [pscustomobject]@{ Events = ($script:S38Events -join ','); Thrown = $thrown }
@@ -2326,6 +2327,34 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Settings | Should -BeExactly '{"v":"before the promotion"}' -Because 'the settings step changed the file, so its change is undone'
         $r.Output | Should -Match 'Restored prod''s appsettings.json from the backup'
         $r.Events | Should -BeExactly 'stop,mirror,pathbase,start' -Because 'the rollback completed, so prod is started'
+    }
+
+    It 'a rollback puts no config-database backup into prod''s folder, and the backup is where the message says' {
+        $r = Invoke-TPromotion -Mirror 'fails'
+        $r.Thrown | Should -Match 'failed and was rolled back'
+        @(Get-ChildItem -LiteralPath $r.Prod -Recurse -Force -Filter 'exchangeadmin.*.db').Count | Should -Be 0 -Because 'the rollback mirrors the binary backup into prod, and the database backup must not be in it'
+        $named = [regex]::Match($r.Output, 'A verified pre-promotion backup is at (?<path>\S+\.db)').Groups['path'].Value
+        $named | Should -Not -BeNullOrEmpty
+        Test-Path -LiteralPath $named -PathType Leaf | Should -BeTrue -Because 'the message names the file the backup wrote'
+        (Get-Content -LiteralPath $named -Raw).Trim() | Should -BeExactly 'live config database'
+        Split-Path -Parent $named | Should -BeExactly $r.Root -Because 'it sits beside the binary backup'
+    }
+
+    It 'retention removes the config-database backup together with its binary backup' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\..\tools\promote-dev-to-prod.ps1')).Path, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OldBackups' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $day = 0
+        foreach ($stamp in '20261201000000', '20261202000000', '20261203000000') {
+            $dir = New-Item -ItemType Directory -Path (Join-Path $root "ExchangeAdminWeb.backup.$stamp") -Force
+            $dir.LastWriteTime = (Get-Date).AddDays(++$day - 10)
+            Set-Content -LiteralPath (Join-Path $root "exchangeadmin.$stamp.db") -Value $stamp
+        }
+        $Apply = $true; $null = $Apply
+        Remove-OldBackups -BackupRootPath $root -Retention 2 6>$null
+        @(Get-ChildItem -LiteralPath $root -Directory).Name | Should -Be @('ExchangeAdminWeb.backup.20261202000000', 'ExchangeAdminWeb.backup.20261203000000')
+        @(Get-ChildItem -LiteralPath $root -File).Name | Should -Be @('exchangeadmin.20261202000000.db', 'exchangeadmin.20261203000000.db')
     }
 
     It 'a settings restore that fails leaves the pool stopped and says so, never "rolled back"' {
