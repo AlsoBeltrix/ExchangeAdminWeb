@@ -96,10 +96,13 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     private readonly CircuitAccessNotice _notice;
 
     // What makes this tab fresh for what its browser sends: the answer its last confirmed check rested on, for which account,
-    // and under which principal. Null when its last check confirmed nothing, or refused, or could not be made. The generation
-    // moves every time the host hands the tab a principal, so a confirmation never outlives the principal it was made for.
+    // and under which hand-over. Null when its last check confirmed nothing, or refused, or could not be made.
     private Freshness? _fresh;
-    private int _generation;
+
+    // What the host last handed the tab, published as one reference: a new one with every hand-over, so a check that reads it
+    // once has the principal and the hand-over it belongs to together, and a confirmation never outlives the principal it was
+    // made for. Null until the host hands the tab one.
+    private HandedPrincipal? _handed;
 
     public MembershipRevalidatingAuthenticationStateProvider(
         ILoggerFactory loggerFactory,
@@ -143,16 +146,22 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     // kd-90: the principal is copied here, inside the request that carries its token, before anything needs to read it.
     void IHostEnvironmentAuthenticationStateProvider.SetAuthenticationState(Task<AuthenticationState> authenticationStateTask)
     {
-        // A principal handed to the tab ends what made it fresh: what it sends next is checked for this principal, and a
-        // check under way for the one before confirms nothing.
-        Interlocked.Increment(ref _generation);
-        Volatile.Write(ref _fresh, null);
-
-        if (!_revocation.IsRevoked && authenticationStateTask.IsCompletedSuccessfully)
+        var revoked = _revocation.IsRevoked;
+        if (!revoked && authenticationStateTask.IsCompletedSuccessfully)
             _ = Copy(authenticationStateTask.Result.User, out _);
 
-        SetAuthenticationState(_revocation.IsRevoked ? Anonymous : authenticationStateTask);
+        // A principal handed to the tab ends what made it fresh: what it sends next is checked for this principal, and the
+        // outcome of a check made for the one before is applied to nothing. The principal and its hand-over are one reference.
+        var published = revoked ? Anonymous : authenticationStateTask;
+        Volatile.Write(ref _handed, new HandedPrincipal(published));
+        Volatile.Write(ref _fresh, null);
+        HandingOver?.Invoke();
+
+        SetAuthenticationState(published);
     }
+
+    /// <summary>Run inside a hand-over, before the framework's own state is set: a test's interleaving; nothing else sets it.</summary>
+    internal Action? HandingOver { get; set; }
 
     /// <summary>
     /// True when <paramref name="user"/> may keep its access. False revokes the circuit first, so a
@@ -263,7 +272,7 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     {
         var fresh = Volatile.Read(ref _fresh);
         return fresh is not null
-            && fresh.Generation == Volatile.Read(ref _generation)
+            && ReferenceEquals(fresh.Handed, Volatile.Read(ref _handed))
             && ReferenceEquals(_accessCheck.UsableAnswerFor(fresh.UserSid), fresh.Answer);
     }
 
@@ -276,8 +285,10 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     /// Refused: the tab is revoked exactly as any other refusal - mark, warning, one audit line, anonymous principal.
     /// Unverified: nothing about the tab changes - it is not ended, its principal is untouched, its grants are as they were -
     /// and the notice is raised; the first time it comes up the tab writes one warning and one audit line, and none while it
-    /// stays up. Closed: the tab was disposed while it waited; nothing is written. A check that confirms for a principal the
-    /// tab has since been replaced is not a confirmation: the tab's current principal is checked instead.
+    /// stays up. Closed: the tab was disposed while it waited; nothing is written. Each outcome is applied only while the
+    /// principal it was made for is still the tab's: a check made for a principal the tab has since been handed another in
+    /// place of - a confirmation, a refusal or one that could not be made - counts for nothing, and the tab's current principal
+    /// is checked instead.
     /// </remarks>
     internal async Task<ActivityCheckOutcome> CheckForActivityAsync()
     {
@@ -293,14 +304,17 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
             if (cancellationToken.IsCancellationRequested)
                 return ActivityCheckOutcome.Closed;
 
-            // Read before the principal, so a principal handed over from here on makes this check's confirmation stale.
-            var generation = Volatile.Read(ref _generation);
+            // The principal and its hand-over, read once: whatever this check finds is about this principal only.
+            var handed = Volatile.Read(ref _handed);
             ClaimsPrincipal? user = null;
             ClaimsPrincipal? copy = null;
             AccessCheckResult result;
             try
             {
-                user = (await GetAuthenticationStateAsync().WaitAsync(_options.LookupTimeout, cancellationToken).ConfigureAwait(false)).User;
+                if (handed is null)
+                    throw new InvalidOperationException("The tab has not been handed a principal.");
+
+                user = (await handed.State.WaitAsync(_options.LookupTimeout, cancellationToken).ConfigureAwait(false)).User;
                 copy = Copy(user, out var unreadable);
                 if (copy is null)
                 {
@@ -310,8 +324,7 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                 else if (copy.Identity?.IsAuthenticated != true)
                 {
                     // Nothing to confirm, as when the tab opened: passed, never made fresh by it.
-                    ClearNotice();
-                    return ActivityCheckOutcome.Confirmed;
+                    result = AccessCheckResult.NothingHeld("The tab's principal is not authenticated.");
                 }
                 else
                 {
@@ -327,17 +340,18 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                 result = AccessCheckResult.Unverified($"The access check failed unexpectedly: {ex.Message}");
             }
 
+            // The tab was handed another principal meanwhile: this outcome is not about it.
+            if (!ReferenceEquals(handed, Volatile.Read(ref _handed)))
+                continue;
+
             switch (result.Outcome)
             {
                 case AccessCheckOutcome.Confirmed:
-                    if (generation != Volatile.Read(ref _generation))
-                        continue;
-
                     lock (_grantsSync)
                         _grants.UnionWith(result.Grants);
 
                     if (!result.NothingToConfirm && result.Answer is { } answer && OperatorAccessCheck.AccountSidOf(copy!) is { } userSid)
-                        Volatile.Write(ref _fresh, new Freshness(userSid, answer, generation));
+                        Volatile.Write(ref _fresh, new Freshness(userSid, answer, handed!));
 
                     ClearNotice();
                     return ActivityCheckOutcome.Confirmed;
@@ -397,7 +411,13 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
         }
     }
 
-    private sealed record Freshness(string UserSid, AccountAnswer Answer, int Generation);
+    private sealed record Freshness(string UserSid, AccountAnswer Answer, HandedPrincipal Handed);
+
+    // One hand-over: its identity tells it from every other, even one of the same principal.
+    private sealed class HandedPrincipal(Task<AuthenticationState> state)
+    {
+        public Task<AuthenticationState> State { get; } = state;
+    }
 
     /// <summary>
     /// The gate's backstop (aud-a29c): the open check did not answer within the gate's hold, so the
