@@ -892,7 +892,12 @@
     {
         confirmation = null;
         result = null;
-        submittedNotice = $"Job {jobId} keeps running if you close this tab. Read its durable outcome in Your jobs on this page.";
+        // The notice names the submitter's job, so it is shown only while the page's jobs are bound to the submitter. A
+        // page re-bound to another account while the submission was pending shows that account nothing of it: the job
+        // is in the submitter's own list.
+        submittedNotice = string.Equals(jobsActor, submitter, StringComparison.OrdinalIgnoreCase)
+            ? $"Job {jobId} keeps running if you close this tab. Read its durable outcome in Your jobs on this page."
+            : null;
         AuthorizationRecheck.Report(() => Logger.LogInformation("Comms-10k replace submitted as job {JobId} by {User}", jobId, submitter));
 
         RetireTheUpload();

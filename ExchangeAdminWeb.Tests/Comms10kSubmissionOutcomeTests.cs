@@ -1,6 +1,8 @@
 using System.Reflection;
+using System.Security.Claims;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Jobs;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Page = ExchangeAdminWeb.Components.Pages.Comms10k;
@@ -140,6 +142,52 @@ public sealed partial class Comms10kRefusalTests
         Assert.DoesNotContain("previewed@example.test", shown, StringComparison.Ordinal);
         if (previewFailsAfterwards)
             Assert.Contains("Could not read the member list", shown, StringComparison.Ordinal);
+    }
+
+    // The page is re-bound to a second account while the first's submission is pending: inside the enqueue, once the row
+    // is committed, the queue's hook signs the circuit in as the second account and runs the page's jobs reload, which
+    // binds the page's jobs to that account. With throws, the hook then throws, so the job is recovered by the page's read
+    // of the store; without, the submission returns normally. Either way the job is the first account's and queued, and
+    // the second account is shown no notice and no job id.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APageReboundToAnotherAccountDuringTheSubmission_ShowsThatAccountNoNoticeOfTheJob(bool throws)
+    {
+        using var fixture = new Fixture();
+        using var progress = new ExchangeAdminWeb.Services.Progress.ActivityProgressService();
+        var (queue, repository) = fixture.JobQueue();
+        var page = ConfirmedPage(fixture, queue);
+        SetPageProperty(page, "Comms10kService", fixture.Service);
+        SetPageProperty(page, "Progress", progress);
+        SetField(page, "authChecked", true);
+        var current = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\operator"),
+            new Claim(ClaimTypes.PrimarySid, C5AccountSid), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"));
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(current)));
+        SetPageProperty(page, "AuthStateProvider", authState);
+        string? queuedId = null;
+        queue.AfterTheInsert = id =>
+        {
+            queuedId = id;
+            current = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "EXAMPLE\\second"),
+                new Claim(ClaimTypes.PrimarySid, "S-1-5-21-1000-2000-3000-1999"), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"));
+            var reloaded = (Task<bool>)typeof(Page).GetMethod("LoadOwnedJobsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+            Assert.True(reloaded.IsCompleted);
+            Assert.Equal("EXAMPLE\\second", Field<string>(page, "jobsActor"));
+            if (throws)
+                throw new InvalidOperationException("The job store's answer was lost.");
+        };
+
+        await InvokeReplace(page);
+
+        var job = Assert.Single(repository.GetActive());
+        Assert.Equal(queuedId, job.Id);
+        Assert.Equal("EXAMPLE\\operator", job.SubmittedBy);
+        Assert.Null(Notice(page));
+        var shown = SubmissionRenderText(page);
+        Assert.DoesNotContain(job.Id, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Submitted.", shown, StringComparison.Ordinal);
     }
 
 #pragma warning disable BL0006 // the render tree is read as the renderer reads it
