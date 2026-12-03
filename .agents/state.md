@@ -2400,6 +2400,24 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   of every tab that tried to do something (or was being sent updates) during the failure. THE ALTERNATIVES:
   keep it as built and accept (a) to (d) as known limits; or hold what was sent and run it when Active
   Directory answers (nothing is lost, but a click made during an outage can run minutes later, unannounced).
+  (dl) FAMILY H, SECOND HAND-BACK (branch tip 397e49be, master 2.37.66 merged, NOT merged to master; its gates
+  green at 12894 = 12791 + 103). THE COUNT GAP EXPLAINED: the first agent had wrapped two `Save*` declarations
+  in `AdminSettings.razor` over two lines, and the tripwire `SettingsSaveAuditTests.EveryRefusalAndCatchInA
+  SettingsSave_WritesItsRecord` - whose pattern matches a declaration on ONE line only - silently lost two
+  rows; restored by 0173531d (the lines unwrapped). The tripwire itself is being made robust by the third
+  agent. DONE: `WritePermission.RequiringEither` (596eab60, additive: one public member, one private nested
+  class wrapping the authorization service for the named policy; no existing member changed; 16 tests) and
+  Module Config's five saves (2a3fe828): config values and the attribute allowlist on "the AdminSettings
+  policy OR the module's delegated grant"; module status; section access (the grants, then the display names
+  with their own ask - refused there: "Section access saved, but the display names of the groups added were not
+  saved: ..."); module admins (the directory confirmation before the ask, an early ask so a refused operator
+  causes no lookup). VISIBLE CHANGE: a module admin whose grant the directory cannot confirm is told
+  "Authorization could not be re-checked. Nothing was written." where the denial was shown. A THIRD Opus agent
+  (`brief-d2h3.md`) has the three Verify services, the tripwire and README. OWNER'S DEV CHECKS so far: as a
+  module admin who is not a global admin - a config save and an allowlist save succeed when the directory
+  confirms the group, say "could not be re-checked" when it cannot, the denial for a disabled account; section
+  access adding a picked group stores the grant and the display name; a module-admin lookup slower than 30
+  seconds is refused as could-not-be-re-checked.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
