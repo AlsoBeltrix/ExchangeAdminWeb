@@ -102,6 +102,7 @@ public sealed class MfaResetNotificationGuardTests : IDisposable
         Inject(page, "AuthorizationService", authorization);
         Inject(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         Inject(page, "Logger", NullLogger<MfaReset>.Instance);
+        Inject(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         Inject(page, "ProtectedPrincipalService", protection);
         Set(page, "listedUpn", "alex.morgan@example.test");
         Set(page, "ticketNumber", "INC0010001");

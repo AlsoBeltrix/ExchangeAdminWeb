@@ -105,6 +105,77 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- every row and mail of a reset names the account its first ask read, with that account's address ------------
+
+    // The page opened under one account and the reset clicked under another, who is allowed: the row and the mail name the
+    // account that clicked.
+    [Fact]
+    public async Task AnAllowedReset_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked()
+    {
+        var page = PageWithMethodsListed();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Contains(DeleteTheEmail, _h.Graph.Requests);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        Assert.NotEmpty(_h.AdminNotices());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the reset's row, allowed or refused, carries the
+    // address of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AResetWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(bool allowed, bool readNoAccount)
+    {
+        var page = PageWithMethodsListed();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal(allowed, _h.Graph.Requests.Contains(DeleteTheEmail));
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // A later ask of the same click refuses after the circuit came to hold yet another account: the refusal is recorded
+    // under the account that clicked, with its address.
+    [Fact]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked()
+    {
+        var page = PageWithMethodsListed();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        _h.DuringTheProtectionCheck = () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Empty(_h.Graph.Requests);
+        AssertRefusalRow(Assert.Single(_h.AuditRows()), "AccountChanged", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the reset completes as it would have, nothing escapes the handler,
+    // and its row and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_ResetsAsItWouldHave_AndNamesNoAccount()
+    {
+        var page = PageWithMethodsListed();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Contains(DeleteTheEmail, _h.Graph.Requests);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows()), "result"));
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
     // ---- the reset's ask before each delete ----------------------------------------------------------
 
     // Each of the reset's asks reads the operator afresh too: withdrawn either way, by the permission or by the circuit.
