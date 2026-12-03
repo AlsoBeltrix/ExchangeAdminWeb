@@ -2367,3 +2367,38 @@ on a host that serves production - cannot be made safe by a contained change; do
 piece of operations work with real risk of its own, to save re-running a dev deploy after a failed mirror.
 No third attempt is made on the supervisor's own authority: the choice goes to the owner
 (`.agents/state.md`, "OPEN OWNER DECISIONS"), with the recommendation to leave the script as it is.
+
+## The phase 4 plan, revision 3 (82fcbc4f) - cross-family (Codex) plan review, third round
+
+Reviewer: codex-commercial / dispatched `gpt-6.2-astra` / xhigh; read-only, blind (neither earlier review
+shown); base c312fcd2 .. head 82fcbc4f; 2026-12-02; capability proof passed. Verbatim:
+`.agents/review/operation-runner-plan-r3-codex-2026-12-02.md`.
+
+Verdict: RETURN FOR AMENDMENT BEFORE APPROVAL. 11 HIGH, 4 MEDIUM - fewer and narrower than the first two
+rounds (the inventory, the count of nineteen opening asks, the six candidates and the three protection
+rulings now check out), and again each about one module: asking the permission on both sides of the ticket
+builds a NEW permission each time, so a second permitted account can become the actor (Conference Rooms, AD
+Group Management); the permission pages would validate a protected mailbox with the previous account's grant
+after a switch during the ticket check; Out of Office cannot pass its own withdrawal test; a password mail
+SMTP accepted can still be reported as not delivered (the mail method returns false when its own success
+logger throws), and the password table has gaps on both sides of the write; finding a committed Comms-10k job
+does not prove it will run (the pump is started after the change event) and a job that already finished and
+was removed reads as "never queued"; Blocked Senders still files a fault in the last steps before its call as
+a failed unblock; an oversized CSV and a Graph time-out are ordinary routes to the "it takes a fault in the
+app" record; the runner's admission test can pass a handler whose success behaviour changed, and DHCP cannot
+fit; several must-fail mutations still cannot fail; the summary misdescribes Usage counts and omits two new
+audit field values; slice 9 can start before the normalisation it depends on is complete.
+
+Supervisor (2026-12-02): three rounds - 14, 13 and 11 HIGH. The plan converges slowly and every finding is a
+real hazard in one module's particulars; an implementation of forty-odd edits would meet the same in code.
+As recorded after round two, no fourth revision is made on the supervisor's authority. What goes to the
+owner (`.agents/state.md`, "OPEN OWNER DECISIONS", item 3) is the obstacle and a recommendation: withdraw the
+three uniform changes and the runner; keep, as ordinary bounded bug fixes each with its own review, the
+DEFECTS the three rounds of planning and review established regardless of any uniform rule - Comms-10k
+reporting a submission refused after its job was committed (and the pump started only after the change
+event); Cloud Password Reset reporting "not attempted" after the password changed, and "not delivered" for a
+mail SMTP accepted; Blocked Senders' trace scope never ended; the permission pages' confirmation validating
+with a principal read apart from the one the click authorised; Out of Office telling an operator without
+permission whether a mailbox is protected; a successful attribute undo recorded failed when its log line
+throws; a Migration action whose write throws mailing no one; Message Analysis showing a submitted notice
+with stale recipients after a fault. The plan branch stays unmerged as the record of the analysis.

@@ -2731,8 +2731,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
      of the old build beside the folder before it starts and never puts it back by itself (the administrator
      re-runs the deploy as today, and has the copy if that fails too) - still several reviewed slices; (C) the
      full automatic rollback, as a larger piece of work with its own plan, review rounds and risk.
-  3. THE PHASE 4 PLAN - its exec summary, when its third review lets it through; entry (ee) holds its terms.
-     If the third review blocks, the obstacle is put instead, with the supervisor's recommendation.
+  3. PHASE 4 (the owner's go of 2026-11-13, item 1: one order of checks, one audit name for a check that fails
+     before a write, one trace shape, "then the runner"). The plan for it was written three times and stopped
+     by its independent review three times - fourteen, thirteen and eleven serious findings, different each
+     round, almost every one in the particulars of a single module (verbatim reviews under `.agents/review/`,
+     `operation-runner-plan*-codex-2026-12-02.md`; the plan itself is on branch `plan/operation-runner`, not
+     merged). What they show: each "one rule everywhere" is in the code a different, delicate change in each
+     of about forty places that check permission, tickets and protected accounts - a check moved away from
+     the read it guarded, a deliberate cancellation recorded as a failure, a mail sent twice - and the shared
+     "runner" would in the end serve three or four look-alike actions. The gain is that every module does the
+     same thing the same way; nothing an administrator can do today is wrong because of the difference. THE
+     CHOICES: (A, the supervisor's recommendation) withdraw the three uniform changes and the runner, and fix
+     - each as its own small, reviewed repair - the real defects the planning turned up: Comms-10k can report
+     a replacement "refused" after the job was already queued (a retry would run it twice); Cloud Password
+     Reset can report "not attempted" after the password was changed, or "not delivered" for a mail that was
+     accepted; an operator without permission on Out of Office is told whether a mailbox is protected; and
+     five smaller ones (listed in `.agents/review/reviewer-comparison.md`, third-round entry); (B) carry on:
+     a fourth revision of the plan and then ten slices across nearly every module, each reviewed - weeks of
+     work re-touching code that has just been through a month of review, before the dev deployment.
+  STARTED WITHOUT WAITING, because they are defects under the standing mandate whatever is decided on item 3:
+  the repairs named under (A) are queued as package Z, to start when packages X and Y's repairs have merged
+  (they touch the same files).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
