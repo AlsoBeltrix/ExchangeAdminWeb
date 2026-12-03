@@ -436,6 +436,32 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         }
     }
 
+    // A read-back that finds the session broken says so to the pool - the flag that discards the connection - and decides
+    // nothing else: the read shows nothing, so the write it followed stays not confirmed, and the run is not marked for
+    // the retry that would send the write again.
+    [Theory]
+    [InlineData("PlaceReadBack")]
+    [InlineData("TimeZoneReadBack")]
+    public void AReadBackThatFindsTheSessionBroken_FlagsTheRunsConnection_AndConfirmsNothing(string readBack)
+    {
+        using var runspace = RunspaceFactory.CreateRunspace();
+        runspace.Open();
+        runspace.Close(); // the session gone: the read cannot be made on it
+        using var ps = System.Management.Automation.PowerShell.Create();
+        ps.Runspace = runspace;
+        var run = new ExchangeServiceBase.ConnectionErrorTracker();
+        object?[] arguments = readBack == "PlaceReadBack"
+            ? [ps, run, Typed, "", 8, "2", "", "", ""]
+            : [ps, run, Typed, "GMT Standard Time"];
+
+        var said = (string?)typeof(ConferenceRoomService).GetMethod(readBack, BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, arguments);
+
+        Assert.NotNull(said);
+        Assert.Contains("could not be read back", said, StringComparison.Ordinal);
+        Assert.True(run.HasConnectionError);
+        Assert.False(run.HasRetriablePrecheckError);
+    }
+
     // Each write is read by its own failure: a time zone whose reply was lost and that read back as set does not make
     // Exchange's refusal of the working hours after it read as not known.
     [Fact]

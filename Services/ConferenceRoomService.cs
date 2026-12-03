@@ -762,7 +762,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // known, and the row stops. A refusal, or the pre-flight error, leaves as it did.
                 if (NotAnswered(ex, tracker) is not { } lost)
                     throw;
-                var readBack = PlaceReadBack(ps, room.Identity, building, capacity, floor, floorLabel, displayDevice, videoDevice);
+                var readBack = PlaceReadBack(ps, tracker, room.Identity, building, capacity, floor, floorLabel, displayDevice, videoDevice);
                 if (readBack is null)
                 {
                     result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true, Error = $"Set-Place was sent, and {lost.NotKnownBecause} Read back, the room's place shows the values sent." });
@@ -882,7 +882,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // leaves as it did.
                     if (NotAnswered(ex, zoneTracker) is not { } lost)
                         throw;
-                    if (TimeZoneReadBack(ps, room.Identity, timezone) is { } notShown)
+                    if (TimeZoneReadBack(ps, tracker, room.Identity, timezone) is { } notShown)
                     {
                         zoneNotConfirmed = $"{lost.NotKnownBecause} {notShown}";
                         result.Steps.Add(NotConfirmedStep("Set-Timezone/WorkDays", $"Set-MailboxRegionalConfiguration was sent, and {zoneNotConfirmed}"));
@@ -1067,24 +1067,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// <summary>
     /// The room's place read back once, on the connection Set-Place was sent on, after Set-Place was sent and not
     /// answered: null when it shows every value Set-Place sent; otherwise what the read showed, as a sentence. A read that
-    /// fails shows nothing, and is read on a tracker of its own - the failed write's is the row's.
+    /// fails shows nothing (<see cref="ReadBackOnce"/>).
     /// </summary>
-    private static string? PlaceReadBack(PowerShell ps, string identity, string building, int capacity, string floor,
+    private static string? PlaceReadBack(PowerShell ps, ConnectionErrorTracker run, string identity, string building, int capacity, string floor,
         string floorLabel, string displayDevice, string videoDevice)
     {
-        PSObject? place;
-        try
-        {
-            ps.AddCommand("Get-Place")
-              .AddParameter("Identity", identity)
-              .AddParameter("ErrorAction", "SilentlyContinue");
-            place = InvokeOptional(ps, new ConnectionErrorTracker()).FirstOrDefault();
-        }
-        catch (Exception)
-        {
-            ps.Commands.Clear();
-            place = null;
-        }
+        var place = ReadBackOnce(ps, run, "Get-Place", identity);
         if (place is null)
             return "The room's place could not be read back.";
 
@@ -1120,24 +1108,41 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     }
 
     /// <summary>
+    /// One read-back of the room, once, on the connection its write was sent on: the first object answered, or null when
+    /// the read fails. It is read on a tracker of its own, so it decides nothing of the write's outcome; a broken session
+    /// it meets is carried to the run's tracker - the flag that has the pool discard the connection, never the one that
+    /// has it run the write again.
+    /// </summary>
+    private static PSObject? ReadBackOnce(PowerShell ps, ConnectionErrorTracker run, string command, string identity)
+    {
+        var own = new ConnectionErrorTracker();
+        try
+        {
+            ps.AddCommand(command)
+              .AddParameter("Identity", identity)
+              .AddParameter("ErrorAction", "SilentlyContinue");
+            return InvokeOptional(ps, own).FirstOrDefault();
+        }
+        catch (Exception ex)
+        {
+            ps.Commands.Clear();
+            if (IsConnectionError(ex))
+                own.HasConnectionError = true;
+            return null;
+        }
+        finally
+        {
+            run.HasConnectionError |= own.HasConnectionError;
+        }
+    }
+
+    /// <summary>
     /// The room's time zone read back once, on the connection it was sent on, after Set-MailboxRegionalConfiguration was
     /// sent and not answered: null when it shows the time zone sent; otherwise what the read showed, as a sentence.
     /// </summary>
-    private static string? TimeZoneReadBack(PowerShell ps, string identity, string timezone)
+    private static string? TimeZoneReadBack(PowerShell ps, ConnectionErrorTracker run, string identity, string timezone)
     {
-        PSObject? regional;
-        try
-        {
-            ps.AddCommand("Get-MailboxRegionalConfiguration")
-              .AddParameter("Identity", identity)
-              .AddParameter("ErrorAction", "SilentlyContinue");
-            regional = InvokeOptional(ps, new ConnectionErrorTracker()).FirstOrDefault();
-        }
-        catch (Exception)
-        {
-            ps.Commands.Clear();
-            regional = null;
-        }
+        var regional = ReadBackOnce(ps, run, "Get-MailboxRegionalConfiguration", identity);
         if (regional is null)
             return "The room's time zone could not be read back.";
         return string.Equals(regional.Properties["TimeZone"]?.Value?.ToString(), timezone, StringComparison.OrdinalIgnoreCase)
