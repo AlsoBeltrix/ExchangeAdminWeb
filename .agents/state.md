@@ -3111,6 +3111,48 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   master put the older file back and prod came up; the branch leaves the edit, starts the pool, and says
   that prod will not start until the file is corrected. NOT REPAIRED, recorded: robocopy may skip a settings
   file of equal size and time (as on master); a robocopy that cannot be launched leaves the site stopped.
+  (fa) PACKAGE V'S REVIEW REPAIRS, FIRST PART, MERGED (merge 15221e88, version commit 3e0097b3, app 2.37.79;
+  branch `fix/queue-v-repairs`, tip 723e0eed; one Opus agent, handed back at a commit boundary). THE HIGH
+  FINDING IS CLOSED ON MASTER: the account's name is read once, as a string, inside the shared check's time
+  limit; a name that cannot be read is no name and decides nothing; nothing reads the live identity after
+  the check; the send names the account of its own ask. Also: a batch member's re-ask in Group Management
+  and Self-Service Groups is recorded under the batch's account again; a blank name is recorded as
+  "Unknown"; Event Log undo writes "Unknown"; `ClientInfoService.AuditAddressFor(account)` gives the audit
+  address (the circuit's, else that account's last seen, else "Unknown"), every page's load-time line calls
+  it, no page reads the by-name cache (tripwire, no exceptions), and Cloud Password Reset's first-ask
+  refusal carries the address of the account it names. GATE: the agent's, on the branch with master merged -
+  build 17 warnings, xUnit 13322 (13299 + 23, none removed), format, diff-check, ASCII; master's code
+  unmoved since; merged tree equals the gated tip. No Codex pass (a repair): UNREVIEWED, not clean. WHAT A
+  STALLED NAME READ DOES: it is inside the time limit, so the check answers "could not be made" at the
+  limit - as before package V, when a policy's own name read stalled the same way.
+  PACKAGE V2 STARTED (`brief-qv2click.md`, branch `fix/queue-v2-click-actor`, one Opus agent; a NEW change,
+  one blind review after its merge). It finishes what the review and the agent's tables left: ONE RULE FOR
+  EVERY WRITE PAGE - every row, mail and alert a click causes names the account the click's first ask read
+  and carries that account's audit address. Today a SUCCESSFUL write is still recorded under the account
+  that opened the page on Blocked Senders, Cloud Password Reset, DHCP Authorization, Group Management,
+  Intune Devices, M365 Group Management, MFA Reset, Named Locations, Risky Users, Self-Service Groups, AD
+  Attribute Editor, Licensing Updates and one Message Trace row (the agent's table, to be verified); a
+  refused click's address is still the page-opener's on every page but Cloud Password Reset; and several
+  pages read the live identity's name again after the check (it can throw there). Unchanged by it: a queued
+  job's rows (the job's owner, the owner's decision), rows with no click's ask, README made exact.
+  (fb) PACKAGE T MERGED (merge 439143bf; `tools/promote-dev-to-prod.ps1`, its Pester tests and README only;
+  no app version change). Supervisor gate on the branch with master (2.37.79) merged, 76d57920: build 17
+  warnings, xUnit 13322, format, diff-check, ASCII, Pester 724 passed, 0 failed; the script parses under
+  Windows PowerShell 5.1. Three Codex passes on the branch; the last found the mechanism sound; its wording
+  findings repaired by ten commits, verified by gates and guard proofs, that repair UNREVIEWED.
+  WHAT A FAILED PROMOTION TO PROD NOW DOES: one rollback mirror that never copies `logs`, `config` or the
+  database backup file into the site folder, and leaves prod's `appsettings*.json` alone - unless the run
+  was started with `-CopyAppSettings` and had reached its settings step, when they are part of the mirror
+  again, as before. The rollback is complete only if that robocopy exited 0 to 7 and the `appsettings.json`
+  that was there at the start is still a file; then the pool is started and the verdict says the binaries
+  were restored and what happened to the settings files (and, if the settings step failed on prod's own
+  file, that prod will not start until it is corrected). Otherwise the pool is LEFT STOPPED and the verdict
+  says, in words, what to mirror back by hand and what to leave out. A dry run of `-CopyAppSettings` with
+  no prod settings file prints its plan. LEFT, recorded: robocopy may skip a settings file of equal size
+  and time (as before); a robocopy that cannot be launched leaves the site stopped; a folder standing where
+  the database backup file was would be mirrored into prod. ONLY A REAL PROMOTION SHOWS: file locks held by
+  IIS, the permissions a restored settings file gets, the messages under Windows PowerShell 5.1.
+  `deploy.ps1`'s plan-mode line still prints "(exit 8 or more fails the deploy)" (queued, low).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -3177,7 +3219,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.78). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.79). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

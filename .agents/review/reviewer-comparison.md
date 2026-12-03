@@ -2663,3 +2663,17 @@ the pool is started. Triage against the code:
 Supervisor: no finding stands as HIGH after triage - the two so labelled are repaired as wording. The
 repair is verified by its gates and guard proofs and gets no fourth pass; the branch then merges after the
 supervisor's gate on it with master merged in. Recorded: three passes, the last repair UNREVIEWED.
+
+OUTCOME, package V review (2026-12-03), FIRST PART: findings 1, 2, 3, 6, 7, 8 repaired on
+`fix/queue-v-repairs` (35e1d4cc, 89551eb1, d348bccc, db25a482), finding 9 by a new tripwire and finding 4
+for Cloud Password Reset (3d2cd602, 6970dd81); none disputed. Gated by the agent on the branch with master
+merged (13322 xUnit; master's code unmoved since), MERGED 15221e88, app 2.37.79. No further Codex pass
+(spend rule): recorded UNREVIEWED, not clean. STILL OPEN from this review: finding 4 on the other pages and
+finding 5 (README; success rows under the page-load account) - both go into package V2, a new change with
+its own review, which makes every row of a click name the account that clicked.
+
+OUTCOME, package T (2026-12-03): the third pass's findings 1, 2, 3, 5, 6, 7, 8 repaired on the branch
+(6ff558ef, 8842f7c0, bacd8ed4, 22fb2501, e4789fe6, 925d59d1, 6367910d; README be7ed09a, a27d1309); finding 4
+left in code, README made exact. Supervisor-gated on the branch with master merged, 76d57920: xUnit 13322,
+Pester 724, format, diff-check, ASCII. MERGED 439143bf, no app version change. Three Codex passes in all;
+the last repair is recorded UNREVIEWED, not clean.

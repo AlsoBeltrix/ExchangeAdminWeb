@@ -3156,12 +3156,70 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $rollbackBlock | Should -Not -BeNullOrEmpty
         $rollbackBlock | Should -Match "'/XD' 'logs' 'config'" `
             -Because 'the rollback mirror must leave config\ alone'
-        $rollbackBlock | Should -Not -Match 'Copy-Item -LiteralPath \$verifiedDb' `
-            -Because 'rollback must not overwrite the config DB'
+        $rollbackBlock | Should -Match "if \(-not \(\`$CopyAppSettings -and \`$settingsStepReached\)\) \{ \`$rollbackExcludes \+= 'appsettings\*\.json' \}" `
+            -Because 'the rollback mirror leaves the settings files alone, as the forward mirror does, unless this run replaced them with dev''s'
+        $rollbackBlock | Should -Match 'if \(\$prodDbBackup\) \{ \$rollbackExcludes \+= \$prodDbBackup \}' `
+            -Because 'the database backup is excluded by the full path the backup helper returned'
+        $rollbackBlock | Should -Match "& robocopy \`$backup \`$prod '/MIR' @rollbackXf '/XD' 'logs' 'config'"
         $rollbackBlock | Should -Not -Match 'Test-SqliteConfigDbIntegrity' `
             -Because 'nothing is restored, so nothing is re-checked'
-        $rollbackBlock | Should -Match 'Write-Warn .*NOT restored by the rollback.*\$verifiedDb' `
-            -Because 'the operator must be told where the verified backup is'
+        $rollbackBlock | Should -Match 'NOT restored by the rollback.*A verified pre-promotion backup is at \$prodDbBackup' `
+            -Because 'the operator must be told where the verified backup is - the path the backup helper returned'
+    }
+
+    It 'never writes any database backup, or anything else, onto the live config database' {
+        # The live database is shared with dev: nothing in the promotion may copy, move or write a file
+        # onto it. Each use of $prodConfigDbPath, bare or inside a string, is judged by the command or
+        # method call that encloses it: an argument of a read-only command (the backup only as its
+        # -DbPath source), text printed by one of the script's message commands, or text in a message
+        # assigned to a variable. Anything else - a method argument, a copy or write of any kind, a
+        # string holding nothing but the path - fails. Nothing names a database backup as a source of
+        # a copy or move either.
+        $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb')
+        $messages = @('Write-Host', 'Write-Warn', 'Write-Ok', 'Write-Plan', 'Write-Fail', 'Write-Step')
+        $uses = @($s.Ast.FindAll({
+                    param($n)
+                    $n -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $n.VariablePath.UserPath -eq 'prodConfigDbPath'
+                }, $true))
+        $uses.Count | Should -BeGreaterThan 0
+        foreach ($use in $uses) {
+            if ($use.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $use.Parent.Left -eq $use) { continue }
+            # The argument the use sits in: itself, or the string that holds it.
+            $argument = $use
+            $inText = $false
+            if ($use.Parent -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+                $argument = $use.Parent
+                $inText = $argument.Value -ne '$prodConfigDbPath'
+            }
+            $encloser = $argument.Parent
+            while ($encloser -and -not ($encloser -is [System.Management.Automation.Language.CommandAst] -or
+                    $encloser -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -or
+                    $encloser -is [System.Management.Automation.Language.StatementBlockAst])) {
+                $encloser = $encloser.Parent
+            }
+            $where = $use.Parent.Extent.Text
+            $encloser | Should -Not -BeOfType ([System.Management.Automation.Language.InvokeMemberExpressionAst]) -Because "no method call may be given the live database: $where"
+            if ($encloser -is [System.Management.Automation.Language.CommandAst]) {
+                $name = $encloser.GetCommandName()
+                if ($inText -and $name -in $messages) { continue }
+                $name | Should -BeIn $readOnly -Because "only a read-only command may name the live database: $($encloser.Extent.Text)"
+                $elements = @($encloser.CommandElements)
+                $i = [array]::IndexOf($elements, $argument)
+                $i | Should -BeGreaterThan 0 -Because "the live database is a direct argument: $($encloser.Extent.Text)"
+                if ($name -eq 'Backup-SqliteConfigDb') {
+                    $elements[$i - 1].Extent.Text | Should -BeExactly '-DbPath' -Because 'the live database is the backup''s source, never its destination'
+                }
+            } else {
+                $inText | Should -BeTrue -Because "outside a command the live database may appear only in message text: $where"
+            }
+        }
+        $copies = @($s.Ast.FindAll({
+                    param($n)
+                    ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -match '^(Copy-Item|Move-Item|Copy-SqliteDbFile|Copy-SqliteConfigDb|Set-Content|Out-File)$') -or
+                    ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Member.Extent.Text -match '^(Copy|Move|Replace|WriteAllBytes|WriteAllText)$')
+                }, $true) | Where-Object { $_.Extent.Text -match '\$prodDbBackup|exchangeadmin\.[^\s]*\.db' })
+        $copies | Should -BeNullOrEmpty -Because 'a database backup is never copied or moved anywhere by the promotion'
     }
 
     It 'keeps every remaining step behind the -Apply gate (plan mode prints, never acts)' {
@@ -3191,7 +3249,7 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $fn | Should -Not -BeNullOrEmpty -Because 'a flag must track whether rollback succeeded'
 
         # The success message must be guarded by the rolledBack flag, not thrown blind.
-        $s.Text | Should -Match '(?s)if \(\$rolledBack\).*?Prod has been restored from backup' `
+        $s.Text | Should -Match '(?s)elseif \(\$rolledBack\) \{.*?"Promotion failed and was rolled back: prod''s binaries were restored from the backup folder' `
             -Because 'the restored-from-backup claim must be conditional on rollback success'
         $s.Text | Should -Match 'rollback did not complete' `
             -Because 'paths where rollback failed/threw/had no backup need an honest message'
