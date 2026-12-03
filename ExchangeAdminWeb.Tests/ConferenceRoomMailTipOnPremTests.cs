@@ -32,9 +32,9 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
     private const string SetRemote = "Set-RemoteMailbox";
 
     private static readonly string TagNote =
-        $"The room type was written on-premises, read back from {ExchangeWriteHarness.DomainController("contoso.test")}, and will show in Exchange Online after the next directory sync (typically ~30 min).";
+        $"The room type was written on-premises, read back from {ExchangeWriteHarness.DomainController("contoso.test")}, and will show in Exchange Online after the organization's next directory synchronization, where there is one.";
 
-    private const string TipWritten = "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after the next directory sync.";
+    private const string TipWritten = "The mail tip was written on-premises (Set-RemoteMailbox), read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one.";
 
     private readonly ExchangeWriteHarness _h = new();
 
@@ -198,7 +198,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
-            $"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared on-premises (Set-RemoteMailbox), read back as cleared, and will clear in Exchange Online after the next directory sync. {TagNote}",
+            $"Configured as Standard. The room's mail tip '{VideoTip}', one a room type sets, was cleared on-premises (Set-RemoteMailbox), read back as cleared, and will clear in Exchange Online after the organization's next directory synchronization, where there is one. {TagNote}",
             result.Message);
         var clear = Assert.Single(_h.CallsTo(SetRemote));
         Assert.Equal(CheckedObject, Text(ExchangeWriteHarness.Bound(clear, "Identity")));
@@ -243,7 +243,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
-            $"Configured as Video. The room's mail tip '{HandWritten}' was replaced on-premises (Set-RemoteMailbox) with '{VideoTip}', read back, and will show in Exchange Online after the next directory sync. {TagNote}",
+            $"Configured as Video. The room's mail tip '{HandWritten}' was replaced on-premises (Set-RemoteMailbox) with '{VideoTip}', read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one. {TagNote}",
             result.Message);
         Assert.Equal(VideoTip, Text(_onPremRoom["MailTip"]));
         Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Replace, HandWritten, VideoTip, OnPremises: true), result.MailTip);
@@ -370,7 +370,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(
-            $"Configured as Video. The mail tip was written on-premises (Set-Mailbox), read back, and will show in Exchange Online after the next directory sync. {TagNote}",
+            $"Configured as Video. The mail tip was written on-premises (Set-Mailbox), read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one. {TagNote}",
             result.Message);
         Assert.Empty(_h.CallsTo(SetRemote));
         // The one Set-Mailbox is the on-premises one: sent through the session, on the account's objectGUID, the tip alone.

@@ -329,7 +329,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // static for unit testing.
     public static string BuildRoomListAddedMessage(string roomListName, bool viaOnPrem)
         => viaOnPrem
-            ? $"Added to on-prem room list '{roomListName}'. Membership was written on-prem and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
+            ? $"Added to on-prem room list '{roomListName}'. Membership was written on-prem and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one."
             : $"Added to room list '{roomListName}'.";
 
     // aud-a2p. The on-prem add's message when its own write did not put the room on the list: the already-a-member
@@ -1075,8 +1075,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Message = string.IsNullOrWhiteSpace(city) && string.IsNullOrWhiteSpace(state) && string.IsNullOrWhiteSpace(countryOrRegion)
             ? "Room metadata and room list configured."
             : adConfirmed is null
-                ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min)."
-                : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the next directory sync (typically ~30 min).";
+                ? $"Room metadata and room list configured. City/State/Country were written on-prem, read back from {DirectoryServerSaid(adServer)}, and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one."
+                : $"Room metadata and room list configured. City/State/Country read back from {DirectoryServerSaid(adServer)} as set on-prem after Set-ADUser reported an error, and will appear in Exchange/Room Finder after the organization's next directory synchronization, where there is one.";
         return result;
     }
 
@@ -2330,10 +2330,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             tipSaid = tip.State switch
             {
                 RoomTypeOnPremState.Written => clearing
-                    ? $"The room's mail tip {previous}, one a room type sets, was cleared on-premises ({cmdlet}), read back as cleared, and will clear in Exchange Online after the next directory sync."
+                    ? $"The room's mail tip {previous}, one a room type sets, was cleared on-premises ({cmdlet}), read back as cleared, and will clear in Exchange Online after the organization's next directory synchronization, where there is one."
                     : previous is not null
-                        ? $"The room's mail tip {previous} was replaced on-premises ({cmdlet}) with {SaidTip(tipPlan!.New)}, read back, and will show in Exchange Online after the next directory sync."
-                        : $"The mail tip was written on-premises ({cmdlet}), read back, and will show in Exchange Online after the next directory sync.",
+                        ? $"The room's mail tip {previous} was replaced on-premises ({cmdlet}) with {SaidTip(tipPlan!.New)}, read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one."
+                        : $"The mail tip was written on-premises ({cmdlet}), read back, and will show in Exchange Online after the organization's next directory synchronization, where there is one.",
                 RoomTypeOnPremState.ConfirmedInPlace => (clearing
                     ? $"The room's mail tip read back as cleared on-premises after {cmdlet} reported an error."
                     : $"The mail tip read back as set on-premises after {cmdlet} reported an error.")
@@ -2386,9 +2386,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             tagSaid = tag.State switch
             {
                 RoomTypeOnPremState.Written =>
-                    $"The room type was written on-premises, read back from {DirectoryServerSaid(adServer)}, and will show in Exchange Online after the next directory sync (typically ~30 min).",
+                    $"The room type was written on-premises, read back from {DirectoryServerSaid(adServer)}, and will show in Exchange Online after the organization's next directory synchronization, where there is one.",
                 RoomTypeOnPremState.ConfirmedInPlace =>
-                    $"The room type read back from {DirectoryServerSaid(adServer)} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the next directory sync (typically ~30 min).",
+                    $"The room type read back from {DirectoryServerSaid(adServer)} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the organization's next directory synchronization, where there is one.",
                 RoomTypeOnPremState.Unknown =>
                     $"Whether the room type was written on-premises is not known: {Sentence(tag.Reason ?? "the write's outcome could not be read")} Check the room's {RoomTypeAttribute} on-premises before re-running.",
                 RoomTypeOnPremState.NotAttempted => $"The room type was not written on-premises: {tag.Reason}",
@@ -4393,7 +4393,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // Adds a room mailbox to an on-prem-mastered (DirSync'd) room-list group via the on-prem
     // AD object. Exchange Online refuses Add-DistributionGroupMember against a synced group
     // ("out of the current user's write scope ... being synchronized from your on-premises
-    // organization"), so membership must be written on-prem and then syncs up (~30 min) - the
+    // organization"), so membership must be written on-prem and then syncs up - the
     // same shape as the Set-ADUser City/State/Country handling. Returns (null, the room's
     // objectGUID, null) once the membership write is confirmed - the room's DN read back on the
     // group's member attribute after it (aud-a2l) - (null, null, null) for the already-a-member

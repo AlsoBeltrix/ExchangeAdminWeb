@@ -28,7 +28,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     private const string RoomDomain = "contoso.test";
     private static readonly string RoomController = ExchangeWriteHarness.DomainController(RoomDomain);
     private const string Tag = ConferenceRoomService.RoomTypeAttribute;
-    private static readonly string SyncNote = $"The room type was written on-premises, read back from {ExchangeWriteHarness.DomainController("contoso.test")}, and will show in Exchange Online after the next directory sync (typically ~30 min).";
+    private static readonly string SyncNote = $"The room type was written on-premises, read back from {ExchangeWriteHarness.DomainController("contoso.test")}, and will show in Exchange Online after the organization's next directory synchronization, where there is one.";
     private readonly ExchangeWriteHarness _h = new();
 
     public ConferenceRoomTypeOnPremTests()
@@ -234,7 +234,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(RoomTypeOnPremState.ConfirmedInPlace, result.OnPremRoomType!.State);
         Assert.StartsWith("The room type confirmed in place after Set-ADUser reported an error (", result.DirectoryAttributesConfirmed, StringComparison.Ordinal);
         Assert.Contains("holds it as written", result.DirectoryAttributesConfirmed, StringComparison.Ordinal);
-        Assert.Equal($"Configured as Standard. The room type read back from {RoomController} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        Assert.Equal($"Configured as Standard. The room type read back from {RoomController} as set on-premises after Set-ADUser reported an error, and will show in Exchange Online after the organization's next directory synchronization, where there is one.", result.Message);
     }
 
     [Fact]
@@ -2033,7 +2033,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), Synced());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal("Configured as Standard. The room type was written on-premises, read back from dc7.contoso.test, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        Assert.Equal("Configured as Standard. The room type was written on-premises, read back from dc7.contoso.test, and will show in Exchange Online after the organization's next directory synchronization, where there is one.", result.Message);
         var located = Assert.Single(_h.CallsTo("Get-ADDomainController"));
         Assert.Equal(RoomDomain, ExchangeWriteHarness.Bound(located, "DomainName"));
         Assert.Equal("ADWS", ExchangeWriteHarness.Bound(located, "Service"));
@@ -2129,7 +2129,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), Synced());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {Rediscovered}, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {Rediscovered}, and will show in Exchange Online after the organization's next directory synchronization, where there is one.", result.Message);
         Assert.Equal(2, Locates.Count);
         Assert.False(Locates[0].ContainsKey("ForceDiscover"));
         Assert.True(Locates[1].ContainsKey("ForceDiscover") && Locates[1].ContainsKey("Writable"));
@@ -2214,7 +2214,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var result = await Apply(new Service(_h), Synced());
 
         Assert.True(result.Success, result.Message);
-        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {OtherDomainController}, and will show in Exchange Online after the next directory sync (typically ~30 min).", result.Message);
+        Assert.Equal($"Configured as Standard. The room type was written on-premises, read back from {OtherDomainController}, and will show in Exchange Online after the organization's next directory synchronization, where there is one.", result.Message);
         var reads = _h.CallsTo("Get-ADUser");
         Assert.All(reads, c => Assert.Equal(CheckedObject, ExchangeWriteHarness.Bound(c, "Identity")));
         // The default domain is asked first and does not hold it; the forest's own catalog finds it; from then on one
