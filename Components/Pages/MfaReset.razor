@@ -172,9 +172,9 @@
     protected override async Task OnInitializedAsync()
     {
         // NOT reported to the status bar, and that is deliberate. GroupAuthorizationHandler is
-        // synchronous end to end - claims plus IsInRole against the local Windows token,
-        // Task.CompletedTask on every path, no network and no directory round trip - so this
-        // completes faster than a frame. A bar line that appears and vanishes inside one
+        // quick while the account's directory answer is usable - the sign-in's groups and that
+        // answer, compared in memory - so this normally completes faster than a frame; with no
+        // usable answer it waits for one directory lookup. A bar line that appears and vanishes inside one
         // render is noise, and noise in the one surface the operator is being taught to trust
         // is worse than nothing there at all.
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
