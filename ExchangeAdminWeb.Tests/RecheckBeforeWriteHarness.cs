@@ -116,6 +116,13 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// </summary>
     public void RevokeTheCircuit() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity());
 
+    /// <summary>
+    /// The circuit holds a signed-in principal that carries no account SID: an ask reads it but cannot hold it to an
+    /// account, so it names no account it read.
+    /// </summary>
+    public void SignInWithoutAnAccountSid() => CurrentOperator = new ClaimsPrincipal(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, "CONTOSO\\no-account-sid")], "Negotiate"));
+
     /// <summary>The circuit's revocation mark, as each page is handed it.</summary>
     public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
 
