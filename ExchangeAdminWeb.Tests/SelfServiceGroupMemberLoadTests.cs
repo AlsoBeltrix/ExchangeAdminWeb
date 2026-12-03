@@ -108,6 +108,7 @@ public sealed class SelfServiceGroupMemberLoadTests : IDisposable
 
         var opening = Select(page, first);
         await _vault.FirstArrived.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
+        Assert.False(opening.IsCompleted, "the first group's load finished before the second click could land beside it");
 
         // The second click, landing in the round trip before the disabled attribute reaches the
         // browser: refused at once, rather than queued behind the first group's read.

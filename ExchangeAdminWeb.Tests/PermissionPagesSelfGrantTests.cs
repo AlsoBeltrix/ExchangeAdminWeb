@@ -346,7 +346,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     /// The on-premises Mailbox Permissions write, its credential and its session the harness's; over the pool and the settings
     /// a test gives, else the harness's (aud-a73); its connect throwing the exception a test gives (aud-a75).
     /// </summary>
-    private sealed class OnPremMailboxService(ExchangeWriteHarness h, ExoConnectionPool? pool = null, IConfiguration? config = null,
+    internal sealed class OnPremMailboxService(ExchangeWriteHarness h, ExoConnectionPool? pool = null, IConfiguration? config = null,
         Exception? connectFailure = null, string? onPremScript = null)
         : MailboxPermissionService(pool ?? h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, config ?? h.Config, null!, h.Trace)
     {
@@ -363,7 +363,7 @@ public sealed class PermissionPagesSelfGrantTests : IDisposable
     }
 
     /// <summary>The on-premises Calendar Permissions write, as <see cref="OnPremMailboxService"/>.</summary>
-    private sealed class OnPremCalendarService(ExchangeWriteHarness h, ExoConnectionPool? pool = null, IConfiguration? config = null,
+    internal sealed class OnPremCalendarService(ExchangeWriteHarness h, ExoConnectionPool? pool = null, IConfiguration? config = null,
         Exception? connectFailure = null, string? onPremScript = null)
         : CalendarPermissionService(pool ?? h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, config ?? h.Config, null!, h.Trace)
     {

@@ -90,6 +90,23 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
         RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
     }
 
+    // The control of the test above: the same single change with one account signed in throughout passes every check and
+    // stops at the on-premises confirmation prompt, writing nothing - so the prompt not being reached there is the
+    // account change's doing, not the fixture's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheSameSingleChange_UnderOneAccountThroughout_ReachesTheOnPremisesConfirmation(bool mailbox)
+    {
+        var page = Page(mailbox, "SubmitSingle", readAs: _first);
+
+        await (Task)page.GetType().GetMethod("SubmitSingle", Members)!.Invoke(page, null)!;
+
+        Assert.True(Field<bool>(page, "onPremConfirmPending"),
+            "the single change did not reach the on-premises confirmation under one account: " + Field<PermissionResult>(page, "result")?.Message);
+        Assert.Empty(_h.Writes);
+    }
+
     // The page opened under one account and the click made under another, refused at the click's first ask: the refusal
     // row names the account the ask read, not the page-load account; one that read no usable account says Unknown.
     public static TheoryData<bool, string, bool> EveryPathReadingOrNot => new()
@@ -199,10 +216,12 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
         Set(page, "ClientInfo", _clientInfo);
         Set(page, "Logger", mailbox ? NullLogger<MailboxPermissions>.Instance : NullLogger<CalendarPermissions>.Instance);
         Set(page, "Progress", new ActivityProgressService());
+        // An on-premises Exchange server is configured and its session is the harness's, so a single change under one
+        // account can locate the on-premises mailbox and reach its confirmation prompt.
         if (mailbox)
-            Set(page, "MailboxService", new MailboxPermissionService(_h.Pool, null!, NullLogger<MailboxPermissionService>.Instance, _h.Config, null!, _h.Trace));
+            Set(page, "MailboxService", new PermissionPagesSelfGrantTests.OnPremMailboxService(_h, config: _h.ConfigWithOnPremExchange()));
         else
-            Set(page, "CalendarService", new CalendarPermissionService(_h.Pool, null!, NullLogger<CalendarPermissionService>.Instance, _h.Config, null!, _h.Trace));
+            Set(page, "CalendarService", new PermissionPagesSelfGrantTests.OnPremCalendarService(_h, config: _h.ConfigWithOnPremExchange()));
         SetField(page, "currentUser", @"CONTOSO\first");
         SetField(page, "authChecked", true); // the page's own check passed when it opened; the click is what is driven
         SetField(page, "clientIpAddress", "10.0.0.5");

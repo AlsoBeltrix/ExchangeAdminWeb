@@ -54,15 +54,27 @@ public sealed class SharedPieceTripwireTests
         Allowed[] allowed,
         bool homeHoldsIt = true,
         Func<string, string, bool>? scope = null,
-        Func<Match, bool>? counts = null)
+        Func<Match, bool>? counts = null) =>
+        AssertNoCopy(
+            code => construct.Matches(code).Where(m => counts is null || counts(m)).Select(m => m.Index),
+            found, useInstead, homes, allowed, homeHoldsIt, scope);
+
+    /// <summary>As the overload above, for a construct found by <paramref name="find"/>: the positions of its matches in a file's code.</summary>
+    private static void AssertNoCopy(
+        Func<string, IEnumerable<int>> find,
+        string found,
+        string useInstead,
+        string[] homes,
+        Allowed[] allowed,
+        bool homeHoldsIt = true,
+        Func<string, string, bool>? scope = null)
     {
         var hits = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
         var inHome = 0;
         foreach (var (path, code) in Production.Value)
         {
-            var lines = construct.Matches(code)
-                .Where(m => counts is null || counts(m))
-                .Select(m => RazorSyntax.LineOf(code, m.Index))
+            var lines = find(code)
+                .Select(index => RazorSyntax.LineOf(code, index))
                 .ToList();
             if (homes.Contains(path, StringComparer.Ordinal))
                 inHome += lines.Count;
@@ -92,6 +104,160 @@ public sealed class SharedPieceTripwireTests
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
+    // A type's name however it is written: bare, namespace-qualified, global-qualified, or under an alias the file declares.
+    private static string TypeName(string code, string type)
+    {
+        var names = new List<string> { Regex.Escape(type) };
+        foreach (Match alias in Regex.Matches(code, @"\busing\s+(\w+)\s*=\s*(?:global\s*::\s*)?(?:\w+\s*\.\s*)*" + Regex.Escape(type) + @"\s*;"))
+            names.Add(Regex.Escape(alias.Groups[1].Value));
+        return @"(?:global\s*::\s*)?(?:\w+\s*\.\s*)*(?:" + string.Join("|", names) + @")\b";
+    }
+
+    /// <summary>
+    /// Where an instance of <paramref name="type"/> is constructed: <c>new T(...)</c> however the type is written, and a
+    /// target-typed <c>new(...)</c> whose type the file states - a declaration of that type, an assignment to a member or
+    /// local the file declares of that type, or an expression-bodied member returning it. A target-typed <c>new(...)</c>
+    /// whose type is only known from elsewhere (an argument, a block-bodied return) is not seen.
+    /// </summary>
+    private static Func<string, IEnumerable<int>> Constructed(string type) => code =>
+    {
+        var name = TypeName(code, type);
+        var hits = new SortedSet<int>();
+        foreach (Match m in Regex.Matches(code, @"\bnew\s+" + name + @"\s*[\(\{]"))
+            hits.Add(m.Index);
+
+        var declarations = Regex.Matches(code, @"(?<![\w.])" + name + @"\s*\??\s+(@?\w+)\s*(?:\{[^{}]*\}\s*)?=\s*new\s*\(").ToList();
+        foreach (var m in declarations)
+            hits.Add(m.Index);
+        foreach (Match m in Regex.Matches(code, @"(?<![\w.])" + name + @"\s*\??\s*>?\s+@?\w+\s*\((?:[^()]|\([^()]*\))*\)\s*=>\s*new\s*\("))
+            hits.Add(m.Index);
+
+        var members = Regex.Matches(code, @"(?<![\w.])" + name + @"\s*\??\s+(@?\w+)\s*[;=,){]")
+            .Select(m => Regex.Escape(m.Groups[1].Value)).Distinct(StringComparer.Ordinal).ToList();
+        if (members.Count > 0)
+        {
+            foreach (Match m in Regex.Matches(code, @"(?<![\w.])(?:this\s*\.\s*)?(?:" + string.Join("|", members) + @")\s*(?:\?\?)?=\s*new\s*\("))
+            {
+                if (!declarations.Any(d => m.Index >= d.Index && m.Index < d.Index + d.Length))
+                    hits.Add(m.Index);
+            }
+        }
+
+        return hits;
+    };
+
+    /// <summary>
+    /// Where <paramref name="member"/> (a pattern) of <paramref name="type"/> is named: <c>T.Member</c> however the type is
+    /// written, and the bare member in a file that imports the type with <c>using static</c>.
+    /// </summary>
+    private static Func<string, IEnumerable<int>> MemberOf(string type, string member) => code =>
+    {
+        var hits = Regex.Matches(code, @"(?<![\w.])" + TypeName(code, type) + @"\s*\.\s*(?:" + member + @")\b").Select(m => m.Index).ToList();
+        if (Regex.IsMatch(code, @"\busing\s+static\s+(?:global\s*::\s*)?(?:\w+\s*\.\s*)*" + Regex.Escape(type) + @"\s*;"))
+            hits.AddRange(Regex.Matches(code, @"(?<![\w.])(?:" + member + @")\s*\(").Select(m => m.Index));
+        return hits.Distinct();
+    };
+
+    private static readonly Func<string, IEnumerable<int>> DefaultSessionState = MemberOf("InitialSessionState", @"CreateDefault2?");
+
+    private static readonly Regex AdModuleImport =
+        new(@"(?:Import-Module|ImportPSModule)[^;]{0,200}?ActiveDirectory", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+    private static readonly Regex LdapEscape = new(@"\\{1,2}(?:5c|28|29|2a|00)", RegexOptions.IgnoreCase);
+
+    private static readonly Regex MinuteFormat =
+        new(@"\bToLocalTime\s*\(\s*\)\s*\.\s*ToString\s*\(\s*(?:format\s*:\s*)?""yyyy-MM-dd HH:mm""\s*[,)]");
+
+    private static readonly Regex ApostropheDoubling =
+        new(@"\.\s*Replace\s*\(\s*(?:oldValue\s*:\s*)?""'""\s*,\s*(?:newValue\s*:\s*)?""''""\s*[,)]");
+
+    private static readonly Func<string, IEnumerable<int>> SnapshotRead = code =>
+        MemberOf("JobAuthorizationSnapshot", "FromJson")(code)
+            .Concat(Regex.Matches(code, @"\bDeserialize\s*<\s*" + TypeName(code, "JobAuthorizationSnapshot") + @"\s*>").Select(m => m.Index))
+            .Distinct();
+
+    [Theory]
+    [InlineData("GraphTokenClient", "var c = new ExchangeAdminWeb.Services.GraphTokenClient(\n    tenantId: t, clientId: i, secret: s);")]
+    [InlineData("GraphTokenClient", "private GraphTokenClient? _client = new(t, i, s);")]
+    [InlineData("GraphTokenClient", "private GraphTokenClient? _client;\nvoid M() { this._client = new(t, i, s); }")]
+    [InlineData("GraphTokenClient", "using G = ExchangeAdminWeb.Services.GraphTokenClient;\nclass C { object M() => new G(t, i, s); }")]
+    [InlineData("GraphTokenClient", "GraphTokenClient Make() => new(t, i, s);")]
+    [InlineData("PSCredential", "var c = new System.Management.Automation.PSCredential(u, p);")]
+    [InlineData("PSCredential", "PSCredential credential = new(u, p);")]
+    [InlineData("CsvReader", "using var csv = new CsvHelper.CsvReader(reader, culture);")]
+    [InlineData("CsvReader", "CsvReader csv = new(reader, culture);")]
+    public void TheConstructionScans_SeeTheTypeBuiltHoweverItIsWritten(string type, string source) =>
+        Assert.NotEmpty(Constructed(type)(source));
+
+    [Theory]
+    [InlineData("var x = Other.Make();\nvar y = new GraphTokenClientFactory();\nGraphTokenClient? c = factory.Get();")]
+    [InlineData("var n = nameof(GraphTokenClient);\nGraphTokenClient Get() { return _cache; }\nList<GraphTokenClient> all = new();")]
+    public void TheConstructionScan_DoesNotSeeAUseThatBuildsNothing(string source) =>
+        Assert.Empty(Constructed("GraphTokenClient")(source));
+
+    [Theory]
+    [InlineData("var iss = System.Management.Automation.Runspaces.InitialSessionState\n    .CreateDefault2();")]
+    [InlineData("using static System.Management.Automation.Runspaces.InitialSessionState;\nclass C { void M() { var iss = CreateDefault(); } }")]
+    [InlineData("using Iss = System.Management.Automation.Runspaces.InitialSessionState;\nclass C { void M() { var iss = Iss . CreateDefault(); } }")]
+    public void TheSessionStateScan_SeesItHoweverItIsWritten(string source) =>
+        Assert.NotEmpty(DefaultSessionState(source));
+
+    [Theory]
+    [InlineData("ps.AddScript(\"import-module ActiveDirectory\");")]
+    [InlineData("ps.AddCommand(\"IMPORT-MODULE\")\n  .AddParameter(\"Name\", \"activedirectory\");")]
+    public void TheModuleImportScan_SeesItInAnyCase(string source) =>
+        Assert.Matches(AdModuleImport, source);
+
+    [Theory]
+    [InlineData("value.Replace(\"(\", \"\\\\28\").Replace(\")\", \"\\\\29\")")]
+    [InlineData("value.Replace(\"*\", @\"\\2A\")")]
+    [InlineData("value.Replace(\"\\\\\", \"\\\\5C\")")]
+    public void TheLdapEscapeScan_SeesAnEscaperThatDoesNotWriteTheBackslash(string source) =>
+        Assert.Matches(LdapEscape, source);
+
+    [Theory]
+    [InlineData("when.ToLocalTime()\n    .ToString(format: \"yyyy-MM-dd HH:mm\")")]
+    [InlineData("when.ToLocalTime( ).ToString(\"yyyy-MM-dd HH:mm\", CultureInfo.InvariantCulture)")]
+    public void TheMinuteFormatScan_SeesItHoweverItIsWritten(string source) =>
+        Assert.Matches(MinuteFormat, source);
+
+    [Theory]
+    [InlineData("value.Replace(oldValue: \"'\", newValue: \"''\")")]
+    [InlineData("value\n    .Replace( \"'\" ,\n        \"''\" , StringComparison.Ordinal)")]
+    public void TheApostropheScan_SeesItHoweverItIsWritten(string source) =>
+        Assert.Matches(ApostropheDoubling, source);
+
+    [Theory]
+    [InlineData("var s = ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot\n    .FromJson(json);")]
+    [InlineData("using static ExchangeAdminWeb.Services.Jobs.JobAuthorizationSnapshot;\nclass C { void M() { var s = FromJson(json); } }")]
+    [InlineData("var s = JsonSerializer.Deserialize< Jobs.JobAuthorizationSnapshot >(json);")]
+    public void TheSnapshotScan_SeesItHoweverItIsWritten(string source) =>
+        Assert.NotEmpty(SnapshotRead(source));
+
+    // A ticket box: a plain <input> or a Blazor input component, its attributes in any order and over any lines.
+    private static readonly Regex TicketInput =
+        new(@"<(?:input|InputText|InputTextArea)\b(?:[^>""]|""[^""]*"")*>", RegexOptions.Singleline);
+
+    // The missing-ticket sentence, in a C# string or as markup text that says only that (a help note that mentions the
+    // requirement inside a longer sentence is not a refusal).
+    private static readonly Regex MissingTicketWording =
+        new(@"""[^""\r\n]*ticket( number)? is required[^""\r\n]*""|>\s*(?:an?\s+)?ticket( number)? is required\s*[.!]?\s*<", RegexOptions.IgnoreCase);
+
+    [Theory]
+    [InlineData("<InputText class=\"form-control\"\n    @bind-Value=\"ticketNumber\" />")]
+    [InlineData("<input @bind=\"ticket\"\n       class=\"form-control\" placeholder=\"INC...\" />")]
+    public void TheTicketBoxScan_SeesABoxHoweverItIsWritten(string markup)
+    {
+        var tag = TicketInput.Match(markup);
+        Assert.True(tag.Success && tag.Value.Contains("ticket", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("<div class=\"text-danger\">A ticket number is required.</div>")]
+    [InlineData("error = \"Ticket is required before you continue.\";")]
+    public void TheMissingTicketScan_SeesTheSentenceInMarkupOrCode(string source) =>
+        Assert.Matches(MissingTicketWording, source);
+
     private const string TicketSurvey = ".agents/review/ticket-copies-survey.md";
     private const string GraphSetupSurvey = ".agents/review/graph-setup-survey.md";
     private const string GraphLookupSurvey = ".agents/review/graph-lookup-survey.md";
@@ -102,10 +268,8 @@ public sealed class SharedPieceTripwireTests
     [Fact]
     public void NoPage_WritesItsOwnTicketBox()
     {
-        var input = new Regex(@"<input\b(?:[^>""]|""[^""]*"")*>", RegexOptions.Singleline);
-
         AssertNoCopy(
-            input,
+            TicketInput,
             "an <input> for a ticket written on the page",
             "<TicketBox @bind-Value=\"...\" /> (Components/Shared/TicketBox.razor), which binds on input and hands the page the ticket sanitized",
             homes: ["Components/Shared/TicketBox.razor"],
@@ -122,11 +286,10 @@ public sealed class SharedPieceTripwireTests
     [Fact]
     public void NoPage_WordsItsOwnMissingTicketRefusal()
     {
-        var wording = new Regex(@"""[^""\r\n]*ticket( number)? is required[^""\r\n]*""", RegexOptions.IgnoreCase);
-        Assert.Matches(wording, $"\"{TicketGate.RequiredMessage}\"");
+        Assert.Matches(MissingTicketWording, $"\"{TicketGate.RequiredMessage}\"");
 
         AssertNoCopy(
-            wording,
+            MissingTicketWording,
             "the page's own words for a missing ticket",
             "the refusal TicketGate.CheckAsync returns, or TicketGate.RequiredMessage (Services/TicketGate.cs)",
             homes: [],
@@ -163,7 +326,7 @@ public sealed class SharedPieceTripwireTests
     public void NoService_BuildsItsOwnGraphClient()
     {
         AssertNoCopy(
-            new Regex(@"\bnew\s+GraphTokenClient\s*\("),
+            Constructed("GraphTokenClient"),
             "a Graph client built from a secret read by hand",
             "GraphClientFactory.GetClientAsync(moduleId) (Services/GraphClientFactory.cs)",
             homes: ["Services/GraphClientFactory.cs"],
@@ -180,7 +343,7 @@ public sealed class SharedPieceTripwireTests
     public void NoService_BuildsItsOwnPowerShellCredential()
     {
         AssertNoCopy(
-            new Regex(@"\bnew\s+PSCredential\s*\("),
+            Constructed("PSCredential"),
             "a PSCredential built by hand",
             "VaultCredential.ToPSCredential(username, password, domain) (Services/ModuleCredentialService.cs)",
             homes: ["Services/ModuleCredentialService.cs"],
@@ -195,7 +358,7 @@ public sealed class SharedPieceTripwireTests
     public void NoService_ImportsTheActiveDirectoryModuleByHand()
     {
         AssertNoCopy(
-            new Regex(@"(?:Import-Module|ImportPSModule)[^;]{0,200}?ActiveDirectory", RegexOptions.Singleline),
+            AdModuleImport,
             "the ActiveDirectory module imported by hand",
             "ActiveDirectoryModuleImport.Import(ps) (Services/ActiveDirectoryModuleImport.cs)",
             homes: ["Services/ActiveDirectoryModuleImport.cs"],
@@ -214,7 +377,7 @@ public sealed class SharedPieceTripwireTests
     public void NoService_BuildsItsOwnDefaultRunspace()
     {
         AssertNoCopy(
-            new Regex(@"\bInitialSessionState\s*\.\s*CreateDefault\b"),
+            DefaultSessionState,
             "a session state built by hand",
             "DirectorySessionPool.DefaultRunspace() (Services/DirectorySessionPool.cs)",
             homes: ["Services/DirectorySessionPool.cs"],
@@ -235,7 +398,7 @@ public sealed class SharedPieceTripwireTests
     public void NoBulkUpload_ReadsItsCsvByHand()
     {
         AssertNoCopy(
-            new Regex(@"\bnew\s+CsvReader\s*\("),
+            Constructed("CsvReader"),
             "a CSV reader built by hand",
             "BulkCsvRowLimit.ReadRowsAsync<T>(stream) (Services/BulkCsvRowLimit.cs), which reads the upload under the row cap",
             homes: ["Services/BulkCsvRowLimit.cs"],
@@ -252,8 +415,8 @@ public sealed class SharedPieceTripwireTests
     public void NoService_EscapesAnLdapFilterValueItself()
     {
         AssertNoCopy(
-            new Regex(@"\\{1,2}5c", RegexOptions.IgnoreCase),
-            "an LDAP filter value escaped by hand (the backslash written as \\5c)",
+            LdapEscape,
+            "an LDAP filter value escaped by hand (a backslash, parenthesis, asterisk or NUL written as its \\5c, \\28, \\29, \\2a or \\00 escape)",
             "ProtectedPrincipalService.EscapeLdapFilter(value) (Services/ProtectedPrincipalService.cs)",
             homes: ["Services/ProtectedPrincipalService.cs"],
             allowed: []);
@@ -265,7 +428,7 @@ public sealed class SharedPieceTripwireTests
         const string dash = "shows a dash for no time, where the shared piece shows a blank";
 
         AssertNoCopy(
-            new Regex(@"\bToLocalTime\(\)\s*\.\s*ToString\(\s*""yyyy-MM-dd HH:mm""\s*\)"),
+            MinuteFormat,
             "a time put on the server's clock and formatted to the minute by hand",
             "ServerLocalTime.ToMinute(utc) (Services/ServerLocalTime.cs); for a Verify report's time, VerifyReport.LocalTime() and VerifyLastEntry.Summary()",
             homes: ["Services/ServerLocalTime.cs"],
@@ -300,7 +463,7 @@ public sealed class SharedPieceTripwireTests
         const string whole = "its caller percent-encodes the whole filter; moving it changes the request, and waits on the check on dev";
 
         AssertNoCopy(
-            new Regex(@"\.Replace\(\s*""'""\s*,\s*""''""\s*[,)]"),
+            ApostropheDoubling,
             "a value quoted by doubling its apostrophes by hand, in a file that builds an OData filter",
             "ODataLiteral.String(value) (Services/ODataLiteral.cs)",
             homes: ["Services/ODataLiteral.cs"],
@@ -454,7 +617,7 @@ public sealed class SharedPieceTripwireTests
     public void NoProcessor_ReadsAJobsAuthorizationSnapshotItself()
     {
         AssertNoCopy(
-            new Regex(@"\bJobAuthorizationSnapshot\s*\.\s*FromJson\s*\(|\bDeserialize\s*<\s*JobAuthorizationSnapshot\s*>"),
+            SnapshotRead,
             "a queued job's saved authorization read back by hand",
             "JobAuthorization.Check (Services/Jobs/JobAuthorization.cs), which the job runner asks before every row; a processor that has to ask again asks it through IJobAuthorization",
             homes: ["Services/Jobs/JobAuthorization.cs", "Services/Jobs/JobAuthorizationSnapshot.cs"],
