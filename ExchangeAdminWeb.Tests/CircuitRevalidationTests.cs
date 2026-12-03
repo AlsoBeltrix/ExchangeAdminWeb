@@ -1229,6 +1229,10 @@ public class CircuitRevalidationTests
         Assert.Equal(0, other);
         Assert.Equal(0, allocated);
         Assert.Equal(1, gate.ChecksStarted);
+
+        // The one check is the one Information line the dev gate counts; the fresh activities wrote none.
+        Assert.Single(h.GateLog.Entries, entry =>
+            entry.Level == LogLevel.Information && entry.Message.StartsWith("Access check started", StringComparison.Ordinal));
         Assert.Equal(calls, DirectoryCalls(h));
     }
 
@@ -2357,7 +2361,14 @@ public class CircuitRevalidationTests
         }
 
         public CircuitRevocationGate Gate(AuthenticationStateProvider provider) =>
-            new(Revocation, provider, Options, NullLogger<CircuitRevocationGate>.Instance);
+            new(Revocation, provider, Options, GateLogFactory.CreateLogger<CircuitRevocationGate>());
+
+        /// <summary>Every line the gate logs.</summary>
+        public CapturingLoggerProvider GateLog { get; } = new();
+
+        private ILoggerFactory GateLogFactory => _gateLogFactory ??= new LoggerFactory([GateLog]);
+
+        private ILoggerFactory? _gateLogFactory;
 
         public AuthorizationGroupInventory Inventory() => new(SectionAccess, ModuleAdmins, Directory);
 

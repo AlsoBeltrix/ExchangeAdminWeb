@@ -212,6 +212,7 @@ public sealed class CircuitRevocationGate : CircuitHandler
     private async Task RunCheckAsync(Batch batch)
     {
         Interlocked.Increment(ref _checksStarted);
+        _logger.LogInformation("Access check started for an open tab's activity (the tab was not fresh)");
 
         ActivityCheckOutcome outcome;
         try
