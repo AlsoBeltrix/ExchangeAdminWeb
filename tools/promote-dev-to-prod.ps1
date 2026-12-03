@@ -220,12 +220,13 @@ function Set-AppsettingsPathBase {
 }
 
 function Get-RecoveryPathState {
-    # Whether a file or folder that a recovery message names is there, checked as the message is
-    # written. It never throws: a check that fails says so, and the message is still printed.
-    param([string]$Path)
+    # Whether a file (Leaf) or folder (Container) that a recovery message names is there as that kind,
+    # checked as the message is written. It never throws: a check that fails says so, and the message
+    # is still printed.
+    param([string]$Path, [ValidateSet('Leaf', 'Container')][string]$PathType)
 
     try {
-        if (Test-Path -LiteralPath $Path) { 'is there' } else { 'is not there now' }
+        if (Test-Path -LiteralPath $Path -PathType $PathType) { 'is there' } else { 'is not there now' }
     } catch {
         'could not be checked'
     }
@@ -496,9 +497,8 @@ $mirrorStarted = $false
 # dev's, so a rollback after it restores the settings files from the backup; in every other case the
 # rollback leaves them as they are (without -CopyAppSettings the step's only write is its last).
 $settingsStepReached = $false
-# Why the rollback did not complete, and whether there was no backup folder to roll back from.
+# Why the rollback did not complete.
 $rollbackError = $null
-$noBackupForRollback = $false
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -547,7 +547,6 @@ try {
         # ends in its catch with the reason kept for the verdict, and the rollback not complete.
         try {
             if (-not (Test-Path -LiteralPath $backup -PathType Container)) {
-                $noBackupForRollback = $true
                 Write-Warn "No backup available for automatic rollback. Restore manually."
             } else {
                 Write-Step "Rolling back prod binaries from backup: $backup"
@@ -585,7 +584,7 @@ try {
             $dbNote = if (-not $prodDbBackup) {
                 "There was no config database at $prodConfigDbPath when this promotion started, so none was backed up; the rollback does not touch the config database."
             } else {
-                $dbState = Get-RecoveryPathState -Path $prodDbBackup
+                $dbState = Get-RecoveryPathState -Path $prodDbBackup -PathType Leaf
                 if ($dbState -eq 'is there') {
                     "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $prodDbBackup should you decide to restore it by hand - stop BOTH app pools first."
                 } else {
@@ -597,7 +596,6 @@ try {
         }
     } else {
         Write-Warn "No backup available for automatic rollback. Restore manually."
-        $noBackupForRollback = $true
     }
 } finally {
     # A38. This must always run - but it must never be the thing that throws. An exception
@@ -625,13 +623,16 @@ if ($promotionFailed) {
     } else {
         # What a recovery by hand must and must not copy: what the rollback itself would have.
         # Each file and folder named is checked as this is written; Get-RecoveryPathState never throws.
-        $howToRecover = if ($noBackupForRollback) {
+        $backupState = Get-RecoveryPathState -Path $backup -PathType Container
+        $howToRecover = if ($backupState -eq 'is not there now') {
             "There is no backup folder at $backup to restore prod's files from."
+        } elseif ($backupState -eq 'could not be checked') {
+            "The backup folder $backup could not be checked, so whether prod's files can be restored from it is not known."
         } else {
             $dbNote = if (-not $prodDbBackup) {
                 ' (no config database backup was taken)'
             } else {
-                $dbState = Get-RecoveryPathState -Path $prodDbBackup
+                $dbState = Get-RecoveryPathState -Path $prodDbBackup -PathType Leaf
                 " or the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
             }
             $settingsNote = if ($CopyAppSettings -and $settingsStepReached) {
@@ -639,7 +640,7 @@ if ($promotionFailed) {
             } else {
                 "Do not copy its appsettings*.json files: this run did not change prod's, which may be newer."
             }
-            "To put prod right by hand, copy the binaries from the backup folder $backup, which $(Get-RecoveryPathState -Path $backup), into $prod. Do not copy its logs or config folders$dbNote. $settingsNote"
+            "To put prod right by hand, copy the binaries from the backup folder $backup, which is there, into $prod. Do not copy its logs or config folders$dbNote. $settingsNote"
         }
         $why = if ($rollbackError) { ": $rollbackError" } else { '' }
         $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder; start it by hand once prod's files are right." } else { '' }

@@ -2262,8 +2262,12 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 [bool]$NoBackupFolder = $false,
                 # Files named as the database backup is, nested in both builds' trees.
                 [bool]$NestedSameName = $false,
-                # Once the rollback's robocopy has run, a check of this file throws: 'settings' or 'dbBackup'.
-                [string]$ProbeFails
+                # Once the rollback's robocopy has run, a check of this path throws: 'settings', 'dbBackup' or 'backup'.
+                [string]$ProbeFails,
+                # While the rollback's robocopy runs, the backup folder goes ('gone') or becomes a file ('file').
+                [string]$BackupDuringRollback,
+                # After the backup, a folder stands where the database backup file was.
+                [bool]$DbBackupIsDir = $false
             )
             $root = Join-Path $TestDrive ("$script:TOddName " + [guid]::NewGuid().ToString('N'))
             $dev = Join-Path $root 'Dev'; $prod = Join-Path $root 'Prod'
@@ -2295,6 +2299,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 NoBackup = $NoBackupFolder; RollbackExit = $RollbackExit; RollbackRan = $false; RollbackArgs = @()
                 Prod = $prod; Backup = $backup; DbName = $dbName; ProdSettings = $prodAppSettings; LiveDb = $prodConfigDbPath
                 ProbePath = $null; AfterMirror = @{}; AtStep = $null; LiveDbChanged = $null
+                BackupDuring = $BackupDuringRollback; DbIsDir = $DbBackupIsDir
             }
 
             Set-Item -Path function:Invoke-RobocopyChecked -Value {
@@ -2317,6 +2322,10 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                 $script:TEvents.Add('rollback')
                 $script:T.RollbackArgs = @($args)
                 $script:T.RollbackRan = $true
+                if ($script:T.BackupDuring) {
+                    Remove-Item -LiteralPath $script:T.Backup -Recurse -Force
+                    if ($script:T.BackupDuring -eq 'file') { Set-Content -LiteralPath $script:T.Backup -Value 'not a folder' }
+                }
                 if ($script:T.RollbackExit -ne 0) { $global:LASTEXITCODE = $script:T.RollbackExit; return }
                 & $script:RobocopyExe @args | Out-Null
             }
@@ -2344,7 +2353,8 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
                     (Get-Item -LiteralPath $t.ProdSettings).LastWriteTimeUtc = $script:TEditTime
                 }
                 if ($t.Vanish) { Remove-Item -LiteralPath $t.ProdSettings -Force }
-                if ($t.DbVanish) { Remove-Item -LiteralPath (Join-Path $t.Backup $t.DbName) -Force }
+                if ($t.DbVanish -or $t.DbIsDir) { Remove-Item -LiteralPath (Join-Path $t.Backup $t.DbName) -Force }
+                if ($t.DbIsDir) { New-Item -ItemType Directory -Path (Join-Path $t.Backup $t.DbName) | Out-Null }
                 if ($t.NoBackup) { Remove-Item -LiteralPath $t.Backup -Recurse -Force }
                 # The live config database changes after its backup, as the running instances write to it.
                 if (Test-Path -LiteralPath $t.LiveDb -PathType Leaf) {
@@ -2363,7 +2373,7 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             }
             Set-Item -Path function:Start-AppPoolChecked -Value { $script:TEvents.Add('start') }
             if ($ProbeFails) {
-                $script:T.ProbePath = $(if ($ProbeFails -eq 'settings') { $prodAppSettings } else { Join-Path $backup $dbName })
+                $script:T.ProbePath = switch ($ProbeFails) { 'settings' { $prodAppSettings } 'backup' { $backup } default { Join-Path $backup $dbName } }
                 Set-Item -Path function:Test-Path -Value {
                     param([string]$LiteralPath, [string]$PathType = 'Any')
                     if ($script:T.RollbackRan -and $LiteralPath -eq $script:T.ProbePath) { throw "the check of $LiteralPath failed" }
@@ -2538,6 +2548,20 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Events | Should -BeExactly 'stop,mirror' -Because 'nothing was restored, so nothing is started'
         $r.Output | Should -Match 'No backup available for automatic rollback'
         $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from.$script:TLeftStopped"
+    }
+
+    It 'the backup folder and the database backup are checked as the kind they must be, as the verdict is written' {
+        $why = "the rollback robocopy failed with exit code 8, so prod's binaries may be part old, part new"
+        foreach ($during in 'file', 'gone') {
+            $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -BackupDuringRollback $during
+            $r.Events | Should -BeExactly 'stop,mirror,rollback'
+            $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: $why. Prod may be in an inconsistent state. There is no backup folder at $($r.Backup) to restore prod's files from.$script:TLeftStopped" -Because "the backup folder is checked as the verdict is written ($during)"
+        }
+        $r = Invoke-TPromotion -Mirror 'fails' -RollbackExit 8 -ProbeFails 'backup'
+        $r.Thrown | Should -BeExactly "Promotion failed and automatic rollback did not complete: $why. Prod may be in an inconsistent state. The backup folder $($r.Backup) could not be checked, so whether prod's files can be restored from it is not known.$script:TLeftStopped"
+        $r = Invoke-TPromotion -Mirror 'fails' -DbBackupIsDir $true
+        $r.Output | Should -Not -Match 'A verified pre-promotion backup is at' -Because 'a folder at that path is not the database backup'
+        $r.Output | Should -Match ([regex]::Escape("Its verified pre-promotion backup was taken to $($r.DbBackup), which is not there now."))
     }
 
     It 'a dry run prints the recovery for this run''s switches' {
