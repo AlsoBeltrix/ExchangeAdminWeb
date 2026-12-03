@@ -633,6 +633,41 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("FAILED", body, StringComparison.Ordinal);
     }
 
+    // The reset's own log lines decide nothing: a logging provider that throws - here on the warning of a delete Graph
+    // answered 202 - neither stops the reset nor replaces its result. Every delete is sent; the page, the audit row and
+    // the mail carry two confirmed removals and one not confirmed.
+    [Fact]
+    public async Task AResetWhoseLoggerThrows_SendsEveryDelete_AndKeepsWhatBecameOfEachMethod()
+    {
+        var page = PageWithMethodsListed();
+        _h.Graph[DeleteTheAuthenticator] = (HttpStatusCode.Accepted, "");
+        SetProperty(page, "MfaService", new MfaResetService(new ThrowingServiceLogger(), _h.GraphClientsFor(Policy)));
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Equal([ListMethods, DeleteThePhone, DeleteTheAuthenticator, DeleteTheEmail], _h.Graph.Requests);
+        var finished =
+            $"MFA reset could not be confirmed. {MfaResetService.CouldNotBeConfirmed} "
+            + $"Confirmed removals: 2 of 3 method(s): {Phone}, {Email}. "
+            + "Outcome unknown - Graph's answer to its delete does not say whether it was applied, "
+            + $"so it may or may not have been removed: {Authenticator} (202 Accepted).";
+        AssertNotEveryMethodRemoved(page, finished, removed: [Phone, Email], outcomeUnknown: [$"{Authenticator} (202 Accepted)"]);
+        Assert.Equal(true, _h.Email.ReceivedCalls()
+            .Single(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[7]);
+    }
+
+    /// <summary>The reset service's logger, every one of whose lines throws.</summary>
+    private sealed class ThrowingServiceLogger : Microsoft.Extensions.Logging.ILogger<MfaResetService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("The logging provider failed.");
+    }
+
     // A success that does not confirm the delete - Graph took the request and did not say it was applied - may or may
     // not have removed the method: it is an outcome unknown, never a confirmed removal, and the reset could not be
     // confirmed. Only 204 No Content and 200 OK confirm a delete.

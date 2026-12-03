@@ -183,7 +183,7 @@ public class MfaResetService
             if (answeredWithASuccess && GraphTokenClient.ConfirmsTheChange(status))
             {
                 outcomes[i] = outcomes[i] with { Fate = MfaMethodFate.Removed };
-                _logger.LogInformation("Removed {Type} for {User}", method.MethodType, userPrincipalName);
+                AuthorizationRecheck.Report(() => _logger.LogInformation("Removed {Type} for {User}", method.MethodType, userPrincipalName));
             }
             else
             {
@@ -196,8 +196,9 @@ public class MfaResetService
                     : answeredWithASuccess || GraphTokenClient.LeavesTheOutcomeUnknown(status)
                         ? outcomes[i] with { Fate = MfaMethodFate.OutcomeUnknown, Answer = answer }
                         : outcomes[i] with { Fate = MfaMethodFate.RefusedByGraph, Answer = answer };
-                _logger.LogWarning("The delete of {Type} ({Id}) for {User} did not confirm a removal: {Status} {GraphError}",
-                    method.MethodType, method.Id, userPrincipalName, (int)status, graphError);
+                AuthorizationRecheck.Report(() => _logger.LogWarning(
+                    "The delete of {Type} ({Id}) for {User} did not confirm a removal: {Status} {GraphError}",
+                    method.MethodType, method.Id, userPrincipalName, (int)status, graphError));
             }
         }
 
@@ -232,7 +233,8 @@ public class MfaResetService
     {
         if (deletesSent == 0)
         {
-            _logger.LogWarning("MFA reset for {User} refused by the authorization re-check before any method was removed", userPrincipalName);
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
+                "MFA reset for {User} refused by the authorization re-check before any method was removed", userPrincipalName));
             return new MfaResetResult
             {
                 Success = false,
@@ -257,7 +259,7 @@ public class MfaResetService
     private MfaResetResult StoppedByAFailure(
         string userPrincipalName, string what, Exception failure, MfaMethodOutcome[] outcomes, int deletesSent)
     {
-        _logger.LogError(failure, "MFA reset for {User} stopped part-way: {What}", userPrincipalName, what);
+        AuthorizationRecheck.Report(() => _logger.LogError(failure, "MFA reset for {User} stopped part-way: {What}", userPrincipalName, what));
         return NotEveryMethodRemoved(userPrincipalName,
             $"MFA reset stopped part-way: {what} ({failure.Message.TrimEnd('.')}).", outcomes, deletesSent);
     }
@@ -279,7 +281,7 @@ public class MfaResetService
         var message = outcomes.Any(o => o.Fate == MfaMethodFate.OutcomeUnknown)
             ? $"{how} {CouldNotBeConfirmed} {Describe(outcomes)}"
             : $"{how} {Describe(outcomes)}";
-        _logger.LogWarning("MFA reset for {User} did not remove every method: {Outcome}", userPrincipalName, message);
+        AuthorizationRecheck.Report(() => _logger.LogWarning("MFA reset for {User} did not remove every method: {Outcome}", userPrincipalName, message));
 
         return new MfaResetResult
         {
