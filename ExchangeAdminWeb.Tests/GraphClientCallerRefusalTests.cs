@@ -154,6 +154,35 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         Assert.Empty(_h.Network.GraphRequests);
     }
 
+    // A logging provider that throws while MFA Reset reports its missing client: the lookup still refuses with the cause,
+    // and the reset still says nothing was reset - never the logger's own error.
+    [Fact]
+    public async Task MfaReset_WhoseLoggerThrows_StillRefusesWithTheCause()
+    {
+        var notConfigured = "MFA Reset module is not configured. Set Graph App Delinea Secret ID in Module Config.";
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new MfaResetService(new ThrowingLog<MfaResetService>(), _h.Factory).GetUserMethodsAsync("someone@contoso.test"));
+        var reset = await new MfaResetService(new ThrowingLog<MfaResetService>(), _h.Factory)
+            .ResetAllMethodsAsync("someone@contoso.test", WriteAuthorityStandIn.Allowing());
+
+        Assert.Equal(notConfigured, refusal.Message);
+        Assert.False(reset.Success);
+        Assert.Equal($"Could not read MFA methods - nothing was reset. {notConfigured}", reset.Message);
+        Assert.Empty(_h.Network.GraphRequests);
+    }
+
+    /// <summary>A logger whose every write throws, as a failing logging provider does.</summary>
+    private sealed class ThrowingLog<T> : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new FormatException("the stand-in logging provider failed");
+    }
+
     /// <summary>The warnings a service logged, each as its rendered message.</summary>
     private sealed class WarningLog<T> : ILogger<T>
     {

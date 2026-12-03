@@ -24,7 +24,8 @@ public class MfaResetService
         }
         catch (InvalidOperationException ex)
         {
-            _logger.LogWarning("MFA Reset has no Graph client: {Cause}", ex.Message);
+            // Best-effort: a logging provider that throws must not replace the refusal its caller is owed.
+            AuthorizationRecheck.Report(() => _logger.LogWarning("MFA Reset has no Graph client: {Cause}", ex.Message));
             throw;
         }
     }
