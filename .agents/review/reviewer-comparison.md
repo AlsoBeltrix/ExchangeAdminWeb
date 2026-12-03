@@ -2149,3 +2149,9 @@ OUTCOME, session check slice 3 review, findings 1, 2, 3, 7, 9, 10 (2026-12-02): 
 disputed. Gates on the merged tree at 88a028f3 (12864 xUnit), MERGED 82ed5c05, app 2.37.69. No further Codex
 pass (spend rule): recorded UNREVIEWED, not clean. Findings 4, 5, 6 and 8 wait on the owner's decision about
 what a tab does after a check that could not be made (`.agents/state.md`, "OPEN OWNER DECISION").
+
+## Re-check batch 2, family H, the admin pages, merge 87bdab26 - cross-family (Codex), RUNNING
+
+Reviewer: codex-commercial / `gpt-6.2-astra` / xhigh; read-only, blind; base 3a0bf5ea .. head 87bdab26;
+2026-12-02; one general pass with the fail-open lens. Until it returns and is triaged here the range is
+UNREVIEWED, not clean.

@@ -2551,6 +2551,20 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the runner for the nine, and puts ONE choice to the owner: A, all four steps, or B, stop after the three
   fixes. Its Codex plan review is running; its exec summary goes to the owner after that review and after his
   open answer on the tab question - one question at a time. No code follows before his answer.
+  (dt) RE-CHECK BATCH 2, FAMILY H, THE ADMIN PAGES MERGED 87bdab26 (app 2.37.70 at ff1a98b8; no module version).
+  SUPERVISOR-GATED at d889a346 (master 2.37.69 merged in): build 17 warnings; 13029 xUnit = 12864 + 165;
+  format; diff-check; ASCII; merged tree identical outside `.agents`. What it holds is in entries (di), (dl)
+  and (dq). WITH THIS EVERY MUTATING PAGE THE SURVEY LISTED IS ON THE SHARED RE-CHECK except Admin Bulk Jobs'
+  and Comms-10k's job controls (package X, in flight). REVIEW RUNNING: Codex general pass on
+  3a0bf5ea..87bdab26 with the fail-open lens (these are writes to the app's own stores; no narrow directory
+  pass). OWNER'S DEV CHECKS for the admin pages: an Exchange Online Config connection save followed by Exchange
+  Online use works with the pool drained; an Admin Settings protected save with both Secret IDs changed stores
+  all three; enablement and log-level saves as before; as a module admin who is not a global admin - a config
+  save, an allowlist save and Verify with its actions work when the directory confirms the group and say
+  "Authorization could not be re-checked" when it cannot; section access adding a picked group stores the grant
+  and the display name; each Verify press writes its last-verified line and audit row; Replace on Admin
+  Settings still looks the entry up and replaces it; two administrators at once so one meets the ignore-list
+  retry - the action lands once.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2617,7 +2631,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.69). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.70). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
