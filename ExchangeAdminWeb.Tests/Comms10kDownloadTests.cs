@@ -176,6 +176,25 @@ public sealed partial class Comms10kRefusalTests
         Assert.Single(handle.ReceivedCalls(), call => call.GetMethodInfo().Name == "Dispose");
     }
 
+    // A run that replaced the membership says when the cloud shows it without naming an interval or assuming a sync exists.
+    [Theory]
+    [InlineData(Comms10kOutcome.Succeeded)]
+    [InlineData(Comms10kOutcome.SucceededWithExceptions)]
+    public void ASucceededRunsBanner_SaysTheCloudCountFollowsTheNextSynchronizationWhereThereIsOne(Comms10kOutcome outcome)
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var (page, _, _) = C7Page(fixture, progress);
+        SetField(page, "result", new Comms10kUpdateResult { Success = true, Outcome = outcome, Message = "The run replaced the list's members." });
+        SetField(page, "authChecked", true); // the page's own check, which this fixture does not run, passed when it opened
+
+        var shown = System.Text.RegularExpressions.Regex.Replace(SubmissionRenderText(page), @"\s+", " ");
+
+        Assert.Contains("The Entra/Outlook member count updates after the organization's next directory synchronization, where there is one, "
+            + "not immediately.", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain("minutes", shown, StringComparison.Ordinal);
+    }
+
     private static void C8SetExportRows(Page page, Fixture fixture, string handler, string[][] rows)
     {
         if (handler == "DownloadFull")
