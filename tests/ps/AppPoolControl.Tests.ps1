@@ -2447,6 +2447,18 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $r.Thrown | Should -Match ([regex]::Escape("app pool 'Prod' was deliberately LEFT STOPPED"))
     }
 
+    It 'a dry run of the settings writer with no prod file prints its plan; a real run still refuses' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\..\tools\promote-dev-to-prod.ps1')).Path, [ref]$null, [ref]$null)
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-AppsettingsPathBase' }, $true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $missing = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '\appsettings.json')
+        $Apply = $false
+        $printed = @(Set-AppsettingsPathBase -AppSettingsPath $missing -PathBase '/Prod' 6>&1 | ForEach-Object { "$_" })
+        ($printed -join "`n") | Should -Match ([regex]::Escape("Set Application:PathBase in $missing to /Prod"))
+        $Apply = $true; $null = $Apply
+        { Set-AppsettingsPathBase -AppSettingsPath $missing -PathBase '/Prod' 6>$null } | Should -Throw -ExpectedMessage "appsettings.json was not found: $missing"
+    }
+
     It '(i) -CopyAppSettings: dev''s file is copied over prod''s, the step then fails, and prod''s file is byte for byte as it was' {
         $r = Invoke-TPromotion -CopyAppSettings $true -Settings 'failsNoWrite'
         $r.BeforeFailure | Should -BeExactly ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path (Split-Path -Parent $r.Prod) 'Dev\appsettings.json')))) -Because 'the real Copy-FileChecked put dev''s file over prod''s before the step failed'

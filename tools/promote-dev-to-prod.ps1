@@ -174,16 +174,18 @@ function Set-AppsettingsPathBase {
     # An empty $PublicBaseUrl leaves any existing prod value untouched rather than blanking it.
     param([string]$AppSettingsPath, [string]$PathBase, [string]$PublicBaseUrl)
 
-    if (-not (Test-Path -LiteralPath $AppSettingsPath -PathType Leaf)) {
-        throw "appsettings.json was not found: $AppSettingsPath"
-    }
-
+    # A dry run plans without the file: with -CopyAppSettings and no prod file, a real run copies it
+    # first, and the dry run's copy only printed its plan.
     if (-not $Apply) {
         Write-Plan "Set Application:PathBase in $AppSettingsPath to $PathBase"
         if ($PublicBaseUrl) {
             Write-Plan "Set Application:PublicBaseUrl in $AppSettingsPath to $PublicBaseUrl"
         }
         return
+    }
+
+    if (-not (Test-Path -LiteralPath $AppSettingsPath -PathType Leaf)) {
+        throw "appsettings.json was not found: $AppSettingsPath"
     }
 
     $json = Get-Content -LiteralPath $AppSettingsPath -Raw | ConvertFrom-Json
