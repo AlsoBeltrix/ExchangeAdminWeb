@@ -522,7 +522,7 @@
                 methodTypes: reset.Methods.Select(m => m.Type).ToArray(),
                 extra: OutcomeExtra(servicedAuditDetail, reset));
 
-            Logger.LogInformation("User {Admin} reset MFA for {Target} (ticket {Ticket}): {Result}", currentUser, upn, ticket, reset.Message);
+            Logger.LogInformation("User {Admin} reset MFA for {Target} (ticket {Ticket}): {Result}", actor, upn, ticket, reset.Message);
         }
         catch (Exception ex)
         {

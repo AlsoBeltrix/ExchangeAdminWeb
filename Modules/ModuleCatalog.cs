@@ -480,7 +480,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.20",
+            Version = "1.6.21",
             MainPermission = new(
                 "Access",
                 "MfaReset",
@@ -500,7 +500,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.2.15",
+            Version = "1.2.16",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -671,7 +671,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.19",
+            Version = "1.6.20",
             MainPermission = new(
                 "Access",
                 "RiskyUsers",

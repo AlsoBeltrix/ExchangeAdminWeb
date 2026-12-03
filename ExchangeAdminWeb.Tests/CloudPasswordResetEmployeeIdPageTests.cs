@@ -241,6 +241,24 @@ public class CloudPasswordResetFillPageRunTests
         Assert.Empty(run.AdminAlerts(SaveAlert));
     }
 
+    // The page opened under one account and the reveal clicked under another: the warning that the password was revealed
+    // names the account that clicked, as the reveal's row and alert do.
+    [Fact]
+    public void A_reveal_clicked_under_another_account_is_logged_as_revealed_to_the_account_that_clicked()
+    {
+        using var run = new CloudPasswordResetPageRun(NobodyForest()) { CanSeePasswords = true };
+        var log = new CapturingPageLogger<ExchangeAdminWeb.Components.Pages.CloudPasswordReset>();
+        RecheckBeforeWriteHarness.SetProperty(run.Page, "Logger", log);
+        ClickActorCases.OpenedByAnotherAccount(run.ClientInfo, run.Page, noCircuitAddress: false,
+            () => run.CurrentOperator = RecheckBeforeWriteHarness.SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid));
+
+        run.Preflight();
+        run.Confirm();
+
+        Assert.NotNull(run.RevealedPassword);
+        Assert.Equal(ClickActorCases.Clicker, log.Single("was REVEALED to")["Operator"]);
+    }
+
     [Fact]
     public void Someone_who_can_see_passwords_gets_todays_reveal_and_nothing_is_saved_when_the_lookup_fails()
     {
@@ -686,7 +704,7 @@ public class CloudPasswordResetFillCatalogTests
     [Fact]
     public void The_module_is_at_1_2_0()
     {
-        Assert.Equal("1.2.15", Module.Version);
+        Assert.Equal("1.2.16", Module.Version);
     }
 
     [Fact]

@@ -123,6 +123,21 @@ public sealed class MfaResetRecheckBeforeWriteTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
     }
 
+    // The reset's completion line in the page's own log names the account that clicked, as its row and mail do.
+    [Fact]
+    public async Task AnAllowedReset_ClickedUnderAnotherAccount_IsLoggedUnderTheAccountThatClicked()
+    {
+        var page = PageWithMethodsListed();
+        var log = new CapturingPageLogger<Page>();
+        SetProperty(page, "Logger", log);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteReset");
+
+        Assert.Contains(DeleteTheEmail, _h.Graph.Requests);
+        Assert.Equal(ClickActorCases.Clicker, log.Single("reset MFA for")["Admin"]);
+    }
+
     // With no circuit address, each account with an address of its own: the reset's row, allowed or refused, carries the
     // address of the account that clicked; with no account read, Unknown, never the page-opener's.
     [Theory]

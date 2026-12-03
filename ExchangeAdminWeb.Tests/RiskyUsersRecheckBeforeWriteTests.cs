@@ -72,6 +72,21 @@ public sealed class RiskyUsersRecheckBeforeWriteTests : IDisposable
         ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
     }
 
+    // The dismissal's completion line in the page's own log names the account that clicked, as its row and mail do.
+    [Fact]
+    public async Task AnAllowedDismissal_ClickedUnderAnotherAccount_IsLoggedUnderTheAccountThatClicked()
+    {
+        var page = PageWithATicket();
+        var log = new CapturingPageLogger<Page>();
+        SetProperty(page, "Logger", log);
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Call(page, "ExecuteActionAsync", Jo(), RiskyUserAction.Dismiss);
+
+        Assert.Contains(Dismiss, _h.Graph.Requests);
+        Assert.Equal(ClickActorCases.Clicker, log.Single("to risky user")["Admin"]);
+    }
+
     // With no circuit address, each account with an address of its own: the row, allowed or refused, carries the address
     // of the account that clicked; with no account read, Unknown, never the page-opener's.
     [Theory]
