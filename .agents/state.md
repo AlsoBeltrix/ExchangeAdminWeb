@@ -2767,6 +2767,25 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   ELSEWHERE, QUEUED: about thirty other pages take the audit row's address by the page-load account's name
   (`ClientInfo.GetIpForUser(currentUser)`). No review pass (repair): UNREVIEWED, not clean. The admin pages are
   NO LONGER HELD from the dev deployment.
+  (eh) PACKAGE Y's REVIEW REPAIRS MERGED aaebf99c (app 2.37.73 at ee083851; Mailbox Permissions 1.9.10,
+  Calendar Permissions bumped, MFA Reset 1.6.18, Risky Users 1.6.17, Intune Devices 1.6.17, Named Locations
+  1.6.12, M365 Group Management 1.9.12, Service Health 1.3.8). The agent's gate stands (it merged master
+  2.37.72, whose code did not move after): build 17 warnings; 13118 xUnit = 13093 + 25; format; diff-check;
+  ASCII; merged tree identical outside `.agents`. All eight items: (1) a cancellation is honoured only while
+  nothing of the change was submitted (`submission.Submitted`) - Send As is carried through on both sides after
+  Full Access, each write still behind its own ask; when the on-premises side was already as asked the
+  Exchange Online write is the first write and takes the cancel; (2) a lost reply is mailed NOT CONFIRMED
+  under the plain action (`PermissionChangeNotifier.AdminMailOutcome`); a failure beside an unknown outcome is
+  FAILED with `<action>_UNCONFIRMED`; (3) the single change's mail carries a "Changes" row naming rights that
+  were already as asked; (4) `GraphClientFactory` reads the module configuration with a call that reports
+  failure - new cause `ConfigurationUnreadable`, for every module that uses the factory; (5) "...the
+  configured vault client can view it"; (6) MFA Reset's warning through the guarded report; (7) the
+  secret-disclosure test holds a secret; (8) README's mail section (two subject prefixes: `[Admin]` and the
+  Send As follow-up's `[Exchange Admin] FOLLOW-UP`). NOT DONE, QUEUED: a refusal of the operator at the cloud
+  write when the on-premises side sent nothing is reported as a failed side, not as the change's own refusal;
+  Defender for Endpoint's own copy of the "Delinea SDK client" sentence. The cancellation tests drive the
+  service and the page's static pieces, not the page (no synced on-premises Send As path in the page harness).
+  No review pass (repair): UNREVIEWED, not clean. Mailbox Permissions is NO LONGER HELD from the dev deployment.
   STARTED WITHOUT WAITING, because they are defects under the standing mandate whatever is decided on item 3:
   the repairs named under (A) are queued as package Z, to start when packages X and Y's repairs have merged
   (they touch the same files).
@@ -2836,7 +2855,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.72). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.73). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

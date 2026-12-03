@@ -157,7 +157,7 @@ public sealed class GraphClientFactoryTests : IDisposable
             "Named Locations module is not configured. Set Graph App Delinea Secret ID in Module Config.",
             Assert.Throws<InvalidOperationException>(() => notSet.ClientOrThrow("Named Locations")).Message);
         Assert.Equal(
-            "Cannot retrieve Named Locations Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            "Cannot retrieve Named Locations Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
             Assert.Throws<InvalidOperationException>(() => notReturned.ClientOrThrow("Named Locations")).Message);
         var message = Assert.Throws<InvalidOperationException>(() => incomplete.ClientOrThrow("Named Locations")).Message;
         Assert.Equal("Graph API credentials incomplete in Secret Server.", message);

@@ -566,12 +566,14 @@
 
                 // Send admin notification
                 step = PermissionChangeFailure.TellingTheAdministrators;
+                var (mailAction, notKnown) = PermissionChangeNotifier.AdminMailOutcome(action, opResult.Unconfirmed,
+                    PermissionChangeNotifier.AnyRightFailed(opResult, perms));
                 try { await Email.SendAdminNotificationAsync(
-                    currentUser, ipAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action,
+                    currentUser, ipAddress, mailAction,
                     opResult.Success, ticket,
                     PermissionChangeNotifier.AdminMailRows(target, user,
-                        MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)),
-                    opResult.Success ? null : opResult.Message);
+                        MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide), MailboxPermissionService.AdminMailChanges(opResult, isAdd)),
+                    opResult.Success ? null : opResult.Message, outcomeUnknown: notKnown);
                 }
                 catch (Exception notifyEx)
                 {
@@ -805,11 +807,12 @@
             }
             // kd-38: in its own guard - the writes are done, so a notification the relay refuses leaves the run standing and is said in its own words, never the catch's raw text
             // One mail for the run: which rows failed and why, a row whose outcome is unknown flagged as unconfirmed.
+            var (mailAction, notKnown) = PermissionChangeNotifier.AdminMailOutcome(action, bulk.AnyUnconfirmed, bulk.AnyFailedOutright);
             try { await Email.SendAdminNotificationAsync(
-                currentUser, ipAddress, bulk.AnyUnconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : action,
+                currentUser, ipAddress, mailAction,
                 bulk.FailedCount == 0, ticket,
                 PermissionChangeNotifier.AdminMailRows("Bulk Operation", file.Name, $"{bulk.TotalRows} rows"),
-                bulk.AdminMailDetail());
+                bulk.AdminMailDetail(), outcomeUnknown: notKnown);
             }
             catch (Exception notifyEx)
             {
@@ -966,12 +969,14 @@
             // notices not sent reads below.
             var notifyPerm = MailboxPermissionService.PeopleToTellOf(opResult, permType, isAdd);
             step = PermissionChangeFailure.TellingTheAdministrators;
+            var (mailAction, notKnown) = PermissionChangeNotifier.AdminMailOutcome(action, opResult.Unconfirmed,
+                PermissionChangeNotifier.AnyRightFailed(opResult, permType.Split('+')));
             try { await Email.SendAdminNotificationAsync(
-                currentUser, clientIpAddress, opResult.Unconfirmed ? action + PermissionChangeNotifier.UnconfirmedSuffix : isPartial ? $"{action}_PARTIAL" : action,
+                currentUser, clientIpAddress, opResult.Unconfirmed ? mailAction : isPartial ? $"{action}_PARTIAL" : action,
                 opResult.Success, ticket,
                 PermissionChangeNotifier.AdminMailRows(target, user,
-                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)),
-                opResult.Success ? null : opResult.Message);
+                    MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide), MailboxPermissionService.AdminMailChanges(opResult, isAdd)),
+                opResult.Success ? null : opResult.Message, outcomeUnknown: notKnown);
             }
             catch (Exception notifyEx)
             {

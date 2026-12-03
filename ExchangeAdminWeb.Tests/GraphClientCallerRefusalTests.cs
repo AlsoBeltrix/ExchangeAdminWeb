@@ -38,7 +38,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetStatusAsync());
 
         Assert.Equal(
-            "Cannot retrieve Service Health Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            "Cannot retrieve Service Health Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
             refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
     }
@@ -52,7 +52,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetUserMethodsAsync("someone@contoso.test"));
 
         Assert.Equal(
-            "Cannot retrieve MFA Reset Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            "Cannot retrieve MFA Reset Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
             refusal.Message);
         Assert.Empty(_h.Network.GraphRequests);
     }
@@ -61,9 +61,39 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
     {
         var data = new TheoryData<string, string>();
         foreach (var module in new[] { "MfaReset", "RiskyUsers", "IntuneDevices", "ServiceHealth" })
-            foreach (var cause in new[] { "no secret id", "not returned", "incomplete" })
+            foreach (var cause in new[] { "no secret id", "not returned", "incomplete", "unreadable" })
                 data.Add(module, cause);
         return data;
+    }
+
+    /// <summary>The factory over a module configuration whose every read fails, as a config database that cannot be read does.</summary>
+    private GraphClientFactory UnreadableFactory() => new(
+        new ModuleConfigService(new ExchangeAdminWeb.Modules.ModuleCatalog(), _h.Environment,
+            new ExchangeAdminWeb.Services.Storage.ModuleConfigRepository(new ThrowingConfigStore()), NullLogger<ModuleConfigService>.Instance),
+        _h.Delinea, _h.Http);
+
+    private sealed class ThrowingConfigStore : ExchangeAdminWeb.Services.Storage.IConfigStore
+    {
+        public long GetChangeToken() => throw new InvalidOperationException("store unreadable");
+        public T Read<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, T> read) => throw new InvalidOperationException("store unreadable");
+        public T Write<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction, T> write) => throw new InvalidOperationException("store unreadable");
+        public void Write(Action<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction> write) => throw new InvalidOperationException("store unreadable");
+    }
+
+    private static string Unreadable(string name) =>
+        $"{name} module's configuration could not be read, so nothing was sent and nothing was changed. Try again.";
+
+    // A configuration that cannot be read is its own cause - never "not configured, set the Secret ID" - for a module of
+    // the earlier set too, and nothing is asked of the vault or Graph.
+    [Fact]
+    public async Task NamedLocations_WhoseConfigurationCannotBeRead_SaysSo_NotThatNoSecretIdIsSet()
+    {
+        var service = new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, UnreadableFactory());
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetAllAsync());
+
+        Assert.Equal(Unreadable("Named Locations"), refusal.Message);
+        Assert.Empty(_h.Network.GraphRequests);
     }
 
     // Each of the four says why it has no Graph client, in the words the other Graph modules use - the Secret ID that is
@@ -77,8 +107,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             _h.SetGraphSecretId(module, "42");
         if (cause == "incomplete")
         {
+            // The secret keeps its client secret and lacks its tenant: the value is in the vault's answer, and must not
+            // reach the refusal or a log.
             _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
-            _h.Network.Secrets[42]["Client Secret"] = "";
+            _h.Network.Secrets[42].Remove("Tenant ID");
         }
         var mfaLog = new WarningLog<MfaResetService>();
         var name = module switch
@@ -88,12 +120,13 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             "IntuneDevices" => "Intune Devices",
             _ => "Service Health",
         };
+        var factory = cause == "unreadable" ? UnreadableFactory() : _h.Factory;
         Func<Task> read = module switch
         {
-            "MfaReset" => () => new MfaResetService(mfaLog, _h.Factory).GetUserMethodsAsync("someone@contoso.test"),
-            "RiskyUsers" => () => new RiskyUsersService(_h.ModuleConfig, _h.Factory).GetRiskyUsersAsync(new RiskyUserFilter(null, null, null)),
-            "IntuneDevices" => () => new IntuneDeviceService(_h.ModuleConfig, _h.Factory).SearchDevicesAsync("laptop"),
-            _ => () => new ServiceHealthService(_h.Factory).GetStatusAsync(),
+            "MfaReset" => () => new MfaResetService(mfaLog, factory).GetUserMethodsAsync("someone@contoso.test"),
+            "RiskyUsers" => () => new RiskyUsersService(_h.ModuleConfig, factory).GetRiskyUsersAsync(new RiskyUserFilter(null, null, null)),
+            "IntuneDevices" => () => new IntuneDeviceService(_h.ModuleConfig, factory).SearchDevicesAsync("laptop"),
+            _ => () => new ServiceHealthService(factory).GetStatusAsync(),
         };
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(read);
@@ -101,14 +134,29 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         Assert.Equal(cause switch
         {
             "no secret id" => $"{name} module is not configured. Set Graph App Delinea Secret ID in Module Config.",
-            "not returned" => $"Cannot retrieve {name} Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            "not returned" => $"Cannot retrieve {name} Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the configured vault client can view it.",
+            "unreadable" => Unreadable(name),
             _ => "Graph API credentials incomplete in Secret Server.",
         }, refusal.Message);
-        Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.ToString(), StringComparison.Ordinal);
+        Assert.All(mfaLog.Lines, line => Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, line, StringComparison.Ordinal));
+        Assert.All(LogFiles(), text => Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, text, StringComparison.Ordinal));
         Assert.Empty(_h.Network.GraphRequests);
         if (module == "MfaReset")
-            Assert.Contains(mfaLog.Warnings, warning => warning.Contains(refusal.Message, StringComparison.Ordinal));
+            Assert.Equal($"MFA Reset has no Graph client: {refusal.Message}", Assert.Single(mfaLog.Warnings));
     }
+
+    /// <summary>The text of every file the harness's logs wrote under its folder.</summary>
+    private IEnumerable<string> LogFiles() =>
+        Directory.EnumerateFiles(_h.Root, "*", SearchOption.AllDirectories)
+            .Where(path => !path.EndsWith(".db", StringComparison.OrdinalIgnoreCase) && !path.Contains(".db-", StringComparison.OrdinalIgnoreCase))
+            .Select(path =>
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            })
+            .ToList();
 
     [Fact]
     public async Task MfaReset_TheResetWithoutAClient_SaysTheCause_AndRemovesNothing()
@@ -122,10 +170,41 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         Assert.Empty(_h.Network.GraphRequests);
     }
 
-    /// <summary>The warnings a service logged, each as its rendered message.</summary>
+    // A logging provider that throws while MFA Reset reports its missing client: the lookup still refuses with the cause,
+    // and the reset still says nothing was reset - never the logger's own error.
+    [Fact]
+    public async Task MfaReset_WhoseLoggerThrows_StillRefusesWithTheCause()
+    {
+        var notConfigured = "MFA Reset module is not configured. Set Graph App Delinea Secret ID in Module Config.";
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new MfaResetService(new ThrowingLog<MfaResetService>(), _h.Factory).GetUserMethodsAsync("someone@contoso.test"));
+        var reset = await new MfaResetService(new ThrowingLog<MfaResetService>(), _h.Factory)
+            .ResetAllMethodsAsync("someone@contoso.test", WriteAuthorityStandIn.Allowing());
+
+        Assert.Equal(notConfigured, refusal.Message);
+        Assert.False(reset.Success);
+        Assert.Equal($"Could not read MFA methods - nothing was reset. {notConfigured}", reset.Message);
+        Assert.Empty(_h.Network.GraphRequests);
+    }
+
+    /// <summary>A logger whose every write throws, as a failing logging provider does.</summary>
+    private sealed class ThrowingLog<T> : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new FormatException("the stand-in logging provider failed");
+    }
+
+    /// <summary>What a service logged: the warnings, each as its rendered message, and every line of any level with its exception.</summary>
     private sealed class WarningLog<T> : ILogger<T>
     {
         public List<string> Warnings { get; } = [];
+
+        public List<string> Lines { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -133,8 +212,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
+            var line = formatter(state, exception);
+            Lines.Add(exception is null ? line : $"{line} {exception}");
             if (logLevel == LogLevel.Warning)
-                Warnings.Add(formatter(state, exception));
+                Warnings.Add(line);
         }
     }
 
