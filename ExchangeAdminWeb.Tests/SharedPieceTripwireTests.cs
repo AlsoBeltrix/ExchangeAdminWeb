@@ -158,8 +158,6 @@ public sealed class SharedPieceTripwireTests
             homes: ["Services/SelfGrantRefusalRecord.cs"],
             allowed:
             [
-                new("Components/Pages/AdminBulkJobs.razor", 1,
-                    $"the two fields are added to a dictionary that already holds six job fields; waits on the owner's ruling on the audit convention ({RefusalSurvey} row 15)"),
                 new("Components/Pages/AdminEventLog.razor", 1,
                     $"an extra key first, the two fields in the other order, and no step on some rows; waits on the same ruling ({RefusalSurvey} row 16)"),
                 new("Components/Pages/GroupManagement.razor", 3,

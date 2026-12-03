@@ -520,10 +520,7 @@
                 ["old_TotalRows"] = job.TotalRows
             };
             if (refusedAt is not null)
-            {
-                fields["refusedAt"] = refusedAt;
-                fields["mutationAttempted"] = false;
-            }
+                SelfGrantRefusalRecord.WithRefusalFields(fields, SelfGrantRefusalRecord.RefusalExtra(refusedAt));
 
             Audit.LogModuleAction(
                 currentUser, clientIpAddress, action,
