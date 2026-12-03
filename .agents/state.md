@@ -3076,6 +3076,27 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   repeated. FOR THE OWNER'S DEV CHECK: a denied click made after another account signs in on the same
   browser session names that second account. REVIEW RUNNING: Codex general pass on b25a5af6..f4d237a7 (one
   pass: the range changes who a refusal is recorded under, not any write).
+  (ey) BOTH REVIEWS RETURNED, NEITHER CLEAN; TWO REPAIRS IN FLIGHT. PACKAGE V (merged, 2.37.78): 1 HIGH, 4
+  MEDIUM, 5 LOW (verbatim `.agents/review/queue-v-codex-2026-12-03.md`). THE HIGH ONE IS ON MASTER NOW: the
+  shared ask and send read the account's name from the live identity after the time-limited check has
+  returned, so a name read that throws escapes the check - in Cloud Password Reset, at the check before the
+  write, that is shown as "sent to Entra ID but no response came back" for a reset that was never sent.
+  Until the repair merges, a dev deployment would carry it. Repair agent on `fix/queue-v-repairs`
+  (`brief-qv-repairs.md`): the name taken inside the check, best-effort; only a FIRST-ask refusal takes the
+  new actor (Group Management and Self-Service Groups used it for a batch member's re-ask too); the audit
+  address through one method for the account the row names, and no page calls the by-name cache; README
+  exact; three low items. No further Codex pass after it (a repair). QUEUED FROM IT: which pages record a
+  SUCCESSFUL write under the name read when the page opened rather than the account the click's check read
+  (Cloud Password Reset does) - the repair hands back the table; changing those rows is its own package.
+  PACKAGE T (unmerged): second pass 2 HIGH, 6 MEDIUM, 3 LOW (verbatim
+  `.agents/review/promotion-recovery-r2-codex-2026-12-03.md`), all in the settings put-back the supervisor
+  had asked for. THAT MECHANISM IS REMOVED rather than patched a third time (`brief-qt3.md`, a fresh agent
+  on the same branch): one rollback mirror whose exclusions carry the rule - settings files excluded unless
+  the run was told to replace them (`-CopyAppSettings`) and had reached that step, in which case they come
+  back from the backup as on master; the database backup excluded by its full path; complete only if the
+  mirror succeeded and the settings file that was there is still a file; otherwise the pool left stopped;
+  the verdict in words. ONE LAST Codex pass follows; a finding that stands as HIGH leaves the branch
+  unmerged and puts the question to the owner (it would become item 6 of OPEN OWNER DECISIONS).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
