@@ -576,6 +576,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         var page = new Page();
         SetProperty(page, "RoomService", service);
         SetProperty(page, "Audit", _h.Audit);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         _pageEmail = Substitute.For<EmailService>(_h.Config, NullLogger<EmailService>.Instance);
         SetProperty(page, "Email", _pageEmail);
         SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_h.Config, NullLogger<ServiceNowService>.Instance, HttpClients())));

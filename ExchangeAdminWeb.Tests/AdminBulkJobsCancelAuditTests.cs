@@ -555,6 +555,7 @@ public sealed class AdminBulkJobsCancelAuditTests : IDisposable
         SetProperty(page, "Revocation", new ExchangeAdminWeb.Authorization.CircuitRevocation());
         SetProperty(page, "Logger", logger ?? NullLogger<Page>.Instance);
         SetProperty(page, "Progress", _progress);
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = OperatorIp });
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", OperatorIp);
         SetField(page, "authorized", true); // the page's own check passed when it opened; these tests drive what follows

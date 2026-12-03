@@ -337,6 +337,9 @@ public sealed partial class Comms10kRefusalTests
         public ExchangeAdminWeb.Services.Storage.ModuleEnablementRepository EnablementRepository { get; }
         public Func<Task>? BeforeCredentialResponse { get; set; }
         public ExchangeAdminWeb.Authorization.CircuitRevocation Revocation { get; } = new();
+
+        /// <summary>The circuit's client info, as the page is handed it: its own address is the one the page read when it opened.</summary>
+        public ClientInfoService ClientInfo { get; } = new() { IpAddress = "192.0.2.7" };
         public int C5NotificationCount => _notifications.Count;
 
         /// <summary>The administrator mail stand-in, for a test that reads every call made of it.</summary>
@@ -463,6 +466,7 @@ public sealed partial class Comms10kRefusalTests
                 ("Audit", _audit), ("Email", _email), ("AuthorizationService", authorization),
                 ("AuthStateProvider", authState), ("Logger", NullLogger<Page>.Instance), ("Revocation", Revocation),
                 ("SectionAccess", Sections), ("Enablement", Enablement),
+                ("ClientInfo", ClientInfo),
             })
                 typeof(Page).GetProperty(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, value);
             SetField(page, "currentUser", "EXAMPLE\\operator");

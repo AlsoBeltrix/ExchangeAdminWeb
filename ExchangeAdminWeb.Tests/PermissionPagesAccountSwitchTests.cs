@@ -42,6 +42,9 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
     private readonly ClaimsPrincipal _first;
     private readonly ClaimsPrincipal _second;
 
+    // The circuit's client info, as each page is handed it: no address of its own unless a test gives it one.
+    private readonly ClientInfoService _clientInfo = new();
+
     public PermissionPagesAccountSwitchTests()
     {
         // A mailbox that lives on-premises, a grantee and two operators the directory holds: a single change that
@@ -114,6 +117,61 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
         Assert.Equal(readNoAccount ? "Unknown" : "second", row.GetProperty("user").GetString());
     }
 
+    // ---- every row of a click names the account its first ask read, with that account's address ----
+
+    // The page opened under another account, the circuit with no address of its own, each account with the address last seen
+    // for it: a click refused at its first ask carries the address of the account that ask read, and one that read no
+    // account says Unknown - never the page-opener's address.
+    [Theory]
+    [MemberData(nameof(EveryPathReadingOrNot))]
+    public async Task ARefusalAtTheClicksFirstAsk_WithNoCircuitAddress_CarriesTheAddressOfTheAccountTheAskRead(bool mailbox, string handler, bool readNoAccount)
+    {
+        var clicker = readNoAccount
+            ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\no-account-sid")], "Negotiate"))
+            : _second;
+        var page = Page(mailbox, handler, readAs: clicker, allowed: false);
+        CachedAddresses(page);
+
+        await (Task)page.GetType().GetMethod(handler, Members)!.Invoke(page, null)!;
+
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal(readNoAccount ? "Unknown" : "second", row.GetProperty("user").GetString());
+        Assert.Equal(readNoAccount ? "Unknown" : SecondAddress, row.GetProperty("ip").GetString());
+    }
+
+    // The click's later ask refuses because the circuit came to hold another account: the refusal is recorded under the
+    // account that clicked - the one the first ask read - with that account's address, not the page-opener's and not the
+    // account the later ask read.
+    [Theory]
+    [MemberData(nameof(EveryPath))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChanged_IsRecordedUnderTheAccountThatClicked(bool mailbox, string handler)
+    {
+        var page = Page(mailbox, handler);
+        CachedAddresses(page);
+
+        await (Task)page.GetType().GetMethod(handler, Members)!.Invoke(page, null)!;
+
+        var row = Assert.Single(_h.AuditRows());
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        Assert.Equal("first", row.GetProperty("user").GetString());
+        Assert.Equal(FirstAddress, row.GetProperty("ip").GetString());
+    }
+
+    private const string FirstAddress = "10.0.0.21";
+    private const string SecondAddress = "10.0.0.22";
+
+    // The page was opened under the page-opener; the circuit has no address of its own, and each account has the one last
+    // seen for it.
+    private void CachedAddresses(ComponentBase page)
+    {
+        SetField(page, "currentUser", ClickActorCases.Opener);
+        SetField(page, "clientIpAddress", ClickActorCases.OpenerAddress);
+        _clientInfo.IpAddress = "Unknown";
+        _clientInfo.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+        _clientInfo.StoreForUser(@"CONTOSO\first", FirstAddress, "agent");
+        _clientInfo.StoreForUser(@"CONTOSO\second", SecondAddress, "agent");
+    }
+
     /// <summary>
     /// The page for <paramref name="handler"/>, its form filled as the operator left it, the circuit switching accounts
     /// after its first read - or, with <paramref name="readAs"/>, holding that principal at every read - and every policy
@@ -138,7 +196,7 @@ public sealed class PermissionPagesAccountSwitchTests : IDisposable
         Set(page, "Validator", _h.NothingProtectedValidator(_exchange));
         Set(page, "Audit", _h.Audit);
         Set(page, "Email", Substitute.For<EmailService>(_h.Config, Substitute.For<ILogger<EmailService>>()));
-        Set(page, "ClientInfo", new ClientInfoService());
+        Set(page, "ClientInfo", _clientInfo);
         Set(page, "Logger", mailbox ? NullLogger<MailboxPermissions>.Instance : NullLogger<CalendarPermissions>.Instance);
         Set(page, "Progress", new ActivityProgressService());
         if (mailbox)

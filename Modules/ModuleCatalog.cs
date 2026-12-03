@@ -203,7 +203,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.13",
+            Version = "1.9.14",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -225,7 +225,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.13",
+            Version = "1.5.14",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -302,7 +302,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.6",
+            Version = "1.9.7",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -351,7 +351,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.9",
+            Version = "1.2.10",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -440,7 +440,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.34",
+            Version = "1.4.35",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -558,7 +558,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.22.8",
+            Version = "2.22.9",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",

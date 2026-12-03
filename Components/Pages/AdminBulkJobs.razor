@@ -336,25 +336,32 @@
         var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a bulk job control")
             .Requiring("AdminBulkJobs", AuthorizationDenied);
         var ask = await permission.AskOperatorAsync();
+
+        // Every row of this click names the account its own ask read (Unknown when it read none), not the one the page was
+        // opened with, and carries that account's address.
+        var actor = ask.AccountRead ?? "Unknown";
+        var address = ClientInfo.AuditAddressFor(ask.AccountRead);
         if (!ask.Granted)
         {
             // The refusal's row says it was one - the reason and the refusal fields - so it reads apart from a cancel
-            // that found the job already finished, which is Failed too. It names the account this ask read, not the one
-            // the page was opened with.
-            Refused(action, job, ask.Refusal, actor: ask.AccountRead ?? "Unknown");
+            // that found the job already finished, which is Failed too.
+            Refused(action, job, ask.Refusal, actor, address);
             return null;
         }
 
-        // The row of this click names the account its own ask read, not the one the page was opened with.
-        var actor = ask.Operator.Identity?.Name is { Length: > 0 } asked ? asked : currentUser;
-        currentUser = actor;
-        return new JobControlAsk(permission, actor);
+        // The page's own account from now on is the one this ask read, for a row written without a click's actor.
+        if (ask.AccountRead is { Length: > 0 } read)
+            currentUser = read;
+        return new JobControlAsk(permission, actor, address);
     }
 
     private const string AuthorizationDenied = "Authorization denied.";
 
-    /// <summary>A click's granted first ask: the permission the store's write asks again, and the account that ask read.</summary>
-    private sealed record JobControlAsk(WritePermission Permission, string Actor);
+    /// <summary>
+    /// A click's granted first ask: the permission the store's write asks again, the account that ask read and that
+    /// account's address.
+    /// </summary>
+    private sealed record JobControlAsk(WritePermission Permission, string Actor, string Address);
 
     // What a job's cancel or removal is allowed on: the page's permission, asked again by the shared send at the store's write.
     private static WriteAuthority JobControlAuthority(WritePermission permission) =>
@@ -362,9 +369,9 @@
 
     // A refusal of the operator's permission, with the job untouched: recorded by what refused, and shown - a denial in the
     // page's own words, a check that could not be made in the shared piece's.
-    private void Refused(string action, BulkJob job, WriteRefusal refusal, string? actor = null)
+    private void Refused(string action, BulkJob job, WriteRefusal refusal, string actor, string address)
     {
-        WriteAudit(action, job, success: false, refusal.Recorded, refusal: refusal, actor: actor);
+        WriteAudit(action, job, success: false, refusal.Recorded, refusal: refusal, actor: actor, address: address);
         actionMessage = refusal.Message == AuthorizationDenied ? AccessRemoved : refusal.Message;
     }
 
@@ -406,7 +413,7 @@
                 () => Task.FromResult(BulkJobs.CancelJob(job.Id)));
             if (sent.Refusal is { } refusal)
             {
-                Refused("AdminBulkJobs_CancelJob", job, refusal, first.Actor);
+                Refused("AdminBulkJobs_CancelJob", job, refusal, first.Actor, first.Address);
                 return;
             }
 
@@ -419,11 +426,11 @@
         catch (Exception ex)
         {
             error = ex.Message;
-            WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, actor: first.Actor);
+            WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, actor: first.Actor, address: first.Address);
             throw;
         }
 
-        WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, refusedAt, actor: first.Actor);
+        WriteAudit("AdminBulkJobs_CancelJob", job, cancelled, error, refusedAt, actor: first.Actor, address: first.Address);
 
         var message = cancelled
             ? $"Cancellation requested for {job.ModuleId} job {job.JobType}."
@@ -494,7 +501,7 @@
                 });
             if (sent.Refusal is { } refusal)
             {
-                Refused("AdminBulkJobs_RemoveJob", job, refusal, first.Actor);
+                Refused("AdminBulkJobs_RemoveJob", job, refusal, first.Actor, first.Address);
                 return;
             }
 
@@ -513,11 +520,12 @@
         catch (Exception ex)
         {
             error = ex.Message;
-            WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, actor: first.Actor);
+            WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, actor: first.Actor, address: first.Address);
             throw;
         }
 
-        WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, because is null ? null : "JobState", actor: first.Actor);
+        WriteAudit("AdminBulkJobs_RemoveJob", job, removed, error, because is null ? null : "JobState", actor: first.Actor,
+            address: first.Address);
 
         var message = removed
             ? $"Removed {job.ModuleId} job {job.JobType}."
@@ -554,7 +562,7 @@
     // fields keep their old_ names here and the row is otherwise the one this page always wrote. A job carrying no module
     // files under this page's own category rather than a blank one.
     private void WriteAudit(string action, BulkJob job, bool success, string? error = null, string? refusedAt = null,
-        WriteRefusal? refusal = null, string? actor = null)
+        WriteRefusal? refusal = null, string? actor = null, string? address = null)
     {
         try
         {
@@ -574,7 +582,7 @@
                 SelfGrantRefusalRecord.WithRefusalFields(fields, refusal.Extra());
 
             Audit.LogModuleAction(
-                actor ?? currentUser, clientIpAddress, action,
+                actor ?? currentUser, address ?? clientIpAddress, action,
                 category: string.IsNullOrWhiteSpace(job.ModuleId) ? FallbackCategory : job.ModuleId,
                 target: $"{job.ModuleId}/{job.Id}", success: success, ticketNumber: job.Ticket ?? "",
                 errorDetail: error,

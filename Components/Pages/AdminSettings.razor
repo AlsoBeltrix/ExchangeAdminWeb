@@ -834,16 +834,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module enablement save")
                 .Requiring("AdminSettings", "Authorization check failed.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // Every row of this save names the account that ask read (Unknown when it read none) and carries that
+            // account's address; every later ask of the save is held to the same account.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, EnablementSection, firstAsk.Refusal, sections: EnablementSections(changes));
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, EnablementSection, firstAsk.Refusal, sections: EnablementSections(changes));
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (Enablement.IsStoreCorrupt())
             {
@@ -972,15 +974,19 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a log level save")
                 .Requiring("AdminSettings", "Authorization check failed.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // Every row of this save names the account that ask read (Unknown when it read none) and carries that
+            // account's address.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
 
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
             // aud-a41. Its write runs off the circuit; the level is the one read above the yield. The write returns the level
             // it replaced, which the record names: one changed elsewhere while this save waited is the one replaced.
             var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the log level is not a directory principal"));
@@ -1339,16 +1345,18 @@
             // step before the press is recorded.
             var permission = VerifyPermission("a protected principals Verify press", "Authorization check failed.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // The account that ask read (Unknown when it read none) and its address: the later ask is held to it, and the
+            // records name it.
+            var performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
                 ppVerifyMessage = ProtectedPrincipalVerifyActions.PressRefused(firstAsk.Refusal);
                 ppVerifyIsError = true;
                 return;
             }
-
-            // The account that ask read: the later ask is held to it, and the records name it.
-            var performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
             var actions = VerifyActions();
             var workset = await Task.Run(() => ProtectedPrincipalService.ReadForVerify());
             if (workset is null)
@@ -1473,7 +1481,7 @@
         ppVerifyMessage = null;
 
         EntryValidationDecision decision;
-        (WriteAuthority Authority, string PerformedBy)? asked;
+        (WriteAuthority Authority, string PerformedBy, string Address)? asked;
         try
         {
             asked = await AskForVerifyActionAsync(VerifyPermission("a protected principals Verify Replace", VerifyActionDenied));
@@ -1529,7 +1537,7 @@
     /// </summary>
     private async Task RunVerifyActionAsync(
         VerifyItemResult r, Func<ProtectedPrincipalVerifyActions, WriteAuthority, string, string, Task<VerifyActionResult>> act,
-        (WriteAuthority Authority, string PerformedBy)? asked = null)
+        (WriteAuthority Authority, string PerformedBy, string Address)? asked = null)
     {
         if (!CanVerify() || ppVerifyReport is null)
         {
@@ -1546,8 +1554,7 @@
             if ((asked ?? await AskForVerifyActionAsync(VerifyPermission("a protected principals Verify action", VerifyActionDenied))) is not { } granted)
                 return;
 
-            var ip = ClientInfo.IpAddress;
-            var result = await act(VerifyActions(), granted.Authority, granted.PerformedBy, ip);
+            var result = await act(VerifyActions(), granted.Authority, granted.PerformedBy, granted.Address);
             ppVerifyMessage = result.Message;
             ppVerifyIsError = !result.Succeeded;
             if (result.Succeeded && dirty.IsSectionDirty(SecProtected))
@@ -1589,13 +1596,15 @@
     /// A Verify action's first ask: its authority and the account the ask read, or null - the refusal shown and recorded, and
     /// nothing read, looked up or written.
     /// </summary>
-    private async Task<(WriteAuthority Authority, string PerformedBy)?> AskForVerifyActionAsync(WritePermission permission)
+    private async Task<(WriteAuthority Authority, string PerformedBy, string Address)?> AskForVerifyActionAsync(WritePermission permission)
     {
         var firstAsk = await permission.AskOperatorAsync();
+        var performedBy = firstAsk.AccountRead ?? "Unknown";
+        var address = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
         if (firstAsk.Granted)
-            return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser);
+            return (VerifyAuthority(permission), performedBy, address);
 
-        Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ClientInfo.IpAddress, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+        Audit.LogSettingsSaveRefused(Logger, performedBy, address, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
         ppVerifyMessage = firstAsk.Refusal.Message;
         ppVerifyIsError = true;
         return null;
@@ -1738,16 +1747,19 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a protected principals save")
                 .Requiring("AdminSettings", "Authorization check failed.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // Every row of this save names the account that ask read (Unknown when it read none) and carries that
+            // account's address; every later ask of the save is held to the same account.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
 
-            // The account that ask read: every later ask of this save is held to it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
             var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the protection rules are not a directory principal"));
 
             // Refuse rather than snapshot a list an in-flight Add is about to mutate. Without

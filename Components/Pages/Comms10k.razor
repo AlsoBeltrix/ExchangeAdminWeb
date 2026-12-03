@@ -793,7 +793,10 @@
         isLoading = true;
         confirmPending = false;
         var ticket = approved?.Ticket ?? validatedTicket;
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
         var submissionActor = currentUser;
+        var submissionAddress = clientIpAddress;
         await Task.Yield();
 
         try
@@ -803,16 +806,15 @@
             var permission = SubmissionPermission();
             var ask = await permission.AskOperatorAsync();
             if (_disposed) return;
-            var submitter = ask.Operator?.Identity?.Name;
-            if (!string.IsNullOrWhiteSpace(submitter)) submissionActor = submitter;
+            submissionActor = ask.AccountRead ?? "Unknown";
+            submissionAddress = ClientInfo.AuditAddressFor(ask.AccountRead);
+            // The account this ask read is the owner scope of the click's jobs.
+            var submitter = ask.AccountRead;
             if (!ask.Granted || ask.Operator.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(submitter))
             {
                 var refusal = ask.Refusal ?? new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep);
-                // The refusal's row and mail name the account this ask read - the one that clicked - or Unknown when it
-                // read none; never the account that opened the page.
-                submissionActor = ask.AccountRead ?? "Unknown";
                 DenyOwnedJobs(refusal);
-                await RefuseReplaceAsync(refusal.Message, ticket, submissionActor, refusal);
+                await RefuseReplaceAsync(refusal.Message, ticket, submissionActor, submissionAddress, refusal);
                 return;
             }
 
@@ -820,7 +822,8 @@
             if (!canReplace || approved is null)
             {
                 await RefuseReplaceAsync(
-                    "The file must resolve completely with no rejected rows before Replace. Fix the file and re-upload.", ticket, submissionActor);
+                    "The file must resolve completely with no rejected rows before Replace. Fix the file and re-upload.", ticket, submissionActor,
+                    submissionAddress);
                 return;
             }
 
@@ -865,14 +868,14 @@
             catch (Exception submitEx)
             {
                 // An exception out of the submission is not a refusal: the job may have been queued before it was thrown.
-                await SubmissionThrewAsync(jobId, submitter, ticket, submissionActor, submitEx);
+                await SubmissionThrewAsync(jobId, submitter, ticket, submissionActor, submissionAddress, submitEx);
                 return;
             }
 
             if (submitRefused is not null)
             {
                 DenyOwnedJobs(submitRefused);
-                await RefuseReplaceAsync(submitRefused.Message, ticket, submissionActor, submitRefused);
+                await RefuseReplaceAsync(submitRefused.Message, ticket, submissionActor, submissionAddress, submitRefused);
                 return;
             }
 
@@ -882,7 +885,7 @@
         {
             // SUBMISSION failure, not a write failure - no job exists, so nothing downstream will
             // ever audit this. The processor owns both channels for a replace that actually ran.
-            await RefuseReplaceAsync(ex.Message, ticket, submissionActor);
+            await RefuseReplaceAsync(ex.Message, ticket, submissionActor, submissionAddress);
         }
         finally { isLoading = false; }
     }
@@ -935,7 +938,7 @@
     // found - it may have run and been removed already - or not readable, the outcome is not known: recorded Undetermined,
     // mailed as outcome unknown, never as refused before any change. Either way the approved upload is consumed, so the
     // same confirmation cannot be pressed again.
-    private async Task SubmissionThrewAsync(string jobId, string submitter, string ticket, string actor, Exception submitEx)
+    private async Task SubmissionThrewAsync(string jobId, string submitter, string ticket, string actor, string address, Exception submitEx)
     {
         confirmation = null;
         BulkJob? queued = null;
@@ -960,7 +963,7 @@
         result = new Comms10kUpdateResult { Success = false, Outcome = Comms10kOutcome.CouldNotConfirm, Message = reason };
         try
         {
-            Audit.LogModuleAction(actor, clientIpAddress, "Comms10k_Replace", "Comms10k",
+            Audit.LogModuleAction(actor, address, "Comms10k_Replace", "Comms10k",
                 uploadedFileName ?? "uploaded list", false, ticket, reason,
                 extra: new Dictionary<string, object?>
                 {
@@ -971,7 +974,7 @@
         catch (Exception ex) { AuthorizationRecheck.Report(() => Logger.LogError(ex, "Comms-10k unknown-submission audit failed")); }
         try
         {
-            await Email.SendAdminNotificationAsync(actor, clientIpAddress, "Comms10k_Replace", false, ticket,
+            await Email.SendAdminNotificationAsync(actor, address, "Comms10k_Replace", false, ticket,
                 new Dictionary<string, string>
                 {
                     ["Target Group"] = "Comms-10k",
@@ -1048,7 +1051,7 @@
         return sent.Refusal is { } refusal ? (null, refusal) : (sent.Result, null);
     }
 
-    private async Task RefuseReplaceAsync(string reason, string ticket, string actor, WriteRefusal? refusal = null)
+    private async Task RefuseReplaceAsync(string reason, string ticket, string actor, string address, WriteRefusal? refusal = null)
     {
         result = new Comms10kUpdateResult { Success = false, Message = reason };
         try
@@ -1057,13 +1060,13 @@
             // A refusal of the operator's permission is recorded by what refused, with nothing attempted.
             if (refusal is not null)
                 SelfGrantRefusalRecord.WithRefusalFields(extra, refusal.Extra());
-            Audit.LogModuleAction(actor, clientIpAddress, "Comms10k_Replace", "Comms10k",
+            Audit.LogModuleAction(actor, address, "Comms10k_Replace", "Comms10k",
                 uploadedFileName ?? "uploaded list", false, ticket, reason, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Comms-10k refused-submission audit failed"); }
         try
         {
-            await Email.SendAdminNotificationAsync(actor, clientIpAddress, "Comms10k_Replace", false, ticket,
+            await Email.SendAdminNotificationAsync(actor, address, "Comms10k_Replace", false, ticket,
                 new Dictionary<string, string>
                 {
                     ["Target Group"] = "Comms-10k",
@@ -1295,7 +1298,10 @@
         if (_disposed || jobsBusy) return;
         jobsBusy = true;
         var generation = ++jobsGeneration;
+        // The account the click's row names, and the address beside it: the page's own until the click's first ask, then
+        // the account that ask read (Unknown when it read none) and that account's address.
         var actor = currentUser;
+        var actorAddress = clientIpAddress;
         BulkJob? job = null;
         var succeeded = false;
         WriteRefusal? refused = null;
@@ -1312,13 +1318,14 @@
             var permission = JobControlPermission(delete);
             var ask = await permission.AskOperatorAsync();
             if (_disposed) return;
-            var asked = ask.Operator?.Identity?.Name;
+            actor = ask.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(ask.AccountRead);
+            var asked = ask.AccountRead;
             if (ask.Granted && ask.Operator.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(asked))
             {
                 if (!CurrentJobsLoad(generation)) return;
                 // The job's owner scope and the row are the account this click's ask read.
-                actor = asked;
-                BindJobsActor(actor);
+                BindJobsActor(asked);
                 // The store's write goes through the shared send: asked again, and claimed on the continuation that issues it.
                 sendReached = true;
                 var sent = await AuthorizationRecheck.SendAsync(JobStoreAuthority(permission), Logger,
@@ -1336,8 +1343,6 @@
             }
             else
             {
-                // The refusal's row names the account this ask read - the one that clicked - or Unknown when it read none.
-                actor = ask.AccountRead ?? "Unknown";
                 refused = ask.Refusal ?? new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep);
             }
 
@@ -1371,13 +1376,13 @@
         finally
         {
             if (!_disposed || sendReached)
-                WriteJobControlAudit(delete, jobId, actor, job, succeeded, refused);
+                WriteJobControlAudit(delete, jobId, actor, actorAddress, job, succeeded, refused);
             jobsBusy = false;
         }
         if (!_disposed) await LoadOwnedJobsAsync();
     }
 
-    private void WriteJobControlAudit(bool delete, string jobId, string actor, BulkJob? job, bool success, WriteRefusal? refusal = null)
+    private void WriteJobControlAudit(bool delete, string jobId, string actor, string address, BulkJob? job, bool success, WriteRefusal? refusal = null)
     {
         try
         {
@@ -1391,7 +1396,7 @@
             // A refusal of the operator's permission is recorded by what refused, with the job untouched.
             if (refusal is not null)
                 SelfGrantRefusalRecord.WithRefusalFields(extra, refusal.Extra());
-            Audit.LogModuleAction(actor, clientIpAddress, delete ? "Comms10k_DeleteJob" : "Comms10k_CancelJob",
+            Audit.LogModuleAction(actor, address, delete ? "Comms10k_DeleteJob" : "Comms10k_CancelJob",
                 "Comms10k", jobId, success, job?.Ticket ?? "", success ? null : refusal?.Recorded ?? JobRefusal, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Comms-10k job control audit failed"); }

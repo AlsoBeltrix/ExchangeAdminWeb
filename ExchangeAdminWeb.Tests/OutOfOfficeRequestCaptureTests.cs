@@ -189,6 +189,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
             Substitute.For<ILogger<ProtectedPrincipalServicerService>>()));
         SetProperty(page, "Tickets", new TicketGate(TestServiceNow.Dormant()));
         SetProperty(page, "Logger", NullLogger<Page>.Instance);
+        SetProperty(page, "ClientInfo", new ClientInfoService { IpAddress = "10.0.0.5" });
         // aud-a7e: what the first interactive render does - ask the browser for its zone. The schedule
         // fields are set after it, because the read re-bases them to the browser's clock.
         SetProperty(page, "JS", new Browser(browserZone));
@@ -617,6 +618,105 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
         Assert.Equal("Authorization", row.GetProperty("refusedAt").GetString());
         Assert.Equal(readNoAccount ? "Unknown" : "operator", row.GetProperty("user").GetString());
+    }
+
+    // ---- every row and mail of a set names the account its first ask read, with that account's address ----
+
+    // The page opened under another account, the circuit holding the clicker at each read as signedIn gives it; the
+    // circuit's address its own, or none and each account with the address last seen for it.
+    private static void OpenedByAnotherAccount(Page page, bool noCircuitAddress, Func<ClaimsPrincipal> signedIn)
+    {
+        var info = new ClientInfoService { IpAddress = noCircuitAddress ? "Unknown" : ClickActorCases.CircuitAddress };
+        info.StoreForUser(ClickActorCases.Opener, ClickActorCases.OpenerAddress, "agent");
+        info.StoreForUser(ClickActorCases.Clicker, ClickActorCases.ClickerAddress, "agent");
+        info.StoreForUser(ClickActorCases.Other, ClickActorCases.OtherAddress, "agent");
+        SetProperty(page, "ClientInfo", info);
+        SetField(page, "currentUser", ClickActorCases.Opener);
+        SetField(page, "clientIpAddress", noCircuitAddress ? ClickActorCases.OpenerAddress : ClickActorCases.CircuitAddress);
+        var auth = Substitute.For<AuthenticationStateProvider>();
+        auth.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(signedIn())));
+        SetProperty(page, "AuthStateProvider", auth);
+    }
+
+    private static ClaimsPrincipal Clicker() => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, ClickActorCases.Clicker), new Claim(ClaimTypes.PrimarySid, ClickActorCases.ClickerSid)], "test"));
+
+    private sealed class NameThrowingIdentity(string accountSid) : ClaimsIdentity([new Claim(ClaimTypes.PrimarySid, accountSid)], "test")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
+    // The page opened under one account and the set clicked under another, who is allowed: the row, the administrators'
+    // mail and the owner's notice name the account that clicked; the row and the mail carry its address.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAllowedSet_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked(bool noCircuitAddress)
+    {
+        var (page, email) = BuildPage("none");
+        OpenedByAnotherAccount(page, noCircuitAddress, Clicker);
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success, GetField<PermissionResult>(page, "setResult").Message);
+        ClickActorCases.AssertEveryRecordNames(AuditRows(), email, ClickActorCases.Clicker,
+            noCircuitAddress ? ClickActorCases.ClickerAddress : ClickActorCases.CircuitAddress);
+        await email.Received(1).SendOofNotificationAsync(Arg.Any<string>(), ClickActorCases.Clicker, Arg.Any<OutOfOfficeRequest>());
+    }
+
+    // With no circuit address: a set refused at its first ask carries the address of the account that ask read; one that
+    // read no account says Unknown - never the page-opener's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusalAtTheFirstAsk_WithNoCircuitAddress_CarriesTheAddressOfTheAccountTheAskRead(bool readNoAccount)
+    {
+        var (page, email) = BuildPage("none", authorized: false);
+        OpenedByAnotherAccount(page, noCircuitAddress: true, readNoAccount
+            ? () => new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, @"CONTOSO\no-account-sid")], "test"))
+            : Clicker);
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        Assert.Equal("Authorization", SingleRow(AuditRows(), "OutOfOffice_Denied").GetProperty("refusedAt").GetString());
+        ClickActorCases.AssertEveryRecordNames(AuditRows(), email, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The click's second ask - after the target check - refuses because the circuit came to hold another account: the
+    // refusal names the account the click's first ask read, with its address, not the account the later ask read.
+    [Fact]
+    public async Task ARefusalAtTheSecondAsk_AfterTheAccountChanged_IsRecordedUnderTheAccountThatClicked()
+    {
+        var (page, email) = BuildPage("none");
+        var reads = 0;
+        OpenedByAnotherAccount(page, noCircuitAddress: true, () => Interlocked.Increment(ref reads) == 1
+            ? Clicker()
+            : new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.Name, ClickActorCases.Other), new Claim(ClaimTypes.PrimarySid, ClickActorCases.OtherSid)], "test")));
+
+        await SetOof(page);
+
+        Assert.Empty(_setCalls);
+        var row = SingleRow(AuditRows(), "OutOfOffice_Denied");
+        RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(AuditRows(), email, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the set completes as it would have, nothing escapes the handler, and
+    // its row and mail name no account rather than the page-opener.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_SetsAsItWouldHave_AndNamesNoAccount()
+    {
+        var (page, email) = BuildPage("none");
+        OpenedByAnotherAccount(page, noCircuitAddress: false,
+            () => new ClaimsPrincipal(new NameThrowingIdentity(ClickActorCases.ClickerSid)));
+
+        await SetOof(page);
+
+        Assert.True(GetField<PermissionResult>(page, "setResult").Success, GetField<PermissionResult>(page, "setResult").Message);
+        ClickActorCases.AssertEveryRecordNames(AuditRows(), email, null, ClickActorCases.CircuitAddress);
     }
 
     // Sweep item 41. The ticket was gated only by the Set button's markup: it is now checked behind the button - presence by

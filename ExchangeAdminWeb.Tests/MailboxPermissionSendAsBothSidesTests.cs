@@ -3076,9 +3076,9 @@ public sealed class MailboxPermissionSendAsBothSidesTests : IDisposable
         Assert.True(bind > 0 && write > bind, "the grantee is bound to its on-premises account before the grant is written");
         Assert.Contains("sendAs && validation.Mailbox?.Synced == true", page, StringComparison.Ordinal);
         Assert.Contains("await MailboxService.RemoveMailboxPermissionsAsync(target, validation.Mailbox, user, fullAccess, sendAs, activity.CancellationToken, sendAsOnPrem, authority)", page, StringComparison.Ordinal);
-        Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, currentUser, ipAddress,", page, StringComparison.Ordinal);
+        Assert.Contains("MailboxPermissionService.LogOnPremSendAsSide(Audit, actor, ipAddress,", page, StringComparison.Ordinal);
         Assert.Contains("MailboxPermissionService.RightsWithSendAsSides(permType, opResult, isAdd, oneSide)", page, StringComparison.Ordinal);
-        Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, currentUser, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
+        Assert.Contains("await MailboxPermissionService.NotifyHalfOwedAsync(Email, opResult, actor, ipAddress, target, user, isAdd, ticket, Logger);", page, StringComparison.Ordinal);
         Assert.Contains("Audit, Email, ipAddress, ticket, recheck.Operator!, permission)", page, StringComparison.Ordinal);
         // The person mails still go only for the rights the result names as applied.
         Assert.Contains("var applied = opResult.AppliedRights ?? [];", page, StringComparison.Ordinal);

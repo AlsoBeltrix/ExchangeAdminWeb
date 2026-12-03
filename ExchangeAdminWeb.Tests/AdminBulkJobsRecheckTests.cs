@@ -5,6 +5,7 @@ using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Jobs;
 using ExchangeAdminWeb.Services.Progress;
 using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.Configuration;
@@ -134,6 +135,106 @@ public sealed class AdminBulkJobsRecheckTests : IDisposable
         RefusalRowConventionTests.AssertRefusalShape(row, WriteRefusal.AuthorizationStep, foundAtRecheck: false);
     }
 
+    // ---- every row of a click names the account its first ask read, with that account's address ----
+
+    public static TheoryData<string, bool, bool> JobControlsWithNoCircuitAddress()
+    {
+        var data = new TheoryData<string, bool, bool>();
+        foreach (var control in new[] { "CancelJob", "RemoveJob" })
+        {
+            data.Add(control, true, false);
+            data.Add(control, false, false);
+            data.Add(control, false, true);
+        }
+        return data;
+    }
+
+    // The page opened under one account, the circuit holding the clicker now.
+    private Action<Page> OpenedByAnotherAccount(bool noCircuitAddress = false) => page =>
+        ClickActorCases.OpenedByAnotherAccount(_clientInfo, page, noCircuitAddress,
+            () => _operator = SignedIn(ClickActorCases.Clicker, ClickActorCases.ClickerSid));
+
+    private void AssertTheRowNames(string? account, string address)
+    {
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal(account is null ? "Unknown" : ClickActorCases.RowUser(account), RecheckBeforeWriteHarness.Text(row, "user"));
+        Assert.Equal(address, RecheckBeforeWriteHarness.Text(row, "ip"));
+    }
+
+    // The page opened under one account and the click made under another, who is allowed: the row names the account that
+    // clicked.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AnAllowedJobControl_UnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job, beforeTheClick: OpenedByAnotherAccount());
+
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows()), "result"));
+        AssertTheRowNames(ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account has its own: the row, allowed or refused, carries the address of the account
+    // that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [MemberData(nameof(JobControlsWithNoCircuitAddress))]
+    public async Task AJobControlWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string control, bool allowed, bool readNoAccount)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+        if (!allowed)
+            _stores.RemoveAccess();
+
+        await ControlTheJob(control, job, beforeTheClick: page =>
+        {
+            OpenedByAnotherAccount(noCircuitAddress: true)(page);
+            if (readNoAccount)
+                _operator = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.Name, @"CONTOSO\no-account-sid"), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+        });
+
+        Assert.Equal(allowed ? "Success" : "Failed", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows()), "result"));
+        AssertTheRowNames(readNoAccount ? null : ClickActorCases.Clicker, readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The write's ask refuses after the circuit came to hold yet another account: the refusal is recorded under the account
+    // that clicked, with its address, and the job is untouched.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task ARefusalAtTheWrite_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job, beforeTheClick: OpenedByAnotherAccount(noCircuitAddress: true), anotherAccountAtTheFirstAsk: true);
+
+        AssertUntouched(control, job);
+        var row = Assert.Single(_r.AuditRows());
+        RefusalRowConventionTests.AssertRefusalShape(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
+        AssertTheRowNames(ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the click completes as it would have, nothing escapes the handler,
+    // and its row names no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AnAccountWhoseNameThrows_ControlsTheJobAsItWouldHave_AndNamesNoAccount(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+
+        await ControlTheJob(control, job, beforeTheClick: page =>
+        {
+            OpenedByAnotherAccount()(page);
+            _operator = SignedInWithANameThatThrows(ClickActorCases.ClickerSid);
+        }, grantedByAStandIn: true);
+
+        if (control == "RemoveJob")
+            Assert.Null(_repository.Get(job.Id));
+        else
+            Assert.Equal(BulkJobStatus.Cancelled, _repository.Get(job.Id)!.Status);
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows()), "result"));
+        AssertTheRowNames(null, ClickActorCases.CircuitAddress);
+    }
+
     // ---- the harness ----
 
     private void AssertUntouched(string control, BulkJob job)
@@ -178,23 +279,58 @@ public sealed class AdminBulkJobsRecheckTests : IDisposable
         return _repository.Get(job.Id)!;
     }
 
-    private async Task ControlTheJob(string control, BulkJob job, Action? afterTheFirstAsk = null, string pageLoadName = Name)
+    // A signed-in principal of the account, a member of the policy's group, as a fresh object.
+    private static ClaimsPrincipal SignedIn(string account, string accountSid) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, account), new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+
+    // The same, whose name throws when it is read, as a Windows identity's name lookup can.
+    private static ClaimsPrincipal SignedInWithANameThatThrows(string accountSid) => new(new NameThrowingIdentity(
+        [new Claim(ClaimTypes.PrimarySid, accountSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)]));
+
+    private sealed class NameThrowingIdentity(IEnumerable<Claim> claims) : ClaimsIdentity(claims, "test")
     {
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, Name), new Claim(ClaimTypes.PrimarySid, RecheckBeforeWriteHarness.OperatorSid), new Claim(ClaimTypes.GroupSid, JobAuthorizationStores.GroupSid)], "test"));
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
+    private static IAuthorizationService Granting()
+    {
+        var granting = Substitute.For<IAuthorizationService>();
+        granting.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(AuthorizationResult.Success()));
+        return granting;
+    }
+
+    // The operator the circuit holds at each read: the test's operator, unless a test signs another in.
+    private ClaimsPrincipal _operator = SignedIn(Name, RecheckBeforeWriteHarness.OperatorSid);
+
+    // The circuit's client info, as the page is handed it.
+    private readonly ClientInfoService _clientInfo = new() { IpAddress = "10.0.0.5" };
+
+    private async Task ControlTheJob(string control, BulkJob job, Action? afterTheFirstAsk = null, string pageLoadName = Name,
+        Action<Page>? beforeTheClick = null, bool anotherAccountAtTheFirstAsk = false, bool grantedByAStandIn = false)
+    {
         var authState = Substitute.For<AuthenticationStateProvider>();
-        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(principal)));
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(_operator)));
 
         _page = new Page();
+        RecheckBeforeWriteHarness.SetProperty(_page, "ClientInfo", _clientInfo);
         RecheckBeforeWriteHarness.SetProperty(_page, "Audit", _r.Audit);
         RecheckBeforeWriteHarness.SetProperty(_page, "AuthStateProvider", authState);
-        RecheckBeforeWriteHarness.SetProperty(_page, "AuthorizationService", new AfterTheFirstAsk(_stores.Policies(), afterTheFirstAsk ?? (() => { })));
+        // With anotherAccountAtTheFirstAsk, the circuit comes to hold another account as the first ask's policy is asked,
+        // once that ask has read the operator.
+        // With grantedByAStandIn, every policy is granted by a stand-in that reads nothing of the principal: the
+        // application's own handler reads the operator's name itself, inside the ask.
+        IAuthorizationService policies = grantedByAStandIn ? Granting() : _stores.Policies();
+        if (anotherAccountAtTheFirstAsk)
+            policies = new AfterTheFirstAsk(policies, () => _operator = SignedIn(ClickActorCases.Other, ClickActorCases.OtherSid), firstAskPolicies: 0);
+        RecheckBeforeWriteHarness.SetProperty(_page, "AuthorizationService", new AfterTheFirstAsk(policies, afterTheFirstAsk ?? (() => { })));
         RecheckBeforeWriteHarness.SetProperty(_page, "Revocation", _revocation);
         RecheckBeforeWriteHarness.SetProperty(_page, "BulkJobs", _jobs);
         RecheckBeforeWriteHarness.SetProperty(_page, "Progress", _progress);
         RecheckBeforeWriteHarness.SetProperty(_page, "Logger", NullLogger<Page>.Instance);
         RecheckBeforeWriteHarness.SetField(_page, "currentUser", pageLoadName);
         RecheckBeforeWriteHarness.SetField(_page, "clientIpAddress", "10.0.0.5");
+        beforeTheClick?.Invoke(_page);
         RecheckBeforeWriteHarness.SetField(_page, "authChecked", true);
         RecheckBeforeWriteHarness.SetField(_page, "authorized", true); // the page's own check passed when it opened
         await RecheckBeforeWriteHarness.Call(_page, control, job).WaitAsync(TimeSpan.FromSeconds(60));

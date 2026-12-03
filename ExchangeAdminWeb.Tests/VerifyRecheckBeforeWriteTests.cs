@@ -222,6 +222,98 @@ public sealed class VerifyRecheckBeforeWriteTests : IDisposable
         Assert.Contains(Expected(how, afterAWrite: false, PpDenied), SettingsPageHarness.RenderedText(page));
     }
 
+    // ---- every row of a click names the account its first ask read, with that account's address ----------------------
+
+    // The page class that declares the page-load account's field, under the harness's handlers-only subclass.
+    private static Type PageType(Click c) => c.Page is AdminSettingsPage ? typeof(AdminSettingsPage) : typeof(ModuleConfigPage);
+
+    public static TheoryData<string> ActorClicks => ["pp-write", "pp-press", "group-write", "group-press", "config-write", "config-press"];
+
+    public static TheoryData<string, bool, bool> ActorClicksWithNoCircuitAddress
+    {
+        get
+        {
+            var data = new TheoryData<string, bool, bool>();
+            foreach (var click in ActorClicks)
+            {
+                data.Add(click, true, false);
+                data.Add(click, false, false);
+                data.Add(click, false, true);
+            }
+            return data;
+        }
+    }
+
+    // The page opened under one account and the click made under another, who is allowed: the row names the account that
+    // clicked.
+    [Theory]
+    [MemberData(nameof(ActorClicks))]
+    public async Task AnAllowedVerifyClick_UnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(string click)
+    {
+        var c = Prepare(click);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, c.Page, PageType(c));
+
+        await c.Run();
+
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account has its own: the row, allowed or refused, carries the address of the account
+    // that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [MemberData(nameof(ActorClicksWithNoCircuitAddress))]
+    public async Task AVerifyClickWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string click, bool allowed, bool readNoAccount)
+    {
+        var c = Prepare(click);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, c.Page, PageType(c), noCircuitAddress: true);
+        if (readNoAccount)
+            SettingsClickActorCases.SignInWithoutAnAccountSid(_h);
+        _h.AdminAllowed = allowed;
+
+        await c.Run();
+
+        Assert.Equal(allowed ? "Success" : "Failed", Text(Assert.Single(_h.AuditEvents()), "result"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The write's ask refuses after the circuit came to hold yet another account: the refusal is recorded under the account
+    // that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(ActorClicks))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string click)
+    {
+        var c = Prepare(click);
+        var before = c.Stored();
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, c.Page, PageType(c), noCircuitAddress: true);
+        SettingsClickActorCases.AnotherAccountAfterTheFirstAsk(_h);
+
+        await c.Run();
+
+        Assert.Equal(before, c.Stored());
+        Assert.Equal(WriteRefusal.AccountChangedStep, Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the click completes as it would have, nothing escapes the handler,
+    // and its row names no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(ActorClicks))]
+    public async Task AnAccountWhoseNameThrows_VerifyClickCompletesAsItWouldHave_AndNamesNoAccount(string click)
+    {
+        var c = Prepare(click);
+        var before = c.Stored();
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, c.Page, PageType(c));
+        SettingsClickActorCases.SignInWithANameThatThrows(_h);
+
+        await c.Run();
+
+        Assert.NotEqual(before, c.Stored());
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents()), "result"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), null, ClickActorCases.CircuitAddress);
+    }
+
     // ---- the clicks ----------------------------------------------------------------------------------
 
     private sealed record Click(ComponentBase Page, Func<Task> Run, Func<string> Stored, Func<VerifyReport?> Report, string Section, string Denied, bool IsPress);
