@@ -209,8 +209,6 @@ function Set-AppsettingsPathBase {
     try {
         $json | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $tmp -Encoding UTF8
         Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json | Out-Null
-        # The promotion's rollback undoes prod's appsettings.json only after a write was attempted.
-        $script:settingsWriteAttempted = $true
         Move-Item -LiteralPath $tmp -Destination $AppSettingsPath -Force
         Write-Ok "Set Application:PathBase to $PathBase"
         if ($PublicBaseUrl) {
@@ -218,6 +216,18 @@ function Set-AppsettingsPathBase {
         }
     } finally {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-RecoveryPathState {
+    # Whether a file or folder that a recovery message names is there, checked as the message is
+    # written. It never throws: a check that fails says so, and the message is still printed.
+    param([string]$Path)
+
+    try {
+        if (Test-Path -LiteralPath $Path) { 'is there' } else { 'is not there now' }
+    } catch {
+        'could not be checked'
     }
 }
 
@@ -456,16 +466,12 @@ $prodConfigDbPath = Resolve-ConfigDbPath -PublishPath $prod
 if ($prodConfigStorePathSetting -and -not (Test-IsSqliteConfigDbPresent -DbPath $prodConfigDbPath)) {
     Write-Fail "Prod's ConfigStore:Path names '$prodConfigDbPath' but no database exists there. Prod will not start against a missing shared database (the app never creates one). Fix the key or restore the file before promoting. Nothing was changed."
 }
-# The rollback mirrors this folder into prod's, and excludes the database backup by its file name,
-# so no copy of the production configuration lands in the site folder.
+# The file the backup helper wrote, or nothing when there was no database to back up. The rollback
+# mirrors the backup folder into prod's and excludes this file by its full path.
 $prodDbBackup = $null
-$rollbackDbExclude = @()
 if ($Apply) {
     $prodDbBackup = Backup-SqliteConfigDb -DbPath $prodConfigDbPath -DestDir $backup -Timestamp $timestamp -AppPath $dev
-    if ($prodDbBackup) {
-        Write-Ok "Config DB ($prodConfigDbPath) backed up (verified) to $prodDbBackup"
-        $rollbackDbExclude = @(Split-Path -Leaf $prodDbBackup)
-    }
+    if ($prodDbBackup) { Write-Ok "Config DB ($prodConfigDbPath) backed up (verified) to $prodDbBackup" }
 } else {
     $configDbToolPlan = Resolve-ConfigDbTool -AppPath $dev -PlanOnly
     Write-Plan "Verified online backup of the config DB at $prodConfigDbPath (if present) into $backup via $($configDbToolPlan.Summary) backup"
@@ -486,17 +492,12 @@ $poolStartError = $null
 # ($prodStopRequested) - a refusal before the stop changes nothing and starts nothing.
 $script:prodStopRequested = $false
 $mirrorStarted = $false
-# The settings step makes this run's only writes to prod's appsettings.json: the -CopyAppSettings
-# copy, and the replace at the end of Set-AppsettingsPathBase. Each sets the flag below just before
-# it writes. Just before the step, the file's state is held in memory - whether it exists, and its
-# exact bytes. A rollback after a write was attempted puts that state back if the file differs from
-# it now; when no write was attempted the rollback does not read, compare or write the file.
-$script:settingsWriteAttempted = $false
-$settingsExistedBeforeStep = $false
-$settingsBytesBeforeStep = $null
-# Set when putting the file back failed, or when it is missing at the end of a rollback, for the verdict.
-$settingsRestoreError = $null
-$settingsMissingError = $null
+# Set just before the settings step. With -CopyAppSettings that step replaces prod's settings with
+# dev's, so a rollback after it restores the settings files from the backup; in every other case the
+# rollback leaves them as they are (without -CopyAppSettings the step's only write is its last).
+$settingsStepReached = $false
+# Why the rollback did not complete, and whether there was no backup folder to roll back from.
+$rollbackError = $null
 $noBackupForRollback = $false
 $promotionError = $null
 try {
@@ -511,13 +512,8 @@ try {
         '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
     )
 
-    # A failed read throws here, before any write, so the rollback leaves the file alone.
-    if ($Apply -and (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
-        $settingsBytesBeforeStep = [System.IO.File]::ReadAllBytes($prodAppSettings)
-        $settingsExistedBeforeStep = $true
-    }
+    $settingsStepReached = $true
     if ($CopyAppSettings) {
-        if ($Apply) { $script:settingsWriteAttempted = $true }
         Copy-FileChecked -Source $devAppSettings -Destination $prodAppSettings
     }
 
@@ -528,7 +524,12 @@ try {
     # file - whichever build starts first migrates it and the other accepts it.
     if (-not $Apply) {
         Write-Plan "Config database at $prodConfigDbPath is shared with dev and is NOT copied or replaced by promotion"
-        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json exchangeadmin.$timestamp.db /XD logs config (the binaries are rolled back; prod's settings files, and the database backup when one was taken, are not copied into prod), and, whether or not that restore succeeds, if this run attempted a write to $prodAppSettings and it now differs from its state just before the settings step (held in memory), put that state back in place and read it back (or remove the file if there was none); if either does not complete does not complete, app pool $ProdAppPoolName is LEFT STOPPED for a manual restore from $backup"
+        $planSettings = if ($CopyAppSettings) {
+            "/XF appsettings*.json if the mirror fails (prod's settings files are left as they are), and no settings exclusion if the settings step fails (prod's settings files come back from the backup, undoing the copy of dev's)"
+        } else {
+            "/XF appsettings*.json (prod's settings files are left as they are)"
+        }
+        Write-Plan "If the mirror or the settings step fails: robocopy $backup $prod /MIR $planSettings, plus /XF of the database backup's full path when a database backup is taken, /XD logs config. The rollback is complete only if (1) that robocopy runs and exits 0 to 7, (2) $prodAppSettings, if it was a file when the promotion started, is a file afterwards, and (3) that check itself succeeds; then app pool $ProdAppPoolName is started, otherwise it is LEFT STOPPED and the verdict says what to copy by hand from $backup"
     }
 } catch {
     $promotionFailed = $true
@@ -541,92 +542,62 @@ try {
         # aud-a38b: refused at the stop or before it. Nothing was mirrored, so there is nothing to roll
         # back - a rollback here would mirror the backup over an application that may not have stopped.
         Write-Warn "Nothing was mirrored over prod, so there is nothing to roll back."
-    } elseif ($Apply -and (Test-Path -LiteralPath $backup -PathType Container)) {
-        Write-Step "Rolling back prod binaries from backup: $backup"
-        $binariesRestored = $false
+    } elseif ($Apply) {
+        # Every check, robocopy and exit-code test of the rollback is inside this try: whatever fails
+        # ends in its catch with the reason kept for the verdict, and the rollback not complete.
         try {
-            # Binaries only: config\ is excluded so the rollback never touches the per-instance
-            # jobs database or a per-instance config DB, and the shared config database (outside
-            # the publish folder) was never changed by this promotion. Restoring the verified DB
-            # backup would roll back dev's live data too, so it is a deliberate manual act.
-            # appsettings*.json is excluded exactly as the forward mirror excludes it: the mirror
-            # never changed those files, and the backup's copies may be older than prod's. The
-            # verified database backup in the backup folder is excluded by its file name.
-            & robocopy $backup $prod '/MIR' '/XF' 'appsettings*.json' @rollbackDbExclude '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
-            # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
-            if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
-                Write-Host "  X  Rollback robocopy failed with exit code $LASTEXITCODE - prod's binaries may be part old, part new" -ForegroundColor Red
+            if (-not (Test-Path -LiteralPath $backup -PathType Container)) {
+                $noBackupForRollback = $true
+                Write-Warn "No backup available for automatic rollback. Restore manually."
             } else {
-                $binariesRestored = $true
-                Write-Ok "Prod's binaries restored from the backup (robocopy exit $LASTEXITCODE)"
+                Write-Step "Rolling back prod binaries from backup: $backup"
+                # Binaries only: config\ is excluded so the rollback never touches the per-instance
+                # jobs database or a per-instance config DB, and the shared config database (outside
+                # the publish folder) was never changed by this promotion. Restoring the verified DB
+                # backup would roll back dev's live data too, so it is a deliberate manual act; the
+                # backup of it in the backup folder is excluded by its full path, so it is never
+                # copied into the site folder. The settings files are excluded as the forward mirror
+                # excludes them, unless this run was told to replace them with dev's and got as far
+                # as doing so: then they come back from the backup, and one the copy created where
+                # prod had none is purged.
+                $rollbackExcludes = @()
+                if (-not ($CopyAppSettings -and $settingsStepReached)) { $rollbackExcludes += 'appsettings*.json' }
+                if ($prodDbBackup) { $rollbackExcludes += $prodDbBackup }
+                $rollbackXf = @()
+                if ($rollbackExcludes.Count -gt 0) { $rollbackXf = @('/XF') + $rollbackExcludes }
+                & robocopy $backup $prod '/MIR' @rollbackXf '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
+                # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
+                if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
+                    throw "the rollback robocopy failed with exit code $LASTEXITCODE, so prod's binaries may be part old, part new"
+                }
+                # The app reads this file at start; without it prod would start on other settings.
+                if ($settingsFileAtStart -and -not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
+                    throw "prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now"
+                }
+                $rolledBack = $true
             }
         } catch {
-            Write-Host "  X  Rollback robocopy failed: $_ - prod's binaries may be part old, part new" -ForegroundColor Red
+            $rollbackError = $_.Exception.Message
+            Write-Host "  X  Rollback did not complete: $rollbackError" -ForegroundColor Red
         }
 
-        # Undo this run's writes to appsettings.json, whatever became of the binary restore: the
-        # file is compared with its state just before the settings step and, if it differs,
-        # written back in place (it keeps its own permissions) and read back.
-        $settingsRestored = $true
-        if ($script:settingsWriteAttempted) {
-            $settingsRestored = $false
-            try {
-                $isFile = Test-Path -LiteralPath $prodAppSettings -PathType Leaf
-                $isPresent = Test-Path -LiteralPath $prodAppSettings
-                if ($settingsExistedBeforeStep) {
-                    if (-not $isFile) { throw "there is no file at $prodAppSettings (a directory, or nothing)" }
-                    if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($prodAppSettings)) -ceq [Convert]::ToBase64String($settingsBytesBeforeStep)) {
-                        Write-Ok "Prod's appsettings.json is as it was before this promotion's settings step; left as it is"
-                    } else {
-                        [System.IO.File]::WriteAllBytes($prodAppSettings, $settingsBytesBeforeStep)
-                        if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($prodAppSettings)) -cne [Convert]::ToBase64String($settingsBytesBeforeStep)) {
-                            throw "what was read back from $prodAppSettings is not what was written"
-                        }
-                        Write-Ok "Put prod's appsettings.json back as it was before this promotion's settings step (read back and matched)"
-                    }
-                } elseif ($isPresent) {
-                    if (-not $isFile) { throw "something other than a file is at $prodAppSettings" }
-                    Remove-Item -LiteralPath $prodAppSettings -Force -ErrorAction Stop
-                    if (Test-Path -LiteralPath $prodAppSettings) { throw "$prodAppSettings is still there after it was removed" }
-                    Write-Ok "Removed the appsettings.json this promotion's settings step wrote: there was none before that step"
-                } else {
-                    Write-Ok "There was no appsettings.json before this promotion's settings step and there is none now"
-                }
-                $settingsRestored = $true
-            } catch {
-                $settingsRestoreError = "Prod's appsettings.json may be incomplete or not as it was before this promotion's settings step ($($_.Exception.Message))."
-                $backupSettings = Join-Path $backup 'appsettings.json'
-                if (-not $settingsExistedBeforeStep) {
-                    $settingsRestoreError += " There was no appsettings.json before the settings step: remove $prodAppSettings by hand once nothing holds it."
-                } elseif (Test-Path -LiteralPath $backupSettings -PathType Leaf) {
-                    $settingsRestoreError += " The backup's copy, $backupSettings, is from before the promotion and may be older than the last edit to it."
-                }
-                Write-Warn $settingsRestoreError
-            }
-        }
-
-        if ($settingsFileAtStart -and -not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
-            $backupSettings = Join-Path $backup 'appsettings.json'
-            $settingsMissingError = "Prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now."
-            if (Test-Path -LiteralPath $backupSettings -PathType Leaf) {
-                $settingsMissingError += " The backup's copy, $backupSettings, is from before the promotion and may be older than the last edit to it."
-            }
-            Write-Warn $settingsMissingError
-        }
-
-        if ($binariesRestored -and $settingsRestored -and -not $settingsMissingError) {
-            # The path the backup helper returned, or nothing when there was no database to back up.
-            if ($prodDbBackup) {
-                Write-Warn "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $prodDbBackup should you decide to restore it by hand - stop BOTH app pools first."
+        if ($rolledBack) {
+            $dbNote = if (-not $prodDbBackup) {
+                "There was no config database at $prodConfigDbPath when this promotion started, so none was backed up; the rollback does not touch the config database."
             } else {
-                Write-Warn "There was no config database at $prodConfigDbPath when this promotion started, so none was backed up; the rollback does not touch the config database."
+                $dbState = Get-RecoveryPathState -Path $prodDbBackup
+                if ($dbState -eq 'is there') {
+                    "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $prodDbBackup should you decide to restore it by hand - stop BOTH app pools first."
+                } else {
+                    "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). Its verified pre-promotion backup was taken to $prodDbBackup, which $dbState."
+                }
             }
-            $rolledBack = $true
+            Write-Warn $dbNote
             Write-Ok "Rolled back prod binaries to pre-promotion state"
         }
     } else {
         Write-Warn "No backup available for automatic rollback. Restore manually."
-        if ($Apply) { $noBackupForRollback = $true }
+        $noBackupForRollback = $true
     }
 } finally {
     # A38. This must always run - but it must never be the thing that throws. An exception
@@ -652,19 +623,27 @@ if ($promotionFailed) {
     } elseif ($rolledBack) {
         "Promotion failed and was rolled back. Prod has been restored from backup."
     } else {
-        # A manual restore uses the rollback's own exclusions, so it neither puts older settings
-        # files back nor copies the database backup into the site folder.
-        $manualRestore = 'robocopy "{0}" "{1}" /MIR /XF appsettings*.json{2} /XD logs config' -f $backup, $prod, $(if (@($rollbackDbExclude).Count -gt 0) { ' ' + @($rollbackDbExclude)[0] } else { '' })
-        $howToRestore = if ($noBackupForRollback) {
+        # What a recovery by hand must and must not copy: what the rollback itself would have.
+        # Each file and folder named is checked as this is written; Get-RecoveryPathState never throws.
+        $howToRecover = if ($noBackupForRollback) {
             "There is no backup folder at $backup to restore prod's files from."
         } else {
-            "Restore prod's files by hand with: $manualRestore"
+            $dbNote = if (-not $prodDbBackup) {
+                ' (no config database backup was taken)'
+            } else {
+                $dbState = Get-RecoveryPathState -Path $prodDbBackup
+                " or the config database backup $prodDbBackup, which $(if ($dbState -eq 'is there') { 'is there' } else { "was taken and $dbState" })"
+            }
+            $settingsNote = if ($CopyAppSettings -and $settingsStepReached) {
+                "Copy its appsettings*.json files too: this run had begun to replace prod's settings with dev's."
+            } else {
+                "Do not copy its appsettings*.json files: this run did not change prod's, which may be newer."
+            }
+            "To put prod right by hand, copy the binaries from the backup folder $backup, which $(Get-RecoveryPathState -Path $backup), into $prod. Do not copy its logs or config folders$dbNote. $settingsNote"
         }
+        $why = if ($rollbackError) { ": $rollbackError" } else { '' }
         $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder; start it by hand once prod's files are right." } else { '' }
-        $settingsNote = ''
-        if ($settingsRestoreError) { $settingsNote += " $settingsRestoreError" }
-        if ($settingsMissingError) { $settingsNote += " $settingsMissingError" }
-        "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state. $howToRestore$leftStopped$settingsNote"
+        "Promotion failed and automatic rollback did not complete$why. Prod may be in an inconsistent state. $howToRecover$leftStopped"
     }
 
     # Both facts, not whichever threw last.

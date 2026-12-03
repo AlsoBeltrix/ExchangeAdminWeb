@@ -3156,14 +3156,46 @@ Describe 'tools/promote-dev-to-prod.ps1' {
         $rollbackBlock | Should -Not -BeNullOrEmpty
         $rollbackBlock | Should -Match "'/XD' 'logs' 'config'" `
             -Because 'the rollback mirror must leave config\ alone'
-        $rollbackBlock | Should -Match "'/XF' 'appsettings\*\.json'" `
-            -Because 'the rollback mirror must leave the settings files alone, as the forward mirror does'
-        $rollbackBlock | Should -Not -Match 'Copy-Item -LiteralPath \$verifiedDb' `
-            -Because 'rollback must not overwrite the config DB'
+        $rollbackBlock | Should -Match "if \(-not \(\`$CopyAppSettings -and \`$settingsStepReached\)\) \{ \`$rollbackExcludes \+= 'appsettings\*\.json' \}" `
+            -Because 'the rollback mirror leaves the settings files alone, as the forward mirror does, unless this run replaced them with dev''s'
+        $rollbackBlock | Should -Match 'if \(\$prodDbBackup\) \{ \$rollbackExcludes \+= \$prodDbBackup \}' `
+            -Because 'the database backup is excluded by the full path the backup helper returned'
+        $rollbackBlock | Should -Match "& robocopy \`$backup \`$prod '/MIR' @rollbackXf '/XD' 'logs' 'config'"
         $rollbackBlock | Should -Not -Match 'Test-SqliteConfigDbIntegrity' `
             -Because 'nothing is restored, so nothing is re-checked'
-        $rollbackBlock | Should -Match '(?s)if \(\$prodDbBackup\) \{\s*Write-Warn .*NOT restored by the rollback.*\$prodDbBackup' `
+        $rollbackBlock | Should -Match 'NOT restored by the rollback.*A verified pre-promotion backup is at \$prodDbBackup' `
             -Because 'the operator must be told where the verified backup is - the path the backup helper returned'
+    }
+
+    It 'never writes any database backup, or anything else, onto the live config database' {
+        # The live database is shared with dev: nothing in the promotion may copy, move or write a file
+        # onto it. Every command and method call that names $prodConfigDbPath as an argument (not in
+        # a message) is one of the read-only uses below, and nothing names a database backup as a
+        # source of a copy or move.
+        $readOnly = @('Resolve-ConfigDbPath', 'Test-IsSqliteConfigDbPresent', 'Backup-SqliteConfigDb')
+        $uses = @($s.Ast.FindAll({
+                    param($n)
+                    $n -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $n.VariablePath.UserPath -eq 'prodConfigDbPath' -and
+                    -not ($n.Parent -is [System.Management.Automation.Language.ExpandableStringExpressionAst])
+                }, $true))
+        $uses.Count | Should -BeGreaterThan 0
+        foreach ($use in $uses) {
+            $parent = $use.Parent
+            if ($parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $parent.Left -eq $use) { continue }
+            $parent | Should -BeOfType ([System.Management.Automation.Language.CommandAst]) -Because "only a command may name the live database: $($parent.Extent.Text)"
+            $parent.GetCommandName() | Should -BeIn $readOnly -Because "only a read-only command may name the live database: $($parent.Extent.Text)"
+            if ($parent.GetCommandName() -eq 'Backup-SqliteConfigDb') {
+                $i = [array]::IndexOf(@($parent.CommandElements), $use)
+                @($parent.CommandElements)[$i - 1].Extent.Text | Should -BeExactly '-DbPath' -Because 'the live database is the backup''s source, never its destination'
+            }
+        }
+        $copies = @($s.Ast.FindAll({
+                    param($n)
+                    ($n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -match '^(Copy-Item|Move-Item|Copy-SqliteDbFile|Copy-SqliteConfigDb|Set-Content|Out-File)$') -or
+                    ($n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $n.Member.Extent.Text -match '^(Copy|Move|Replace|WriteAllBytes|WriteAllText)$')
+                }, $true) | Where-Object { $_.Extent.Text -match '\$prodDbBackup|exchangeadmin\.[^\s]*\.db' })
+        $copies | Should -BeNullOrEmpty -Because 'a database backup is never copied or moved anywhere by the promotion'
     }
 
     It 'keeps every remaining step behind the -Apply gate (plan mode prints, never acts)' {
