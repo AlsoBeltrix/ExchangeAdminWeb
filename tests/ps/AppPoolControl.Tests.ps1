@@ -2146,8 +2146,8 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             $ProdPathBase = '/Prod'; $ProdPublicBaseUrl = $null; $timestamp = '20261109'
             $prodConfigDbPath = 'D:\shared\exchangeadmin.db'; $planIisUnavailable = $null
             # Set by the script before the lifted region starts; supplied here, as the script would.
-            $prodDbBackup = $null; $rollbackDbExclude = @()
-            $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $timestamp, $prodConfigDbPath, $planIisUnavailable, $backupRootResolved, $prodDbBackup, $rollbackDbExclude
+            $prodDbBackup = $null; $rollbackDbExclude = @(); $settingsFileAtStart = $false
+            $null = $Apply, $ProdAppPoolName, $CopyAppSettings, $prodAppSettings, $devAppSettings, $ProdPathBase, $ProdPublicBaseUrl, $timestamp, $prodConfigDbPath, $planIisUnavailable, $backupRootResolved, $prodDbBackup, $rollbackDbExclude, $settingsFileAtStart
             $thrown = $null
             try { . $script:S38Region 6>$null } catch { $thrown = $_.Exception.Message }
             [pscustomobject]@{ Events = ($script:S38Events -join ','); Thrown = $thrown }
@@ -2329,6 +2329,8 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
             Set-Item -Path function:Start-AppPoolChecked -Value { $script:TEvents.Add('start') }
 
             $script:TVanish = $SettingsVanish
+            # Recorded by the script's preflight, before the lifted region.
+            $settingsFileAtStart = -not $NoProdSettings; $null = $settingsFileAtStart
             $script:TAfterMirror = $null; $script:TBeforeFailure = $null
             $script:settingsWriteAttempted = $false
             $Apply = $true; $ProdAppPoolName = 'Prod'
@@ -2408,6 +2410,18 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $body = @($copyIf.Clauses[0].Item2.Statements)
         $body[0].Extent.Text | Should -BeExactly 'if ($Apply) { $script:settingsWriteAttempted = $true }'
         $body[1].Extent.Text | Should -Match '^Copy-FileChecked -Source \$devAppSettings -Destination \$prodAppSettings'
+    }
+
+    It 'a settings file that was there at the start and is gone at the end of the rollback leaves it incomplete and the pool stopped' {
+        $r = Invoke-TPromotion -Mirror 'fails' -SettingsVanish $true
+        $r.SettingsPresent | Should -BeFalse
+        $r.Binary | Should -BeExactly 'old build'
+        $r.Events | Should -BeExactly 'stop,mirror,rollback' -Because 'prod would start with no settings file'
+        $expected = "Prod's appsettings.json, $($r.ProdSettings), was a file when this promotion started and is not one now. The backup's copy, $(Join-Path $r.Backup 'appsettings.json'), is from before the promotion and may be older than the last edit to it."
+        $r.Output | Should -Match ([regex]::Escape("X  $expected"))
+        $r.Thrown | Should -Match ([regex]::Escape($expected))
+        $r.Thrown | Should -Match 'automatic rollback did not complete'
+        $r.Output | Should -Not -Match 'Rolled back prod binaries'
     }
 
     It '(i) -CopyAppSettings: dev''s file is copied over prod''s, the step then fails, and prod''s file is byte for byte as it was' {

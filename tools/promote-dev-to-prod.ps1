@@ -421,6 +421,8 @@ if ($Apply) {
 
 $devAppSettings = Join-Path $dev "appsettings.json"
 $prodAppSettings = Join-Path $prod "appsettings.json"
+# A rollback is not complete if this file was here at the start and is not a file at its end.
+$settingsFileAtStart = Test-Path -LiteralPath $prodAppSettings -PathType Leaf
 if (-not (Test-Path -LiteralPath $devAppSettings -PathType Leaf)) { throw "Dev appsettings.json not found: $devAppSettings" }
 if (-not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf) -and -not $CopyAppSettings) {
     throw "Prod appsettings.json not found. Use -CopyAppSettings only if dev appsettings is intended for prod after PathBase patching."
@@ -490,8 +492,9 @@ $mirrorStarted = $false
 $script:settingsWriteAttempted = $false
 $settingsExistedBeforeStep = $false
 $settingsBytesBeforeStep = $null
-# Set when putting the file back failed, for the verdict.
+# Set when putting the file back failed, or when it is missing at the end of a rollback, for the verdict.
 $settingsRestoreError = $null
+$settingsMissingError = $null
 $promotionError = $null
 try {
     Stop-AppPoolChecked -Name $ProdAppPoolName -ConfigDir (Join-Path $prod "config") -AppPath $dev -PublishPath $prod -PlanIisUnavailable $planIisUnavailable
@@ -593,7 +596,16 @@ try {
             }
         }
 
-        if ($binariesRestored -and $settingsRestored) {
+        if ($settingsFileAtStart -and -not (Test-Path -LiteralPath $prodAppSettings -PathType Leaf)) {
+            $backupSettings = Join-Path $backup 'appsettings.json'
+            $settingsMissingError = "Prod's appsettings.json, $prodAppSettings, was a file when this promotion started and is not one now."
+            if (Test-Path -LiteralPath $backupSettings -PathType Leaf) {
+                $settingsMissingError += " The backup's copy, $backupSettings, is from before the promotion and may be older than the last edit to it."
+            }
+            Write-Host "  X  $settingsMissingError" -ForegroundColor Red
+        }
+
+        if ($binariesRestored -and $settingsRestored -and -not $settingsMissingError) {
             # The path the backup helper returned, or nothing when there was no database to back up.
             if ($prodDbBackup) {
                 Write-Warn "The config database ($prodConfigDbPath) was not changed by this promotion and is NOT restored by the rollback (it is shared with dev). A verified pre-promotion backup is at $prodDbBackup should you decide to restore it by hand - stop BOTH app pools first."
@@ -631,7 +643,9 @@ if ($promotionFailed) {
         "Promotion failed and was rolled back. Prod has been restored from backup."
     } else {
         $leftStopped = if ($Apply -and $script:prodStopRequested) { " Prod's app pool '$ProdAppPoolName' was deliberately LEFT STOPPED so it does not serve a part-restored folder: restore prod's files from $backup, then start the pool by hand." } else { '' }
-        $settingsNote = if ($settingsRestoreError) { " $settingsRestoreError" } else { '' }
+        $settingsNote = ''
+        if ($settingsRestoreError) { $settingsNote += " $settingsRestoreError" }
+        if ($settingsMissingError) { $settingsNote += " $settingsMissingError" }
         "Promotion failed and automatic rollback did not complete. Prod may be in an inconsistent state - restore manually from $backup.$leftStopped$settingsNote"
     }
 
