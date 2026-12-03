@@ -2144,3 +2144,8 @@ Supervisor-gated at 48acef5a (12849 xUnit), MERGED 42bad12a, app 2.37.68, Confer
 Codex pass (spend rule): recorded UNREVIEWED, not clean. Found by the repair in two other modules and queued:
 a job submitted on a snapshot that holds none of the operator's groups (Message Analysis, Migration's report
 export).
+
+OUTCOME, session check slice 3 review, findings 1, 2, 3, 7, 9, 10 (2026-12-02): repaired, one commit each, none
+disputed. Gates on the merged tree at 88a028f3 (12864 xUnit), MERGED 82ed5c05, app 2.37.69. No further Codex
+pass (spend rule): recorded UNREVIEWED, not clean. Findings 4, 5, 6 and 8 wait on the owner's decision about
+what a tab does after a check that could not be made (`.agents/state.md`, "OPEN OWNER DECISION").
