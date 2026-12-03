@@ -1091,8 +1091,10 @@ try {
                 '/XD', 'logs', 'config',
                 '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
             )
+            # Only 0 to 7 are robocopy's success codes. A robocopy that crashed can come back with a
+            # negative code, which is a failure too.
             & robocopy @robocopyArgs
-            if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE, so $PublishPath may now hold a mix of the old and new builds. App pool $AppPoolName was deliberately LEFT STOPPED: starting it would serve that mix. The mirror does not touch the config database ($(if ($dbBackup) { "verified pre-deploy backup: $dbBackup" } else { 'no pre-deploy backup was taken: there was no database yet' })). The staging publish $StagingPath is removed when this script exits, so fix the cause and re-run this deploy from $ProjectRoot; it publishes afresh and starts the pool." }
+            if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE, so $PublishPath may now hold a mix of the old and new builds. App pool $AppPoolName was deliberately LEFT STOPPED: starting it would serve that mix. The mirror does not touch the config database ($(if ($dbBackup) { "verified pre-deploy backup: $dbBackup" } else { 'no pre-deploy backup was taken: there was no database yet' })). The staging publish $StagingPath is removed when this script exits, so fix the cause and re-run this deploy from $ProjectRoot; it publishes afresh and starts the pool." }
             $mirrorSucceeded = $true
             Write-Success "Files deployed"
 
@@ -1439,8 +1441,10 @@ try {
                 '/XD', 'logs', 'config',
                 '/NFL', '/NDL', '/NJH', '/NJS', '/R:2', '/W:1'
             )
+            # Only 0 to 7 are robocopy's success codes. A robocopy that crashed can come back with a
+            # negative code, which is a failure too.
             & robocopy @robocopyArgs
-            if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE, so $PublishPath may now hold a mix of the old and new builds. App pool $AppPoolName was deliberately LEFT STOPPED: starting it would serve that mix. The mirror does not touch the config database ($(if ($dbBackup) { "verified pre-deploy backup: $dbBackup" } else { 'no pre-deploy backup was taken: there was no database yet' })). The staging publish $StagingPath is removed when this script exits, so fix the cause and re-run this deploy from $ProjectRoot; it publishes afresh and starts the pool." }
+            if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE, so $PublishPath may now hold a mix of the old and new builds. App pool $AppPoolName was deliberately LEFT STOPPED: starting it would serve that mix. The mirror does not touch the config database ($(if ($dbBackup) { "verified pre-deploy backup: $dbBackup" } else { 'no pre-deploy backup was taken: there was no database yet' })). The staging publish $StagingPath is removed when this script exits, so fix the cause and re-run this deploy from $ProjectRoot; it publishes afresh and starts the pool." }
             $mirrorSucceeded = $true
             Write-Success "Files deployed"
 

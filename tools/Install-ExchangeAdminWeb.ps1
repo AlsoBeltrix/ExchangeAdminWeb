@@ -422,7 +422,9 @@ function Invoke-RobocopyChecked {
     Write-Step $Description
     & robocopy @Arguments
     $exitCode = $LASTEXITCODE
-    if ($exitCode -ge 8) {
+    # Only 0 to 7 are robocopy's success codes. A robocopy that crashed can come back with a
+    # negative code, which is a failure too.
+    if ($exitCode -lt 0 -or $exitCode -ge 8) {
         Write-Fail "robocopy failed with exit code $exitCode during: $Description"
     }
     Write-Ok "$Description completed (robocopy exit $exitCode)"

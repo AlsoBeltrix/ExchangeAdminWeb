@@ -2117,10 +2117,11 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         }
 
         function Invoke-S38Promotion {
-            param([string]$Stop, [bool]$MirrorFails = $false)
+            param([string]$Stop, [bool]$MirrorFails = $false, [int]$RollbackExit = 1)
             $script:S38Events = New-Object System.Collections.Generic.List[string]
             $script:S38StopMode = $Stop
             $script:S38MirrorFails = $MirrorFails
+            $script:S38RollbackExit = $RollbackExit
             # Stand-ins, set as function items: the stop step, the copies and the start.
             Set-Item -Path function:Stop-AppPoolChecked -Value {
                 switch ($script:S38StopMode) {
@@ -2133,7 +2134,7 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             Set-Item -Path function:Copy-FileChecked -Value { $script:S38Events.Add('copy settings') }
             Set-Item -Path function:Set-AppsettingsPathBase -Value { $script:S38Events.Add('pathbase') }
             Set-Item -Path function:Start-AppPoolChecked -Value { $script:S38Events.Add('start') }
-            Set-Item -Path function:robocopy -Value { $script:S38Events.Add('rollback'); $global:LASTEXITCODE = 1 }
+            Set-Item -Path function:robocopy -Value { $script:S38Events.Add('rollback'); $global:LASTEXITCODE = $script:S38RollbackExit }
 
             $Apply = $true; $ProdAppPoolName = 'Prod'; $CopyAppSettings = $false
             $dev = Join-Path $TestDrive 'dev'; $prod = Join-Path $TestDrive 'prod'
@@ -2167,6 +2168,20 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true
         $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
         $r.Thrown | Should -Match 'rolled back'
+    }
+
+    It 'a rollback robocopy that exits outside 0 to 7 - a crash''s negative code included - is not called a rollback' {
+        # Only 0 to 7 are robocopy's success codes; -1073741819 is what a crashed robocopy can return.
+        foreach ($exit in -1073741819, 8, 16) {
+            $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit $exit
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start'
+            $r.Thrown | Should -Match 'automatic rollback did not complete' -Because "a rollback that exited $exit did not restore prod"
+            $r.Thrown | Should -Not -Match 'restored from backup'
+        }
+        foreach ($exit in 0, 1, 3, 7) {
+            $r = Invoke-S38Promotion -Stop 'ok' -MirrorFails $true -RollbackExit $exit
+            $r.Thrown | Should -Match 'failed and was rolled back' -Because "exit $exit is a robocopy success"
+        }
     }
 
     It 'a promotion that succeeds restarts prod and throws nothing' {

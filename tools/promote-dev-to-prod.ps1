@@ -136,7 +136,9 @@ function Invoke-RobocopyChecked {
     Write-Step $Description
     & robocopy @RobocopyArgs
     $exit = $LASTEXITCODE
-    if ($exit -ge 8) {
+    # Only 0 to 7 are robocopy's success codes. A robocopy that crashed can come back with a
+    # negative code, which is a failure too.
+    if ($exit -lt 0 -or $exit -ge 8) {
         throw "robocopy failed with exit code $exit during: $Description"
     }
 
@@ -515,7 +517,8 @@ try {
             # the publish folder) was never changed by this promotion. Restoring the verified DB
             # backup would roll back dev's live data too, so it is a deliberate manual act.
             & robocopy $backup $prod '/MIR' '/XD' 'logs' 'config' '/NFL' '/NDL' '/NJH' '/NJS' '/R:2' '/W:1'
-            if ($LASTEXITCODE -ge 8) {
+            # As in Invoke-RobocopyChecked: only 0 to 7 are success; a negative code is a crash.
+            if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -ge 8) {
                 Write-Host "  X  Rollback robocopy failed with exit code $LASTEXITCODE - prod may be in an inconsistent state" -ForegroundColor Red
             } else {
                 $verifiedDb = Join-Path $backup "exchangeadmin.${timestamp}.db"
