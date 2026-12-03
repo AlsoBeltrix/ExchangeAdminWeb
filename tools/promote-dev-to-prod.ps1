@@ -28,11 +28,13 @@ Import-Module (Join-Path $PSScriptRoot 'JobStateWarning.psm1') -Force
 # aud-a38c: Assert-AppPoolServesPath - and a stopped pool is not necessarily the one serving prod.
 Import-Module (Join-Path $PSScriptRoot 'AppPoolControl.psm1') -Force
 
-function Write-Step { param([string]$Message) Write-Host ">>> $Message" -ForegroundColor Cyan }
-function Write-Ok { param([string]$Message) Write-Host " OK  $Message" -ForegroundColor Green }
-function Write-Warn { param([string]$Message) Write-Host "  !  $Message" -ForegroundColor Yellow }
-function Write-Plan { param([string]$Message) Write-Host "DRY  $Message" -ForegroundColor DarkGray }
-function Write-Fail { param([string]$Message) Write-Host "  X  $Message" -ForegroundColor Red; throw $Message }
+# Console output is best-effort: a host that cannot be written to must not skip the step after a
+# message (the start of prod's pool among them) or replace the error a run ends with.
+function Write-Step { param([string]$Message) try { Write-Host ">>> $Message" -ForegroundColor Cyan } catch { $null = $_ } }
+function Write-Ok { param([string]$Message) try { Write-Host " OK  $Message" -ForegroundColor Green } catch { $null = $_ } }
+function Write-Warn { param([string]$Message) try { Write-Host "  !  $Message" -ForegroundColor Yellow } catch { $null = $_ } }
+function Write-Plan { param([string]$Message) try { Write-Host "DRY  $Message" -ForegroundColor DarkGray } catch { $null = $_ } }
+function Write-Fail { param([string]$Message) try { Write-Host "  X  $Message" -ForegroundColor Red } catch { $null = $_ }; throw $Message }
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -535,9 +537,11 @@ try {
 } catch {
     $promotionFailed = $true
     $promotionError = $_.Exception.Message
-    Write-Host ""
-    Write-Host "  X  Promotion FAILED: $_" -ForegroundColor Red
-    Write-Host ""
+    try {
+        Write-Host ""
+        Write-Host "  X  Promotion FAILED: $_" -ForegroundColor Red
+        Write-Host ""
+    } catch { $null = $_ }
 
     if (-not $mirrorStarted) {
         # aud-a38b: refused at the stop or before it. Nothing was mirrored, so there is nothing to roll
@@ -579,7 +583,7 @@ try {
             }
         } catch {
             $rollbackError = $_.Exception.Message
-            Write-Host "  X  Rollback did not complete: $rollbackError" -ForegroundColor Red
+            try { Write-Host "  X  Rollback did not complete: $rollbackError" -ForegroundColor Red } catch { $null = $_ }
         }
 
         if ($rolledBack) {
@@ -611,7 +615,7 @@ try {
         if (-not $Apply -or $script:prodStopRequested) { Start-AppPoolChecked -Name $ProdAppPoolName }
     } catch {
         $poolStartError = $_.Exception.Message
-        Write-Host "  X  Prod app pool did not start: $poolStartError" -ForegroundColor Red
+        try { Write-Host "  X  Prod app pool did not start: $poolStartError" -ForegroundColor Red } catch { $null = $_ }
     }
 }
 

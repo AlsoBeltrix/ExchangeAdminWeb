@@ -2118,6 +2118,9 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         # The script's own Invoke-RobocopyChecked, for the run in which robocopy cannot be launched.
         $realRobocopy = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-RobocopyChecked' }, $true)
         $script:S38RealRobocopyChecked = $realRobocopy.Body.GetScriptBlock()
+        # The script's own Start-AppPoolChecked, for the runs that stand in only the IIS start below it.
+        $realStart = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-AppPoolChecked' }, $true)
+        $script:S38RealStartChecked = $realStart.Body.GetScriptBlock()
 
         function Invoke-S38Promotion {
             param(
@@ -2134,7 +2137,11 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
                 # the script's own Invoke-RobocopyChecked runs the mirror.
                 [bool]$RobocopyUnlaunchable = $false,
                 # The start is asked for and fails.
-                [bool]$StartFails = $false
+                [bool]$StartFails = $false,
+                # The script's own Start-AppPoolChecked runs; only Start-AppPoolVerified is stood in.
+                [bool]$RealStart = $false,
+                # Every write to the host throws.
+                [bool]$HostThrows = $false
             )
             $script:S38StartFails = $StartFails
             $script:S38Events = New-Object System.Collections.Generic.List[string]
@@ -2160,7 +2167,13 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
             }
             Set-Item -Path function:Copy-FileChecked -Value { $script:S38Events.Add('copy settings') }
             Set-Item -Path function:Set-AppsettingsPathBase -Value { $script:S38Events.Add('pathbase'); if ($script:S38SettingsStepFails) { throw 'the settings step failed after it had begun' } }
-            Set-Item -Path function:Start-AppPoolChecked -Value { $script:S38Events.Add('start'); if ($script:S38StartFails) { throw 'rapid-fail protection' } }
+            if ($RealStart) {
+                Set-Item -Path function:Start-AppPoolChecked -Value $script:S38RealStartChecked
+                Set-Item -Path function:Start-AppPoolVerified -Value { $script:S38Events.Add('start'); if ($script:S38StartFails) { throw 'rapid-fail protection' }; 'Started' }
+            } else {
+                Set-Item -Path function:Start-AppPoolChecked -Value { $script:S38Events.Add('start'); if ($script:S38StartFails) { throw 'rapid-fail protection' } }
+            }
+            if ($HostThrows) { Set-Item -Path function:Write-Host -Value { throw 'the host cannot be written to' } }
             Set-Item -Path function:robocopy -Value {
                 $script:S38Events.Add('rollback')
                 if ($script:S38RollbackThrows) { throw 'the rollback robocopy could not run' }
@@ -2258,6 +2271,16 @@ Describe 'sweep item 38: every failure of the promotion after the stop is asked 
         $r.Events | Should -BeExactly 'stop,start' -Because 'neither robocopy ran, and the pool the run stopped is started'
         $r.Thrown | Should -Match 'automatic rollback did not complete: .*no such folder\\robocopy\.exe' -Because 'the rollback''s own launch failure is the reason given'
         $r.Thrown | Should -Match ([regex]::Escape("Prod's app pool 'Prod' was started again"))
+    }
+
+    It 'a host that cannot be written to neither skips the start nor changes the verdict' {
+        foreach ($case in @{ MirrorFails = $true; RollbackExit = 8 }, @{ MirrorFails = $true; RollbackExit = 1 }, @{ MirrorFails = $true; RollbackExit = 8; StartFails = $true }) {
+            $quiet = Invoke-S38Promotion -Stop 'ok' -RealStart $true @case
+            $r = Invoke-S38Promotion -Stop 'ok' -RealStart $true -HostThrows $true @case
+            $r.Events | Should -BeExactly 'stop,mirror,rollback,start' -Because 'a banner that cannot be written must not skip the IIS start request'
+            $r.Thrown | Should -Not -BeNullOrEmpty
+            $r.Thrown | Should -BeExactly $quiet.Thrown -Because 'the run ends with the same verdict whether or not the host can be written to'
+        }
     }
 
     It 'a start that fails after an incomplete rollback is reported with its error, and the pool is not said started' {
