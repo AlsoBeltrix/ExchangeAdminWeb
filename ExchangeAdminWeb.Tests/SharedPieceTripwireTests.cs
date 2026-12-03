@@ -154,7 +154,7 @@ public sealed class SharedPieceTripwireTests
         AssertNoCopy(
             new Regex(@"""refusedAt"""),
             "a refusal's audit fields written by hand (the \"refusedAt\" key)",
-            "SelfGrantRefusalRecord.RefusalExtra(step) (Services/SelfGrantRefusalRecord.cs)",
+            "SelfGrantRefusalRecord.RefusalExtra(step), added to a row's own fields with SelfGrantRefusalRecord.WithRefusalFields (Services/SelfGrantRefusalRecord.cs)",
             homes: ["Services/SelfGrantRefusalRecord.cs"],
             allowed:
             [
