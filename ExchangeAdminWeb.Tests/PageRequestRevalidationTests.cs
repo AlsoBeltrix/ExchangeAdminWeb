@@ -1606,10 +1606,10 @@ public class PageRequestRevalidationTests
         using var provider = h.Provider(new CircuitRevocation());
         Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
 
-        // The early read then answers with what the directory said before the removal. It confirms its
-        // own request, but it must not displace the later answer.
+        // The early read then answers with what the directory said before the removal. It must not displace
+        // the later answer, and its own request is decided on the later answer too, not on the older one.
         slow.SetResult(Membership(enabled: true, SectionGroupSid, DomainUsersSid));
-        Assert.True((await early).IsConfirmed);
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, (await early).RefusalReason);
 
         // So the next page request is not confirmed by the stale answer: the later one would refuse, so
         // the request reads again, and is refused.

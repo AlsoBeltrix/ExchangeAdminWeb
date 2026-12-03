@@ -140,16 +140,7 @@ public sealed class AuthorizationGroupInventory
             if (string.IsNullOrWhiteSpace(value))
                 continue;
 
-            if (SectionAccessGroupIdentity.IsUsableGroupSid(value))
-            {
-                usable.Add(value);
-                continue;
-            }
-
-            var sid = value.TrimStart().StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
-                ? CanonicalSid(value.Trim())
-                : _directory.TranslateGroupName(value);
-
+            var sid = SidOfStaticGroup(value);
             if (sid is null)
                 continue;
 
@@ -160,6 +151,21 @@ public sealed class AuthorizationGroupInventory
         }
 
         return (usable, unrevalidatable);
+    }
+
+    /// <summary>
+    /// The SID one value of a static list grants through: a usable SID value as it is, any other SID value in canonical form,
+    /// a name translated the way <c>IsInRole</c> translates it. Null when it maps to nothing.
+    /// </summary>
+    /// <exception cref="DirectoryUnavailableException">The name could not be translated.</exception>
+    internal string? SidOfStaticGroup(string value)
+    {
+        if (SectionAccessGroupIdentity.IsUsableGroupSid(value))
+            return value;
+
+        return value.TrimStart().StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
+            ? CanonicalSid(value.Trim())
+            : _directory.TranslateGroupName(value);
     }
 
     private static string? CanonicalSid(string value)

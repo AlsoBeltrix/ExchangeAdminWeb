@@ -2237,6 +2237,119 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   built from this module's own list. A THIRD Opus agent (`brief-d2d3.md`) is doing the last group: a lost reply
   on the Room Finder apply's five Exchange Online sends read as "not confirmed", and the assessment of the
   module's own controller rediscovery. Merge, then its one review (general and narrow), after that hand-back.
+  (db) EMERGENCY DISABLE's REVIEW RETURNED AND TRIAGED (no CRITICAL; general 5 HIGH / 5 MEDIUM / 2 LOW, write
+  pass 4 HIGH / 4 MEDIUM, mostly the same defects; verbatim `.agents/review/recheck-2e-codex-2026-12-02.md`,
+  triage in `reviewer-comparison.md`). MASTER 2.37.63 CARRIES THESE DEFECTS UNTIL THE REPAIR MERGES - do not
+  treat Emergency Disable 1.9.1 as ready for the dev deployment before it does. The worst: a directory write is
+  named by the account's distinguished name and sent after the awaited ask, so an account renamed during the ask
+  with its name reused is written in the checked account's place; a moved account ends its step FAILED and the
+  run walks on; a refusal part-way can state what is owed wrongly (a sync already seen stopped; a cloud account
+  already disabled ending "not needed"; "the on-premises disable was NOT made" beside a disable that was).
+  REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2e-repairs`, worktree `d2er`, `brief-d2e-repairs.md`,
+  twelve items. DECLINED (fifth time): the hop between the ask's answer and the queued worker. QUEUED, older
+  than the range: the begun row's audit write is not checked; a locator failure still permits writes not pinned
+  to a controller. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
+  (dc) SESSION CHECK SLICE 2's REVIEW, THE PAGES (review 6 and 7) MERGED ccd4d6ae (app 2.37.64 at a6f3486c;
+  Migration 1.27.24, Mailbox Permissions 1.9.8, Calendar Permissions 1.5.8, Out of Office 1.2.6, Recipient
+  Lookup 1.8.4, Message Analysis 1.9.3). The agent's gate stands (it merged master c8b16f06 and master's code
+  did not move after): build 17 warnings; 12690 xUnit = 12676 + 14; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. One pattern on every repaired page: a flag raised only when the page's own check
+  SUCCEEDED, the markup returning while it is false, each read or write handler returning at once while it is
+  false. Bulk Jobs: a separate `authorized` flag; a refusal shows the page's existing sentence and nothing reads
+  a job. SWEEP OF ALL 36 PAGES: 19 guarded already; 7 repaired; Delegation Report and Message Trace Reports
+  need nothing (each control asks the page's own policy before its read); Home, Access Denied, Error have no
+  policy check; Conference Rooms, Emergency Disable, Licensing Updates, Account Lockout and Module Config not
+  edited (other agents) - swept, nothing reachable before their verdict. About 25 existing test files changed
+  in set-up only (they start from a page whose check passed); no assertion changed. LEFT FOR SLICE 3: Bulk
+  Jobs says "...has been removed. Reload the page." to someone refused at page open or when the directory could
+  not be read (review 8 - the notice); the comment "GroupAuthorizationHandler is synchronous end to end" on
+  the guarded pages is stale since slice 2. No review pass (repair): UNREVIEWED, not clean.
+  (dd) RE-CHECK BATCH 2, FAMILY D, CONFERENCE ROOMS MERGED ed7aa620 (Conference Rooms 2.22.4; no base bump -
+  no app-wide code changed; app stays 2.37.64). Three Opus agents in turn. SUPERVISOR-GATED at d84abebf (master
+  a3c8c8a7 merged in): build 17 warnings; 12748 xUnit = 12690 + 58; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. The page's bool `ReauthorizeAsync` is gone: the shared permission, asked first
+  at all six controls and again as the last step before EACH write - Room Finder (`Set-Place`, the AD
+  City/State/Country, time zone, working hours, the room list create and add in Exchange Online or by
+  `Set-ADGroup`), Room Type (each write of its pooled run through `SendWrite`; a synced room's on-premises
+  mail tip and tag), both CSV submits (asked as the last step before the enqueue; the job's owner and snapshot
+  from the account that ask read; an unreadable read queues nothing). A refusal part-way is the module's
+  partial with a separate "not attempted" list. Cancel established NOT a defect (the page cancels only a job
+  the server listed for this module). The protection exemption is untouched (`TargetProtection.NotAPrincipal`).
+  LAST GROUP: a reply lost on the Room Finder apply's five Exchange Online sends is its own step outcome ("Not
+  confirmed", an amber "?", `Undetermined`, the outcome-unknown mail), nothing after it is sent; `Set-Place`
+  and the time zone are read back once with reads the flow already had. VISIBLE CHANGES: (1) Exchange's real
+  "already a member" answer on a list that read again does NOT hold the room was "adding the room to its room
+  list failed" and is now "whether the room was added ... is not known ... Check the room in Exchange Online
+  before re-running" - the shared rule's reading (an error that names the objects otherwise than the command
+  sent them decides nothing); with the list holding the room it is still "Already in '<list>'", done. (2) A
+  queued job's row whose Exchange Online reply is lost is now counted partial with "Outcome unknown", not
+  failed (the job calls the same service method). LEFT, with reasons: the module's own controller locate (its
+  retry forces a rediscovery the shared one has no option for; its error wording differs) and its private
+  exception walk (the shared one follows every child of an aggregate, which could newly match a refusal).
+  STILL READS A LOST REPLY AS FAILED: the on-premises `Set-ADGroup` room-list add. REVIEW RUNNING: Codex
+  general pass and narrow write pass on a3c8c8a7..ed7aa620. OWNER'S DEV CHECKS: a Room Type apply refused
+  mid-run (the step list and banner); a CSV submit's job is owned by the clicking account and the runner takes
+  it; Exchange Online's real error text for a room list name in use and a member already present; that
+  `Get-Place` returns Capacity and Floor in a form equal to what was sent (else "not confirmed" where done);
+  the amber "?" step line.
+  (de) SESSION CHECK SLICE 2's REVIEW, THE SHARED CODE MERGED 193f0501 (app 2.37.65 at c8984c0e; no module
+  version). SUPERVISOR-GATED at d83e084c, ONE COMBINED GATE with Conference Rooms' branch (master a3c8c8a7 +
+  d2d + these repairs): build 17 warnings; 12772 xUnit = 12748 + 24; format; diff-check; ASCII; merged tree
+  identical outside `.agents`. All eight items, one commit each: (1) an admin policy is granted only when the
+  directory's answer holds a SID of THAT policy's list (`OperatorAccessCheck.CheckPolicyAsync`; a list name
+  that cannot be translated is "could not be read"); (2) one account per decision -
+  `OperatorAccessCheck.AccountSidOf(user)` reads the primary SID of `user.Identity` and is null when that
+  identity has none or two, or ANY other identity carries a primary SID, a group or a role claim; the handler
+  fails that as could-not-be-read, the shared re-check as `CouldNotBeMade` (no production path adds a second
+  identity: Negotiate only, no claims transformation); (3) a lookup's waiters are given the answer the store
+  holds (`LookupOutcome.Superseded`); (4) after a lookup that really waited, enablement and the section's
+  groups are read again (`DecideLocally`); (5) `AuthorizationStoreUnreadable.IsWhy` is true only when EVERY
+  failure is an unreadable one - a mixed failure is a denial; (6) inventory preparation at most two at a time
+  (`PreparationSlots`), not shared (the store has no change counter to prove a shared result fresh), a caller
+  without a slot Unverified at its own deadline - page requests share the two slots; (7) README scoped; (8)
+  `Authorization/ModuleAdminAccess.DecideAsync` - Module Config's two save sites and Verify take the delegated
+  grant only when the directory confirms one of THAT module's admin groups; refused and not-verifiable both
+  show the page's existing refusal words; the page-load use stays on the sign-in. EXISTING TESTS CHANGED:
+  `PageRequestRevalidationTests.AnAnswerFromAReadThatStartedEarlier_DoesNotReplaceALaterOne` asserted the very
+  behaviour review 3 reported (the older read's own request confirmed) and now asserts the refusal; one source
+  anchor and one constructor argument. NOT DONE: a FAILED lookup's waiters still get its failure, not a newer
+  stored answer. With this slice 2's review is repaired except review 10 (Mailbox Permissions' Send As alone
+  claims the write early - QUEUED as its own small repair) and the servicer grant on the directory's answer
+  (QUEUED). No review pass (repair): UNREVIEWED, not clean. OWNER'S DEV CHECK: sign-in and every page work as
+  before for an ordinary account (the one-account rule fails closed - if a real Windows principal carried a
+  second identity with group claims, every decision would read "could not be read").
+  (df) SESSION CHECK SLICE 3 STARTED: one Opus agent, branch `feat/session-check-on-action-3`, worktree `sca3`,
+  `brief-sca3.md` - the plan's section 10 slice 3 (5.6 in `CircuitRevocationGate`, the notice of 5.7, audit as
+  5.8); the timer is NOT touched. Its one review after the merge. Slice 4 does not start before the owner's dev
+  deployment has shown an untouched tab that is sent nothing starts no check.
+  (dg) CONFERENCE ROOMS' REVIEW RETURNED AND TRIAGED (no CRITICAL; general 3 HIGH / 7 MEDIUM / 1 LOW, write
+  pass 2 HIGH / 4 MEDIUM / 1 LOW, mostly the same defects; verbatim
+  `.agents/review/recheck-2d-codex-2026-12-02.md`, triage in `reviewer-comparison.md`). MASTER CARRIES THESE
+  UNTIL THE REPAIR MERGES - Conference Rooms 2.22.4 is not ready for the dev deployment before it does. The
+  worst: a Room Type apply refused part-way can record "no mutation attempted" and send no notice after a
+  calendar-permission removal command had gone out; a room-list add whose reply was lost can be filed failed
+  with advice to change AD attributes; a partial message can say City/State/Country "were set" when none were
+  sent. REPAIR DISPATCHED: one Opus agent, branch `fix/recheck-2d-repairs`, worktree `d2dr`,
+  `brief-d2d-repairs.md`, twelve items. No further Codex pass on the repair (spend rule): UNREVIEWED, not clean.
+  (dh) RE-CHECK BATCH 2, FAMILY H STARTED - the last family: the admin pages (Admin Settings, Module Config,
+  Exchange Online Config; the Verify actions; the pool drain). One Opus agent, branch
+  `fix/recheck-before-write-2h`, worktree `d2h`, `brief-d2h.md`. Its one review (general; these are writes to
+  the app's own stores, so no narrow directory pass) after the merge. IN FLIGHT NOW, four agents: Emergency
+  Disable's repairs (`d2er`), Conference Rooms' repairs (`d2dr`), session check slice 3 (`sca3`), family H
+  (`d2h`).
+  (di) FAMILY H, FIRST HAND-BACK (branch tip 97d10432, NOT merged): Exchange Online Config (3f0e4c92) and Admin
+  Settings' saves (b416ca84) brought to the rule - the first ask through the shared permission
+  (`.Requiring("AdminSettings", "Authorization check failed.")`), every write through `SendOnPoolAsync` with its
+  payload built first, the pool drain and the two Secret ID writes each with their own ask (a refusal after the
+  first write says what was saved and what was not), refusals recorded through a new overload of
+  `SettingsSaveAudit.LogSettingsSaveRefused`. Its gates green at 12815, but ITS COUNT DOES NOT RECONCILE BY 2
+  (it counted 45 added over master's 12772) - the next agent establishes exactly what was added, changed and
+  removed before anything else. A SECOND Opus agent (`brief-d2h2.md`) has Module Config's five saves, the three
+  Verify services and README. SUPERVISOR'S DECISION: one ADDITIVE member in `Services/AuthorizationRecheck.cs`,
+  `WritePermission.RequiringEither` (the policy OR an alternative - Module Config's delegated grant; any part
+  unreadable without the other granting is "could not be made"), with its own tests; no existing member
+  changed. Also found: Admin Settings' Verify Replace runs a directory lookup before any authorization check -
+  in the second agent's list.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2303,7 +2416,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.63). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.65). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the

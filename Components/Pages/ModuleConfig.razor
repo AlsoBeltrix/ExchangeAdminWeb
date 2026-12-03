@@ -5,6 +5,7 @@
 @rendermode InteractiveServer
 @inject ModuleConfigService ModuleConfigSvc
 @inject ModuleAdminService ModuleAdmin
+@inject ExchangeAdminWeb.Authorization.ModuleAdminAccess ModuleAdminAccess
 @inject ModuleEnablementService Enablement
 @inject SectionAccessService SectionAccess
 @inject ExchangeAdminWeb.Services.IGroupGrantDirectory ADSearch
@@ -1581,7 +1582,8 @@
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var user = authState.User;
             var adminResult = await AuthorizationService.AuthorizeAsync(user, "AdminSettings");
-            if (!adminResult.Succeeded && !ModuleAdmin.IsModuleAdmin(moduleId, user))
+            // A module admin's grant authorises this write only where the directory agrees (ModuleAdminAccess).
+            if (!adminResult.Succeeded && await ModuleAdminAccess.DecideAsync(moduleId, user) != ExchangeAdminWeb.Authorization.AccessCheckOutcome.Confirmed)
             {
                 statusMessage = "You are not authorized to configure this module.";
                 statusIsError = true;
@@ -2961,7 +2963,7 @@
 
     private ModuleConfigVerifyScope? ConfigVerifyScope() => module is null ? null : new ModuleConfigVerifyScope(module.Id);
 
-    private ModuleConfigVerifyActions ConfigVerifyActions() => new(ModuleConfigSvc, ModuleAdmin, AuthorizationService, Audit, Logger);
+    private ModuleConfigVerifyActions ConfigVerifyActions() => new(ModuleConfigSvc, ModuleAdminAccess, AuthorizationService, Audit, Logger);
 
     private string ConfigVerifiedAt() => configVerifyReport?.LocalTime() ?? "";
 
@@ -3326,7 +3328,8 @@
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
             var user = authState.User;
             var adminResult = await AuthorizationService.AuthorizeAsync(user, "AdminSettings");
-            if (!adminResult.Succeeded && !ModuleAdmin.IsModuleAdmin(moduleId, user))
+            // A module admin's grant authorises this write only where the directory agrees (ModuleAdminAccess).
+            if (!adminResult.Succeeded && await ModuleAdminAccess.DecideAsync(moduleId, user) != ExchangeAdminWeb.Authorization.AccessCheckOutcome.Confirmed)
             {
                 const string unauthorized = "You are not authorized to save the attribute allowlist.";
                 if (Holds(started)) allowlistError = unauthorized;

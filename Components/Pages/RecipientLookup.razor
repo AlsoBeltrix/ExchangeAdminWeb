@@ -16,6 +16,13 @@
 
 <PageTitle>Recipient Lookup</PageTitle>
 
+@if (!authChecked)
+{
+    @* Nothing until the page's own check has succeeded: that check can wait for the directory, and a control drawn
+       before it answers could read Exchange for an operator it is about to refuse. *@
+    return;
+}
+
 <div class="container-fluid mt-4">
     <div class="alert alert-info py-2 mb-3"><small>All lookups are logged for audit purposes.</small></div>
     <h2>Recipient Lookup<ModuleVersion /></h2>
@@ -183,6 +190,9 @@
 @code {
     private string emailAddress = "";
     private bool isLoading = false;
+    // The page's own check SUCCEEDED. Raised last in OnInitializedAsync, never on a refusal; the lookup returns at once
+    // while it is false.
+    private bool authChecked;
     private RecipientInfoResult? result;
 
     // E7. The "Show all details" switch: off by default, kept across lookups, page state only.
@@ -210,6 +220,7 @@
         clientIpAddress = ClientInfo.IpAddress != "Unknown"
             ? ClientInfo.IpAddress
             : ClientInfo.GetIpForUser(currentUser);
+        authChecked = true;
     }
 
     // aud-a23e, the aud-a7e read: after the first interactive render, because JS interop does not exist before
@@ -367,6 +378,7 @@
 
     private async Task RunLookup()
     {
+        if (!authChecked) return;
         if (string.IsNullOrWhiteSpace(emailAddress)) return;
 
         isLoading = true;

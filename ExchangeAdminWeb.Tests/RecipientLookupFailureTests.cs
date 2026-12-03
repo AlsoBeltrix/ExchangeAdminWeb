@@ -159,6 +159,7 @@ public sealed class RecipientLookupFailureTests : IDisposable
     private Page LookupPage(RecipientLookupService service)
     {
         var page = new Page();
+        typeof(Page).GetField("authChecked", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, true); // the page past its own check
         Inject(page, "LookupService", service);
         Inject(page, "Audit", _exchange.Audit);
         Inject(page, "Progress", _progress);

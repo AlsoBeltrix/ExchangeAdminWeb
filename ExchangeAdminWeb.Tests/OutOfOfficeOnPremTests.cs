@@ -1046,6 +1046,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         SetField(page, "externalMessage", "Away (external)");
         SetField(page, "ticketNumber", Ticket);
         SetField(page, "tabIndex", 1);
+        SetField(page, "authChecked", true); // the page's own check passed when it opened; these tests drive what follows
         return (page, email, service);
     }
 

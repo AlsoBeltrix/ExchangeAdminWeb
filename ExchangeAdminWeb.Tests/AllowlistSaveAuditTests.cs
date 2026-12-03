@@ -370,7 +370,7 @@ public sealed class AllowlistSaveAuditTests : IDisposable
     {
         var code = PageSaveCode();
 
-        var check = code.IndexOf("ModuleAdmin.IsModuleAdmin(", StringComparison.Ordinal);
+        var check = code.IndexOf("ModuleAdminAccess.DecideAsync(", StringComparison.Ordinal);
         Assert.True(check >= 0, "the authorisation re-check is gone from SaveAllowlistAsync - this guard is stale");
         var refusalReturn = code.IndexOf("return;", check, StringComparison.Ordinal);
         Assert.True(refusalReturn > check, "the authorisation refusal no longer returns - this guard is stale");

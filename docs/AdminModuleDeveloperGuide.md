@@ -1027,7 +1027,13 @@ write standing and said, never "nothing was written"; its target as Calendar Per
 the cloud disable and the revoke - asked as its last step, with one more ask before the run goes on record; a refusal
 at the first write closes the run's begun row with its own closing row, nothing attempted and no notice, and one after
 a write ends the run as every run that wrote ends, the writes not sent shown not made with the cause; Sign out
-again's revoke asked the same way). Every other
+again's revoke asked the same way) and Conference
+Rooms (the page's first ask of every click, which is the only ask of a job's cancel and removal, nothing awaited between it and the write; the single-room Room Finder apply's Set-Place, City/State/Country,
+time zone, working hours and its room list's create and add (cloud or on-premises), and the single-room Room Type apply's every write - each Exchange Online write of its
+pooled run, a synced room's mail tip on-premises and its tag - each asked at its own command through `CommandRecheck`,
+its target `TargetProtection.NotAPrincipal`; and both CSV applies' job submission, asked through
+`AuthorizationRecheck.SendAsync` as the last step before the enqueue, the job's owner and snapshot from the account that
+ask read). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

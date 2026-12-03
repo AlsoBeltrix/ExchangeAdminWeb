@@ -284,6 +284,396 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         Assert.Equal(0, rig.Directory.Lookups);
     }
 
+    // An admin list configured by name, passed on the sign-in by a name-form group claim, beside a module group's SID claim.
+    private const string AdminGroupName = "CONTOSO\\ExchangeWebAdmins";
+
+    private static ClaimsPrincipal SignInWithTheAdminName(params string[] groups)
+    {
+        var user = SignIn(groups);
+        ((ClaimsIdentity)user.Identity!).AddClaim(new Claim(ClaimTypes.Role, AdminGroupName));
+        return user;
+    }
+
+    private static Rig WithTheAdminListByName(Rig rig, bool translates = true)
+    {
+        rig.Directory.Translate = name => translates && name == AdminGroupName ? AdminGroupSid : null;
+        return rig;
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyPassedByANameFormClaim_WhereTheDirectoryConfirmsOnlyAnUnrelatedGroup_IsRefused()
+    {
+        using var rig = WithTheAdminListByName(new Rig(adminGroups: [AdminGroupName]));
+        rig.Directory.Answer = Member(GroupSid);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(context.HasFailed);
+        Assert.False(SaysCouldNotBeRead(context));
+        Assert.Equal(1, rig.Directory.Lookups);
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyPassedByANameFormClaim_WhereTheDirectoryConfirmsTheAdminGroup_IsGranted()
+    {
+        using var rig = WithTheAdminListByName(new Rig(adminGroups: [AdminGroupName]));
+        rig.Directory.Answer = Member(GroupSid, AdminGroupSid);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.True(context.HasSucceeded);
+    }
+
+    [Fact]
+    public async Task AnAdminPolicyPassedByANameFormClaim_WhoseNameCannotBeTranslated_FailsAsCouldNotBeRead()
+    {
+        using var rig = WithTheAdminListByName(new Rig(adminGroups: [AdminGroupName]), translates: false);
+        rig.Directory.Answer = Member(GroupSid, AdminGroupSid);
+
+        var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(context);
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(context));
+    }
+
+    // ---- a lookup's waiters are given the answer the store holds -----------------------------------------------------------
+
+    private static async Task Until(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.True(condition(), "the condition was not reached");
+    }
+
+    // Two reads of one account held apart: the policy's lookup, and the circuit's own read, which records what it read
+    // through the check's Record as it does in the app. The circuit's read says the account is disabled; it either started
+    // after the policy's lookup (and so is newer) or before it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALookupFinishingAfterAnotherReadOfTheAccount_HandsItsWaitersTheNewerOfTheTwo(bool theOtherReadStartedLater)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var beforeTheLookup = _rig.Clock.GetTimestamp();
+        _rig.Clock.Advance(TimeSpan.FromSeconds(1));
+        _rig.Directory.Answer = Member(GroupSid);
+        _rig.Directory.Hold = release.Task;
+
+        var deciding = DecideAsync(ModulePolicy, SignIn(GroupSid));
+        await Until(() => _rig.Directory.Lookups == 1);
+        _rig.Clock.Advance(TimeSpan.FromSeconds(1));
+        _rig.Check.Record(
+            AccountSid,
+            new OperatorDirectoryMembership(new HashSet<string> { GroupSid }, AccountEnabled: false),
+            theOtherReadStartedLater ? _rig.Clock.GetTimestamp() : beforeTheLookup);
+        release.SetResult();
+        var context = await deciding;
+
+        // The newer refusal decides when the other read is newer; the lookup's own answer when it is.
+        Assert.Equal(!theOtherReadStartedLater, context.HasSucceeded);
+        Assert.False(SaysCouldNotBeRead(context));
+        Assert.Equal(!theOtherReadStartedLater, _rig.Check.UsableAnswerFor(AccountSid)!.Membership.AccountEnabled);
+    }
+
+    // ---- settings read before a wait are read again after it ----------------------------------------------------------------
+
+    [Theory]
+    [InlineData("module disabled", false, false)]
+    [InlineData("the matching group removed", false, false)]
+    [InlineData("the store unreadable", false, true)]
+    [InlineData("the list changed and still granting", true, false)]
+    public async Task ASettingChangedWhileTheDecisionWaitedForTheDirectory_IsReadAgainBeforeItGrants(
+        string change, bool granted, bool couldNotBeRead)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _rig.Directory.Answer = Member(GroupSid);
+        _rig.Directory.Hold = release.Task;
+
+        var deciding = DecideAsync(ModulePolicy, SignIn(GroupSid));
+        await Until(() => _rig.Directory.Lookups == 1);
+        switch (change)
+        {
+            case "module disabled":
+                _rig.Enable(false);
+                break;
+            case "the matching group removed":
+                _rig.Allow(OtherGroupSid);
+                break;
+            case "the store unreadable":
+                _rig.SectionReads.ReadsFail = true;
+                break;
+            default:
+                _rig.Allow(OtherGroupSid, GroupSid);
+                break;
+        }
+
+        release.SetResult();
+        var context = await deciding;
+
+        Assert.Equal(granted, context.HasSucceeded);
+        Assert.Equal(!granted, context.HasFailed);
+        Assert.Equal(couldNotBeRead, SaysCouldNotBeRead(context));
+    }
+
+    // ---- a definite denial is said as a denial ------------------------------------------------------------------------------
+
+    // Trace Search is a granular permission: its policy needs Header Analysis (the main requirement) and Trace Search itself.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AGranularPolicy_WhoseMainLookupFails_IsADenialWhereItsGranularSectionGrantsNothing_AndUnreadableOnlyWhereEveryFailureIs(
+        bool theGranularSectionGrants)
+    {
+        _rig.EnableOnly("MessageTrace");
+        var sections = new Dictionary<string, string[]> { ["MessageTrace"] = [GroupSid] };
+        if (theGranularSectionGrants)
+            sections["MessageTraceSearch"] = [GroupSid];
+        _rig.Allow(sections);
+        _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+
+        var result = await _rig.Authorization.AuthorizeAsync(SignIn(GroupSid), "MessageTraceSearch");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(result.Failure!.FailureReasons, reason => reason is AuthorizationStoreUnreadable);
+        Assert.Equal(theGranularSectionGrants, AuthorizationStoreUnreadable.IsWhy(result));
+    }
+
+    // ---- the preparation of an admin policy's comparison is bounded --------------------------------------------------------
+
+    [Fact]
+    public async Task UnderAStalledNameLookup_AtMostTheBoundPrepareAtOnce_TheRestAreUnverifiedAtTheirDeadline_AndALaterOneIsAnswered()
+    {
+        var deadline = TimeSpan.FromMilliseconds(500);
+        using var rig = new Rig(adminGroups: [AdminGroupName], lookupTimeout: deadline);
+        using var stalled = new ManualResetEventSlim(false);
+        var inside = 0;
+        var mostAtOnce = 0;
+        rig.Directory.Translate = name =>
+        {
+            var now = Interlocked.Increment(ref inside);
+            InterlockedMax(ref mostAtOnce, now);
+            try
+            {
+                stalled.Wait(TimeSpan.FromSeconds(30));
+            }
+            finally
+            {
+                Interlocked.Decrement(ref inside);
+            }
+
+            return name == AdminGroupName ? AdminGroupSid : null;
+        };
+        rig.Directory.Answer = Member(GroupSid, AdminGroupSid);
+
+        var started = DateTime.UtcNow;
+        var evaluations = Enumerable.Range(0, 6).Select(async _ =>
+        {
+            var context = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+            await rig.Handler.HandleAsync(context);
+            return context;
+        }).ToList();
+        var decided = await Task.WhenAll(evaluations);
+        var took = DateTime.UtcNow - started;
+
+        Assert.All(decided, context =>
+        {
+            Assert.False(context.HasSucceeded);
+            Assert.True(SaysCouldNotBeRead(context));
+        });
+        Assert.Equal(OperatorAccessCheck.PreparationSlots, Volatile.Read(ref mostAtOnce));
+        Assert.True(took < TimeSpan.FromSeconds(10), $"the callers were answered after {took}, not at their deadline");
+        Assert.Equal(0, rig.Directory.Lookups);
+
+        // Released: the stalled preparations give their slots back, and the next evaluation is answered.
+        stalled.Set();
+        await Until(() => rig.Check.PreparationsUnderWay == 0);
+        var later = new AuthorizationHandlerContext([AdminPolicy(AdminGroupName)], SignInWithTheAdminName(GroupSid), null);
+        await rig.Handler.HandleAsync(later);
+
+        Assert.True(later.HasSucceeded);
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen;
+        while ((seen = Volatile.Read(ref target)) < value && Interlocked.CompareExchange(ref target, value, seen) != seen)
+        {
+        }
+    }
+
+    // ---- Module Configuration: a module admin's grant, where it authorises a write ------------------------------------------
+
+    private static readonly Type ModuleConfigPage = typeof(ExchangeAdminWeb.Components.Pages.ModuleConfig);
+
+    // The settings page over its real stores, its Admin Settings check refusing, its operator a module admin of
+    // moduleId who holds both the admin group and the module's admin group in the sign-in - and its module-admin grant
+    // decided through the real access check, over this rig's stand-in directory, in the given state.
+    private SettingsPageHarness DelegatedAdmin(string moduleId, string directory, out ClaimsPrincipal user)
+    {
+        var h = new SettingsPageHarness();
+        h.ModuleAdmins.SetModuleAdmins(moduleId, [SettingsPageHarness.AdminSid]);
+        var options = new CircuitRevalidationOptions(Rig.Interval, TimeSpan.FromSeconds(60));
+        var check = new OperatorAccessCheck(
+            _rig.Directory, new AuthorizationGroupInventory(h.SectionAccess, h.ModuleAdmins, _rig.Directory), options)
+        { Clock = _rig.Clock };
+        h.ModuleAdminAccess = new ModuleAdminAccess(h.ModuleAdmins, check, options);
+
+        var signedIn = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, h.AdminName),
+                new Claim(ClaimTypes.PrimarySid, AccountSid),
+                new Claim(ClaimTypes.GroupSid, SettingsPageHarness.AdminSid),
+                new Claim(ClaimTypes.GroupSid, AdminGroupSid),
+            ], "Negotiate"));
+        h.AuthState.GetAuthenticationStateAsync().Returns(_ => new AuthenticationState(signedIn));
+        user = signedIn;
+
+        switch (directory)
+        {
+            case "disabled":
+                _rig.Directory.Answer = new OperatorDirectoryMembership(
+                    new HashSet<string> { SettingsPageHarness.AdminSid, AdminGroupSid }, AccountEnabled: false);
+                break;
+            case "confirmed":
+                _rig.Directory.Answer = Member(SettingsPageHarness.AdminSid);
+                break;
+            default:
+                _rig.Directory.Failure = new DirectoryUnavailableException("no domain controller answered (stand-in)");
+                break;
+        }
+
+        return h;
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("confirmed")]
+    [InlineData("unreadable")]
+    public async Task ModuleConfig_AModuleAdminsConfigSave_IsDecidedOnTheDirectorysAnswer(string directory)
+    {
+        using var h = DelegatedAdmin("MailboxPermissions", directory, out _);
+        var page = h.OpenModuleConfig("MailboxPermissions");
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, ModuleConfigPage, "currentConfigState")["DelineaSecretId"] = "4242";
+        h.AdminAllowed = false;
+
+        await h.RunAsync(page, "SaveConfigAsync");
+
+        var saved = h.StoredModuleConfig("MailboxPermissions").Contains("4242", StringComparison.Ordinal);
+        Assert.Equal(directory == "confirmed", saved);
+        if (!saved)
+        {
+            Assert.Equal("You are not authorized to configure this module.",
+                SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "statusMessage"));
+        }
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("confirmed")]
+    [InlineData("unreadable")]
+    public async Task ModuleConfig_AModuleAdminsAllowlistSave_IsDecidedOnTheDirectorysAnswer(string directory)
+    {
+        using var h = DelegatedAdmin("ADAttributeEditor", directory, out _);
+        var page = h.OpenModuleConfig("ADAttributeEditor", h.CreateAttributeEditor());
+        await h.RunAsync(page, "AddAttribute");
+        await h.RunAsync(page, "UpdateAttrName", 0, new ChangeEventArgs { Value = "department" });
+        await h.RunAsync(page, "UpdateAttrLabel", 0, new ChangeEventArgs { Value = "Department" });
+        h.AdminAllowed = false;
+
+        await h.RunAsync(page, "SaveAllowlistAsync");
+
+        var stored = new AttributeEditorRepository(TestConfigStore.Create(h.Root)).ReadAllowlistSnapshot();
+        Assert.Equal(directory == "confirmed", stored.Rows.Any(row => row.Name == "department"));
+        if (directory != "confirmed")
+        {
+            Assert.Equal("You are not authorized to save the attribute allowlist.",
+                SettingsPageHarness.Field<string?>(page, ModuleConfigPage, "allowlistError"));
+        }
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("confirmed")]
+    [InlineData("unreadable")]
+    public async Task ModuleConfig_AModuleAdminsVerify_IsDecidedOnTheDirectorysAnswer(string directory)
+    {
+        using var h = DelegatedAdmin("EmergencyDisable", directory, out var user);
+        h.AdminAllowed = false;
+        var actions = new ModuleConfigVerifyActions(h.ModuleConfig, h.ModuleAdminAccess, h.Authorization, h.Audit, NullLogger.Instance);
+
+        var allowed = await actions.AuthorizePressAsync(user, h.AdminName, SettingsPageHarness.Ip, new ModuleConfigVerifyScope("EmergencyDisable"));
+
+        Assert.Equal(directory == "confirmed", allowed);
+    }
+
+    // ---- one account per decision -----------------------------------------------------------------------------------------
+
+    private const string OtherAccountSid = "S-1-5-21-1000-2000-3000-1002";
+
+    // Account A is the identity the name is read from; account B is a second identity carrying a SID and the module's group.
+    // The directory says A is disabled and B is enabled and in the group.
+    private ClaimsPrincipal TwoIdentities(bool theNamedOneCarriesItsSid)
+    {
+        _rig.Directory.AnswerFor[AccountSid] = new OperatorDirectoryMembership(new HashSet<string> { GroupSid }, AccountEnabled: false);
+        _rig.Directory.AnswerFor[OtherAccountSid] = Member(GroupSid);
+
+        var named = new List<Claim> { new(ClaimTypes.Name, "CONTOSO\\a") };
+        if (theNamedOneCarriesItsSid)
+            named.Add(new Claim(ClaimTypes.PrimarySid, AccountSid));
+        var other = new List<Claim>
+        {
+            new(ClaimTypes.Name, "CONTOSO\\b"),
+            new(ClaimTypes.PrimarySid, OtherAccountSid),
+            new(ClaimTypes.GroupSid, GroupSid),
+        };
+        return new ClaimsPrincipal([new ClaimsIdentity(named, "Negotiate"), new ClaimsIdentity(other, "Negotiate")]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APrincipalOfTwoIdentities_IsGrantedNothing_AndNothingIsWritten(bool theNamedOneCarriesItsSid)
+    {
+        var user = TwoIdentities(theNamedOneCarriesItsSid);
+
+        var context = await DecideAsync(ModulePolicy, user);
+        var sends = 0;
+        var sent = await AuthorizationRecheck.SendAsync(
+            Permission(user).ForTarget(TargetProtection.NotProtected), NullLogger.Instance, "a test write", () => Task.FromResult(++sends));
+
+        Assert.False(context.HasSucceeded);
+        Assert.True(SaysCouldNotBeRead(context));
+        Assert.NotNull(sent.Refusal);
+        Assert.True(sent.Refusal.CouldNotBeMade);
+        Assert.Equal(0, sends);
+    }
+
+    [Fact]
+    public async Task TheSharedAsksAccountRead_RefusesAPrincipalOfTwoIdentities_AsCouldNotBeMade_WhateverThePoliciesSay()
+    {
+        var user = TwoIdentities(theNamedOneCarriesItsSid: false);
+        var grantsEverything = Substitute.For<IAuthorizationService>();
+        grantsEverything.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(Task.FromResult(AuthorizationResult.Success()));
+        var authState = Substitute.For<AuthenticationStateProvider>();
+        authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(new AuthenticationState(user)));
+        var permission = new WritePermission(authState, grantsEverything, new CircuitRevocation(), NullLogger.Instance, "a test write")
+            .Requiring(Module, SelfGrantRefusalRecord.ReauthorizationDenied);
+        var sends = 0;
+
+        var sent = await AuthorizationRecheck.SendAsync(
+            permission.ForTarget(TargetProtection.NotProtected), NullLogger.Instance, "a test write", () => Task.FromResult(++sends));
+
+        Assert.NotNull(sent.Refusal);
+        Assert.True(sent.Refusal.CouldNotBeMade);
+        Assert.Equal(0, sends);
+    }
+
     // ---- the shared ask --------------------------------------------------------------------------------------------------
 
     private WritePermission Permission(ClaimsPrincipal user, CircuitRevocation? revocation = null)
@@ -388,6 +778,8 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             _rig.Directory.Answer = Member(OtherGroupSid);
 
         var page = new CalendarPermissions();
+        page.GetType().GetField("authChecked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(page, true); // the page's own check passed when it opened; the single removal is what is driven
         var auth = Substitute.For<AuthenticationStateProvider>();
         auth.GetAuthenticationStateAsync().Returns(new AuthenticationState(SignIn(GroupSid)));
         Set(page, "AuthStateProvider", auth);
@@ -496,6 +888,9 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         public volatile Exception? Failure;
         public volatile Task? Hold;
 
+        /// <summary>An answer for one account SID, ahead of <see cref="Answer"/>.</summary>
+        public ConcurrentDictionary<string, OperatorDirectoryMembership> AnswerFor { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public int Lookups => Volatile.Read(ref _lookups);
 
         public async Task<OperatorDirectoryMembership> GetMembershipAsync(string userSid, string? netBiosDomain, CancellationToken cancellationToken)
@@ -505,10 +900,15 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
                 await hold.WaitAsync(cancellationToken);
             if (Failure is { } failure)
                 throw failure;
+            if (AnswerFor.TryGetValue(userSid, out var answer))
+                return answer;
             return Answer ?? throw new DirectoryUnavailableException("the stand-in was given no answer");
         }
 
-        public string? TranslateGroupName(string groupName) => null;
+        /// <summary>How a group name translates; none when not set.</summary>
+        public volatile Func<string, string?>? Translate;
+
+        public string? TranslateGroupName(string groupName) => Translate?.Invoke(groupName);
     }
 
     private sealed class Rig : IDisposable
@@ -523,7 +923,7 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
         private readonly ModuleCatalog _catalog = new();
         private readonly ServiceProvider _provider;
 
-        public Rig(string[]? adminGroups = null)
+        public Rig(string[]? adminGroups = null, TimeSpan? lookupTimeout = null)
         {
             adminGroups ??= [AdminGroupSid];
             var settings = new Dictionary<string, string?>();
@@ -545,13 +945,12 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             Allow(GroupSid);
             Enable(true);
 
+            var options = new CircuitRevalidationOptions(Interval, lookupTimeout ?? TimeSpan.FromSeconds(60));
             Check = new OperatorAccessCheck(
-                Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory),
-                new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60)))
+                Directory, new AuthorizationGroupInventory(_sectionAccess, moduleAdmins, Directory), options)
             { Clock = Clock };
             Handler = new GroupAuthorizationHandler(
-                NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check,
-                new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60)));
+                NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check, options);
             HandlerWithoutTheRule = new GroupAuthorizationHandler(
                 NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService);
 
@@ -581,7 +980,12 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
             NullLogger<GroupAuthorizationHandler>.Instance, _sectionAccess, _catalog, _enablementService, Check,
             new CircuitRevalidationOptions(Interval, TimeSpan.FromSeconds(60), Enabled: false));
 
-        public void Allow(string groupSid) => _sections.SaveAll(new Dictionary<string, string[]> { [Module] = [groupSid] });
+        public void Allow(params string[] groupSids) => _sections.SaveAll(new Dictionary<string, string[]> { [Module] = groupSids });
+
+        public void Allow(Dictionary<string, string[]> sections) => _sections.SaveAll(sections);
+
+        public void EnableOnly(params string[] modules) =>
+            _enablement.SaveAll(modules.Append("ExchangeOnline").ToDictionary(module => module, _ => true));
 
         public void Enable(bool module) => _enablement.SaveAll(new Dictionary<string, bool> { ["ExchangeOnline"] = true, [Module] = module });
 
