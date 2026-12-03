@@ -255,9 +255,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         allowedLicenseTypes = LicenseService.GetAllowedLicenseTypes();
         if (allowedLicenseTypes.Length > 0)

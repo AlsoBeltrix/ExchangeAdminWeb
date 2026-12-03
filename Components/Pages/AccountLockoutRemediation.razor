@@ -230,9 +230,7 @@
         var authState = await AuthStateProvider.GetAuthenticationStateAsync();
         var user = authState.User;
         currentUser = user.Identity?.Name ?? "Unknown";
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         var authResult = await AuthorizationService.AuthorizeAsync(user, "AccountLockoutRemediation");
         if (!authResult.Succeeded)

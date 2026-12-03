@@ -540,9 +540,7 @@
         // A Deny can be carried by any group in the token, so the DACL check needs them all.
         callerGroupSids = ExchangeAdminWeb.Authorization.GroupMembershipChecker.ExtractGroupClaims(user);
         denyOnlySids = ExchangeAdminWeb.Authorization.GroupMembershipChecker.ExtractDenyOnlyGroupClaims(user);
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 
@@ -751,11 +749,13 @@
 
             // Asked here first, so an operator without the permission is refused before the member is
             // resolved and the group's permissions are read on their behalf. The service asks all of it
-            // again as the last thing it awaits before the write.
+            // again as the last thing it awaits before the write. Refused at the click's first ask (a single
+            // removal), the row names the account that ask read; refused when a batch asks again for this
+            // member, it is recorded as the batch's other rows are.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
                 return await RefusedRowAsync(action, group, member.DisplayName, changeExtra, firstAsk.Refusal, sendAdminEmail, "Member Removed", memberLabel,
-                    firstAsk.AccountRead ?? "Unknown");
+                    firstAsk.Refusal.AtRecheck ? null : firstAsk.AccountRead ?? "Unknown");
 
             // The row's own DN rides along with its GUID: the service resolves the member in the
             // domain that DN names, which is the only way a cross-domain nested group resolves at
@@ -1130,11 +1130,12 @@
 
             var changeExtra = new Dictionary<string, object?> { ["member"] = member };
 
-            // Asked here first, before the lookups made on the operator's behalf; the service asks again last: see RemoveOneAsync.
+            // Asked here first, before the lookups made on the operator's behalf; the service asks again last, and the row's
+            // account is chosen: see RemoveOneAsync.
             var firstAsk = await permission.AskOperatorAsync();
             if (!firstAsk.Granted)
                 return await RefusedRowAsync(action, group, member, changeExtra, firstAsk.Refusal, sendAdminEmail, mailField, member,
-                    firstAsk.AccountRead ?? "Unknown");
+                    firstAsk.Refusal.AtRecheck ? null : firstAsk.AccountRead ?? "Unknown");
 
             var outcome = await GroupService.ChangeMemberAsync(callerSid, group.ObjectGuid, member, operation, firstAsk.Operator, permission);
             if (outcome.Result.RecheckRefusal is { } refusal)

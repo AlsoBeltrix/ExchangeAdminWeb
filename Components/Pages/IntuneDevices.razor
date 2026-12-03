@@ -756,9 +756,7 @@
         canPrivileged = (await AuthorizationService.AuthorizeAsync(user, "IntuneDevicesPrivileged")).Succeeded;
         canEntraDelete = (await AuthorizationService.AuthorizeAsync(user, "IntuneDevicesEntraDelete")).Succeeded;
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
         authChecked = true;
     }
 

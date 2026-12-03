@@ -161,9 +161,7 @@
             return;
         }
 
-        clientIpAddress = ClientInfo.IpAddress != "Unknown"
-            ? ClientInfo.IpAddress
-            : ClientInfo.GetIpForUser(currentUser);
+        clientIpAddress = ClientInfo.AuditAddressFor(currentUser);
 
         // Show the page with its loading spinner immediately. The EXO list load is
         // deferred to OnAfterRenderAsync so it does not block prerender — calling it

@@ -214,6 +214,20 @@ public sealed class MigrationReportExportSubmissionRecheckTests : IDisposable
         AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
     }
 
+    // An account the ask read whose name is only blanks is an account with no name: refused, and recorded as Unknown,
+    // never under the blanks.
+    [Fact]
+    public async Task AnAskedAccountWhoseNameIsBlank_IsRecordedAsUnknown()
+    {
+        var page = OpenedPage(pageLoad: Operator("EXAMPLE\\opened-the-page", JobAuthorizationStores.GroupSid));
+        _current = Operator("   ", JobAuthorizationStores.GroupSid);
+
+        await Submit(page);
+
+        AssertRefused(page, AuthorizationRecheck.UnreadableNothingWritten, AuthorizationRecheck.UnreadableNothingWritten);
+        Assert.Equal("Unknown", Text(Assert.Single(_exchange.AuditEvents()), "user"));
+    }
+
     // The job is of the operator the submission's ask read: the principal the page was opened with is in no group and
     // named otherwise; the one the circuit holds at the click is in the section's group. The job carries the click's
     // snapshot and owner, and the runner accepts it.

@@ -120,6 +120,41 @@ public sealed class SelfServiceGroupsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // The batch's first ask granted, and the circuit then comes to hold another account - or is revoked - before the
+    // first member's ask: that refusal is a re-ask's, so the member's row is recorded as the batch's own row is, under
+    // the account of the page, never under the account read at the re-ask nor as Unknown.
+    [Theory]
+    [InlineData("Add", false)]
+    [InlineData("Remove", false)]
+    [InlineData("Add", true)]
+    [InlineData("Remove", true)]
+    public async Task ABatchGranted_WhoseAccountChangesBeforeTheFirstMembersAsk_RecordsBothRowsUnderTheBatchsAccount(string write, bool byRevokingTheCircuit)
+    {
+        var page = BatchPageFor(write);
+        SetField(page, "currentUser", Operator);
+        // Each ask asks the module's one policy: the first is the batch's, once it has read the operator.
+        var asks = 0;
+        _h.OnEachAsk = () =>
+        {
+            if (++asks != 1)
+                return;
+            if (byRevokingTheCircuit)
+                _h.RevokeTheCircuit();
+            else
+                _h.SignInAs("CONTOSO\\someone-else", "S-1-5-21-1000-2000-3000-4004");
+        };
+
+        await RunBatch(page, write);
+
+        Assert.DoesNotContain(MembershipDirectoryStandIn.WriteCall, _dir.Calls);
+        var rows = _h.AuditRows();
+        var member = rows.Single(r => Text(r, "action") == ActionOf(write));
+        var batch = rows.Single(r => Text(r, "action") == BatchActionOf(write));
+        Assert.Equal(byRevokingTheCircuit ? "Authorization" : WriteRefusal.AccountChangedStep, Text(member, "refusedAt"));
+        Assert.Equal("operator", Text(member, "user"));
+        Assert.Equal("operator", Text(batch, "user"));
+    }
+
     // ---- one member ------------------------------------------------------------------------------------------------
 
     // The permission goes once the member has been checked, the group re-read and the membership read - the last thing

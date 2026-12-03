@@ -83,6 +83,40 @@ public class CloudPasswordResetRecheckBeforeWriteTests
         Assert.DoesNotContain("opened-the-page", mail.Body, StringComparison.Ordinal);
     }
 
+    // With no circuit address, the page opened under one account with its cached address and the reset clicked under
+    // another and refused at its first ask: the row and the alert carry the clicker's own cached address; and when the ask
+    // read no account, not the page-opener's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refusal_at_the_first_ask_carries_the_address_of_the_account_it_names(bool readNoAccount)
+    {
+        var opener = $@"CONTOSO\opener-{Guid.NewGuid():N}";
+        var clicker = $@"CONTOSO\clicker-{Guid.NewGuid():N}";
+        using var run = PasswordOnly();
+        run.Preflight();
+        run.ClientInfo.IpAddress = "Unknown";
+        run.ClientInfo.StoreForUser(opener, "10.0.0.7", "agent");
+        run.ClientInfo.StoreForUser(clicker, "10.0.0.8", "agent");
+        RecheckBeforeWriteHarness.SetField(run.Page, "currentUser", opener);
+        RecheckBeforeWriteHarness.SetField(run.Page, "clientIpAddress", "10.0.0.7");
+        run.CurrentOperator = readNoAccount
+            ? new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, clicker)], "Negotiate"))
+            : RecheckBeforeWriteHarness.SignedIn(clicker, "S-1-5-21-1000-2000-3000-4004");
+        run.ResetChecksAllowed = 0;
+
+        run.Confirm();
+
+        Assert.Empty(run.Writes);
+        var expected = readNoAccount ? "Unknown" : "10.0.0.8";
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal(expected, Text(row, "ip"));
+        var alert = Assert.Single(NSubstitute.SubstituteExtensions.ReceivedCalls(run.Email), call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)
+            && Equals(call.GetArguments()[2], ResetAlert));
+        Assert.Equal(expected, alert.GetArguments()[1]);
+    }
+
     // ----- the password write, the only write of the click -----
 
     [Fact]
