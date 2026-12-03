@@ -2418,6 +2418,33 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   confirms the group, say "could not be re-checked" when it cannot, the denial for a disabled account; section
   access adding a picked group stores the grant and the display name; a module-admin lookup slower than 30
   seconds is refused as could-not-be-re-checked.
+  (dm) EMERGENCY DISABLE's REVIEW REPAIRS MERGED 04924890 (app 2.37.67 at d6e94088; Emergency Disable 1.9.2).
+  The agent's gate stands (it merged master 2.37.66, whose code did not move after): build 17 warnings; 12816
+  xUnit = 12791 + 25; format; diff-check; ASCII; merged tree identical outside `.agents`. All twelve items,
+  plus ONE CORRECTION THE SUPERVISOR ORDERED: the brief had lumped "unreadable by its GUID" with "changed", so
+  a controller that could not be reached at a write's issue stopped the whole run, the cloud disable and the
+  sign-out included - before the range that failed the on-premises step and the cloud containment went ahead.
+  Now the issue-time read decides three ways: answered and where it was checked - sent; answered with a change
+  (another name, another object under the GUID, the directory's definite not-found, read by its structure
+  through `PowerShellProtectedGroupDirectory.IsConfirmedAbsence`) - the `ChangedInTheDirectory` stop, cloud
+  writes not sent; could NOT be read (unreachable, time-out, anything not classifiable) - that write is not
+  sent, the step FAILED "Not sent: the account could not be verified before the write ...", and the run goes on
+  as before the range, cloud disable and revoke sent. THE ITEMS: every directory write and read-back by
+  objectGUID, verified on the issuing worker with nothing awaited before the invoke (verification at issue
+  only; one more directory read per disable); what a refused run owes decided on the cloud and on-premises
+  state last OBSERVED and the sync state seen before the revoke's ask; refusal rows built from the actual
+  disable step; "nothing was written" kept for a run that sent nothing; a sign-out owed by hand shown on the
+  stopped and refused paths; the stamp not written when Notes changed during its ask
+  (`NotesChangedWhileAsked`, the move stands); the closing row names the servicer grant each write held and
+  carries every step's outcome (`stepOutcomes`); a Graph request proven not sent is not a send of the run; a
+  first-write refusal says what this run did and the state as last read; Sign out again reads both accounts
+  again after its revoke and keeps the sign-out owed if either is enabled or unreadable
+  (`SignedOutNowStillOwed`); `PreparedWrite.AttemptAsync` reads its body within `OptionalBodyDeadline` (the
+  older `WriteAttemptAsync` unchanged); README. No review pass (repair): UNREVIEWED, not clean. Emergency
+  Disable is NO LONGER HELD from the dev deployment. OWNER'S DEV CHECKS: real `Set-ADUser`,
+  `Set-ADAccountPassword` and `Move-ADObject` take the objectGUID as `-Identity`; `Get-ADUser -Properties
+  ObjectGUID,Enabled,info` returns the distinguished name; a disable with the lockdown move stamps; Sign out
+  again on a disabled account ends Done; an account moved between Confirm and the writes is refused as changed.
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -2484,7 +2511,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.66). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.67). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
