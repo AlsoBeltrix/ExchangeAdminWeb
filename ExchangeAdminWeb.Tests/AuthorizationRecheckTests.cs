@@ -717,6 +717,242 @@ public sealed class AuthorizationRecheckTests
         Assert.Equal("CONTOSO\\operator", issued.AccountRead);
     }
 
+    // ---- reading the account's name decides nothing --------------------------------------------------------------
+
+    /// <summary>A signed-in identity whose account SID reads and whose name throws, as a Windows identity's name lookup can.</summary>
+    private sealed class NameThrowingIdentity(string accountSid) : System.Security.Claims.ClaimsIdentity(
+        [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, accountSid)], "Negotiate")
+    {
+        public override string? Name => throw new InvalidOperationException("the account's name could not be looked up");
+    }
+
+    /// <summary>A signed-in identity whose account SID reads and whose name is only given once it is let go.</summary>
+    private sealed class NameStallingIdentity(string accountSid, ManualResetEventSlim letGo) : System.Security.Claims.ClaimsIdentity(
+        [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.PrimarySid, accountSid)], "Negotiate")
+    {
+        public override string? Name
+        {
+            get
+            {
+                letGo.Wait(Stall);
+                return "CONTOSO\\stalled";
+            }
+        }
+    }
+
+    // A name that throws is no name: the page ask and both sends answer exactly as for an account whose name reads -
+    // the same grant, the same refusal, the write sent or not - nothing escapes, and no account is named.
+    [Fact]
+    public async Task AnAccountWhoseNameThrows_IsAnsweredAsAnyOther_AndNamesNone()
+    {
+        System.Security.Claims.ClaimsPrincipal Throwing() => new(new NameThrowingIdentity(OtherAccountSid));
+        System.Security.Claims.ClaimsPrincipal Reading() => SignedIn(OtherAccountSid, "CONTOSO\\clicker");
+        WriteAuthority Authority(bool holds, Func<System.Security.Claims.ClaimsPrincipal> operatorNow) =>
+            WriteAuthorityStandIn.Permission(_ => holds, operatorNow: operatorNow).ForTarget(TargetProtection.NotProtected);
+        var sends = 0;
+
+        var granted = await WriteAuthorityStandIn.Permission(_ => true, operatorNow: Throwing).AskOperatorAsync();
+        var refused = await WriteAuthorityStandIn.Permission(_ => false, operatorNow: Throwing).AskOperatorAsync();
+        var refusedAsBefore = await WriteAuthorityStandIn.Permission(_ => false, operatorNow: Reading).AskOperatorAsync();
+        var sent = await AuthorizationRecheck.SendAsync(Authority(true, Throwing), _logger, "a test write", () => Task.FromResult(++sends));
+        var sendRefused = await AuthorizationRecheck.SendAsync(Authority(false, Throwing), _logger, "a test write", () => Task.FromResult(++sends));
+        var sendRefusedAsBefore = await AuthorizationRecheck.SendAsync(Authority(false, Reading), _logger, "a test write", () => Task.FromResult(++sends));
+        var issued = await AuthorizationRecheck.SendOnPoolAsync(Authority(true, Throwing), _logger, "a test write", () => ++sends);
+        var issueRefused = await AuthorizationRecheck.SendOnPoolAsync(Authority(false, Throwing), _logger, "a test write", () => ++sends);
+
+        Assert.True(granted.Granted);
+        Assert.Null(granted.AccountRead);
+        Assert.Equal(refusedAsBefore.Refusal, refused.Refusal);
+        Assert.Equal(WriteAuthorityStandIn.Denied, refused.Refusal!.Message);
+        Assert.Null(refused.AccountRead);
+        Assert.Null(sent.Refusal);
+        Assert.Equal(1, sent.Result);
+        Assert.Null(sent.AccountRead);
+        Assert.Equal(sendRefusedAsBefore.Refusal, sendRefused.Refusal);
+        Assert.Null(sendRefused.AccountRead);
+        Assert.Null(issued.Refusal);
+        Assert.Equal(2, issued.Result);
+        Assert.Null(issued.AccountRead);
+        Assert.Equal(sendRefusedAsBefore.Refusal, issueRefused.Refusal);
+        Assert.Null(issueRefused.AccountRead);
+        Assert.Equal(2, sends);
+    }
+
+    // A name read that stalls is read inside the ask's bound. One that answers within it changes nothing: granted stays
+    // granted and the write is sent. One that has not answered by the bound holds no caller past it: the ask is one that
+    // could not be made, nothing is sent, and no account is named.
+    [Fact]
+    public async Task AnAccountWhoseNameStalls_HoldsNoCallerPastTheBound()
+    {
+        using var shortStall = new ManualResetEventSlim();
+        var sends = 0;
+        System.Security.Claims.ClaimsPrincipal BrieflyStalling() => new(new NameStallingIdentity(OtherAccountSid, shortStall));
+        var letGoSoon = Task.Run(async () =>
+        {
+            await Task.Delay(Short, TestContext.Current.CancellationToken);
+            shortStall.Set();
+        }, TestContext.Current.CancellationToken);
+        var granted = await WriteAuthorityStandIn.Permission(_ => true, operatorNow: BrieflyStalling).AskOperatorAsync();
+        var sent = await AuthorizationRecheck.SendAsync(
+            WriteAuthorityStandIn.Permission(_ => true, operatorNow: BrieflyStalling).ForTarget(TargetProtection.NotProtected),
+            _logger, "a test write", () => Task.FromResult(++sends));
+        var issued = await AuthorizationRecheck.SendOnPoolAsync(
+            WriteAuthorityStandIn.Permission(_ => true, operatorNow: BrieflyStalling).ForTarget(TargetProtection.NotProtected),
+            _logger, "a test write", () => ++sends);
+        await letGoSoon;
+
+        Assert.True(granted.Granted);
+        Assert.Equal("CONTOSO\\stalled", granted.AccountRead);
+        Assert.Null(sent.Refusal);
+        Assert.Null(issued.Refusal);
+        Assert.Equal(2, sends);
+
+        using var letGo = new ManualResetEventSlim();
+        System.Security.Claims.ClaimsPrincipal Stalling() => new(new NameStallingIdentity(OtherAccountSid, letGo));
+        WriteAuthority Authority() =>
+            WriteAuthorityStandIn.Permission(_ => true, operatorNow: Stalling).WithBound(Short).ForTarget(TargetProtection.NotProtected);
+        async Task<(WriteRefusal? Refusal, string? AccountRead)> PageAsk()
+        {
+            var asked = await WriteAuthorityStandIn.Permission(_ => true, operatorNow: Stalling).WithBound(Short).AskOperatorAsync();
+            return (asked.Refusal, asked.AccountRead);
+        }
+        async Task<(WriteRefusal? Refusal, string? AccountRead)> Send()
+        {
+            var answer = await AuthorizationRecheck.SendAsync(Authority(), _logger, "a test write", () => Task.FromResult(++sends));
+            return (answer.Refusal, answer.AccountRead);
+        }
+        async Task<(WriteRefusal? Refusal, string? AccountRead)> Issue()
+        {
+            var answer = await AuthorizationRecheck.SendOnPoolAsync(Authority(), _logger, "a test write", () => ++sends);
+            return (answer.Refusal, answer.AccountRead);
+        }
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var asking = Task.WhenAll(PageAsk(), Send(), Issue());
+            var settled = await Task.WhenAny(asking, Task.Delay(Watchdog, TestContext.Current.CancellationToken));
+
+            Assert.Same(asking, settled);
+            Assert.True(clock.Elapsed < Stall, $"the callers were held {clock.Elapsed} by a name read that stalled");
+            Assert.All(await asking, answer =>
+            {
+                Assert.NotNull(answer.Refusal);
+                Assert.True(answer.Refusal.CouldNotBeMade);
+                Assert.Null(answer.AccountRead);
+            });
+            Assert.Equal(2, sends);
+        }
+        finally
+        {
+            letGo.Set();
+        }
+    }
+
+    // An authentication read still pending at the bound that answers while the refusal is being logged supplies no name:
+    // the caller takes only what was noted when it stopped waiting. A name noted before a policy then stalled is kept.
+    [Fact]
+    public async Task AReadThatAnswersAfterTheAskGaveUp_NamesNoAccount_ButANameReadBeforeAStallIsKept()
+    {
+        WritePermission LateRead(ManualResetEventSlim policyAsked)
+        {
+            var held = new TaskCompletionSource<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var authState = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
+            authState.GetAuthenticationStateAsync().Returns(_ => held.Task);
+            var authorization = Substitute.For<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+            authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+                .Returns(_ =>
+                {
+                    policyAsked.Set();
+                    return Task.FromResult(Microsoft.AspNetCore.Authorization.AuthorizationResult.Success());
+                });
+            // The refusal's log line lets the read answer, and waits until the abandoned ask has gone past the name.
+            var logger = new WarningHook(() =>
+            {
+                held.TrySetResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(SignedIn(OtherAccountSid, "CONTOSO\\late")));
+                policyAsked.Wait(Watchdog);
+            });
+            return new WritePermission(authState, authorization, new ExchangeAdminWeb.Authorization.CircuitRevocation(), logger, "a test write")
+                .Requiring(WriteAuthorityStandIn.Policy, WriteAuthorityStandIn.Denied).WithBound(Short);
+        }
+
+        using var pageAskWentOn = new ManualResetEventSlim();
+        var page = await LateRead(pageAskWentOn).AskOperatorAsync();
+        using var sendAskWentOn = new ManualResetEventSlim();
+        var sends = 0;
+        var sent = await AuthorizationRecheck.SendAsync(LateRead(sendAskWentOn).ForTarget(TargetProtection.NotProtected), _logger, "a test write",
+            () => Task.FromResult(++sends));
+
+        Assert.True(pageAskWentOn.IsSet);
+        Assert.True(sendAskWentOn.IsSet);
+        Assert.True(page.Refusal!.CouldNotBeMade);
+        Assert.Null(page.AccountRead);
+        Assert.True(sent.Refusal!.CouldNotBeMade);
+        Assert.Null(sent.AccountRead);
+        Assert.Equal(0, sends);
+
+        using var letGo = new ManualResetEventSlim();
+        try
+        {
+            var stalled = await WriteAuthorityStandIn.Permission(_ => letGo.Wait(Stall), operatorNow: () => SignedIn(OtherAccountSid, "CONTOSO\\clicker"))
+                .WithBound(Short).AskOperatorAsync();
+
+            Assert.True(stalled.Refusal!.CouldNotBeMade);
+            Assert.Equal("CONTOSO\\clicker", stalled.AccountRead);
+        }
+        finally
+        {
+            letGo.Set();
+        }
+    }
+
+    // Two sends on one authority, overlapping, under two accounts: each names the account its own ask read.
+    [Fact]
+    public async Task OverlappingSendsOnOneAuthority_EachNameTheAccountOfItsOwnAsk()
+    {
+        using var firstMayAnswer = new ManualResetEventSlim();
+        var firstAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var authority = WriteAuthorityStandIn.Permission(_ => true, operatorNow: () =>
+            Interlocked.Increment(ref reads) == 1 ? SignedIn(OtherAccountSid, "CONTOSO\\first") : SignedIn(OtherAccountSid, "CONTOSO\\second"))
+            .Also(ask =>
+            {
+                // The first ask is held after it has read its account, until the second has answered.
+                if (ask.Operator.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value == "CONTOSO\\first")
+                {
+                    firstAsked.TrySetResult();
+                    firstMayAnswer.Wait(Watchdog);
+                }
+                return Task.FromResult<WriteRefusal?>(null);
+            })
+            .ForTarget(TargetProtection.NotProtected);
+
+        var first = AuthorizationRecheck.SendAsync(authority, _logger, "a test write", () => Task.FromResult(1));
+        await firstAsked.Task.WaitAsync(Watchdog, TestContext.Current.CancellationToken);
+        var second = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a test write", () => 2);
+        firstMayAnswer.Set();
+        var firstSent = await first;
+
+        Assert.Null(firstSent.Refusal);
+        Assert.Equal("CONTOSO\\first", firstSent.AccountRead);
+        Assert.Null(second.Refusal);
+        Assert.Equal("CONTOSO\\second", second.AccountRead);
+    }
+
+    /// <summary>A logger that runs <c>onWarning</c> at each warning it is handed.</summary>
+    private sealed class WarningHook(Action onWarning) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                onWarning();
+        }
+    }
+
     // ---- a protected target: who may service it is decided again at every ask ---------------------------------
 
     [Fact]
