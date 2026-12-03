@@ -503,6 +503,7 @@ public class OutOfOfficeService : ExchangeServiceBase
         {
             result = await submission.TrackAsync(() => RunAsync((ps, tracker) =>
             {
+                anAnswerWasLost = false;
                 ps.AddCommand("Set-MailboxAutoReplyConfiguration")
                   .AddParameter("Identity", mailbox.Identity);
                 foreach (var (name, value) in change.Parameters())
@@ -528,7 +529,9 @@ public class OutOfOfficeService : ExchangeServiceBase
         }
 
         // The last attempt's re-check refused, before its command was built: that attempt sent nothing. The refusal is the
-        // outcome - unless an earlier attempt's answer was lost, when what that attempt did is still not known.
+        // outcome - unless an earlier attempt's answer was lost, when what that attempt did is still not known. The pool
+        // runs the write again only on the pre-flight error, which a lost answer is not; it is reached when the shared
+        // failure log throws in the pre-flight error's words, replacing the attempt's own error.
         if (recheck.Refusal is { } refusal)
         {
             if (!anAnswerWasLost)

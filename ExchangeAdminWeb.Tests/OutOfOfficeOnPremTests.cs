@@ -651,13 +651,15 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
     }
 
-    // The cloud command's answer is lost, and the service's logger throws on the line that records the failure - in words
-    // that name the pre-flight error, as a failing provider's may. The log line is best-effort, so the pool reads the
-    // write's own failure and does not send it again; and were the write sent again and refused, the change would still be
-    // one whose outcome is not known, never a plain failure. A second attempt here is answered with Exchange's refusal.
+    // The only way the cloud write is attempted again after its answer was lost: the shared failure log throws in the
+    // pre-flight error's words, which replace the attempt's own error, so the pool sends the write again - and Exchange
+    // refuses that second attempt. The first attempt may have landed, so the change is one whose outcome is not known -
+    // shown so, recorded Undetermined and mailed NOT CONFIRMED - never Exchange's plain refusal.
     [Fact]
-    public async Task ACloudWriteWhoseAnswerIsLost_WithALoggerThatThrowsOnTheFailure_IsNeverAPlainFailure_AndIsSentOnce()
+    public async Task ACloudWriteWhoseAnswerIsLost_ThenRefusedOnTheAttemptAFailingLogCausedAgain_StaysAnUnknownOutcome()
     {
+        var (page, email, _) = BuildPage(CloudAddress, Cloud);
+        SetProperty(page, "OofService", new Service(_h, logger: new FailureLineThrowingLogger()));
         _h.Failures["Set-MailboxAutoReplyConfiguration"] =
             new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
         var sends = 0;
@@ -667,14 +669,19 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
                 _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.Refused("The auto-reply could not be saved.");
         };
 
-        var write = await new Service(_h, logger: new FailureLineThrowingLogger())
-            .SetOutOfOfficeAsync(Request(mailbox: CloudAddress), Validated(Cloud), OutOfOfficeLocation.ExchangeOnline, WriteAuthorityStandIn.Allowing());
+        await SetOof(page);
 
-        Assert.False(write.Result.Success);
-        Assert.True(write.Result.Unconfirmed, write.Result.Message);
-        Assert.True(write.Sent);
-        Assert.StartsWith($"Whether the auto-reply of {CloudAddress} was changed could not be confirmed:", write.Result.Message, StringComparison.Ordinal);
-        Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.True(shown.Unconfirmed, shown.Message);
+        Assert.StartsWith($"Whether the auto-reply of {Typed} was changed could not be confirmed:", shown.Message, StringComparison.Ordinal);
+        Assert.Contains(shown.Message, Rendered(page), StringComparison.Ordinal);
+        var row = SingleRow("OutOfOffice_Set");
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        AssertMailedNotConfirmed(Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync))),
+            "SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
     /// <summary>A logging provider that fails on the first Exchange operation failure line it is given, in the pre-flight error's words.</summary>
