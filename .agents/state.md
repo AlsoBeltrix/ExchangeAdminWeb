@@ -989,7 +989,14 @@ As of `ef66da3b`.
   the token log's entry and the agent's hand-back). A safety check flagged its agent for audit tampering while
   it worked: the supervisor compared base and tip - no audit call was removed and the shared audit and mail
   services are untouched (a false alarm from editing audit-row code). Its ONE blind review (general `qdd` and
-  the write pass `qdd-writes`, range `8bd82179..53ffa245`) is running. Package CC's review on its branch returned NOT CLEAN
+  the write pass `qdd-writes`, range `8bd82179..53ffa245`) returned NOT CLEAN, the two passes agreeing and
+  neither finding a change to what is written (`.agents/review/queue-dd-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs are with the same agent on `fix/queue-dd-repairs`
+  (worktree `qdd2`) - above all, the two new audit fields and the mail's rows must say only what is known (a
+  step satisfied by a read-back after a lost reply is neither "written" nor "already in place"), a job keeps
+  each room's facts apart, and rows that were not read prove nothing. No further pass after them. NOTED: the
+  Conference Rooms audit record already has a fourth `result` value, `Cancelled` (older; the supervisor's
+  brief wrongly said three). Package CC's review on its branch returned NOT CLEAN
   (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): its nine repairs were made and
   package CC MERGED as `57883a68` (PowerShell and documents only; no app version change; Pester 752). Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
   Event Log 1.5.14, MFA Reset 1.6.22; no base version change): the two report pages keep their own check and
