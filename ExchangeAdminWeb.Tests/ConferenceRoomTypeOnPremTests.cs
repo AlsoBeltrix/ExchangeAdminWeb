@@ -337,6 +337,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var step = Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagAndMailTipStage);
         Assert.False(step.Success);
         Assert.Equal("Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: " + ShowsNoOutcome(ExchangeServiceBase.ErrorNotSurfaced), step.Error);
+        Assert.True(step.NotConfirmed);
         Assert.Contains(" Written before that: the booking policy. Outcome not known: the room type tag and the mail tip. Not written: the calendar permissions, the time zone, the working hours.",
             result.Message, StringComparison.Ordinal);
         Assert.Equal("Set-Mailbox", _h.Writes[^1]);
@@ -1550,6 +1551,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         var step = Assert.Single(PermissionSteps(result));
         Assert.False(step.Success);
         Assert.Equal("Whether the permission was set is not known: " + NotReceived + " Reading the permission back failed too: The read was not answered either.", step.Error);
+        Assert.True(step.NotConfirmed);
+        Assert.True(Assert.Single(result.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal)).NotConfirmed);
         Assert.Single(_h.CallsTo("Set-MailboxFolderPermission"));
         // A read that was not answered at all is not followed by another: the folder is not listed.
         Assert.Single(_h.CallsTo("Get-MailboxFolderPermission"));

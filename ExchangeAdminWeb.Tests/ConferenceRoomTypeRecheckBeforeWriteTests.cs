@@ -132,6 +132,30 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         Assert.Equal(1, _r.AdminNotifications());
     }
 
+    // ---- a write whose outcome is not known ----
+
+    [Fact]
+    public async Task APermissionWhoseAddIsAnsweredThatItExists_AndWhoseReadBackFails_IsShownNotConfirmed_NotFailed()
+    {
+        const string Coordinators = "execconfcoordinatorsgroup@contoso.test";
+        _h.FolderPermissionRefusals[$"Add-MailboxFolderPermission|{Coordinators}"] =
+            ExchangeWriteHarness.RecordedRefusal($"An existing permission entry was found for user: {Coordinators}.");
+        _h.FolderPermissionRefusals[$"Get-MailboxFolderPermission|{Coordinators}"] = new HttpRequestException("The read was not answered.");
+
+        var banner = await ApplyTheType(synced: false);
+
+        Assert.True(banner.Undetermined, banner.Message);
+        var permission = Assert.Single(banner.Steps, s => s.Stage == $"Permission: {Coordinators} -> Editor");
+        Assert.True(permission.NotConfirmed);
+        Assert.True(Assert.Single(banner.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal)).NotConfirmed);
+        // What the administrator sees: the "?" mark on both, never the failure mark.
+        var rendered = System.Text.RegularExpressions.Regex.Replace(RenderedText(), @"\s+", " ");
+        Assert.Contains($"? Permission: {Coordinators} -> Editor", rendered, StringComparison.Ordinal);
+        Assert.Contains("? Stopped at the calendar permissions", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain($"x Permission: {Coordinators}", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("x Stopped at", rendered, StringComparison.Ordinal);
+    }
+
     // ---- a write after the first ----
 
     [Theory]

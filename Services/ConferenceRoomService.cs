@@ -2023,6 +2023,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     {
                         Stage = tagStage,
                         Success = false,
+                        NotConfirmed = tagAnswer.Answer == WriteAnswer.Unanswered,
                         Error = tagAnswer.Answer == WriteAnswer.Unanswered
                             ? (mailTip != null
                                 ? "Whether the room type tag (CustomAttribute9) and the mail tip were set is not known: "
@@ -2238,7 +2239,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Partial = sent.Written.Count > 0;
             result.Undetermined = sent.Unknown.Count > 0;
             result.RecheckRefusal = withheldBy;
-            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, Error = error });
+            // A stop at a write whose outcome is not known is marked as that, not as a failure.
+            result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true, Error = error });
             // Stopped by the operator's permission: what Exchange Online refused is not written, and the write refused at
             // its ask and every one after it were not attempted.
             var notWritten = withheldBy is null
@@ -3551,6 +3553,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     Stage = stage,
                     Success = false,
+                    NotConfirmed = true,
                     Error = $"Whether the permission was {asked} is not known: {sent.NotKnownBecause} {read}{after}",
                 });
             return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.StoppedOn);
@@ -3605,7 +3608,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"{answered} {notThis}{followed}" });
                 return new PermissionAnswer(WriteAnswer.Refused, $"{answered} {notThis}");
             }
-            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"Whether the permission is in place is not confirmed. {answered}{followed}" });
+            result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, NotConfirmed = true, Error = $"Whether the permission is in place is not confirmed. {answered}{followed}" });
             return new PermissionAnswer(WriteAnswer.Unanswered, $"Whether the calendar permission of {user} is in place is not confirmed. {answered}");
         }
         // Any other refused Add is read back as well. Exchange Online refuses an Add for an entry that is already there, and the
