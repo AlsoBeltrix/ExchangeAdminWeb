@@ -338,8 +338,14 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                 }
                 else if (copy.Identity?.IsAuthenticated != true)
                 {
-                    // Nothing to confirm, as when the tab opened: passed, never made fresh by it.
-                    result = AccessCheckResult.NothingHeld("The tab's principal is not authenticated.");
+                    // On an opened tab nothing an unauthenticated principal sends is confirmed.
+                    result = AccessCheckResult.Unverified(
+                        "The tab's principal is not authenticated, so nothing it sends can be confirmed.");
+                }
+                else if (!OperatorAccessCheck.IsAccountSid(OperatorAccessCheck.AccountSidOf(copy)))
+                {
+                    result = AccessCheckResult.Unverified(
+                        "The signed-in principal carries no usable account SID, or its name, account and groups are not one identity's.");
                 }
                 else
                 {

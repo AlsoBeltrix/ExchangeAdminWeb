@@ -575,9 +575,17 @@ public class OperatorAccessCheckTests
     }
 
     /// <summary>A signed-in principal whose claims throw when they are looked up.</summary>
-    private sealed class ThrowingPrincipal(ClaimsPrincipal user) : ClaimsPrincipal(user)
+    private sealed class ThrowingPrincipal(ClaimsPrincipal user)
+        : ClaimsPrincipal(user.Identities.Select(identity => new ThrowingIdentity(identity)).ToList())
     {
         public override Claim? FindFirst(string type) => throw new InvalidOperationException("claims unreadable (stand-in)");
+    }
+
+    /// <summary>An identity whose account SID throws when it is looked up.</summary>
+    private sealed class ThrowingIdentity(ClaimsIdentity identity) : ClaimsIdentity(identity)
+    {
+        public override IEnumerable<Claim> FindAll(string type) =>
+            type == ClaimTypes.PrimarySid ? throw new InvalidOperationException("claims unreadable (stand-in)") : base.FindAll(type);
     }
 
     /// <summary>A clock that moves only when told to.</summary>

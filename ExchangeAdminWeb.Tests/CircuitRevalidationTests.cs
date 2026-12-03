@@ -1786,6 +1786,86 @@ public class CircuitRevalidationTests
         Assert.Empty(h.AccessCheck.RecordedAccountSids);
     }
 
+    // A principal whose name is one identity's while its account and groups are another's.
+    private static ClaimsPrincipal TwoIdentities()
+    {
+        var named = new ClaimsIdentity("Negotiate", ClaimTypes.Name, ClaimTypes.Role);
+        named.AddClaim(new Claim(ClaimTypes.Name, OperatorName));
+        var other = new ClaimsIdentity("Negotiate", ClaimTypes.Name, ClaimTypes.Role);
+        other.AddClaim(new Claim(ClaimTypes.PrimarySid, OperatorSid));
+        other.AddClaim(new Claim(ClaimTypes.GroupSid, SectionGroupSid));
+        return new ClaimsPrincipal([named, other]);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnOpenedTabHandedAnUnauthenticatedPrincipal_RunsNothingItSends()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        SignIn(provider, new ClaimsPrincipal(new ClaimsIdentity()));
+        await Send(handler, "anonymous").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        // Never confirmed: what it sent is not run, nothing is ended, and the notice is up.
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(provider.IsFreshForActivity());
+        Assert.Equal("Unverified", Assert.Single(h.AuditEvents()).RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnOpenedTabHandedAPrincipalOfTwoIdentities_RunsNothingOnTheOtherIdentitysAnswer()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        // The other identity's account has a usable answer that would confirm it.
+        SignIn(provider, TwoIdentities());
+        await Send(handler, "two identities").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(provider.IsFreshForActivity());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheSessionComparison_ConfirmsNothingForAPrincipalOfTwoIdentities()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.AccessCheck.Record(OperatorSid, Membership(enabled: true, SectionGroupSid), h.Clock.GetTimestamp());
+
+        var result = await h.AccessCheck.CheckAsync(TwoIdentities(), new HashSet<AuthorizationGrant>(), "test", Ct);
+
+        Assert.Equal(AccessCheckOutcome.Unverified, result.Outcome);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheCircuitOpenCheck_EndsAPrincipalOfTwoIdentities()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, TwoIdentities());
+
+        Assert.False(await provider.CheckAtCircuitOpenAsync());
+        Assert.Equal(CircuitRevocationReason.LookupFailed, h.Revocation.Reason);
+        Assert.Equal(0, DirectoryCalls(h));
+    }
+
     [Fact(Timeout = 20000)]
     public async Task WithTheSwitchOnAndAProviderThatIsNotThisApps_NothingRuns()
     {
