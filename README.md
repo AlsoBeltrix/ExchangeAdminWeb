@@ -1633,9 +1633,10 @@ Rapidly disable a compromised user account across on-prem AD and Entra ID with s
 - **Each write asks the operator's permission.** The page asks before anything is read; the run asks again at the
   protection check, before it goes on record, and as the last step before each of its up to six writes (Sign out
   again: before its revoke). An ask reads the app's own stores afresh - the module enabled, section access, the
-  servicer entry for a protected account - and the circuit's revocation mark; it does not re-read directory group
-  membership: a removal from a directory group is detected by the next SUCCESSFUL session re-check (see Session
-  Revalidation). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. For a
+  servicer entry for a protected account - and the circuit's revocation mark; the directory's answer on the operator's
+  group membership is the one a lookup made less than `RevalidationInterval` ago gave, or a new lookup's when there is
+  none - so an ask can refuse on a fresh read, and fails as "could not be re-checked" when the directory cannot be
+  asked (see Session Revalidation, "Every permission decision needs the directory's answer"). An ask that cannot be made refuses and says so ("could not be re-checked"), never as a denial. For a
   protected account, the closing row names the servicer grant the last sent write's ask held, and every grant, in order
   (`protectedPrincipalServicedByEachGrant`), when it changed during the run. A
   refusal before the run is on record is an `EmergencyDisable_Refused` row; one at the first write closes the run's
