@@ -2900,3 +2900,30 @@ Supervisor's triage against the code:
   not known whatever a later attempt answers.
 Repairs by the same agent on `fix/queue-ee-repairs`; verified by gates and guard proofs; no further pass
 (UNREVIEWED).
+
+PACKAGE FF (2026-12-03), merged `e68e1da6`, range `421f177d..e68e1da6`, TEST CODE ONLY (cross-family:
+codex-commercial, gpt-6.2-astra, xhigh; general pass `qff`; verbatim in
+`.agents/review/queue-ff-codex-2026-12-03.md`; no write pass - the range writes to nothing). One Opus agent.
+Result NOT CLEAN: 1 HIGH, 8 MEDIUM, 5 LOW, all about what the strengthened tests still miss or misreport; no
+product behaviour changed. Supervisor's triage:
+- 1 HIGH (the refusal-log scan accepts a log call nested in the statement before the return, so a log inside a
+  condition that is false passes): CONFIRMED - the scan looks at descendants of the previous statement. REPAIR:
+  the statement before a refusal return IS the log call; the two Attribute Editor branches whose caller owns
+  the row are named exceptions with their own tests.
+- 2 MEDIUM (a refusal in a switch expression, a local function or another overload is not seen): REPAIR the
+  three named shapes; a refusal built by a helper method stays unseen (recorded).
+- 3 MEDIUM (the older count tests use one-line patterns and can fail on correctly logged, wrapped code; a
+  refusal directly in a `case` is rejected): REPAIR - the counts come from the same parsed inventory; a switch
+  section is a statement list.
+- 4, 5 MEDIUM and 6 LOW (two tests can hang on an unreleased gate; a faulted second click passes as a refusal;
+  a gate that opens itself after 30 seconds): CONFIRMED. REPAIR.
+- 11 LOW (the ticket-box scratch proof uses a copy of the matcher), 12 MEDIUM (a singleton registered as
+  interface-and-implementation is not inspected), 13 MEDIUM (a second, undisposed `Progress.Begin` on a page is
+  not seen): CONFIRMED. REPAIR.
+- 7 LOW (the confirmation control checks a field, not the rendered prompt), 8 and 9 MEDIUM, 10 and 14 LOW (the
+  text-matching tripwires can still miss or misattribute some spellings: target-typed `new()`, aliases and
+  static imports in other files or Razor, method groups, argument order, a nested return): LEFT and recorded -
+  these scans match source text and are approximate by construction; exact attribution needs a compiled
+  semantic model, which is not worth building for tripwires. Each is better than before the range.
+Repairs by a fresh agent (the author's context was full); verified by gates and guard proofs; no further pass
+(UNREVIEWED).
