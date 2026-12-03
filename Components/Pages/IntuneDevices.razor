@@ -978,10 +978,15 @@
         // match. Refused below, with the other pre-gates.
         var typedNameMatches = WipeNameConfirmed(device, action);
 
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
+
         void Refuse(string message, string auditDetail)
         {
             SetOutcome(deviceId, deviceName, false, message, null);
-            SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "IntuneDevices", target, false, ticket,
+            SafeAudit(() => Audit.LogModuleAction(actor, actorAddress, auditAction, "IntuneDevices", target, false, ticket,
                 errorDetail: auditDetail));
         }
 
@@ -1036,19 +1041,20 @@
             // Its row says where it was refused and that nothing was attempted. A protected primary user's is an
             // attempt against that user and is announced to administrators; a refused grant, or one that could
             // not be checked, is announced to nobody.
-            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
-            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
+            void RefuseAs(WriteRefusal refusal)
             {
                 SetOutcome(deviceId, deviceName, false, refusal.Message, null);
-                SafeAudit(() => Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, auditAction, "IntuneDevices", target, false, ticket,
+                SafeAudit(() => Audit.LogModuleAction(actor, actorAddress, auditAction, "IntuneDevices", target, false, ticket,
                     errorDetail: refusal.Recorded, extra: refusal.Extra()));
                 notifyAdmins = refusal.OfTheTarget;
             }
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -1215,7 +1221,7 @@
             // exactly the success path that needs it (pps-3). The wipe flag set rides the same
             // channel, for the same reason: a successful wipe is exactly the event whose flags
             // anyone will ask about afterwards (AC21).
-            SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, auditAction, "IntuneDevices", target, applied.Success, ticket,
+            SafeAudit(() => Audit.LogModuleAction(actor, actorAddress, auditAction, "IntuneDevices", target, applied.Success, ticket,
                 errorDetail: applied.Success ? null : applied.Message,
                 extra: ActionAuditExtra(action, wipeOptions, servicedAuditDetail, notification.Note, applied.OutcomeUnknown, entraNotSent)));
 
@@ -1226,7 +1232,7 @@
             if (entraResult != null)
             {
                 var entraOutcome = entraResult;
-                SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress,
+                SafeAudit(() => Audit.LogModuleAction(actor, actorAddress,
                     AuditActionFor(IntuneDeviceAction.EntraDelete), "IntuneDevices",
                     EntraAuditTarget(deviceName, entraDeviceId), entraOutcome.Success, ticket,
                     // A protected primary user's refusal keeps the rules that matched, as every protected refusal's row does.
@@ -1273,7 +1279,7 @@
                 var message = OutcomeFor(deviceId)?.Message;
                 try
                 {
-                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, auditAction,
+                    await Email.SendAdminNotificationAsync(actor, actorAddress, auditAction,
                         success, ticket,
                         NotificationDetails(device, action, deviceName, wipeOptions),
                         success ? null : message,
@@ -1295,7 +1301,7 @@
             {
                 try
                 {
-                    await Email.SendAdminNotificationAsync(currentUser, clientIpAddress,
+                    await Email.SendAdminNotificationAsync(actor, actorAddress,
                         AuditActionFor(IntuneDeviceAction.EntraDelete), entraResult.Success, ticket,
                         EntraNotificationDetails(device, deviceName, entraDeviceId),
                         entraResult.Success ? null : entraResult.Message,

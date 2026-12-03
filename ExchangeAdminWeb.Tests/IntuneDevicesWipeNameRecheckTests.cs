@@ -88,6 +88,7 @@ public sealed class IntuneDevicesWipeNameRecheckTests : IDisposable
         SetProperty(page, "Tickets", new TicketGate(new ServiceNowService(_config, NullLogger<ServiceNowService>.Instance, http)));
         SetProperty(page, "Logger", NullLogger<IntuneDevices>.Instance);
         SetProperty(page, "Progress", _progress);
+        SetProperty(page, "ClientInfo", new ExchangeAdminWeb.Services.ClientInfoService { IpAddress = "10.0.0.5" });
         SetField(page, "currentUser", Operator);
         SetField(page, "clientIpAddress", "10.0.0.5");
 
