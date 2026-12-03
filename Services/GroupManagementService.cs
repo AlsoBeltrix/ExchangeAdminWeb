@@ -869,8 +869,25 @@ public class GroupManagementService
                 : PermissionResult.Fail("The add did not take effect. Reload the member list and try again."))
                 .WithServicedNote(note);
         }
+        if (writeError is not null)
+            return ConfirmedDespiteWriteError($"{member} is confirmed a member of {groupIdentity} (on-premises)", writeError, note);
         return PermissionResult.Ok($"{member} added to {groupIdentity} (on-premises).", note);
     }
+
+    /// <summary>
+    /// A membership write that reported an error while its read-back shows the membership as asked: the state is confirmed,
+    /// but not that this operation made it - another administrator may have made the same change meanwhile, and the write
+    /// was refused for that. Said as both, with the write's error in <see cref="PermissionResult.Detail"/> for the record,
+    /// and not counted as a change (no change notice is sent for it).
+    /// </summary>
+    private static PermissionResult ConfirmedDespiteWriteError(string confirmed, Exception writeError, string? note) => new()
+    {
+        Success = true,
+        Changed = false,
+        Message = $"{confirmed}, but this operation's write reported an error: {writeError.Message}",
+        Detail = writeError.Message,
+        ServicedNote = note,
+    };
 
     private const string ChangeNotConfirmed =
         "The change could not be confirmed after writing. Reload the member list to check the current membership.";
@@ -1304,6 +1321,8 @@ public class GroupManagementService
                 : PermissionResult.Fail("The remove did not take effect. Reload the member list and try again."))
                 .WithServicedNote(note);
         }
+        if (writeError is not null)
+            return ConfirmedDespiteWriteError($"{member} is confirmed not a member of {groupIdentity} (on-premises)", writeError, note);
         return PermissionResult.Ok($"{member} removed from {groupIdentity} (on-premises).", note);
     }
 

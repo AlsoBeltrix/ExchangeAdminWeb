@@ -50,6 +50,18 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         ManagedBy = "",
     };
 
+    // The same group naming a manager, whom a change is summarised to; looking the manager up asks for this credential.
+    private static readonly GroupInfo ManagedFinance = new()
+    {
+        Name = Finance.Name,
+        Email = Finance.Email,
+        Identity = Finance.Identity,
+        SamAccountName = Finance.SamAccountName,
+        ManagedBy = "CN=Group Owner,OU=Users,DC=contoso,DC=test",
+    };
+
+    private const string GroupManagerLookup = "on-prem AD group manager lookup";
+
     private static readonly (string Mail, string Name, string Dn, string Guid)[] People =
     [
         ("jo.doe@contoso.test", "Jo Doe", "CN=Jo Doe,OU=Users,DC=contoso,DC=test", "0a1b2c3d-0000-4000-8000-000000000001"),
@@ -388,6 +400,56 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
         var shown = RenderedText(page);
         Assert.DoesNotContain("removed from", shown, StringComparison.Ordinal);
         Assert.Contains("Remove failed", shown, StringComparison.Ordinal);
+    }
+
+    // Another administrator makes the same change as this operation's write is sent, and the directory refuses this write
+    // for it: the read-back shows the membership as asked, so it is said as confirmed, with this write's error beside it on
+    // the page and in the record - but not as this operation's change, so no change summary goes to the group's manager.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AWriteThatErred_WhileTheReadBackShowsTheStateAsked_IsConfirmed_ButNotClaimedAsAChange(string write)
+    {
+        var page = PageFor(write);
+        SetField(page, "selectedGroup", ManagedFinance);
+        _dir.Seen += call =>
+        {
+            if (call != MembershipDirectoryStandIn.WriteCall)
+                return;
+            _dir.WritesFail = true;
+            if (write == "Add")
+                _dir.AddMember(GroupGuid, Id(0));
+            else
+                _dir.RemoveMember(GroupGuid, Id(0));
+        };
+
+        await Run(page, write);
+
+        Assert.Equal(write == "Add", _dir.HasMember(GroupGuid, Id(0)));
+        var row = Assert.Single(_h.AuditRows(), r => Text(r, "action") == ActionOf(write));
+        Assert.Equal("Success", Text(row, "result"));
+        // The error as PowerShell raised it, which puts its own words in front of the directory's.
+        const string directoryError = "The server is unwilling to process the request (stand-in).";
+        Assert.Contains(directoryError, Text(row, "writeDiagnostic"), StringComparison.Ordinal);
+        var shown = RenderedText(page);
+        Assert.Contains(write == "Add" ? "is confirmed a member of" : "is confirmed not a member of", shown, StringComparison.Ordinal);
+        Assert.Contains("but this operation's write reported an error:", shown, StringComparison.Ordinal);
+        Assert.Contains(directoryError, shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(write == "Add" ? "added to" : "removed from", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(GroupManagerLookup, _service.CredentialPurposes);
+    }
+
+    // The control for the test above: the same group, an ordinary change - the group's manager is looked up to be told.
+    [Theory]
+    [MemberData(nameof(Writes))]
+    public async Task AnOrdinaryChange_LooksUpTheGroupsManagerToTell(string write)
+    {
+        var page = PageFor(write);
+        SetField(page, "selectedGroup", ManagedFinance);
+
+        await Run(page, write);
+
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditRows(), r => Text(r, "action") == ActionOf(write)), "result"));
+        Assert.Contains(GroupManagerLookup, _service.CredentialPurposes);
     }
 
     // A group that cannot be read at the read-back says nothing of the member: the change is not confirmed, never done.
@@ -954,8 +1016,14 @@ public sealed class GroupManagementRecheckBeforeWriteTests : IDisposable
     {
         internal override Runspace CreateDirectoryRunspace() => dir.Session();
 
-        internal override Task<(string username, string password, string domain)?> GetCredentialsAsync(string purpose) =>
-            Task.FromResult<(string username, string password, string domain)?>(("svc-groups", "not-a-secret", "CONTOSO"));
+        // What each credential was asked for, in order.
+        public System.Collections.Concurrent.ConcurrentQueue<string> CredentialPurposes { get; } = new();
+
+        internal override Task<(string username, string password, string domain)?> GetCredentialsAsync(string purpose)
+        {
+            CredentialPurposes.Enqueue(purpose);
+            return Task.FromResult<(string username, string password, string domain)?>(("svc-groups", "not-a-secret", "CONTOSO"));
+        }
 
         // The member as the directory holds it when it is resolved, as the real resolver reads it: by the objectGUID when one
         // is given, else by the distinguished name held - whichever object has it then - else by the typed address.

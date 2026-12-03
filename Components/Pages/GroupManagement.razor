@@ -705,6 +705,9 @@
             if (result.RefusedBeforeWrite is { } refusedAt)
                 foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
                     addExtra[key] = value;
+            // The membership is confirmed as asked although this operation's write reported an error: the error is kept.
+            if (result.Success && !string.IsNullOrWhiteSpace(result.Detail))
+                addExtra["writeDiagnostic"] = result.Detail;
 
             try
             {
@@ -885,6 +888,9 @@
             if (result.RefusedBeforeWrite is { } refusedAt)
                 foreach (var (key, value) in SelfGrantRefusalRecord.RefusalExtra(refusedAt))
                     removeExtra[key] = value;
+            // See AddOneAsync: a write error beside a confirmed membership is kept.
+            if (result.Success && !string.IsNullOrWhiteSpace(result.Detail))
+                removeExtra["writeDiagnostic"] = result.Detail;
 
             try
             {

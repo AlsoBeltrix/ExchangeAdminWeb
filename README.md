@@ -1084,7 +1084,10 @@ Search and manage distribution lists, mail-enabled security groups, and Microsof
 - On-prem AD members can be users or nested groups: the member list shows each member's kind,
   adds are guarded against self-nesting and membership cycles in the service, writes are
   confirmed by a post-write read-back, and a protected group member is refused (the
-  `ProtectedServicer:GroupManagement` override applies)
+  `ProtectedServicer:GroupManagement` override applies). A write that reported an error while the read-back shows the
+  membership as asked (another administrator made the same change) is said as "confirmed a member" / "confirmed not a
+  member" with the write's error, which the audit row keeps as `writeDiagnostic`; it is not counted as a change, and the
+  group's manager is not sent a change summary for it
 - Bulk actions (on-prem AD): tick members (select-all covers only removable rows) and
   remove them in one confirmed batch under one ticket; paste a list of usernames, emails,
   UPNs or group names, Resolve checks every line against the forest in one pass, and
