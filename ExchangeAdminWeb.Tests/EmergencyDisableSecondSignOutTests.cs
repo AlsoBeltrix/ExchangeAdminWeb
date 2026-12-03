@@ -844,6 +844,12 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.DoesNotContain("POST revokeSignInSessions", _graphCalls);
         Assert.Equal(EmergencyDisableService.ChangedInTheDirectoryStep, Text(ClosingRow(), "refusedAt"));
         Assert.Empty(Mails());
+
+        // What this run did, and the account as its last read found it - disabled by the other run - never "still enabled".
+        Assert.Equal(
+            "Not made - the account changed in the directory since it was checked. Nothing was written: this run sent no disable, "
+            + "and when it last read the account, before the refusal, it was already disabled on-premises.",
+            result.Error);
     }
 
     [Fact]

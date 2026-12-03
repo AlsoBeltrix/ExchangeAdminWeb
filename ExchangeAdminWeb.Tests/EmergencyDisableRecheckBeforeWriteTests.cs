@@ -218,7 +218,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests
     }
 
     // Withdrawn after the run is on record and before its first write: the run's own closing row closes its begun row,
-    // with every write not made and nothing attempted; no notice; the page says the account was NOT disabled.
+    // with every write not made and nothing attempted; no notice; the page says this run sent no disable, and the account's state as it last read it.
     [Theory]
     [InlineData(Withdrawal.Denied)]
     [InlineData(Withdrawal.StoreUnreadable)]
@@ -248,11 +248,11 @@ public sealed partial class EmergencyDisableSecondSignOutTests
         RecheckBeforeWriteHarness.AssertRefusalRow(closing, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
         Assert.Empty(Mails());
 
-        var said = $"{CauseOf(how)} Nothing was written: the account was NOT disabled. It is still enabled on-premises.";
+        var said = $"{CauseOf(how)} Nothing was written: this run sent no disable, and when it last read the account, before the refusal, it was enabled on-premises.";
         var shown = Field<(bool success, string message)?>(page, "operationResult")!.Value;
         Assert.False(shown.success);
         Assert.StartsWith(said, shown.message, StringComparison.Ordinal);
-        Assert.Contains("the account was NOT disabled", await Drawn(page), StringComparison.Ordinal);
+        Assert.Contains("this run sent no disable", await Drawn(page), StringComparison.Ordinal);
     }
 
     // The account changed in the directory between its protection check and a write: the write is not sent, and the run

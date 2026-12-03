@@ -1702,7 +1702,7 @@ public class EmergencyDisableService
         // before any write mails nobody.
         if (refused is not null && !run.Sent)
         {
-            var nothingWritten = NothingWrittenAtTheFirstWrite(refused, preAdEnabled);
+            var nothingWritten = NothingWrittenAtTheFirstWrite(refused, adEnabledAfterTheDisable);
             var firstSnapshot = snapshot with { Steps = new List<DisableStepResult>(steps) };
             try
             {
@@ -1988,9 +1988,14 @@ public class EmergencyDisableService
         : "Not made - your permission to disable accounts could no longer be confirmed.";
 
     /// <summary>What a disable says when the first write's ask refused: nothing was written, and the account was not disabled.</summary>
-    internal static string NothingWrittenAtTheFirstWrite(WriteRefusal refusal, bool enabledBefore) =>
-        $"{NotMadeBecause(refusal)} Nothing was written: the account was NOT disabled."
-        + (enabledBefore ? " It is still enabled on-premises." : "");
+    /// <param name="lastRead">The account's on-premises enabled state as this run last read it, before the refusal; null when not known.</param>
+    internal static string NothingWrittenAtTheFirstWrite(WriteRefusal refusal, bool? lastRead) =>
+        $"{NotMadeBecause(refusal)} " + lastRead switch
+        {
+            true => "Nothing was written: this run sent no disable, and when it last read the account, before the refusal, it was enabled on-premises.",
+            false => "Nothing was written: this run sent no disable, and when it last read the account, before the refusal, it was already disabled on-premises.",
+            null => "Nothing was written: this run sent no disable, and the account's on-premises state was not known when it last read it, before the refusal.",
+        };
 
     /// <summary>What a disable says when a write's ask refused after an earlier write of the run was sent.</summary>
     internal static string RefusedAmongItsWrites(WriteRefusal refusal) =>
