@@ -61,9 +61,39 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
     {
         var data = new TheoryData<string, string>();
         foreach (var module in new[] { "MfaReset", "RiskyUsers", "IntuneDevices", "ServiceHealth" })
-            foreach (var cause in new[] { "no secret id", "not returned", "incomplete" })
+            foreach (var cause in new[] { "no secret id", "not returned", "incomplete", "unreadable" })
                 data.Add(module, cause);
         return data;
+    }
+
+    /// <summary>The factory over a module configuration whose every read fails, as a config database that cannot be read does.</summary>
+    private GraphClientFactory UnreadableFactory() => new(
+        new ModuleConfigService(new ExchangeAdminWeb.Modules.ModuleCatalog(), _h.Environment,
+            new ExchangeAdminWeb.Services.Storage.ModuleConfigRepository(new ThrowingConfigStore()), NullLogger<ModuleConfigService>.Instance),
+        _h.Delinea, _h.Http);
+
+    private sealed class ThrowingConfigStore : ExchangeAdminWeb.Services.Storage.IConfigStore
+    {
+        public long GetChangeToken() => throw new InvalidOperationException("store unreadable");
+        public T Read<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, T> read) => throw new InvalidOperationException("store unreadable");
+        public T Write<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction, T> write) => throw new InvalidOperationException("store unreadable");
+        public void Write(Action<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction> write) => throw new InvalidOperationException("store unreadable");
+    }
+
+    private static string Unreadable(string name) =>
+        $"{name} module's configuration could not be read, so nothing was sent and nothing was changed. Try again.";
+
+    // A configuration that cannot be read is its own cause - never "not configured, set the Secret ID" - for a module of
+    // the earlier set too, and nothing is asked of the vault or Graph.
+    [Fact]
+    public async Task NamedLocations_WhoseConfigurationCannotBeRead_SaysSo_NotThatNoSecretIdIsSet()
+    {
+        var service = new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, UnreadableFactory());
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetAllAsync());
+
+        Assert.Equal(Unreadable("Named Locations"), refusal.Message);
+        Assert.Empty(_h.Network.GraphRequests);
     }
 
     // Each of the four says why it has no Graph client, in the words the other Graph modules use - the Secret ID that is
@@ -88,12 +118,13 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
             "IntuneDevices" => "Intune Devices",
             _ => "Service Health",
         };
+        var factory = cause == "unreadable" ? UnreadableFactory() : _h.Factory;
         Func<Task> read = module switch
         {
-            "MfaReset" => () => new MfaResetService(mfaLog, _h.Factory).GetUserMethodsAsync("someone@contoso.test"),
-            "RiskyUsers" => () => new RiskyUsersService(_h.ModuleConfig, _h.Factory).GetRiskyUsersAsync(new RiskyUserFilter(null, null, null)),
-            "IntuneDevices" => () => new IntuneDeviceService(_h.ModuleConfig, _h.Factory).SearchDevicesAsync("laptop"),
-            _ => () => new ServiceHealthService(_h.Factory).GetStatusAsync(),
+            "MfaReset" => () => new MfaResetService(mfaLog, factory).GetUserMethodsAsync("someone@contoso.test"),
+            "RiskyUsers" => () => new RiskyUsersService(_h.ModuleConfig, factory).GetRiskyUsersAsync(new RiskyUserFilter(null, null, null)),
+            "IntuneDevices" => () => new IntuneDeviceService(_h.ModuleConfig, factory).SearchDevicesAsync("laptop"),
+            _ => () => new ServiceHealthService(factory).GetStatusAsync(),
         };
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(read);
@@ -102,6 +133,7 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         {
             "no secret id" => $"{name} module is not configured. Set Graph App Delinea Secret ID in Module Config.",
             "not returned" => $"Cannot retrieve {name} Graph app secret 42 from Secret Server. Verify this is the correct Secret ID and that the Delinea SDK client can view it.",
+            "unreadable" => Unreadable(name),
             _ => "Graph API credentials incomplete in Secret Server.",
         }, refusal.Message);
         Assert.DoesNotContain(GraphVaultHarness.ClientSecretValue, refusal.Message, StringComparison.Ordinal);
