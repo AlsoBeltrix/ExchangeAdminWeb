@@ -92,7 +92,6 @@ public sealed class SharedPieceTripwireTests
     }
 
     private const string TicketSurvey = ".agents/review/ticket-copies-survey.md";
-    private const string RefusalSurvey = ".agents/review/refusal-rows-survey.md";
     private const string GraphSetupSurvey = ".agents/review/graph-setup-survey.md";
     private const string GraphLookupSurvey = ".agents/review/graph-lookup-survey.md";
     private const string RunspaceSurvey = ".agents/review/runspace-survey.md";
@@ -156,11 +155,7 @@ public sealed class SharedPieceTripwireTests
             "a refusal's audit fields written by hand (the \"refusedAt\" key)",
             "SelfGrantRefusalRecord.RefusalExtra(step), added to a row's own fields with SelfGrantRefusalRecord.WithRefusalFields (Services/SelfGrantRefusalRecord.cs)",
             homes: ["Services/SelfGrantRefusalRecord.cs"],
-            allowed:
-            [
-                new("Services/MigrationService.cs", 1,
-                    $"the two keys are in the other order and target keys follow; waits on the same ruling ({RefusalSurvey} row 24)"),
-            ]);
+            allowed: []);
     }
 
     [Fact]

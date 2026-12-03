@@ -2110,7 +2110,7 @@ https://admin.exchange.microsoft.com/#/migration";
         var refusal = reason.Trim().TrimEnd('.');
         try
         {
-            var extra = new Dictionary<string, object?> { ["mutationAttempted"] = false, ["refusedAt"] = "TicketValidation" };
+            var extra = SelfGrantRefusalRecord.RefusalExtra(SelfGrantRefusalRecord.TicketRefusalStep);
             if (targets is not null)
             {
                 extra["targetCount"] = targets.Count;

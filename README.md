@@ -3101,29 +3101,24 @@ The other Exchange Online writes do not make this distinction: a Blocked Senders
 bound, and Migration's user actions and its batch actions other than the create, report a command that failed as
 failed, whatever became of it.
 
-**How a refusal is recorded - the current conventions.** A refusal (the operation was stopped before its write) is
-filed `Failed`, but its shape differs by page. The shapes in use today:
+**How a refusal is recorded.** A refusal (the operation was stopped before its write) is filed `Failed`. Its refusal
+fields take one shape, built in one place (`SelfGrantRefusalRecord`): after the row's own fields (a member, a job, a
+batch's counts, a run's targets), `refusedAt` - the step that refused, e.g. `TicketValidation`, `Authorization`,
+`JobState` - then `mutationAttempted` `false`, then, only for a refusal found at the re-check made immediately before
+the write, `foundAtRecheck` `true`. A test fails the build on a refusal row whose fields are written by hand. The
+action name still differs by page and is unchanged:
 
-1. A `*_Refused` action with the refusal fields `refusedAt` (the step that refused, e.g. `TicketValidation`,
-   `Authorization`) and `mutationAttempted` `false` - for example `ADAttributeEdit_Refused`.
-2. The operation's own action with the refusal fields - for example `MfaReset_Execute`, `DHCP_Deauthorize`, the
-   Mailbox and Calendar Permissions changes' own actions, `LicensingUpdates_Update` with target `(bulk) N rows`, the
-   module's own undo action for an Event Log undo.
-3. A `*_Denied` action with `error` only and no refusal fields - for example `UnblockSender_Denied`,
-   `OutOfOffice_Denied`, `Add_Denied`/`Remove_Denied` on Mailbox Permissions, `SetCalendar_Denied`/`RemoveCalendar_Denied`
-   (authorization and protected-principal refusals). Since sweep-e item 41 the ticket refusals on Blocked Senders and Out
-   of Office use the same `*_Denied` action with the refusal fields added.
-4. A `{action}_Denied` action with `mutationAttempted` `false` - Migration's authorization denials (with `targetCount`
-   and `targets` for a bulk run); its ticket refusals (sweep-e item 41) add `refusedAt` `TicketValidation`.
-5. The operation's own action, `Failed`, with the reason in `error` and no refusal fields - authorization refusals on
-   DHCP Authorization, Named Locations, M365 Groups, AD Group Management, Self-Service Groups, MFA Reset, Intune Devices
-   and Risky Users.
-6. The outcome in the action name - `_PARTIAL` (some rights applied) and `_UNCONFIRMED` (administrator notification of
+1. A `*_Refused` action - for example `ADAttributeEdit_Refused`.
+2. The operation's own action - for example `MfaReset_Execute`, `DHCP_Deauthorize`, the Mailbox and Calendar
+   Permissions changes' own actions, `LicensingUpdates_Update` with target `(bulk) N rows`, `AdminBulkJobs_CancelJob`,
+   the module's own undo action for an Event Log undo, `AdminEventLog_Undo` for one no module claims.
+3. A `*_Denied` action - for example `UnblockSender_Denied`, `OutOfOffice_Denied`, Migration's `{action}_Denied` (with
+   `targetCount` and `targets` for a bulk run).
+4. The outcome in the action name - `_PARTIAL` (some rights applied) and `_UNCONFIRMED` (administrator notification of
    an `Undetermined` change) on Mailbox Permissions.
 
-To find every refusal, search for `refusedAt=*` OR `action="*_Denied"` OR `action="*_Refused"`; shape 5 is told apart
-from a failed write only by its `error` text. Unifying these shapes would change what existing Splunk searches match,
-so it is left as it is pending an owner decision.
+To find every refusal, search for `refusedAt=*`; a refusal row written with no refusal fields at all is not caught by
+that test, so a search that must miss nothing also ORs `action="*_Denied"` and `action="*_Refused"`.
 
 **Operation trace records:** Each audit transaction writes structured trace events with the same `operationId`:
 - `operation.start` — transaction accepted by the logging pipeline

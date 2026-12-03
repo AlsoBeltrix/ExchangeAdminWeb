@@ -374,6 +374,8 @@ public sealed class MigrationDenialTests : IDisposable
         Assert.Equal("Failed", row.GetProperty("result").GetString());
         Assert.Equal("TicketValidation", row.GetProperty("refusedAt").GetString());
         Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        // refusedAt, then mutationAttempted - the convention's order - with the run's targets after them.
+        RefusalRowConventionTests.AssertRefusalShape(row, "TicketValidation");
         return row;
     }
 
