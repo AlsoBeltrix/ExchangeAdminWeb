@@ -258,6 +258,98 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         Assert.Equal(3, _h.AuditEvents().Count);
     }
 
+    // ---- every row of a save names the account its first ask read, with that account's address ------------------
+
+    public static TheoryData<string> Saves => ["SaveEnablement", "SaveLogLevel", "SaveProtectedPrincipals"];
+
+    public static TheoryData<string, bool, bool> SavesWithNoCircuitAddress
+    {
+        get
+        {
+            var data = new TheoryData<string, bool, bool>();
+            foreach (var save in Saves)
+            {
+                data.Add(save, true, false);
+                data.Add(save, false, false);
+                data.Add(save, false, true);
+            }
+            return data;
+        }
+    }
+
+    private async Task<AdminSettingsPage> PageFor(string save) => save switch
+    {
+        "SaveEnablement" => EnablementToggled(),
+        "SaveLogLevel" => LevelChosen(),
+        _ => await RulesAndBothSecretsChanged(),
+    };
+
+    // The page opened under one account and the save clicked under another, who is allowed: every row names the account
+    // that clicked.
+    [Theory]
+    [MemberData(nameof(Saves))]
+    public async Task AnAllowedSave_ClickedUnderAnotherAccount_IsRecordedUnderTheAccountThatClicked(string save)
+    {
+        var page = await PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(AdminSettingsPage));
+
+        await _h.RunAsync(page, save);
+
+        Assert.All(_h.AuditEvents(), record => Assert.Equal("Success", Text(record, "result")));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account has its own: every row, allowed or refused, carries the address of the account
+    // that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [MemberData(nameof(SavesWithNoCircuitAddress))]
+    public async Task ASaveWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string save, bool allowed, bool readNoAccount)
+    {
+        var page = await PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(AdminSettingsPage), noCircuitAddress: true);
+        if (readNoAccount)
+            SettingsClickActorCases.SignInWithoutAnAccountSid(_h);
+        _h.AdminAllowed = allowed;
+
+        await _h.RunAsync(page, save);
+
+        Assert.All(_h.AuditEvents(), record => Assert.Equal(allowed ? "Success" : "Failed", Text(record, "result")));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The save's ask before its write refuses after the circuit came to hold yet another account: the refusal is recorded
+    // under the account that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(Saves))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string save)
+    {
+        var page = await PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(AdminSettingsPage), noCircuitAddress: true);
+        SettingsClickActorCases.AnotherAccountAfterTheFirstAsk(_h);
+
+        await _h.RunAsync(page, save);
+
+        Assert.Equal(WriteRefusal.AccountChangedStep, Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the save completes as it would have, nothing escapes the handler,
+    // and its rows name no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(Saves))]
+    public async Task AnAccountWhoseNameThrows_SavesAsItWouldHave_AndNamesNoAccount(string save)
+    {
+        var page = await PageFor(save);
+        SettingsClickActorCases.OpenedByAnotherAccount(_h, page, typeof(AdminSettingsPage));
+        SettingsClickActorCases.SignInWithANameThatThrows(_h);
+
+        await _h.RunAsync(page, save);
+
+        Assert.All(_h.AuditEvents(), record => Assert.Equal("Success", Text(record, "result")));
+        SettingsClickActorCases.AssertEveryRowNames(_h.AuditEvents(), null, ClickActorCases.CircuitAddress);
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     private AdminSettingsPage EnablementToggled()

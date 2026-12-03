@@ -1592,16 +1592,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module configuration save")
                 .RequiringEither("AdminSettings", DelegatedGrant(moduleId, ConfigDenied), ConfigDenied);
             var firstAsk = await permission.AskOperatorAsync();
+
+            // The account that ask read (Unknown when it read none) and its address: every later ask of this save is held
+            // to it, and its records name it and carry that address.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it, and its records name it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (ModuleConfigSvc.IsModuleCorrupt(moduleId))
             {
@@ -1775,16 +1777,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module status save")
                 .Requiring("AdminSettings", "Only global admins can change module status.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // The account that ask read (Unknown when it read none) and its address: every later ask of this save is held
+            // to it, and its records name it and carry that address.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it, and its records name it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (Enablement.IsStoreCorrupt())
             {
@@ -1939,16 +1943,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a section access save")
                 .Requiring("AdminSettings", "Only global admins can change section access.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // The account that ask read (Unknown when it read none) and its address: every later ask of this save is held
+            // to it, and its records name it and carry that address.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal, sections: pending);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal, sections: pending);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it, and its records name it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             if (SectionAccess.IsFragmentCorrupt())
             {
@@ -2205,16 +2211,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a module admins save")
                 .Requiring("AdminSettings", "Only global admins can assign module admins.");
             var firstAsk = await permission.AskOperatorAsync();
+
+            // The account that ask read (Unknown when it read none) and its address: every later ask of this save is held
+            // to it, and its records name it and carry that address.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 statusMessage = firstAsk.Refusal.Message;
                 statusIsError = true;
-                Audit.LogSettingsSaveRefused(Logger, firstAsk.AccountRead ?? "Unknown", ip, section, firstAsk.Refusal);
+                Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, firstAsk.Refusal);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it, and its records name it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a28j. The list is this page's load: empty, not the stored groups, when it could not be read.
             if (loadedUnreadable)
@@ -2741,19 +2749,21 @@
         permission.ForTarget(TargetProtection.NotAPrincipal("the grants, the settings and the Verify records are configuration, not a directory principal"));
 
     /// <summary>
-    /// A Verify click's first ask: its authority and the account the ask read, or null - the refusal recorded under
-    /// <paramref name="section"/>, and nothing read, looked up or written.
+    /// A Verify click's first ask: its authority, the account the ask read (Unknown when it read none) and that account's
+    /// address, which every record of the click carries, and its refusal, if any - recorded under <paramref name="section"/>,
+    /// with nothing read, looked up or written.
     /// </summary>
-    private async Task<(WriteAuthority Authority, string PerformedBy, WriteRefusal? Refusal)> AskForVerifyAsync(
-        WritePermission permission, string section, string ip)
+    private async Task<(WriteAuthority Authority, string PerformedBy, string Address, WriteRefusal? Refusal)> AskForVerifyAsync(
+        WritePermission permission, string section)
     {
         var firstAsk = await permission.AskOperatorAsync();
-        if (firstAsk.Granted)
-            return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser, null);
-
         var clicker = firstAsk.AccountRead ?? "Unknown";
-        Audit.LogSettingsSaveRefused(Logger, clicker, ip, section, firstAsk.Refusal);
-        return (VerifyAuthority(permission), clicker, firstAsk.Refusal);
+        var address = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
+        if (firstAsk.Granted)
+            return (VerifyAuthority(permission), clicker, address, null);
+
+        Audit.LogSettingsSaveRefused(Logger, clicker, address, section, firstAsk.Refusal);
+        return (VerifyAuthority(permission), clicker, address, firstAsk.Refusal);
     }
 
     private VerifyReport? GroupVerifyReportOf(string store) => store == AccessStore ? accessVerifyReport : adminsVerifyReport;
@@ -2880,13 +2890,12 @@
         SetGroupVerifyMessage(store, null, false);
         await Task.Yield();
 
-        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
             // step before the press is recorded.
             var permission = GroupVerifyPermission($"a {store} Verify press", "Only global admins can verify these groups.");
-            var (authority, performedBy, refused) = await AskForVerifyAsync(permission, ModuleGroupVerifyActions.SectionOf(store), ip);
+            var (authority, performedBy, ip, refused) = await AskForVerifyAsync(permission, ModuleGroupVerifyActions.SectionOf(store));
             if (refused is not null)
             {
                 SetGroupVerifyMessage(store, ProtectedPrincipalVerifyActions.PressRefused(refused), true);
@@ -2992,10 +3001,9 @@
         await Task.Yield();
         try
         {
-            var ip = ClientInfo.IpAddress;
             // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
-            var (authority, performedBy, refused) = await AskForVerifyAsync(
-                GroupVerifyPermission($"a {store} Verify {action}", GroupVerifyActionDenied), ModuleGroupVerifyActions.SectionOf(store), ip);
+            var (authority, performedBy, ip, refused) = await AskForVerifyAsync(
+                GroupVerifyPermission($"a {store} Verify {action}", GroupVerifyActionDenied), ModuleGroupVerifyActions.SectionOf(store));
             if (refused is not null)
             {
                 if (Holds(started))
@@ -3270,14 +3278,13 @@
         configVerifyPendingRemove = null;
         await Task.Yield();
 
-        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no lookup; and again as the last step before the
             // press is recorded.
             var permission = ConfigVerifyPermission(scope.ModuleId, "a module configuration Verify press",
                 "Only global admins and this module's admins can verify these settings.");
-            var (authority, performedBy, refused) = await AskForVerifyAsync(permission, ModuleConfigVerifyActions.Section, ip);
+            var (authority, performedBy, ip, refused) = await AskForVerifyAsync(permission, ModuleConfigVerifyActions.Section);
             if (refused is not null)
             {
                 configVerifyMessage = ProtectedPrincipalVerifyActions.PressRefused(refused);
@@ -3392,11 +3399,10 @@
         await Task.Yield();
         try
         {
-            var ip = ClientInfo.IpAddress;
             // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
-            var (authority, performedBy, refused) = await AskForVerifyAsync(
+            var (authority, performedBy, ip, refused) = await AskForVerifyAsync(
                 ConfigVerifyPermission(scope.ModuleId, $"a module configuration Verify {action}", ConfigVerifyActionDenied),
-                ModuleConfigVerifyActions.Section, ip);
+                ModuleConfigVerifyActions.Section);
             if (refused is not null)
             {
                 if (Holds(started))
@@ -3598,16 +3604,18 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "an attribute allowlist save")
                 .RequiringEither("AdminSettings", DelegatedGrant(moduleId, unauthorized), unauthorized);
             var firstAsk = await permission.AskOperatorAsync();
+
+            // The account that ask read (Unknown when it read none) and its address: every later ask of this save is held
+            // to it, and its records name it and carry that address.
+            performedBy = firstAsk.AccountRead ?? "Unknown";
+            ip = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
                 if (Holds(started)) allowlistError = firstAsk.Refusal.Message;
                 else statusMessage = OnAnotherModule(saved, firstAsk.Refusal.Message);
-                AttrEditorService.LogAllowlistSaveRefused(firstAsk.AccountRead ?? "Unknown", ip, firstAsk.Refusal);
+                AttrEditorService.LogAllowlistSaveRefused(performedBy, ip, firstAsk.Refusal);
                 return;
             }
-
-            // The account that ask read: every later ask of this save is held to it, and its records name it.
-            performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
 
             // aud-a66. Immediately before the write, as SaveConfigAsync; recorded through the allowlist's own refusal record, the
             // only one this page writes for it, and told in the page-wide message, since this module's banner is not shown.
