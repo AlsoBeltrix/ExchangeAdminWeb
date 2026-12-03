@@ -148,6 +148,79 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(0, _h.AdminNotifications());
     }
 
+    // ---- every row and mail of a change names the account its first ask read, with that account's address -----------
+
+    // The page opened under one account and the change clicked under another, who is allowed: the row and the mail name the
+    // account that clicked.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task AnAllowedChange_ClickedUnderAnotherAccount_IsRecordedAndMailedUnderTheAccountThatClicked(string change)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+
+        await Run(page, change);
+
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        Assert.Equal(1, _h.AdminNotifications());
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.CircuitAddress);
+    }
+
+    // With no circuit address, each account with an address of its own: the row, allowed or refused, carries the address
+    // of the account that clicked; with no account read, Unknown, never the page-opener's.
+    [Theory]
+    [InlineData("Authorize", true, false)]
+    [InlineData("Deauthorize", true, false)]
+    [InlineData("Authorize", false, false)]
+    [InlineData("Deauthorize", false, true)]
+    public async Task AChangeWithNoCircuitAddress_CarriesTheAddressOfTheAccountItNames(string change, bool allowed, bool readNoAccount)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        if (readNoAccount)
+            _h.SignInWithoutAnAccountSid();
+        _h.Permitted = allowed;
+
+        await Run(page, change);
+
+        Assert.Equal(allowed, Shown(page).Success);
+        ClickActorCases.AssertEveryRecordNames(_h, readNoAccount ? null : ClickActorCases.Clicker,
+            readNoAccount ? "Unknown" : ClickActorCases.ClickerAddress);
+    }
+
+    // The service's ask refuses after the circuit came to hold yet another account while the domain controller was found:
+    // the refusal is recorded under the account that clicked, with its address.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task ARefusalAtALaterAsk_AfterTheAccountChangedAgain_IsRecordedUnderTheAccountThatClicked(string change)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page, noCircuitAddress: true);
+        _duringDiscovery = () => _h.SignInAs(ClickActorCases.Other, ClickActorCases.OtherSid);
+
+        await Run(page, change);
+
+        Assert.DoesNotContain(_h.Sequence, step => step.StartsWith("Invoke-Command", StringComparison.Ordinal));
+        AssertRefusalRow(Assert.Single(_h.AuditRows()), "AccountChanged", foundAtRecheck: true);
+        ClickActorCases.AssertEveryRecordNames(_h, ClickActorCases.Clicker, ClickActorCases.ClickerAddress);
+    }
+
+    // A signed-in account whose name throws when read: the change is issued as it would have been, nothing escapes the
+    // handler, and its row and mail name no account rather than the page-opener.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task AnAccountWhoseNameThrows_ChangesAsItWouldHave_AndNamesNoAccount(string change)
+    {
+        var page = PageFor();
+        ClickActorCases.OpenedByAnotherAccount(_h, page);
+        _h.SignInWithANameThatThrows(ClickActorCases.ClickerSid);
+
+        await Run(page, change);
+
+        Assert.True(Shown(page).Success, Shown(page).Message);
+        ClickActorCases.AssertEveryRecordNames(_h, null, ClickActorCases.CircuitAddress);
+    }
+
     // The order is the rule: the domain controller is found before the service's ask, and only the change follows it.
     [Theory]
     [MemberData(nameof(Changes))]

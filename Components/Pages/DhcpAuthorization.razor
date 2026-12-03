@@ -298,6 +298,10 @@
         operationResult = null;
         await Task.Yield();
 
+        // The account every row and mail of this click names, and the address beside it: the page's own until the click's
+        // first ask, then the account that ask read (Unknown when it read none) and that account's address.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -323,13 +327,12 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a DHCP server authorization")
                 .Requiring("DhcpAuthorization", "Authorization denied.", "Authorization denied");
 
-            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
-            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
+            void RefuseAs(WriteRefusal refusal)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
+                    Audit.LogModuleAction(actor, actorAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false,
                         ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -339,9 +342,11 @@
             }
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -367,7 +372,7 @@
 
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize",
+                Audit.LogModuleAction(actor, actorAddress, "DHCP_Authorize",
                     "DhcpAuthorization", $"{dns} ({ip})", result.Success, ticket,
                     result.Success ? null : result.Message);
             }
@@ -375,7 +380,7 @@
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Authorize",
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "DHCP_Authorize",
                     result.Success, ticket, new Dictionary<string, string>
                     {
                         ["DNS Name"] = dns,
@@ -397,7 +402,7 @@
             operationResult = new DhcpOperationResult { Success = false, Message = ex.Message };
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false, ticket,
+                Audit.LogModuleAction(actor, actorAddress, "DHCP_Authorize", "DhcpAuthorization", $"{dns} ({ip})", false, ticket,
                     ex.Message);
             }
             catch (Exception auditEx)
@@ -406,7 +411,7 @@
             }
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Authorize", false, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "DHCP_Authorize", false, ticket,
                     new Dictionary<string, string> { ["DNS Name"] = dns, ["IP Address"] = ip }, ex.Message);
             }
             catch
@@ -437,6 +442,9 @@
         confirmRemove = null;
         await Task.Yield();
 
+        // As AuthorizeServer: the account and address every row and mail of this click carry.
+        var actor = currentUser;
+        var actorAddress = clientIpAddress;
         try
         {
             if ((await Tickets.CheckAsync(ticket)).Refusal is { } ticketRefusal)
@@ -462,13 +470,12 @@
             var permission = new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a DHCP server deauthorization")
                 .Requiring("DhcpAuthorization", "Authorization denied.", "Authorization denied");
 
-            // A refusal at the click's first ask names the account that ask read, not the one that opened the page.
-            void RefuseAs(WriteRefusal refusal, string? refusedAccount = null)
+            void RefuseAs(WriteRefusal refusal)
             {
                 operationResult = new DhcpOperationResult { Success = false, Message = refusal.Message };
                 try
                 {
-                    Audit.LogModuleAction(refusedAccount ?? currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                    Audit.LogModuleAction(actor, actorAddress, "DHCP_Deauthorize", "DhcpAuthorization",
                         $"{server.DnsName} ({server.IpAddress})", false, ticket, refusal.Recorded, refusal.Extra());
                 }
                 catch (Exception auditEx)
@@ -478,9 +485,11 @@
             }
 
             var firstAsk = await permission.AskOperatorAsync();
+            actor = firstAsk.AccountRead ?? "Unknown";
+            actorAddress = ClientInfo.AuditAddressFor(firstAsk.AccountRead);
             if (!firstAsk.Granted)
             {
-                RefuseAs(firstAsk.Refusal, firstAsk.AccountRead ?? "Unknown");
+                RefuseAs(firstAsk.Refusal);
                 return;
             }
 
@@ -504,7 +513,7 @@
 
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize",
+                Audit.LogModuleAction(actor, actorAddress, "DHCP_Deauthorize",
                     "DhcpAuthorization", $"{server.DnsName} ({server.IpAddress})", result.Success, ticket,
                     result.Success ? null : result.Message);
             }
@@ -512,7 +521,7 @@
 
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Deauthorize",
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "DHCP_Deauthorize",
                     result.Success, ticket, new Dictionary<string, string>
                     {
                         ["DNS Name"] = server.DnsName,
@@ -529,7 +538,7 @@
             operationResult = new DhcpOperationResult { Success = false, Message = ex.Message };
             try
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "DHCP_Deauthorize", "DhcpAuthorization",
+                Audit.LogModuleAction(actor, actorAddress, "DHCP_Deauthorize", "DhcpAuthorization",
                     $"{server.DnsName} ({server.IpAddress})", false, ticket, ex.Message);
             }
             catch (Exception auditEx)
@@ -538,7 +547,7 @@
             }
             try
             {
-                await Email.SendAdminNotificationAsync(currentUser, clientIpAddress, "DHCP_Deauthorize", false, ticket,
+                await Email.SendAdminNotificationAsync(actor, actorAddress, "DHCP_Deauthorize", false, ticket,
                     new Dictionary<string, string> { ["DNS Name"] = server.DnsName, ["IP Address"] = server.IpAddress }, ex.Message);
             }
             catch
