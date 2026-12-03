@@ -1,3 +1,5 @@
+using ExchangeAdminWeb.Services;
+
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
@@ -70,13 +72,137 @@ public class RefusalAuditTests
         // Counting calls and returns proves neither ORDER nor PAIRING: the counts stay equal if a
         // LogRefusal is moved BELOW its return (dead code), or if a braced LogRefusal has its return
         // outside the block. So the method is parsed, and every refusal return in it - however it is
-        // laid out - must have a refusal log as the statement directly before it in the same block.
+        // laid out - must have a refusal log call as the statement directly before it in the same block.
+        // The named exceptions below are the returns whose row is written elsewhere on some path; each
+        // must still be found, once, or the list is stale.
         var scan = ScanRefusalReturns(Source(file), method, resultType);
 
         Assert.True(scan.Refusals >= atLeast,
             $"{file}: expected at least {atLeast} refusal returns in {method}; found {scan.Refusals} - this guard is stale.");
-        Assert.True(scan.Unlogged.Count == 0,
-            $"{file}: refusal return(s) with no LogRefusal directly above them - " + string.Join("; ", scan.Unlogged));
+
+        var named = LoggedElsewhere.Where(e => e.File == file && e.Method == method).ToList();
+        foreach (var exception in named)
+        {
+            Assert.True(scan.Unlogged.Count(u => u.Contains(exception.Fragment, StringComparison.Ordinal)) == 1,
+                $"{file}: the named exception '{exception.Fragment}' in {method} is not one unlogged refusal return - this list is stale.");
+        }
+
+        var unlogged = scan.Unlogged.Where(u => !named.Any(e => u.Contains(e.Fragment, StringComparison.Ordinal))).ToList();
+        Assert.True(unlogged.Count == 0,
+            $"{file}: refusal return(s) with no LogRefusal directly above them - " + string.Join("; ", unlogged));
+    }
+
+    /// <summary>
+    /// The refusal returns that have no log call of their own directly above them, because on one of their paths the
+    /// row is written by the caller. Each is named by its method and a fragment of the return, and each has a test
+    /// below that drives both paths and finds the row.
+    /// </summary>
+    private static readonly (string File, string Method, string Fragment, string Reason)[] LoggedElsewhere =
+    [
+        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "return new(false, notMade.Message,",
+            "a servicer entry that cannot be read: a forward save logs its refusal row; a reversal's row is the undo's "
+            + "refused row, which ExecuteUndoAsync writes from this result"),
+        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "return new(false, refusal.Message,",
+            "a refusal at the ask before the write: a forward save, and a reversal the save itself refuses, log it; a "
+            + "reversal its caller's permission refuses is recorded once, by the undo's refused row"),
+    ];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAttributeSaveWhoseServicerEntryCannotBeRead_LeavesItsRefusalRow_ForwardOrReversal(bool reversal)
+    {
+        // The named exception "return new(false, notMade.Message,": the account is protected, the operator services
+        // it, and the servicer entry cannot be read when the save checks it.
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex(title: "Lead Analyst");
+        var servicer = AttributeEditorHarness.Operator(AttributeEditorHarness.OperatorSid, AttributeEditorHarness.ServicerSid);
+        h.GrantServicer();
+
+        var checks = 0;
+        h.Protection.Decide = _ =>
+        {
+            // A reversal's undo checks the account first, then its save does: the entry becomes unreadable for the
+            // save's check. A forward save has only its own.
+            if (++checks == (reversal ? 2 : 1))
+                h.SectionStore.ReadsFail = true;
+            return ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+        };
+
+        bool success;
+        string? error;
+        if (reversal)
+        {
+            var undone = await h.CreateUndoService().ExecuteUndoAsync(
+                AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
+                "EXAMPLE\\operator", "10.0.0.5", "CHG0200", servicer, AttributeEditorHarness.StillAuthorizedToUndo);
+            (success, error) = (undone.Success, undone.Error);
+        }
+        else
+        {
+            var saved = await h.Service.SaveAsync(
+                AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Analyst" }, "EXAMPLE\\operator", "10.0.0.5",
+                "CHG0200", servicer, AttributeEditorHarness.StillAuthorized);
+            (success, error) = (saved.Success, saved.Error);
+        }
+
+        Assert.Equal(reversal ? 2 : 1, checks);
+        Assert.False(success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, error);
+        Assert.Empty(h.Ad.Sets);
+        AssertTheOneRefusalRow(h, reversal ? "ADAttributeEditor_Undo" : "ADAttributeEdit_Refused",
+            WriteRefusal.AuthorizationStep, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAttributeSaveRefusedByItsCallersPermissionAtTheWrite_LeavesItsRefusalRow_ForwardOrReversal(bool reversal)
+    {
+        // The named exception "return new(false, refusal.Message,": the caller's permission refuses at the ask made
+        // immediately before the write.
+        const string denied = "Authorization denied.";
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex(title: "Lead Analyst");
+        var refusing = WriteAuthorityStandIn.Permission(
+            policy => policy.StartsWith("ADAttributeEditorLevel", StringComparison.Ordinal),
+            denied,
+            operatorNow: () => AttributeEditorHarness.Operator());
+
+        bool success;
+        string? error;
+        if (reversal)
+        {
+            var undone = await h.CreateUndoService().ExecuteUndoAsync(
+                AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
+                "EXAMPLE\\operator", "10.0.0.5", "CHG0200", AttributeEditorHarness.Operator(), refusing);
+            (success, error) = (undone.Success, undone.Error);
+        }
+        else
+        {
+            var saved = await h.Service.SaveAsync(
+                AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Analyst" }, "EXAMPLE\\operator", "10.0.0.5",
+                "CHG0200", AttributeEditorHarness.Operator(), refusing);
+            (success, error) = (saved.Success, saved.Error);
+        }
+
+        Assert.False(success);
+        Assert.Equal(denied, error);
+        Assert.Empty(h.Ad.Sets);
+        AssertTheOneRefusalRow(h, reversal ? "ADAttributeEditor_Undo" : "ADAttributeEdit_Refused",
+            WriteRefusal.AuthorizationStep, denied);
+    }
+
+    // The one audit row the refusal left: of the action given, failed, saying where it was refused and that nothing was
+    // sent.
+    private static void AssertTheOneRefusalRow(AttributeEditorHarness h, string action, string refusedAt, string error)
+    {
+        var record = Assert.Single(h.AuditEvents());
+        Assert.Equal(action, record.GetProperty("action").GetString());
+        Assert.Equal("Failed", record.GetProperty("result").GetString());
+        Assert.Equal(refusedAt, record.GetProperty("refusedAt").GetString());
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(error, record.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -108,7 +234,22 @@ public class RefusalAuditTests
                             LogRefusal(3);
                         }
 
-                        return new(Success: false, "logged in the block above", null);
+                        return new(Success: false, "logged only in a condition above", null);
+                    }
+                    if (a)
+                    {
+                        await LogRefusal(5);
+                        return new R(false, "logged, awaited", null);
+                    }
+                    if (a)
+                    {
+                        this.LogRefusal(6);
+                        return new R(false, "logged, through this", null);
+                    }
+                    if (a)
+                    {
+                        Task.Run(() => LogRefusal(7));
+                        return new R(false, "logged only in a lambda above", null);
                     }
                     if (a)
                     {
@@ -145,9 +286,13 @@ public class RefusalAuditTests
 
         var scan = ScanRefusalReturns(source, "Run", "R");
 
-        Assert.Equal(7, scan.Refusals);
+        Assert.Equal(10, scan.Refusals);
         Assert.Equal(
-            new[] { "wrapped, not logged", "awaited, not logged", "log not directly above", "brace-less, not logged" },
+            new[]
+            {
+                "logged only in a condition above", "logged only in a lambda above", "wrapped, not logged",
+                "awaited, not logged", "log not directly above", "brace-less, not logged",
+            },
             scan.Unlogged.Select(u => u[(u.IndexOf('"') + 1)..u.IndexOf('"', u.IndexOf('"') + 1)]));
     }
 
@@ -231,13 +376,29 @@ public class RefusalAuditTests
             return false;
 
         var index = block.Statements.IndexOf(ret);
-        if (index <= 0)
+        return index > 0 && IsRefusalLog(block.Statements[index - 1]);
+    }
+
+    // The statement IS the log call, awaited or not, so it runs whenever the return after it does: a log nested in a
+    // condition, a block or a lambda inside that statement does not count. An Emergency Disable run whose first
+    // write's ask refused is on record already: its own closing row closes it.
+    private static bool IsRefusalLog(Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax statement)
+    {
+        if (statement is not Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax { Expression: var expression })
             return false;
 
-        // An Emergency Disable run whose first write's ask refused is on record already: its own closing row closes it.
-        return block.Statements[index - 1].DescendantNodesAndSelf()
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
-            .Any(c => c.Expression.ToString().Split('.')[^1] is "LogRefusal" or "LogClosedWithNothingWritten");
+        if (expression is Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax awaited)
+            expression = awaited.Expression;
+
+        var name = expression is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call
+            ? call.Expression switch
+            {
+                Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
+                Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax simple => simple.Identifier.Text,
+                _ => null,
+            }
+            : null;
+        return name is "LogRefusal" or "LogClosedWithNothingWritten";
     }
 
     [Theory]
