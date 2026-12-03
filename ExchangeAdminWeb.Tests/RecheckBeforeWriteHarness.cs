@@ -281,24 +281,42 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     /// <summary>How many administrator notifications the page sent.</summary>
     public int AdminNotifications() => AdminNotices().Count;
 
-    /// <summary>Each administrator notification the page sent: whether it reported a success, and its error text.</summary>
+    /// <summary>
+    /// Each administrator notification the page sent, whichever way it was sent - the plain notice, or a notice of a
+    /// stated outcome (<see cref="ModuleNoticeState"/>), which is never a success: whether it reported a success, and its
+    /// error text.
+    /// </summary>
     public List<(bool Success, string? Error)> AdminNotices() =>
         Email.ReceivedCalls()
-            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync))
-            .Select(call => ((bool)call.GetArguments()[3]!, (string?)call.GetArguments()[6]))
+            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync) || IsStatedNotice(call))
+            .Select(call => IsStatedNotice(call)
+                ? (false, (string?)call.GetArguments()[7])
+                : ((bool)call.GetArguments()[3]!, (string?)call.GetArguments()[6]))
             .ToList();
 
-    /// <summary>Each administrator notification the page sent, rendered as it is mailed: its subject and its body.</summary>
+    /// <summary>Each administrator notification the page sent, whichever way, rendered as it is mailed: its subject and its body.</summary>
     public List<(string Subject, string Body)> AdminMails() =>
         Email.ReceivedCalls()
-            .Where(call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync) && call.GetArguments().Length == 8)
+            .Where(call => (call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync) && call.GetArguments().Length == 8)
+                || IsStatedNotice(call))
             .Select(call =>
             {
                 var a = call.GetArguments();
-                return EmailService.ModuleNotificationMail((string)a[0]!, (string)a[1]!, (string)a[2]!, (bool)a[3]!, (string)a[4]!,
-                    (IReadOnlyDictionary<string, string>)a[5]!, (string?)a[6], (bool)a[7]!);
+                return IsStatedNotice(call)
+                    ? EmailService.ModuleNotificationMail((string)a[1]!, (string)a[2]!, (string)a[3]!, (ModuleNoticeState)a[4]!, (string)a[5]!,
+                        (IReadOnlyDictionary<string, string>)a[6]!, (string?)a[7])
+                    : EmailService.ModuleNotificationMail((string)a[0]!, (string)a[1]!, (string)a[2]!, (bool)a[3]!, (string)a[4]!,
+                        (IReadOnlyDictionary<string, string>)a[5]!, (string?)a[6], (bool)a[7]!);
             })
             .ToList();
+
+    /// <summary>The stated outcome of each administrator notification sent as one (<see cref="ModuleNoticeState"/>).</summary>
+    public List<ModuleNoticeState> AdminNoticeStates() =>
+        Email.ReceivedCalls().Where(IsStatedNotice).Select(call => (ModuleNoticeState)call.GetArguments()[4]!).ToList();
+
+    // A notice of a stated outcome: the module-notice overload that takes a ModuleNoticeState.
+    private static bool IsStatedNotice(NSubstitute.Core.ICall call) =>
+        call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync) && call.GetArguments() is [_, _, _, _, ModuleNoticeState, ..];
 
     /// <summary>The status row of a rendered administrator notification, as <see cref="AdminMails"/> gives it.</summary>
     public static string StatusRow(string status) => $"<tr><td>Status</td><td>{status}</td></tr>";

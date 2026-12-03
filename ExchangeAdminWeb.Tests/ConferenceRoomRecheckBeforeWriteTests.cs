@@ -427,7 +427,8 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
         Assert.DoesNotContain("not known", banner.Message, StringComparison.Ordinal);
         Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
-        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+        // Refused at Set-Place, nothing was written: FAILED. Refused after Set-Place wrote the metadata: PARTIAL.
+        Assert.Contains(send == "Set-Place" ? " - FAILED - " : " - PARTIAL - ", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
     // Exchange Online's own "already a member" names the room by its address and the list by its name, where the add sent
@@ -474,6 +475,16 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
         Assert.Equal("Success", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
         Assert.Contains("SUCCESS", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+        // The membership was found, not made: the success says so in the result's message (a job's row keeps it), the
+        // audit row's closed list and the mail's own row - and stays a success.
+        Assert.Equal(step.Error, banner.AlreadyInPlace);
+        Assert.EndsWith($" {step.Error}", banner.Message, StringComparison.Ordinal);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal([ConferenceRoomService.RoomListMembershipInPlace],
+            row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray().Select(e => e.GetString()));
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        Assert.Equal(step.Error, details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
     }
 
     [Fact]
@@ -494,7 +505,8 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
         Assert.Contains(banner.Steps, s => !s.Success && s.Stage == "Add to room list");
         Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
-        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+        // The metadata was written before the create was refused: PARTIAL.
+        Assert.Contains(" - PARTIAL - ", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
     // Set-Place's read-back confirms only what the place reports, compared as each property's type: a Building the answer
@@ -583,7 +595,8 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains(banner.Steps, s => s.Success && s.Error == $"Set-MailboxRegionalConfiguration was sent, and {NotKnown} Read back, the room's time zone is the one sent.");
         Assert.DoesNotContain(banner.Steps, s => s.NotConfirmed);
         Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(Assert.Single(FinderRows()), "result"));
-        Assert.Contains("FAILED", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
+        // The metadata and the time zone were written before the working hours were refused: PARTIAL.
+        Assert.Contains(" - PARTIAL - ", Assert.Single(_r.AdminMails()).Subject, StringComparison.Ordinal);
     }
 
     // Exchange Online's words for an add of a recipient that is not a room mailbox, which the row answers with advice on
@@ -836,8 +849,11 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains("Set-Place", Sent());
         var row = Assert.Single(FinderRows());
         Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
-        var mail = Assert.Single(_r.Email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
-        Assert.Equal(RecheckBeforeWriteHarness.Operator, mail.GetArguments()[0]);
+        // The apply's one notice, whichever way it was sent - a part-written apply's is a notice of a stated outcome - names
+        // the apply's own operator.
+        var mail = Assert.Single(_r.Email.ReceivedCalls(), call => call.GetMethodInfo().Name is nameof(EmailService.SendAdminNotificationAsync)
+            or nameof(EmailService.SendModuleNotificationAsync));
+        Assert.Equal(RecheckBeforeWriteHarness.Operator, mail.GetArguments()[mail.GetArguments()[4] is ModuleNoticeState ? 1 : 0]);
         // The job control's own row is the other account's.
         Assert.Equal("intruder", RecheckBeforeWriteHarness.Text(Assert.Single(_r.AuditRows(), r => RecheckBeforeWriteHarness.Text(r, "action") == "ConferenceRooms_CancelBulkJob"), "user"));
     }

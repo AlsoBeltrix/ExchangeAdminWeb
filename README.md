@@ -1474,9 +1474,14 @@ Room mailbox metadata configuration and booking policy management.
     list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
     confirmed: ..." in the step list (marked `?`, whose hover tip says so), never failed: the row stops there, says
     "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
-    re-running." A single-room apply's mail says NOT CONFIRMED. In a CSV job the row is labelled UNKNOWN and counted
-    partial; the job's completion mail says NOT CONFIRMED when every row it did not complete is one whose outcome is not
-    known, and FAILED otherwise. Set-Place and the time zone are read back once on the same connection (Get-Place,
+    re-running." In a CSV job the row is labelled UNKNOWN and counted partial. *The administrators' mail* of an apply or
+    a job says SUCCESS when everything was done; FAILED when nothing was written and something failed or was refused;
+    NOT CONFIRMED when the only parts not done are writes whose outcome is not known; PARTIAL when something was written
+    and something failed, was refused or was not attempted; PARTIAL - NOT CONFIRMED when, beside that, a write's outcome
+    is not known; and FAILED - NOT CONFIRMED when nothing was written, something failed and a write's outcome is not
+    known. A Room Type apply's mail that is not a success lists, on rows of their own, what was written, already in
+    place, not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
+    in part, not confirmed, failed or refused, not attempted). Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
     present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
     is shown by an empty or null value, never by a property the answer leaves out); the room's add
@@ -1558,7 +1563,10 @@ Room mailbox metadata configuration and booking policy management.
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
     steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
     Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
-    <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
+    <step>: <error> Written before that: ... Not written: ... Not attempted: ...". "Not written" is what Exchange
+    Online refused; "Not attempted" is what was never sent - the rest of the step it stopped in (the calendar
+    permissions after it, say) and every step after - and the step it stopped at names them too. One that stops before
+    anything was taken is Failed.
   - *An Exchange Online write that was sent and whose failure is not Exchange Online's answer* - the request timed out,
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
@@ -1630,7 +1638,15 @@ Room mailbox metadata configuration and booking policy management.
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
     counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
     mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
-  - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
+  - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
+    and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
+    `true` when the apply wrote at least one change and did not complete - its `result` stays `Failed`, or
+    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise;
+    and `alreadyInPlace`, a JSON array of what the apply found in place rather than wrote (`CalendarPermission`,
+    `PermissionRemoval`, `RoomListMembership`; empty when nothing). A success that rests on such a finding stays a
+    success: its message (which a job's row keeps) says it, and the administrators' mail carries it on an "Already in
+    place" row.
+    Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row. An apply that could not

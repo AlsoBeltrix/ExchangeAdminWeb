@@ -437,6 +437,9 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
             Assert.NotNull(error);
             Assert.StartsWith("Partial: ", error, StringComparison.Ordinal);
             Assert.DoesNotContain(ConferenceRoomService.AttributesConfirmedAfterWriteError, error, StringComparison.Ordinal);
+            // Written in part: the notice says PARTIAL, never FAILED.
+            Assert.Contains(_pageEmail!.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)
+                && Equals(c.GetArguments()[4], ConferenceRoomService.PartialNotice));
         }
         else
         {
@@ -499,10 +502,15 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
     // aud-a2r. The one admin notification the page's Room Finder apply sent: its outcome, its detail rows and its error.
     private (bool Success, IReadOnlyDictionary<string, string> Details, string? Error) AdminNotification()
     {
-        var call = Assert.Single(_pageEmail!.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)
-            && (c.GetArguments()[2] as string) == "ConferenceRooms_SetMetadata");
+        // The plain notice, or a notice of a stated outcome - a part-written apply's - which is never a success.
+        var call = Assert.Single(_pageEmail!.ReceivedCalls(), c =>
+            (c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync) && (c.GetArguments()[2] as string) == "ConferenceRooms_SetMetadata")
+            || (c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync) && c.GetArguments()[4] is ModuleNoticeState
+                && (c.GetArguments()[3] as string) == "ConferenceRooms_SetMetadata"));
         var arguments = call.GetArguments();
-        return ((bool)arguments[3]!, (IReadOnlyDictionary<string, string>)arguments[5]!, (string?)arguments[6]);
+        return arguments[4] is ModuleNoticeState
+            ? (false, (IReadOnlyDictionary<string, string>)arguments[6]!, (string?)arguments[7])
+            : ((bool)arguments[3]!, (IReadOnlyDictionary<string, string>)arguments[5]!, (string?)arguments[6]);
     }
 
     private async Task<JsonElement> ApplyAndReadAudit(string surface, string city = "")

@@ -1201,10 +1201,10 @@
                     }
 
                     AuditFinderAction(email, r.Success, ticket, r.Success ? null : r.Message, oldValues, newValues, room, r.WrittenDirectoryObject, r.DirectoryMembershipConfirmed, r.DirectoryAttributesConfirmed,
-                        undetermined: r.Undetermined, actor: actor, address: actorAddress); // a City/State/Country write whose read-back could not be made is filed Undetermined
+                        undetermined: r.Undetermined, actor: actor, address: actorAddress, applied: r); // a City/State/Country write whose read-back could not be made is filed Undetermined
                     // A row whose outcome is not known is mailed as that, not as a failure.
                     await NotifyRoomAdminAsync("ConferenceRooms_SetMetadata", email, r.Success, ticket, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed,
-                        outcomeUnknown: r.Undetermined, actor: actor, address: actorAddress);
+                        outcomeUnknown: r.Undetermined, actor: actor, address: actorAddress, applied: r);
                     return r;
                 });
         }
@@ -1643,7 +1643,7 @@
                     await NotifyRoomAdminAsync("ConferenceRooms_SetType", email, r.Success, ticket, r.Message,
                         attributesConfirmed: r.DirectoryAttributesConfirmed, attributesRow: ConferenceRoomService.RoomTypeConfirmedNotificationRow,
                         mailTipConfirmed: r.OnPremMailTip is { State: RoomTypeOnPremState.ConfirmedInPlace } tipInPlace ? tipInPlace.Reason : null,
-                        outcomeUnknown: r.Undetermined, actor: actor, address: actorAddress);
+                        outcomeUnknown: r.Undetermined, actor: actor, address: actorAddress, applied: r);
                     return r;
                 });
         }
@@ -1956,14 +1956,20 @@
     // paths call this per apply; bulk paths call it once with a summary after the loop.
     private async Task NotifyRoomAdminAsync(string action, string target, bool success, string ticket, string? errorDetail, string? attributesConfirmed = null, string? membershipConfirmed = null,
         string attributesRow = ConferenceRoomService.AttributesConfirmedNotificationRow, string? mailTipConfirmed = null, bool outcomeUnknown = false,
-        string? actor = null, string? address = null)
+        string? actor = null, string? address = null, RoomOperationResult? applied = null)
     {
         try
         {
-            await Email.SendAdminNotificationAsync(actor ?? currentUser, address ?? clientIpAddress, action,
-                success, ticket,
-                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow, mailTipConfirmed),
-                success ? null : errorDetail, outcomeUnknown: outcomeUnknown);
+            var details = ConferenceRoomService.WithTallyRows(
+                ConferenceRoomService.NotificationDetails(target, attributesConfirmed, membershipConfirmed, attributesRow, mailTipConfirmed), applied);
+            // An apply that wrote part of what it set out to is mailed as that, never as FAILED.
+            if (applied is not null && ConferenceRoomService.NoticeState(applied) is { } state)
+                await Email.SendModuleNotificationAsync(string.Join(", ", Email.AdminRecipients), actor ?? currentUser, address ?? clientIpAddress, action,
+                    state, ticket, details, errorDetail);
+            else
+                await Email.SendAdminNotificationAsync(actor ?? currentUser, address ?? clientIpAddress, action,
+                    success, ticket, details,
+                    success ? null : errorDetail, outcomeUnknown: outcomeUnknown);
         }
         catch (Exception ex)
         {
@@ -2034,7 +2040,7 @@
         try
         {
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, action, target, false, ticket, errorDetail: refusal.Recorded,
-                extra: refusal.Extra());
+                extra: ConferenceRoomService.WithApplyFacts(refusal.Extra(), null));
         }
         catch (Exception ex)
         {
@@ -2047,7 +2053,7 @@
         try
         {
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, action, target, false, ticket, errorDetail: refusal,
-                extra: SelfGrantRefusalRecord.RefusalExtra(refusedAt));
+                extra: ConferenceRoomService.WithApplyFacts(SelfGrantRefusalRecord.RefusalExtra(refusedAt), null));
         }
         catch (Exception ex)
         {
@@ -2057,18 +2063,18 @@
     private void AuditFinderAction(string target, bool success, string ticket, string? error = null,
         Dictionary<string, object?>? oldValues = null, Dictionary<string, object?>? newValues = null,
         ValidatedMailbox? room = null, string? writtenDirectoryObject = null, string? membershipConfirmed = null, string? attributesConfirmed = null, string? refusedAt = null, bool cancelled = false,
-        bool undetermined = false, string? actor = null, string? address = null)
+        bool undetermined = false, string? actor = null, string? address = null, RoomOperationResult? applied = null)
     {
         try
         {
-            var extra = ConferenceRoomService.WithUndetermined(
+            var extra = ConferenceRoomService.WithApplyFacts(ConferenceRoomService.WithUndetermined(
                 ConferenceRoomService.WithRefusal(
                     ConferenceRoomService.WithAttributesConfirmed(
                         ConferenceRoomService.WithMembershipConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject),
                             membershipConfirmed),
                         attributesConfirmed),
                     refusedAt),
-                undetermined);
+                undetermined), applied);
             Audit.LogConferenceRoomAction(actor ?? currentUser, address ?? clientIpAddress, "ConferenceRooms_SetMetadata", target, success, ticket,
                 errorDetail: error, oldValues: oldValues, newValues: newValues,
                 extra: cancelled ? AuditService.FiledCancelled(extra) : extra);
@@ -2084,11 +2090,11 @@
     {
         try
         {
-            var extra = ConferenceRoomService.WithUndetermined(
+            var extra = ConferenceRoomService.WithApplyFacts(ConferenceRoomService.WithUndetermined(
                 ConferenceRoomService.WithRefusal(
                     ConferenceRoomService.WithAttributesConfirmed(ValidatedMailbox.WithWrittenIdentity(null, room, writtenDirectoryObject), attributesConfirmed),
                     refusedAt),
-                undetermined);
+                undetermined), applied);
             // What the apply's own row records of the mail tip beside its values: whether the change was made, and the
             // object a synced room's mail tip was written on, named as the mail tip's.
             if (applied is not null)
