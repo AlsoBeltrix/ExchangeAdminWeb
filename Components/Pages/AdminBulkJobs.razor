@@ -338,9 +338,10 @@
         var ask = await permission.AskOperatorAsync();
         if (!ask.Granted)
         {
-            // kd-26. The refusal's row says it was one - the reason and the refusal fields - so it reads apart from a
-            // cancel that found the job already finished, which is Failed too.
-            Refused(action, job, ask.Refusal);
+            // The refusal's row says it was one - the reason and the refusal fields - so it reads apart from a cancel
+            // that found the job already finished, which is Failed too. It names the account this ask read, not the one
+            // the page was opened with.
+            Refused(action, job, ask.Refusal, actor: ask.AccountRead ?? "Unknown");
             return null;
         }
 

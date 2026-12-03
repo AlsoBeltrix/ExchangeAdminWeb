@@ -116,6 +116,24 @@ public sealed class AdminBulkJobsRecheckTests : IDisposable
         Assert.False(row.TryGetProperty("refusedAt", out _));
     }
 
+    // The page was opened under another name and the click refused at its first ask: the refusal row names the account
+    // the ask read, not the page-load name.
+    [Theory]
+    [MemberData(nameof(JobControls))]
+    public async Task AJobControlRefusedAtItsFirstAsk_IsRecordedUnderTheAccountTheAskRead(string control)
+    {
+        var job = AJob(finished: control == "RemoveJob");
+        _stores.RemoveAccess();
+
+        await ControlTheJob(control, job, pageLoadName: @"CONTOSO\opened-the-page");
+
+        AssertUntouched(control, job);
+        var row = Assert.Single(_r.AuditRows());
+        Assert.Equal("Failed", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal("operator", RecheckBeforeWriteHarness.Text(row, "user"));
+        RefusalRowConventionTests.AssertRefusalShape(row, WriteRefusal.AuthorizationStep, foundAtRecheck: false);
+    }
+
     // ---- the harness ----
 
     private void AssertUntouched(string control, BulkJob job)
