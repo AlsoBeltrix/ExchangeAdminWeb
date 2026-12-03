@@ -1786,6 +1786,16 @@ public class CircuitRevalidationTests
         Assert.Empty(h.AccessCheck.RecordedAccountSids);
     }
 
+    [Fact]
+    public void TheHarness_DisposesEveryProviderItMade()
+    {
+        var h = new Harness();
+        var made = new[] { h.Provider(), h.Provider(shareAnswers: true) };
+        h.Dispose();
+
+        Assert.All(made, provider => Assert.True(provider.IsClosed));
+    }
+
     [Fact(Timeout = 20000)]
     public async Task TheTimersOwnConfirmationOfTheTabsPrincipal_TakesTheNoticeDown()
     {
@@ -2742,11 +2752,18 @@ public class CircuitRevalidationTests
         /// The circuit's provider. <paramref name="shareAnswers"/>: its open check's revalidator shares its answers with
         /// <see cref="AccessCheck"/>, as the two singletons do in the app.
         /// </summary>
-        public MembershipRevalidatingAuthenticationStateProvider Provider(ILoggerFactory? loggerFactory = null, bool shareAnswers = false) =>
-            new(
+        public MembershipRevalidatingAuthenticationStateProvider Provider(ILoggerFactory? loggerFactory = null, bool shareAnswers = false)
+        {
+            var provider = new MembershipRevalidatingAuthenticationStateProvider(
                 loggerFactory ?? NullLoggerFactory.Instance,
                 shareAnswers ? new CircuitMembershipRevalidator(Directory, Inventory(), Options, accessCheck: AccessCheck) : Revalidator(),
                 Revocation, Options, Audit, ClientInfo, AccessCheck, Notice);
+            _providers.Add(provider);
+            return provider;
+        }
+
+        // Every provider made here, each with its revalidation timer: disposed with the harness, before its store goes.
+        private readonly List<MembershipRevalidatingAuthenticationStateProvider> _providers = [];
 
         public JsonDocument[] AuditEvents()
         {
@@ -2763,6 +2780,13 @@ public class CircuitRevalidationTests
                 .ToArray();
         }
 
-        public void Dispose() => _temp.Dispose();
+        public void Dispose()
+        {
+            foreach (var provider in _providers)
+                ((IDisposable)provider).Dispose();
+
+            _gateLogFactory?.Dispose();
+            _temp.Dispose();
+        }
     }
 }
