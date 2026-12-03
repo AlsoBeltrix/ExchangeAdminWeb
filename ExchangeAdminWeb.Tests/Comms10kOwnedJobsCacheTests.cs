@@ -192,6 +192,7 @@ public sealed partial class Comms10kRefusalTests
 
     private static ClaimsPrincipal C5ReviewPrincipal(string actor, bool authenticated = true, bool nameClaim = true) =>
         new(new ClaimsIdentity([new Claim(nameClaim ? ClaimTypes.Name : "displayName", actor),
+            new Claim(ClaimTypes.PrimarySid, string.Equals(actor, C5ReviewOtherOwner, StringComparison.OrdinalIgnoreCase) ? C5OtherAccountSid : C5AccountSid),
             new Claim(ClaimTypes.GroupSid, C5GroupSid)], authenticated ? "test" : null));
 
     private static async Task<(Page Page, BulkJobRepository Repository)> C5ReviewCachedPage(

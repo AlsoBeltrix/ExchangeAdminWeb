@@ -11,6 +11,7 @@
 @inject TicketGate Tickets
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IAuthorizationService AuthorizationService
+@inject ExchangeAdminWeb.Authorization.CircuitRevocation Revocation
 @inject SectionAccessService SectionAccess
 @inject ModuleEnablementService Enablement
 @inject NavigationManager Navigation
@@ -790,15 +791,18 @@
 
         try
         {
-            var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-            var submitter = authState.User.Identity?.Name;
-            if (!string.IsNullOrWhiteSpace(submitter)) submissionActor = submitter;
-            var authCheck = await AuthorizationService.AuthorizeAsync(authState.User, "Comms10k");
+            // The submission's first ask, through the shared permission: the operator read afresh, the circuit's
+            // revocation mark read, and a store that cannot be read told apart from a denial. The enqueue asks it again.
+            var permission = SubmissionPermission();
+            var ask = await permission.AskOperatorAsync();
             if (_disposed) return;
-            if (!authCheck.Succeeded || authState.User.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(submitter))
+            var submitter = ask.Operator?.Identity?.Name;
+            if (!string.IsNullOrWhiteSpace(submitter)) submissionActor = submitter;
+            if (!ask.Granted || ask.Operator.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(submitter))
             {
-                DenyOwnedJobs();
-                await RefuseReplaceAsync("Authorization denied.", ticket, submissionActor);
+                var refusal = ask.Refusal ?? new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep);
+                DenyOwnedJobs(refusal);
+                await RefuseReplaceAsync(refusal.Message, ticket, submissionActor, refusal);
                 return;
             }
 
@@ -831,49 +835,23 @@
             // The audit and the admin notification that used to sit here are GONE ON PURPOSE:
             // Comms10kReplaceProcessor performs both, because it performs the mutation. Putting
             // them back would double-file every replace.
-            JobAuthorizationSnapshot snapshot;
-            try
-            {
-                var groups = SectionAccess.GetGroupsForSection(Comms10kReplaceProcessor.ModuleName);
-                snapshot = JobAuthorizationSnapshot.Capture(authState.User, Comms10kReplaceProcessor.ModuleName, groups);
-                if (!Enablement.IsModuleEnabled(Comms10kReplaceProcessor.ModuleName) || !snapshot.IsStillAuthorized(groups))
+            var payloadJson = System.Text.Json.JsonSerializer.Serialize(
+                new ExchangeAdminWeb.Services.Jobs.Comms10kReplaceJobPayload
                 {
-                    DenyOwnedJobs();
-                    await RefuseReplaceAsync("Authorization denied.", ticket, submissionActor);
-                    return;
-                }
-            }
-            catch (Exception ex)
+                    // The UPLOADED addresses, not the resolved ones: a resolved set is only
+                    // valid at the moment it was read, and the job resolves as its first
+                    // stage anyway.
+                    Emails = approved.Emails.ToList(),
+                    SourceFileName = approved.SourceFileName,
+                    ApprovedMemberFingerprint = approved.MemberFingerprint,
+                });
+            var (jobId, submitRefused) = await SubmitReplaceJobAsync(permission, payloadJson, ticket);
+            if (submitRefused is not null)
             {
-                Logger.LogError(ex, "Comms-10k submission authorization could not be captured");
-                DenyOwnedJobs();
-                await RefuseReplaceAsync("Authorization could not be verified.", ticket, submissionActor);
+                DenyOwnedJobs(submitRefused);
+                await RefuseReplaceAsync(submitRefused.Message, ticket, submissionActor, submitRefused);
                 return;
             }
-
-            var jobId = BulkJobs.Enqueue(new ExchangeAdminWeb.Services.Jobs.BulkJob
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                ModuleId = ExchangeAdminWeb.Services.Jobs.Comms10kReplaceProcessor.ModuleName,
-                JobType = ExchangeAdminWeb.Services.Jobs.Comms10kReplaceJobPayload.JobType,
-                Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Queued,
-                SubmittedBy = submitter,
-                SubmittedByDisplay = submitter,
-                SubmittedIp = clientIpAddress,
-                AuthSnapshotJson = snapshot.ToJson(),
-                Ticket = ticket,
-                PayloadJson = System.Text.Json.JsonSerializer.Serialize(
-                    new ExchangeAdminWeb.Services.Jobs.Comms10kReplaceJobPayload
-                    {
-                        // The UPLOADED addresses, not the resolved ones: a resolved set is only
-                        // valid at the moment it was read, and the job resolves as its first
-                        // stage anyway.
-                        Emails = approved.Emails.ToList(),
-                        SourceFileName = approved.SourceFileName,
-                        ApprovedMemberFingerprint = approved.MemberFingerprint,
-                    }),
-                SubmittedAtUtc = DateTime.UtcNow
-            });
 
             Logger.LogInformation("Comms-10k replace submitted as job {JobId} by {User}", jobId, submitter);
             result = null;
@@ -898,14 +876,82 @@
         finally { isLoading = false; }
     }
 
-    private async Task RefuseReplaceAsync(string reason, string ticket, string actor)
+    private const string AuthorizationDenied = "Authorization denied.";
+
+    // What a replace's submission and a job's cancel or removal need of the operator: the module's permission. Built anew
+    // for every click, so each operation is held to the account its own first ask read.
+    private WritePermission SubmissionPermission() =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, "a Comms-10k replace submission")
+            .Requiring("Comms10k", AuthorizationDenied);
+
+    private WritePermission JobControlPermission(bool delete) =>
+        new WritePermission(AuthStateProvider, AuthorizationService, Revocation, Logger, delete ? "a Comms-10k job removal" : "a Comms-10k job cancel")
+            .Requiring("Comms10k", AuthorizationDenied);
+
+    // Comms-10k runs no protected-principal check of either kind, on the members or on its one write target; the job
+    // store is not a directory principal either.
+    private static WriteAuthority JobStoreAuthority(WritePermission permission) =>
+        permission.ForTarget(TargetProtection.NotAPrincipal("Comms-10k runs no protected-principal check; the job store is not a directory principal"));
+
+    /// <summary>
+    /// The replace job's submission, the last step of a replace: the payload is built first, then the module's permission
+    /// is asked once more, afresh, with the circuit's revocation mark read again immediately before the enqueue. The job is
+    /// completed in that ask, of the operator as read there: its owner and the authorization snapshot the runner re-checks
+    /// before each stage. A store that cannot be read there is an ask that could not be made; a disabled module, or a
+    /// snapshot that holds none of the operator's groups, is a denial. Either way nothing is queued. Answers the job id, or
+    /// the refusal.
+    /// </summary>
+    private async Task<(string? JobId, WriteRefusal? Refusal)> SubmitReplaceJobAsync(WritePermission permission, string payloadJson, string ticket)
+    {
+        var jobId = Guid.NewGuid().ToString("N");
+        var submittedAt = DateTime.UtcNow;
+        var submittedIp = clientIpAddress;
+        BulkJob? job = null;
+        Func<WriteAsk, Task<WriteRefusal?>> completeTheJob = ask =>
+        {
+            if (ask.Operator.Identity?.Name is not { } name || string.IsNullOrWhiteSpace(name)
+                || !SectionAccess.TryGetGroupsForSection(Comms10kReplaceProcessor.ModuleName, out var groups)
+                || !Enablement.TryGetModuleEnabled(Comms10kReplaceProcessor.ModuleName, out var enabled))
+                return Task.FromResult<WriteRefusal?>(WriteRefusal.NotMade(atRecheck: true));
+
+            // The runner would refuse every stage of a job whose snapshot holds none of the operator's groups.
+            var snapshot = JobAuthorizationSnapshot.Capture(ask.Operator, Comms10kReplaceProcessor.ModuleName, groups);
+            if (!enabled || !snapshot.IsStillAuthorized(groups))
+                return Task.FromResult<WriteRefusal?>(new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep, AtRecheck: true));
+
+            job = new BulkJob
+            {
+                Id = jobId,
+                ModuleId = Comms10kReplaceProcessor.ModuleName,
+                JobType = Comms10kReplaceJobPayload.JobType,
+                Status = BulkJobStatus.Queued,
+                SubmittedBy = name,
+                SubmittedByDisplay = name,
+                SubmittedIp = submittedIp,
+                AuthSnapshotJson = snapshot.ToJson(),
+                Ticket = ticket,
+                PayloadJson = payloadJson,
+                SubmittedAtUtc = submittedAt,
+            };
+            return Task.FromResult<WriteRefusal?>(null);
+        };
+
+        var sent = await AuthorizationRecheck.SendAsync(JobStoreAuthority(permission.Also(completeTheJob)), Logger, "a Comms-10k replace submission",
+            () => Task.FromResult(BulkJobs.Enqueue(job!)));
+        return sent.Refusal is { } refusal ? (null, refusal) : (sent.Result, null);
+    }
+
+    private async Task RefuseReplaceAsync(string reason, string ticket, string actor, WriteRefusal? refusal = null)
     {
         result = new Comms10kUpdateResult { Success = false, Message = reason };
         try
         {
+            var extra = new Dictionary<string, object?> { ["Outcome"] = Comms10kOutcome.RefusedBeforeAnyChange.ToString() };
+            // A refusal of the operator's permission is recorded by what refused, with nothing attempted.
+            if (refusal is not null)
+                SelfGrantRefusalRecord.WithRefusalFields(extra, refusal.Extra());
             Audit.LogModuleAction(actor, clientIpAddress, "Comms10k_Replace", "Comms10k",
-                uploadedFileName ?? "uploaded list", false, ticket, reason,
-                extra: new Dictionary<string, object?> { ["Outcome"] = Comms10kOutcome.RefusedBeforeAnyChange.ToString() });
+                uploadedFileName ?? "uploaded list", false, ticket, reason, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Comms-10k refused-submission audit failed"); }
         try
@@ -1002,10 +1048,11 @@
         jobsActor = actor;
     }
 
-    private void DenyOwnedJobs()
+    // A refusal whose check could not be made says so, in the shared words; anything else is a denial.
+    private void DenyOwnedJobs(WriteRefusal? refusal = null)
     {
         ClearOwnedJobScope();
-        jobsLoadError = "Access to your Comms-10k jobs was denied.";
+        jobsLoadError = refusal is { CouldNotBeMade: true } ? refusal.Message : "Access to your Comms-10k jobs was denied.";
     }
 
     private void ClearOwnedJobScope()
@@ -1141,23 +1188,52 @@
         if (_disposed || jobsBusy) return;
         jobsBusy = true;
         var generation = ++jobsGeneration;
-        var actor = "";
+        var actor = currentUser;
         BulkJob? job = null;
         var succeeded = false;
+        WriteRefusal? refused = null;
         using var activity = Progress.Begin("Comms-10k", delete ? "Deleting the job record" : "Requesting job cancellation", ActivitySize.Unknown);
         try
         {
             await Task.Yield();
             if (_disposed) return;
-            var access = await AuthorizeJobsAsync(generation);
-            actor = access.Actor;
-            if (!CurrentJobsLoad(access.Generation) && access.Allowed) return;
+            // The click's first ask, through the shared permission: the operator read afresh, the circuit's revocation
+            // mark read, and a store that cannot be read told apart from a denial. The job store's write asks it again.
+            var permission = JobControlPermission(delete);
+            var ask = await permission.AskOperatorAsync();
             if (_disposed) return;
-            // No await between the live policy/identity check and the persisted scope/CAS.
-            if (access.Allowed)
-                succeeded = delete
-                    ? BulkJobs.DeleteOwnedJob(Comms10kReplaceProcessor.ModuleName, Comms10kReplaceJobPayload.JobType, actor, jobId, out job)
-                    : BulkJobs.CancelOwnedJob(Comms10kReplaceProcessor.ModuleName, Comms10kReplaceJobPayload.JobType, actor, jobId, out job);
+            var asked = ask.Operator?.Identity?.Name;
+            if (ask.Granted && ask.Operator.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(asked))
+            {
+                if (!CurrentJobsLoad(generation)) return;
+                // The job's owner scope and the row are the account this click's ask read.
+                actor = asked;
+                BindJobsActor(actor);
+                // The store's write goes through the shared send: asked again, and claimed on the continuation that issues it.
+                var sent = await AuthorizationRecheck.SendAsync(JobStoreAuthority(permission), Logger,
+                    delete ? "a Comms-10k job removal" : "a Comms-10k job cancel", () =>
+                    {
+                        var done = delete
+                            ? BulkJobs.DeleteOwnedJob(Comms10kReplaceProcessor.ModuleName, Comms10kReplaceJobPayload.JobType, asked, jobId, out var controlled)
+                            : BulkJobs.CancelOwnedJob(Comms10kReplaceProcessor.ModuleName, Comms10kReplaceJobPayload.JobType, asked, jobId, out controlled);
+                        return Task.FromResult((done, controlled));
+                    });
+                refused = sent.Refusal;
+                (succeeded, job) = sent.Result;
+            }
+            else
+                refused = ask.Refusal ?? new WriteRefusal(AuthorizationDenied, WriteRefusal.AuthorizationStep);
+
+            if (refused is not null)
+            {
+                // The job is untouched, and nothing more is read on this operator's authority: no reload follows.
+                DenyOwnedJobs(refused);
+                jobsActionSucceeded = false;
+                jobsActionMessage = refused.CouldNotBeMade ? null : JobRefusal;
+                activity.Complete(false, jobsActionMessage ?? jobsLoadError);
+                return;
+            }
+
             jobsActionSucceeded = succeeded;
             jobsActionMessage = !succeeded ? JobRefusal : delete ? "Job record deleted. The audit record is kept."
                 : "Cancellation requested. It cannot undo or abort an in-flight membership clear/refill.";
@@ -1178,25 +1254,28 @@
         finally
         {
             if (!_disposed)
-                WriteJobControlAudit(delete, jobId, actor, job, succeeded);
+                WriteJobControlAudit(delete, jobId, actor, job, succeeded, refused);
             jobsBusy = false;
         }
         if (!_disposed) await LoadOwnedJobsAsync();
     }
 
-    private void WriteJobControlAudit(bool delete, string jobId, string actor, BulkJob? job, bool success)
+    private void WriteJobControlAudit(bool delete, string jobId, string actor, BulkJob? job, bool success, WriteRefusal? refusal = null)
     {
         try
         {
+            var extra = new Dictionary<string, object?>
+            {
+                ["Actor"] = actor, ["RequestedJobId"] = jobId, ["ControlResult"] = success ? "Accepted" : "RefusedOrFailed",
+                ["ModuleId"] = job?.ModuleId, ["JobType"] = job?.JobType,
+                ["JobStatus"] = job?.Status.ToString(), ["SubmittedBy"] = job?.SubmittedBy,
+                ["SubmittedAtUtc"] = job?.SubmittedAtUtc, ["JobMessage"] = job?.Message,
+            };
+            // A refusal of the operator's permission is recorded by what refused, with the job untouched.
+            if (refusal is not null)
+                SelfGrantRefusalRecord.WithRefusalFields(extra, refusal.Extra());
             Audit.LogModuleAction(actor, clientIpAddress, delete ? "Comms10k_DeleteJob" : "Comms10k_CancelJob",
-                "Comms10k", jobId, success, job?.Ticket ?? "", success ? null : JobRefusal,
-                extra: new Dictionary<string, object?>
-                {
-                    ["Actor"] = actor, ["RequestedJobId"] = jobId, ["ControlResult"] = success ? "Accepted" : "RefusedOrFailed",
-                    ["ModuleId"] = job?.ModuleId, ["JobType"] = job?.JobType,
-                    ["JobStatus"] = job?.Status.ToString(), ["SubmittedBy"] = job?.SubmittedBy,
-                    ["SubmittedAtUtc"] = job?.SubmittedAtUtc, ["JobMessage"] = job?.Message,
-                });
+                "Comms10k", jobId, success, job?.Ticket ?? "", success ? null : refusal?.Recorded ?? JobRefusal, extra: extra);
         }
         catch (Exception ex) { Logger.LogError(ex, "Comms-10k job control audit failed"); }
     }

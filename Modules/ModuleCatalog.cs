@@ -440,7 +440,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.30",
+            Version = "1.4.31",
             MainPermission = new(
                 "Access",
                 "Comms10k",

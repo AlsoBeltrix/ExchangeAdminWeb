@@ -1215,6 +1215,12 @@ Dedicated bulk member replacement for broadcast distribution lists.
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.
+- A replace's submission, a cancellation and a deletion each ask the module's permission when
+  the click starts and again immediately before the job store is written (see Background Jobs).
+  The queued job's owner and authorization snapshot are those of the account that last ask
+  read; a snapshot holding none of your groups queues nothing, as a denial, and access settings
+  that cannot be read queue and change nothing ("Authorization could not be re-checked.
+  Nothing was written.").
 - Section access key: `Comms10k`
 
 ### AD Attribute Editor (`/ad-attribute-editor`)
@@ -2711,7 +2717,7 @@ over no export and no link. The outcome mail a Comms-10k or Conference Rooms job
 administrators is not a result and is still sent. This re-reads the app's settings, not the
 operator's Windows group membership.
 
-Cancelling or removing a job - on the Bulk Jobs page, or on Conference Rooms' own job list - asks
+Cancelling or removing a job - on the Bulk Jobs page, or on Conference Rooms' or Comms-10k's own job list - asks
 the page's permission when the click starts and again immediately before the job store is written,
 reading the circuit's revocation mark once more. Refused, the job is untouched, the page says so -
 "Authorization could not be re-checked. Nothing was written." when the access settings cannot be

@@ -306,7 +306,7 @@ public sealed partial class Comms10kRefusalTests
         SetField(page, "confirmation", new Comms10kConfirmation(["other@example.test"], "other.csv", "INC999", [new(OtherGuid, PersonDn)]));
         release.SetResult(new AuthenticationState(new System.Security.Claims.ClaimsPrincipal(
             new System.Security.Claims.ClaimsIdentity([new(System.Security.Claims.ClaimTypes.Name, "EXAMPLE\\operator"),
-                new(System.Security.Claims.ClaimTypes.GroupSid, C5GroupSid)], "test"))));
+                new(System.Security.Claims.ClaimTypes.PrimarySid, C5AccountSid), new(System.Security.Claims.ClaimTypes.GroupSid, C5GroupSid)], "test"))));
         await pending;
 
         var job = Assert.Single(repository.GetActive());

@@ -1033,7 +1033,10 @@ time zone, working hours and its room list's create and add (cloud or on-premise
 pooled run, a synced room's mail tip on-premises and its tag - each asked at its own command through `CommandRecheck`,
 its target `TargetProtection.NotAPrincipal`; and both CSV applies' job submission, asked through
 `AuthorizationRecheck.SendAsync` as the last step before the enqueue, the job's owner and snapshot from the account that
-ask read). Every other
+ask read) and Comms-10k (its replace's job submission, asked through `AuthorizationRecheck.SendAsync` as the last
+step before the enqueue, the job's owner and snapshot from the account that ask read; and a job's cancel and removal,
+each asked again at the job store's write through `SendAsync`; no protected-principal check of either kind,
+`TargetProtection.NotAPrincipal`). Every other
 mutating module is to be taken as not yet brought to it until it is added to that
 list: in the ones read when the list was written, awaited work still stood between
 the last check and the write, or one check covered several writes, and no complete

@@ -398,13 +398,19 @@ public sealed partial class Comms10kRefusalTests
         SetField(page, "currentUser", "OLD\\page-initialization");
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<AuthorizationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var current = windowsOnlyRole ? new C2WindowsPrincipal("OTHER\\fresh-operator", C2OtherSid)
-            : new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "OTHER\\fresh-operator"),
+        // The submission's first ask reads the account as `asked`; the enqueue's ask reads the same account again as
+        // `current`, holding other groups by then. The job's owner and snapshot are of the account as the enqueue's ask
+        // read it - never the page-load name, and never the groups of the earlier read.
+        var asked = windowsOnlyRole ? new C2WindowsPrincipal("OTHER\\fresh-operator", C5GroupSid)
+            : new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "OTHER\\fresh-operator"), new Claim(ClaimTypes.PrimarySid, C5OtherAccountSid),
                 new Claim(ClaimTypes.GroupSid, C5GroupSid), new Claim(ClaimTypes.GroupSid, C2OtherSid)], "test"));
+        var current = windowsOnlyRole ? new C2WindowsPrincipal("OTHER\\fresh-operator", C2OtherSid)
+            : new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "OTHER\\fresh-operator"), new Claim(ClaimTypes.PrimarySid, C5OtherAccountSid),
+                new Claim(ClaimTypes.GroupSid, C2OtherSid)], "test"));
         var provider = Substitute.For<AuthenticationStateProvider>();
         var providerCalls = 0;
         provider.GetAuthenticationStateAsync().Returns(_ => new AuthenticationState(
-            Interlocked.Increment(ref providerCalls) == 1 ? current : C5State().User));
+            Interlocked.Increment(ref providerCalls) == 1 ? asked : current));
         SetPageProperty(page, "AuthStateProvider", provider);
         var authorization = Substitute.For<IAuthorizationService>();
         var authorizationCalls = 0;
@@ -425,16 +431,45 @@ public sealed partial class Comms10kRefusalTests
 
         var job = Assert.Single(repository.GetActive());
         var snapshot = Assert.IsType<JobAuthorizationSnapshot>(JobAuthorizationSnapshot.FromJson(job.AuthSnapshotJson));
-        Assert.Same(current, checkedPrincipal);
+        Assert.Same(asked, checkedPrincipal);
         Assert.Equal(current.Identity!.Name, job.SubmittedBy);
         Assert.Equal("OTHER\\fresh-operator", job.SubmittedByDisplay);
         Assert.Equal("Comms10k", snapshot.Section);
         Assert.Equal([C2OtherSid], snapshot.AuthorizedGroups);
         if (windowsOnlyRole) Assert.Empty(snapshot.RoleClaims);
-        else Assert.Equal([C5GroupSid, C2OtherSid], snapshot.RoleClaims);
+        else Assert.Equal([C2OtherSid], snapshot.RoleClaims);
         var payload = JsonSerializer.Deserialize<Comms10kReplaceJobPayload>(job.PayloadJson)!;
         Assert.Equal(Comms10kMemberSet.Fingerprint([PersonGuid]), payload.ApprovedMemberFingerprint);
         Assert.Equal([Address], payload.Emails);
+    }
+
+    // A different account read by the enqueue's ask than the submission's first ask read: the operation runs on one
+    // account's authority, so nothing is queued and the refusal says why.
+    [Fact]
+    public async Task C2SubmissionWhoseSignedInAccountChangesBeforeTheEnqueue_QueuesNothing()
+    {
+        using var fixture = new Fixture();
+        using var progress = new ActivityProgressService();
+        var page = C4Page(fixture, progress);
+        var (queue, repository) = fixture.JobQueue();
+        SetPageProperty(page, "BulkJobs", queue);
+        SetField(page, "resolveResult", CompleteResolution());
+        SetField(page, "confirmation", new Comms10kConfirmation([Address], "members.csv", "INC123", CompleteResolution().ResolvedMembers));
+        var first = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "OTHER\\fresh-operator"),
+            new Claim(ClaimTypes.PrimarySid, C5OtherAccountSid), new Claim(ClaimTypes.GroupSid, C5GroupSid)], "test"));
+        var provider = Substitute.For<AuthenticationStateProvider>();
+        var providerCalls = 0;
+        provider.GetAuthenticationStateAsync().Returns(_ => new AuthenticationState(
+            Interlocked.Increment(ref providerCalls) == 1 ? first : C5State().User));
+        SetPageProperty(page, "AuthStateProvider", provider);
+
+        await InvokeReplace(page);
+
+        Assert.Empty(repository.GetActive());
+        Assert.Equal(AuthorizationRecheck.AccountChanged, C5Field<Comms10kUpdateResult>(page, "result").Message);
+        fixture.AssertAudit(AuthorizationRecheck.AccountChanged, Comms10kOutcome.RefusedBeforeAnyChange, actor: "fresh-operator");
+        var row = Assert.Single(fixture.C2Audits("Comms10k_Replace"));
+        RefusalRowConventionTests.AssertRefusalShape(row, WriteRefusal.AccountChangedStep, foundAtRecheck: true);
     }
 
     [Theory]
@@ -465,7 +500,7 @@ public sealed partial class Comms10kRefusalTests
 
         Assert.Equal(["a-private-active"], repository.GetActive().Select(job => job.Id));
         C5ReviewAssertEmptyScope(page);
-        var reason = denial == "capture-unreadable" ? "Authorization could not be verified." : "Authorization denied.";
+        var reason = denial is "capture-unreadable" or "unreadable-sections" ? AuthorizationRecheck.UnreadableNothingWritten : "Authorization denied.";
         Assert.Equal(reason, C5Field<Comms10kUpdateResult>(page, "result").Message);
         fixture.AssertAudit(reason, Comms10kOutcome.RefusedBeforeAnyChange);
         fixture.AssertNotification(reason, Comms10kOutcome.RefusedBeforeAnyChange);
@@ -516,12 +551,14 @@ public sealed partial class Comms10kRefusalTests
         fixture.AssertNotification(row.Message!, result.Outcome);
     }
 
-    private sealed class C2WindowsPrincipal(string name, string sid) : ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "test"))
+    private sealed class C2WindowsPrincipal(string name, string sid, string account = C5OtherAccountSid)
+        : ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.PrimarySid, account)], "test"))
     {
         public override bool IsInRole(string role) => string.Equals(role, sid, StringComparison.OrdinalIgnoreCase);
     }
 
-    private sealed class C2UnreadablePrincipal() : ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, C5Owner)], "test"))
+    private sealed class C2UnreadablePrincipal() : ClaimsPrincipal(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, C5Owner), new Claim(ClaimTypes.PrimarySid, C5AccountSid)], "test"))
     {
         public override bool IsInRole(string role) => throw new InvalidOperationException("Token roles unavailable.");
     }
