@@ -1577,7 +1577,8 @@ Room mailbox metadata configuration and booking policy management.
     by this apply."; with anything else read back the refusal stands as before. An Add answered that the user already
     holds an entry ("An existing permission entry was found for user: ...", recognised by the piece Calendar
     Permissions uses, in whatever shape the answer comes) is always read back so: at other rights, or none, its step
-    fails ("... Nothing was written by this apply."); a read-back that fails leaves it not confirmed, and the apply
+    fails ("... This permission was not written by this apply, and <level>, the level asked for, is not in place."),
+    and what the apply wrote before it stays listed as written; a read-back that fails leaves it not confirmed, and the apply
     stops there, filed `Undetermined`. A read-back is read in every shape Exchange answers the rights in, as Calendar
     Permissions reads them; an entry whose rights cannot be read ("... its access rights could not be read.") is never
     taken for no entry or no rights, and leaves the permission not confirmed.

@@ -3601,8 +3601,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var answered = $"Add-MailboxFolderPermission answered that the user already holds an entry: {Sentence(add.Said)} {shown}";
             if (readBack)
             {
-                result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"{answered} Nothing was written by this apply.{followed}" });
-                return new PermissionAnswer(WriteAnswer.Refused, $"{answered} Nothing was written by this apply.");
+                var notThis = $"This permission was not written by this apply, and {accessRights}, the level asked for, is not in place.";
+                result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"{answered} {notThis}{followed}" });
+                return new PermissionAnswer(WriteAnswer.Refused, $"{answered} {notThis}");
             }
             result.Steps.Add(new RoomOperationStep { Stage = stage, Success = false, Error = $"Whether the permission is in place is not confirmed. {answered}{followed}" });
             return new PermissionAnswer(WriteAnswer.Unanswered, $"Whether the calendar permission of {user} is in place is not confirmed. {answered}");

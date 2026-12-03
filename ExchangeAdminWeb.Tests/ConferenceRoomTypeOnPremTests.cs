@@ -626,7 +626,8 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(step.Success);
         Assert.Equal(
             $"Add-MailboxFolderPermission answered that the user already holds an entry: {ExistsFor(Coordinators)} "
-            + "Read back afterwards, the user holds Reviewer on the folder, not Editor. Nothing was written by this apply."
+            + "Read back afterwards, the user holds Reviewer on the folder, not Editor. "
+            + "This permission was not written by this apply, and Editor, the level asked for, is not in place."
             + $" It followed Set-MailboxFolderPermission, which answered: {NoEntryFor(Coordinators)}",
             step.Error);
     }
