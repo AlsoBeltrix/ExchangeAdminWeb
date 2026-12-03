@@ -2555,16 +2555,20 @@ Describe 'the promotion''s recovery from a failed copy, on real folders' {
         $printed.Count | Should -Be 1
         $printed[0] | Should -BeExactly "DRY  If the mirror or the settings step fails: robocopy $backup $prod /MIR /XF appsettings*.json if the mirror fails (prod's settings files are left as they are), and no settings exclusion if the settings step fails (prod's settings files come back from the backup, undoing the copy of dev's)$tail"
     }
-    It 'a dry run of the settings writer with no prod file prints its plan; a real run still refuses' {
+    It 'the settings writer with no prod file: only a dry run with -CopyAppSettings plans; a dry run without it and a real run refuse' {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\..\tools\promote-dev-to-prod.ps1')).Path, [ref]$null, [ref]$null)
         $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-AppsettingsPathBase' }, $true)
         . ([scriptblock]::Create($fn.Extent.Text))
         $missing = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '\appsettings.json')
-        $Apply = $false
+        $Apply = $false; $CopyAppSettings = $true
         $printed = @(Set-AppsettingsPathBase -AppSettingsPath $missing -PathBase '/Prod' 6>&1 | ForEach-Object { "$_" })
-        ($printed -join "`n") | Should -Match ([regex]::Escape("Set Application:PathBase in $missing to /Prod"))
-        $Apply = $true; $null = $Apply
-        { Set-AppsettingsPathBase -AppSettingsPath $missing -PathBase '/Prod' 6>$null } | Should -Throw -ExpectedMessage "appsettings.json was not found: $missing"
+        ($printed -join "`n") | Should -Match ([regex]::Escape("Set Application:PathBase in $missing to /Prod")) -Because 'the planned copy would supply the file'
+        $CopyAppSettings = $false
+        { Set-AppsettingsPathBase -AppSettingsPath $missing -PathBase '/Prod' 6>$null } | Should -Throw -ExpectedMessage "appsettings.json was not found: $missing" -Because 'no copy would supply the file, so the dry run refuses as a real run does'
+        foreach ($copy in $true, $false) {
+            $Apply = $true; $CopyAppSettings = $copy; $null = $Apply, $CopyAppSettings
+            { Set-AppsettingsPathBase -AppSettingsPath $missing -PathBase '/Prod' 6>$null } | Should -Throw -ExpectedMessage "appsettings.json was not found: $missing"
+        }
     }
 
 }
