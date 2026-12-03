@@ -126,9 +126,10 @@ public class SectionAccessService
 
     /// <summary>
     /// Stores friendly names for group values. Never throws: a display name is cosmetic, and
-    /// failing here must not fail an access save that already succeeded.
+    /// failing here must not fail an access save that already succeeded. True when the names were
+    /// stored; false when the store could not be written, which the caller says.
     /// </summary>
-    public void SaveGroupDisplayNames(IReadOnlyDictionary<string, string> displayNames)
+    public bool SaveGroupDisplayNames(IReadOnlyDictionary<string, string> displayNames)
     {
         try
         {
@@ -136,10 +137,12 @@ public class SectionAccessService
             {
                 _repository.SaveDisplayNames(displayNames);
             }
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not save section-access display names; groups will show their stored value");
+            return false;
         }
     }
 

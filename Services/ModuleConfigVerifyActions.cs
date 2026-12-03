@@ -87,27 +87,38 @@ internal sealed class ModuleConfigVerifyActions
 
     /// <summary>
     /// Records a completed press - one success audit row with the counts, and the pane's last-verified line - once
-    /// <paramref name="authority"/> allows it, asked as the last step before the record is written. Null when it was written;
-    /// otherwise the refusal, recorded as one, and nothing else written.
+    /// <paramref name="authority"/> allows it, asked as the last step before the record is written: the line first, then the
+    /// row, which says whether the line was saved. Refused, the refusal is recorded as one and nothing else is written.
     /// </summary>
-    public async Task<WriteRefusal?> RecordPressAsync(
+    public async Task<VerifyPressRecord> RecordPressAsync(
         WriteAuthority authority, string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyReport report)
     {
-        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record", () =>
-        {
-            RecordPress(performedBy, ip, scope, report);
-            return true;
-        });
+        var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, _logger, "a Verify press record",
+            () => RecordPress(performedBy, ip, scope, report));
         if (sent.Refusal is not { } refused)
-            return null;
+            return new VerifyPressRecord(null, sent.Result);
 
         _audit.LogSettingsSaveRefused(_logger, performedBy, ip, Section, refused);
-        return refused;
+        return new VerifyPressRecord(refused, SummarySaved: false);
     }
 
-    // One success audit row with the counts, and the pane's last-verified line. Never throws.
-    private void RecordPress(string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyReport report)
+    // The pane's last-verified line, then one success audit row with the counts that says whether that line was saved. True
+    // when the line was saved. Never throws.
+    private bool RecordPress(string performedBy, string ip, ModuleConfigVerifyScope scope, VerifyReport report)
     {
+        var summarySaved = false;
+        try
+        {
+            _moduleConfig.WriteVerifyLast(scope.LastVerifiedKey, new VerifyLastEntry(
+                report.At.UtcDateTime.ToString("O"), performedBy, report.Total, report.Findings, report.Ignored, report.Unreadable));
+            summarySaved = true;
+        }
+        catch (Exception ex)
+        {
+            // The press still verified; the line stored before it stands, and the row and the page say so.
+            _logger.LogWarning(ex, "The last-verified line of {Key} could not be stored", scope.LastVerifiedKey);
+        }
+
         try
         {
             _audit.LogSettingsChange(performedBy, ip, Section, [], [], new Dictionary<string, object?>
@@ -119,20 +130,12 @@ internal sealed class ModuleConfigVerifyActions
                 ["findings"] = report.Findings,
                 ["ignored"] = report.Ignored,
                 ["unreadable"] = report.Unreadable,
+                [ProtectedPrincipalVerifyActions.SummarySavedKey] = summarySaved,
             });
         }
         catch (Exception ex) { _logger.LogError(ex, "Audit failed for a Verify press of {Module}'s settings", scope.ModuleId); }
 
-        try
-        {
-            _moduleConfig.WriteVerifyLast(scope.LastVerifiedKey, new VerifyLastEntry(
-                report.At.UtcDateTime.ToString("O"), performedBy, report.Total, report.Findings, report.Ignored, report.Unreadable));
-        }
-        catch (Exception ex)
-        {
-            // Display-only: a press whose line could not be stored still verified.
-            _logger.LogWarning(ex, "The last-verified line of {Key} could not be stored", scope.LastVerifiedKey);
-        }
+        return summarySaved;
     }
 
     /// <summary>The last press of <paramref name="scope"/>, display-only; null when none is stored.</summary>

@@ -104,7 +104,8 @@ internal sealed class SettingsPageHarness : IDisposable
             NullLogger<ProtectedPrincipalService>.Instance);
         ExoPool = new ExoConnectionPool(Config, ModuleConfig, Enablement, NullLogger<ExoConnectionPool>.Instance, Trace);
 
-        ClientInfo = new ClientInfoService();
+        // The circuit's own address, which the pages' records carry, and the same address under the page-load account's name.
+        ClientInfo = new ClientInfoService { IpAddress = Ip };
         ClientInfo.StoreForUser(AdminName, Ip, "settings harness");
 
         // The circuit's operator as it stands at each read, and an authorization service that answers for the principal it

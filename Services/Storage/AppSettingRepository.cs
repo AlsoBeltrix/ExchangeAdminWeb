@@ -37,6 +37,21 @@ public sealed class AppSettingRepository
     }
 
     /// <summary>
+    /// Sets <paramref name="key"/> to <paramref name="value"/> and returns the value it replaced, read in the same write
+    /// transaction; null when the key was unset.
+    /// </summary>
+    public string? Replace(string key, string value)
+    {
+        string? replaced = null;
+        _store.Write((connection, transaction) =>
+        {
+            replaced = ReadValue(connection, transaction, key);
+            Upsert(connection, transaction, key, value);
+        });
+        return replaced;
+    }
+
+    /// <summary>
     /// Inserts <paramref name="key"/> only if it is absent. Returns true if a row was written.
     /// Used by the one-time importer so a value already in the DB is never overwritten by the
     /// legacy file.

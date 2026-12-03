@@ -131,7 +131,13 @@ public sealed class AuthorizationRecheckTests
     // the state stateOf gives it: held, denied, unreadable (failed on a store that could not be read) or throws.
     private static WritePermission Either(
         Func<string, string> stateOf, Func<WriteAsk, Task<WriteRefusal?>> otherwise,
-        ExchangeAdminWeb.Authorization.CircuitRevocation? revocation = null)
+        ExchangeAdminWeb.Authorization.CircuitRevocation? revocation = null) =>
+        Answering(stateOf, revocation).RequiringEither(EitherPolicy, otherwise, NeitherHeld, NeitherRecorded);
+
+    // A permission that requires nothing yet, over an authorization service that answers each policy by the state stateOf
+    // gives it.
+    private static WritePermission Answering(
+        Func<string, string> stateOf, ExchangeAdminWeb.Authorization.CircuitRevocation? revocation = null)
     {
         var authState = Substitute.For<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>();
         authState.GetAuthenticationStateAsync().Returns(_ => Task.FromResult(
@@ -151,8 +157,7 @@ public sealed class AuthorizationRecheckTests
                 var other => throw new ArgumentOutOfRangeException(nameof(stateOf), other, null),
             });
         return new WritePermission(authState, authorization, revocation ?? new ExchangeAdminWeb.Authorization.CircuitRevocation(),
-                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "an either-or write")
-            .RequiringEither(EitherPolicy, otherwise, NeitherHeld, NeitherRecorded);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "an either-or write");
     }
 
     // The alternative's answer: confirmed (it grants), refused, unverified (it could not be decided), or it throws.
@@ -243,6 +248,46 @@ public sealed class AuthorizationRecheckTests
         Assert.NotNull(refusal);
         Assert.Equal("The other permission is not held.", refusal.Message);
         Assert.Single(asked);
+    }
+
+    // The alternative holds only its own requirement: the same policy also required plainly, in either order, must still
+    // hold, whatever the alternative answers.
+    [Theory]
+    [InlineData("plain first")]
+    [InlineData("either first")]
+    public async Task RequiringEither_DoesNotHoldAPlainRequirementOfTheSamePolicy(string order)
+    {
+        const string plainDenied = "The Admin Settings permission is not held.";
+        var asked = new List<string?>();
+        var permission = order == "plain first"
+            ? Answering(_ => "denied").Requiring(EitherPolicy, plainDenied)
+                .RequiringEither(EitherPolicy, Alternative("confirmed", asked), NeitherHeld, NeitherRecorded)
+            : Either(_ => "denied", Alternative("confirmed", asked)).Requiring(EitherPolicy, plainDenied);
+
+        var refusal = await permission.ForTarget(TargetProtection.NotAPrincipal("a test store")).AskAsync();
+
+        Assert.NotNull(refusal);
+        Assert.Equal(plainDenied, refusal.Message);
+        Assert.False(refusal.CouldNotBeMade);
+    }
+
+    // A requirement a module adds is answered by the policies themselves: one that asks the either-or's policy sees it
+    // denied, though the alternative has granted the either-or.
+    [Fact]
+    public async Task RequiringEither_LeavesWhatAModuleAddsAskingThePolicyItself()
+    {
+        var asked = new List<string?>();
+        bool? seen = null;
+        var authority = Either(_ => "denied", Alternative("confirmed", asked))
+            .Also(async ask =>
+            {
+                seen = await ask.Holds(EitherPolicy);
+                return null;
+            })
+            .ForTarget(TargetProtection.NotAPrincipal("a test store"));
+
+        Assert.Null(await authority.AskAsync());
+        Assert.False(seen);
     }
 
     // A circuit marked revoked refuses before either is asked, in the permission's words: the alternative does not grant

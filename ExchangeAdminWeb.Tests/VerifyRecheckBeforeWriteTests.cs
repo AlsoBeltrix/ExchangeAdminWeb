@@ -109,7 +109,39 @@ public sealed class VerifyRecheckBeforeWriteTests : IDisposable
         Assert.Equal(c.Section, Text(record, "section"));
         Assert.Equal(_h.AdminSam, Text(record, "user"));
         if (c.IsPress)
+        {
             Assert.NotNull(c.Report());
+            Assert.True(record.GetProperty(ProtectedPrincipalVerifyActions.SummarySavedKey).GetBoolean());
+        }
+    }
+
+    // A press whose summary - the last-verified line - cannot be saved still verified: its findings are shown with a sentence
+    // that says the summary was not saved, its row says the same, and the line stored before it stands.
+    [Theory]
+    [InlineData("pp-press")]
+    [InlineData("group-press")]
+    [InlineData("config-press")]
+    public async Task AVerifyPress_WhoseSummaryCannotBeSaved_ShowsItsFindings_AndSaysTheSummaryWasNotSaved(string click)
+    {
+        var c = Prepare(click);
+        new AppSettingRepository(TestConfigStore.Create(_h.Root)).Set(VerifyIgnoreList.LastVerifiedKey, "{}");
+        var store = click switch
+        {
+            "pp-press" => _h.ProtectedStore,
+            "group-press" => _h.SectionStore,
+            _ => _h.ModuleConfigStore,
+        };
+        store.WritesFail = true;
+
+        await c.Run();
+
+        Assert.Equal("{}", c.Stored());
+        Assert.NotNull(c.Report());
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal(c.Section, Text(record, "section"));
+        Assert.False(record.GetProperty(ProtectedPrincipalVerifyActions.SummarySavedKey).GetBoolean());
+        Assert.Contains(ProtectedPrincipalVerifyActions.SummaryNotSaved, SettingsPageHarness.RenderedText(c.Page));
     }
 
     // The config pane's either-or at the write's ask: the Admin Settings policy withdrawn there, the module admin grant decided
@@ -137,6 +169,27 @@ public sealed class VerifyRecheckBeforeWriteTests : IDisposable
         var expected = directory == "disabled" ? ConfigDenied : AuthorizationRecheck.UnreadableNothingWritten;
         AssertRefusedAtTheRecheck(_h, record, ModuleConfigVerifyActions.Section, "denied", expected);
         Assert.Contains(expected, SettingsPageHarness.RenderedText(c.Page));
+    }
+
+    // The config pane's either-or at the write's ask, with the module admin store unreadable then: not written, said as a
+    // check that could not be made, never as the denial.
+    [Fact]
+    public async Task AConfigVerifyWrite_WhoseModuleAdminStoreCannotBeReadAtItsAsk_SaysItCouldNotBeRechecked()
+    {
+        _h.ModuleAdmins.SetModuleAdmins(ConfigModule, [SettingsPageHarness.AdminSid]);
+        var c = Prepare("config-write");
+        var before = c.Stored();
+        _h.AdminsStore.ReadsFail = true;
+        WithdrawAtTheRecheck(_h, "denied");
+
+        await c.Run();
+
+        Assert.Equal(before, c.Stored());
+        var record = Assert.Single(_h.AuditEvents());
+        AssertRefusedAtTheRecheck(_h, record, ModuleConfigVerifyActions.Section, "denied", AuthorizationRecheck.UnreadableNothingWritten);
+        var shown = SettingsPageHarness.RenderedText(c.Page);
+        Assert.Contains(AuthorizationRecheck.UnreadableNothingWritten, shown);
+        Assert.DoesNotContain(ConfigDenied, shown);
     }
 
     // Replace's first ask is made before the replacement is looked up: an operator refused there causes no directory lookup.

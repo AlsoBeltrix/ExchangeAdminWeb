@@ -1206,6 +1206,10 @@
     // aud-a26n. The names picked from the directory on this page - the only ones an access save stores.
     private readonly Dictionary<string, string> pickedDisplayNames = new(StringComparer.OrdinalIgnoreCase);
 
+    // Display names of groups whose grants an access save wrote but whose names it could not write - refused at their ask,
+    // or the store could not be written. The next access save writes them, without writing the grants again.
+    private readonly Dictionary<string, string> displayNamesNotStored = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether the route still asks for the module this load took before its first await (cons-4).
     /// </summary>
@@ -1578,7 +1582,7 @@
         // module admins - who can reach and run a module - used to leave no trace. The section and ip
         // are worked out above the try so the catch has them.
         var section = $"ModuleConfig:{moduleId}";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -1762,7 +1766,7 @@
         await Task.Yield();
 
         var section = $"Module:{moduleId}";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -1915,6 +1919,7 @@
         var snapshot = aliases.ToDictionary(a => a, a => accessState[a].ToArray());
         var baseline = accessBaseline.ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
         var picked = new Dictionary<string, string>(pickedDisplayNames, StringComparer.OrdinalIgnoreCase);
+        var namesPending = new Dictionary<string, string>(displayNamesNotStored, StringComparer.OrdinalIgnoreCase);
         // aud-a67 item 11. The names this save reads its refusals by, taken with everything else before the first await:
         // the page own set is replaced by the next module load, so a refusal that arrived after a route change named
         // its groups by their bare SIDs.
@@ -1924,7 +1929,7 @@
         statusMessage = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -2039,25 +2044,48 @@
             // carry their stored names across (SectionAccessRepository.ReplaceAliases).
             // The names are a second write, asked for on their own: a refusal of the operator's permission there leaves the
             // grants saved and says so, and the names are not written. Built in full before the ask.
+            // Names an earlier save could not write are written with them, or on their own when this save wrote no grant.
             string? namesNotSaved = null;
-            if (outcome.Status == SectionAccessSaveStatus.Saved)
+            var earlierNamesSaved = false;
+            if (outcome.Status is SectionAccessSaveStatus.Saved or SectionAccessSaveStatus.NothingToSave)
             {
-                var writtenAliases = edited
-                    .Where(kv => !outcome.AlreadyApplied.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
-                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
-                var toStore = DisplayNamesToStore(writtenAliases, baseline, picked);
+                var toStore = new Dictionary<string, string>(namesPending, StringComparer.OrdinalIgnoreCase);
+                if (outcome.Status == SectionAccessSaveStatus.Saved)
+                {
+                    var writtenAliases = edited
+                        .Where(kv => !outcome.AlreadyApplied.Contains(kv.Key, StringComparer.OrdinalIgnoreCase))
+                        .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                    foreach (var (group, name) in DisplayNamesToStore(writtenAliases, baseline, picked))
+                        toStore[group] = name;
+                }
+
                 if (toStore.Count > 0)
                 {
-                    var namesSent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a section access display-name save", () =>
-                    {
-                        SectionAccess.SaveGroupDisplayNames(toStore);
-                        return true;
-                    });
+                    var namesNotSavedPrefix = outcome.Status == SectionAccessSaveStatus.Saved
+                        ? "Section access saved, but the display names of the groups added were not saved: "
+                        : "Section access is unchanged, and the display names of the groups added earlier were not saved: ";
+                    var namesSent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a section access display-name save",
+                        () => SectionAccess.SaveGroupDisplayNames(toStore));
                     if (namesSent.Refusal is { } namesRefused)
                     {
-                        namesNotSaved = "Section access saved, but the display names of the groups added were not saved: " + namesRefused.Message;
+                        namesNotSaved = namesNotSavedPrefix + namesRefused.Message;
                         Audit.LogSettingsSaveRefused(Logger, performedBy, ip, section, namesRefused, namesNotSaved);
                     }
+                    else if (!namesSent.Result)
+                    {
+                        namesNotSaved = namesNotSavedPrefix + "the settings store could not be written. Save again to retry them.";
+                        Audit.LogSettingsSaveFailed(Logger, performedBy, ip, section, namesNotSaved);
+                    }
+
+                    // Not written: kept, for the next save to write. Written: no longer pending.
+                    foreach (var (group, name) in toStore)
+                    {
+                        if (namesNotSaved is not null)
+                            displayNamesNotStored[group] = name;
+                        else
+                            displayNamesNotStored.Remove(group);
+                    }
+                    earlierNamesSaved = namesNotSaved is null && namesPending.Count > 0;
                 }
             }
 
@@ -2092,6 +2120,8 @@
             }
             statusMessage = namesNotSaved ?? (outcome.Status != SectionAccessSaveStatus.NothingToSave
                 ? "Section access saved."
+                : earlierNamesSaved
+                    ? "Section access is unchanged; the display names of the groups added earlier were saved."
                 : outcome.AlreadyApplied.Count > 0
                     ? "Section access already held these changes - they were made the same way elsewhere after this page loaded - so nothing needed writing."
                     : "Section access is unchanged; there was nothing to save.");
@@ -2165,7 +2195,7 @@
         statusMessage = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -2614,12 +2644,13 @@
 
     // Known Failure Class 5: what each button does and what it does not.
     internal const string AccessVerifyButtonTip =
-        "Reads only: checks this tab's access and Protection servicer groups against Active Directory and marks each; global "
-        + "admins only, not offered with unsaved changes or before section access is configured.";
+        "Checks this tab's access and Protection servicer groups against Active Directory and marks each, changing no grant (a "
+        + "press saves only its summary and an audit row); global admins only, not offered with unsaved changes or before "
+        + "section access is configured.";
 
     internal const string AdminsVerifyButtonTip =
-        "Reads only: checks this module's admin groups against Active Directory and marks each; global admins only, not "
-        + "offered with unsaved changes.";
+        "Checks this module's admin groups against Active Directory and marks each, changing no grant (a press saves only its "
+        + "summary and an audit row); global admins only, not offered with unsaved changes.";
 
     private const string GroupVerifyNoteCommon =
         "Verify checks each group against Active Directory and marks what it found, with actions beside each finding. Each "
@@ -2848,7 +2879,7 @@
         SetGroupVerifyMessage(store, null, false);
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
@@ -2894,10 +2925,10 @@
 
             // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
             // recorded or shown.
-            var notRecorded = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
+            var press = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
             if (!Holds(started))
                 return;
-            if (notRecorded is not null)
+            if (press.Refusal is { } notRecorded)
             {
                 SetGroupVerifyMessage(store, notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded, true);
                 return;
@@ -2923,6 +2954,10 @@
                 adminsVerifyIgnoresRaw = workset.IgnoresRaw;
                 adminsVerifyLast = null;
             }
+
+            // The verification ran and its findings are shown; a summary that could not be saved is said beside them.
+            if (!press.SummarySaved)
+                SetGroupVerifyMessage(store, ProtectedPrincipalVerifyActions.SummaryNotSaved, true);
         }
         catch (Exception ex)
         {
@@ -2956,7 +2991,7 @@
         await Task.Yield();
         try
         {
-            var ip = ClientInfo.GetIpForUser(currentUser);
+            var ip = ClientInfo.IpAddress;
             // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
             var (authority, performedBy, refused) = await AskForVerifyAsync(
                 GroupVerifyPermission($"a {store} Verify {action}", GroupVerifyActionDenied), ModuleGroupVerifyActions.SectionOf(store), ip);
@@ -3057,8 +3092,8 @@
 
     // Known Failure Class 5: what the button does and what it does not.
     internal const string ConfigVerifyButtonTip =
-        "Reads only: checks every setting on this pane that names a directory object, each list entry on its own, and marks "
-        + "each; not offered while this pane has unsaved changes.";
+        "Checks every setting on this pane that names a directory object, each list entry on its own, and marks each, changing "
+        + "no setting (a press saves only its summary and an audit row); not offered while this pane has unsaved changes.";
 
     /// <summary>The pane note: what Verify does, and this module's one caveat (help: Known Failure Class 5).</summary>
     internal static string ConfigVerifyPaneNote(string moduleId)
@@ -3234,7 +3269,7 @@
         configVerifyPendingRemove = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no lookup; and again as the last step before the
@@ -3280,10 +3315,10 @@
 
             // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
             // recorded or shown.
-            var notRecorded = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
+            var press = await actions.RecordPressAsync(authority, performedBy, ip, scope, report);
             if (!Holds(started))
                 return;
-            if (notRecorded is not null)
+            if (press.Refusal is { } notRecorded)
             {
                 configVerifyMessage = notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded;
                 configVerifyIsError = true;
@@ -3302,6 +3337,12 @@
             configVerifyReport = report;
             configVerifyIgnoresRaw = workset.IgnoresRaw;
             configVerifyLast = null;
+            // The verification ran and its findings are shown; a summary that could not be saved is said beside them.
+            if (!press.SummarySaved)
+            {
+                configVerifyMessage = ProtectedPrincipalVerifyActions.SummaryNotSaved;
+                configVerifyIsError = true;
+            }
         }
         catch (Exception ex)
         {
@@ -3350,7 +3391,7 @@
         await Task.Yield();
         try
         {
-            var ip = ClientInfo.GetIpForUser(currentUser);
+            var ip = ClientInfo.IpAddress;
             // Asked first, before anything is checked or written; the service asks it again as the last step before each write.
             var (authority, performedBy, refused) = await AskForVerifyAsync(
                 ConfigVerifyPermission(scope.ModuleId, $"a module configuration Verify {action}", ConfigVerifyActionDenied),
@@ -3546,7 +3587,7 @@
         // itself. Everything after it is SaveAllowlistAndAudit, which re-checks the store, records
         // each outcome and returns it without throwing, so the catch below is reached only from the
         // re-check and writes the one record for that attempt. The page writes no other record.
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // What the save is allowed on, stated once: the Admin Settings policy, or this module's admin grant where the

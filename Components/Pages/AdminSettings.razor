@@ -825,7 +825,7 @@
         // aud-a28h. Every save on this page records each refusal and its catch, not only a success:
         // a refused or failed attempt to change who can use a module, or who is protected, left no
         // trace. Read above the try, so the catch has the ip too.
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -963,7 +963,7 @@
         await Task.Yield();
 
         const string section = "ExtendedLogLevel";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -981,14 +981,11 @@
             }
 
             performedBy = firstAsk.Operator.Identity?.Name ?? currentUser;
-            var previousLevel = ExtendedLog.CurrentLevel;
-            // aud-a41. Its write runs off the circuit; the level is the one read above the yield.
+            // aud-a41. Its write runs off the circuit; the level is the one read above the yield. The write returns the level
+            // it replaced, which the record names: one changed elsewhere while this save waited is the one replaced.
             var authority = permission.ForTarget(TargetProtection.NotAPrincipal("the log level is not a directory principal"));
-            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a log level save", () =>
-            {
-                ExtendedLog.SetLevel(level);
-                return true;
-            });
+            var sent = await AuthorizationRecheck.SendOnPoolAsync(authority, Logger, "a log level save",
+                () => ExtendedLog.SetLevel(level));
             if (sent.Refusal is { } refused)
             {
                 statusMessage = refused.Message;
@@ -997,6 +994,7 @@
                 return;
             }
 
+            var previousLevel = sent.Result!;
             try { Audit.LogSettingsChange(performedBy, ip, section, new[] { previousLevel }, new[] { level }); }
             catch { }
 
@@ -1176,8 +1174,8 @@
 
     // Known Failure Class 5: what the button does and what it does not.
     internal const string VerifyButtonTip =
-        "Reads only: checks every stored user, group, OU and group target against Active Directory and marks each entry; not "
-        + "offered while this pane has unsaved changes.";
+        "Checks every stored user, group, OU and group target against Active Directory and marks each entry, changing no entry "
+        + "(a press saves only its summary and an audit row); not offered while this pane has unsaved changes.";
 
     internal const string VerifyPaneNote =
         "Verify checks each entry against Active Directory and marks what it found, with actions beside each finding. Each "
@@ -1334,7 +1332,7 @@
         ppReplaceTarget = null;
         await Task.Yield();
 
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         try
         {
             // Asked here first, so a refused operator causes no store read and no directory lookup; and again as the last
@@ -1381,7 +1379,8 @@
 
             // The press's record is a write: the permission is asked again as its last step. Refused, nothing of the press is
             // recorded or shown.
-            if (await actions.RecordPressAsync(VerifyAuthority(permission), performedBy, ip, report) is { } notRecorded)
+            var press = await actions.RecordPressAsync(VerifyAuthority(permission), performedBy, ip, report);
+            if (press.Refusal is { } notRecorded)
             {
                 ppVerifyMessage = notRecorded.Message + ProtectedPrincipalVerifyActions.PressNotRecorded;
                 ppVerifyIsError = true;
@@ -1404,6 +1403,12 @@
             ppVerifyReport = report;
             ppVerifyIgnoresRaw = workset.IgnoresRaw;
             ppVerifyLast = null;
+            // The verification ran and its findings are shown; a summary that could not be saved is said beside them.
+            if (!press.SummarySaved)
+            {
+                ppVerifyMessage = ProtectedPrincipalVerifyActions.SummaryNotSaved;
+                ppVerifyIsError = true;
+            }
         }
         catch (Exception ex)
         {
@@ -1541,7 +1546,7 @@
             if ((asked ?? await AskForVerifyActionAsync(VerifyPermission("a protected principals Verify action", VerifyActionDenied))) is not { } granted)
                 return;
 
-            var ip = ClientInfo.GetIpForUser(currentUser);
+            var ip = ClientInfo.IpAddress;
             var result = await act(VerifyActions(), granted.Authority, granted.PerformedBy, ip);
             ppVerifyMessage = result.Message;
             ppVerifyIsError = !result.Succeeded;
@@ -1590,7 +1595,7 @@
         if (firstAsk.Granted)
             return (VerifyAuthority(permission), firstAsk.Operator.Identity?.Name ?? currentUser);
 
-        Audit.LogSettingsSaveRefused(Logger, currentUser, ClientInfo.GetIpForUser(currentUser), ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
+        Audit.LogSettingsSaveRefused(Logger, currentUser, ClientInfo.IpAddress, ProtectedPrincipalVerifyActions.Section, firstAsk.Refusal);
         ppVerifyMessage = firstAsk.Refusal.Message;
         ppVerifyIsError = true;
         return null;
@@ -1723,7 +1728,7 @@
         await Task.Yield();
 
         const string section = "ProtectedPrincipals";
-        var ip = ClientInfo.GetIpForUser(currentUser);
+        var ip = ClientInfo.IpAddress;
         var performedBy = currentUser;
         try
         {
@@ -1978,7 +1983,12 @@
             }
             else if (graphSecretChanged)
             {
-                var (graphFailure, _) = await SaveGraphReadSecretAsync(loadedGraphSecretId, graphSecretId, ip, performedBy, authority);
+                // What the Graph credential's sentence says was saved before it: the rules, and the directory-read
+                // credential when it was edited and saved.
+                var savedBefore = secretChanged && secretFailure is null
+                    ? "The protection rules and the directory-read credential (Delinea Secret ID) were saved and are in effect"
+                    : "The protection rules were saved and are in effect";
+                var (graphFailure, _) = await SaveGraphReadSecretAsync(loadedGraphSecretId, graphSecretId, ip, performedBy, authority, savedBefore);
                 if (graphFailure is not null)
                     secretFailure = secretFailure is null ? graphFailure : secretFailure + " " + graphFailure;
             }
@@ -2104,10 +2114,11 @@
     /// <summary>
     /// Writes the Graph Directory Read Credential's Secret ID after the rules have been saved and records it under its own
     /// section, as <see cref="SaveDirectoryReadSecretAsync"/> does for the directory-read one. Null when it was saved;
-    /// otherwise what the admin is told.
+    /// otherwise what the admin is told, opening with <paramref name="savedBefore"/>: what this save wrote before it.
     /// </summary>
-    private async Task<(string? Failure, bool PermissionRefused)> SaveGraphReadSecretAsync(string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority)
+    private async Task<(string? Failure, bool PermissionRefused)> SaveGraphReadSecretAsync(string loadedSecretId, string secretId, string ip, string performedBy, WriteAuthority authority, string savedBefore)
     {
+        var notSavedOpening = savedBefore + ", but the Graph Directory Read Credential (Delinea Secret ID) was not saved: ";
         try
         {
             // The permission is asked as the last step before this write, and the write issued on the thread that claims it.
@@ -2115,8 +2126,7 @@
                 () => ProtectedPrincipalService.SaveGraphDirectoryReadSecretId(loadedSecretId, secretId));
             if (sent.Refusal is { } refused)
             {
-                var notSaved = "The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
-                    + refused.Message;
+                var notSaved = notSavedOpening + refused.Message;
                 Audit.LogSettingsSaveRefused(Logger, performedBy, ip, GraphSecretSection, refused, notSaved);
                 return (notSaved, true);
             }
@@ -2125,7 +2135,7 @@
             if (outcome.Status is ModuleConfigSaveStatus.StoreCorrupt or ModuleConfigSaveStatus.ConcurrentChange)
             {
                 var concurrent = outcome.Status == ModuleConfigSaveStatus.ConcurrentChange;
-                var refusal = "The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: "
+                var refusal = notSavedOpening
                     + (concurrent
                         ? "it was changed after this page loaded it - by another administrator, or on the other instance. Reload the page and re-apply your change."
                         : "its setting could not be read as the save went to change it. " + SettingsStoreText.ModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey));
@@ -2156,8 +2166,8 @@
             if (!ExchangeAdminWeb.Services.Storage.ConfigStoreBusy.IsBusy(secretEx))
                 Logger.LogError(secretEx, "The Graph directory-read secret id was not saved; the protection rules were");
             return (Audit.LogSettingsSaveException(Logger, performedBy, ip, GraphSecretSection, secretEx,
-                $"The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: {secretEx.Message} Save again to retry it.",
-                busy: $"The protection rules were saved and are in effect, but the Graph Directory Read Credential (Delinea Secret ID) was not saved: {SettingsSaveAudit.StoreBusyCause}. Save again to retry it."), false);
+                $"{notSavedOpening}{secretEx.Message} Save again to retry it.",
+                busy: $"{notSavedOpening}{SettingsSaveAudit.StoreBusyCause}. Save again to retry it."), false);
         }
     }
 
