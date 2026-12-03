@@ -2677,3 +2677,9 @@ OUTCOME, package T (2026-12-03): the third pass's findings 1, 2, 3, 5, 6, 7, 8 r
 left in code, README made exact. Supervisor-gated on the branch with master merged, 76d57920: xUnit 13322,
 Pester 724, format, diff-check, ASCII. MERGED 439143bf, no app version change. Three Codex passes in all;
 the last repair is recorded UNREVIEWED, not clean.
+
+PACKAGE V2 (2026-12-03), range 94b633d5..1252bbb8 - every row, mail and alert of a click names the account
+the click's first check read and carries that account's address, on all write pages. Authors: four Opus
+agents (seven pages; eight pages and README; ten pages; Migration). Gates: agent-run on the merged tip
+(xUnit 13671). Review: ONE cross-family general pass dispatched (codex-commercial, gpt-6.2-astra, xhigh,
+name `qv2`); result and triage follow below when it returns.

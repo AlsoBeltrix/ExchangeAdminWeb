@@ -3193,6 +3193,22 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   the self-grant check in `Services/PermissionValidator.cs` reads the operator's name from the live identity
   after the click's check, on Calendar and Mailbox Permissions grants; Admin Event Log reads the name from the
   auth state BEFORE its check for the pre-check refusal rows (a name that throws there is recorded "unknown").
+  (ff) PACKAGE V2 MERGED 1252bbb8, app 2.37.80 at 12171853 (2026-12-03). Every audit row, mail and alert a
+  click causes - its refusals, the attempt, the success, the failure - names the account that click's first
+  permission check read ("Unknown" when it read none) and carries that account's address (the browser
+  session's own, else the address last seen for that account), on all 26 write pages; no page reads the
+  signed-in name from the live identity after a check. Unchanged on purpose: a queued job's rows (the job's
+  owner); rows with no click's check behind them (a page opened, a search, a ticket refused before the check)
+  keep the page-load name and address. Migration (the last page, 3680c0bb, 1.27.31) was done by a third agent
+  ON the combined branch: baseline of the combined tree 13640 as expected, final 13671 = 13640 + 31, build 17
+  warnings, format, diff-check, ASCII - AGENT-RUN gates on the tip that was merged; master's code had not moved
+  since the branch point and the merge's tree is that tip's (verified by diff). No service signature changed
+  anywhere in the package; one service line (Account Lockout Remediation). Both branches and worktrees
+  removed after the content check. ONE Codex general pass is running on 94b633d5..1252bbb8 (`qv2`); its
+  findings are triaged against the code and repaired without a further pass. KNOWN, handed to the review to
+  weigh: Migration's batch action has no click-actor case of its own (its bulk form and the denial tests
+  cover the shared path); a queued job's `SubmittedIp` is still the page-load address (Message Trace,
+  Migration's report export); the self-grant check's live name read (see (fe)).
   (e) Clean-up done: three stale `Pester_*` folders in `%TEMP%` (the fourth was already gone), 31 scratch
   sub-folders and 57 code copies in the old scratchpad; `cr5`, `dep-b-exp` and the top-level briefs, notes and
   logs are kept while agents run and go in a last sweep.
@@ -3259,7 +3275,7 @@ lasts. codex access has ended. Rule: `.agents/repo-guidance.md`, Earned Practice
   copy of controller discovery in `DhcpAuthorizationService` (with Conference Rooms and AD Attribute Editor: one
   shared locator is the end state, queued); `ResolveDomainServer` never checks its RootDSE result's error;
   Agents bump module versions only; the supervisor bumps the base app version at each merge that changed shared
-  code (master is 2.37.79). Merge one branch at a time with the master gates after each; each merged range gets
+  code (master is 2.37.80). Merge one branch at a time with the master gates after each; each merged range gets
   its blind review (and the narrow pass where it writes). Queued behind them: hybrid slice 8 (after 5 to 7, it touches their
   modules); then the rest of section 3.
 - Working rules learned this session (owner, 2026-11-16: approval prompts "are inconvenient, and we lost the
