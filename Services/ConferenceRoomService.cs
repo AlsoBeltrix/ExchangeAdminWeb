@@ -2505,8 +2505,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var tipHolds = tip is null || InPlace(tip) || (tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null);
         var onPremisesInPlace = tipHolds && InPlace(tag);
         if (tip is not null && !(tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null))
-            result.Tally.Add(MailTipOnPremises, tip.State);
-        result.Tally.Add(RoomTypeOnPremises, tag.State);
+            result.Tally.Add(MailTipOnPremises, tip);
+        result.Tally.Add(RoomTypeOnPremises, tag);
         result.Success = exchangeOnline is null && onPremisesInPlace;
         result.Partial = !result.Success;
         result.Undetermined = tip?.State == RoomTypeOnPremState.Unknown || tag.State == RoomTypeOnPremState.Unknown;

@@ -438,10 +438,18 @@ public sealed class RoomWriteTally
     // one thing not done has nothing known not done.
     public bool AnythingKnownNotDone => FailedOrRefused.Count > 0 || NotAttempted.Count > 0;
 
-    /// <summary>An on-premises write, <paramref name="what"/>, counted by what became of it.</summary>
-    public void Add(string what, RoomTypeOnPremState state)
+    /// <summary>
+    /// An on-premises write, <paramref name="what"/>, counted by what became of it. One never sent - the write session
+    /// could not connect, a check before it withheld it - is not attempted, never failed or refused, with its reason.
+    /// </summary>
+    public void Add(string what, RoomTypeOnPremOutcome side)
     {
-        var kind = state switch
+        if (side is { State: RoomTypeOnPremState.Failed, Sent: false })
+        {
+            NotAttempted.Add(side.Reason is { Length: > 0 } reason ? $"{what} (not sent: {reason.Trim().TrimEnd('.')})" : what);
+            return;
+        }
+        var kind = side.State switch
         {
             RoomTypeOnPremState.Written => Written,
             RoomTypeOnPremState.ConfirmedInPlace => InPlaceAfterLostReply,

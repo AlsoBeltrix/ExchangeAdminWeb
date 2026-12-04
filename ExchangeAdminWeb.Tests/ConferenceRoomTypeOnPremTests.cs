@@ -1485,11 +1485,28 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     {
         var tally = new RoomWriteTally();
 
-        tally.Add("the room type on-premises", RoomTypeOnPremState.ConfirmedInPlace);
+        tally.Add("the room type on-premises", new RoomTypeOnPremOutcome(RoomTypeOnPremState.ConfirmedInPlace, Sent: true, "read back in place", "guid"));
 
         Assert.Equal(["the room type on-premises"], tally.InPlaceAfterLostReply);
         Assert.Empty(tally.Written);
         Assert.Empty(tally.AlreadyInPlace);
+    }
+
+    // An on-premises write that was never sent - the write session could not connect, the final check of the AD object
+    // withheld Set-ADUser - is not attempted, with its reason; only one that was sent and failed is failed or refused.
+    [Theory]
+    [InlineData(false, "Not attempted")]
+    [InlineData(true, "Failed or refused")]
+    public void AnOnPremisesWriteThatFailed_IsFailedOrRefused_OnlyWhenItWasSent(bool sent, string row)
+    {
+        var tally = new RoomWriteTally();
+
+        tally.Add("the mail tip on-premises", new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, sent, "The session could not be opened.", null));
+
+        var rows = ConferenceRoomService.WithTallyRows(new Dictionary<string, string>(),
+            new RoomOperationResult { Success = false, Tally = tally });
+        Assert.Equal(sent ? "the mail tip on-premises" : "the mail tip on-premises (not sent: The session could not be opened)", rows[row]);
+        Assert.Equal("nothing", rows[sent ? "Not attempted" : "Failed or refused"]);
     }
 
     [Fact]

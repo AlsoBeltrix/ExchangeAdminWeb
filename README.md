@@ -1637,7 +1637,9 @@ Room mailbox metadata configuration and booking policy management.
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
     configuration that is not in place; otherwise the result says the tag was not written and why, and the apply is
     re-run. A mail tip that could not be written on-premises does not hold the tag back, and the mail tip is not held
-    back by a failed Exchange Online step.
+    back by a failed Exchange Online step. An on-premises write that was never sent - the write session could not
+    connect, or the last check of the room's AD object withheld `Set-ADUser` - is listed in the mail as not attempted,
+    with its reason ("the mail tip on-premises (not sent: <reason>)"), never as failed or refused.
   - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row with an outcome that is not
     known, on either side, is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
