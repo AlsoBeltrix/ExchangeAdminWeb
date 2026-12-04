@@ -80,6 +80,7 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         RecheckBeforeWriteHarness.AssertRefusalRow(row, WriteRefusal.AuthorizationStep, foundAtRecheck: true);
         Assert.Equal(0, _r.AdminNotifications());
         Assert.Contains("Authorization denied.", RenderedText());
+        AssertPartiallyWritten(false);
     }
 
     [Fact]
@@ -130,6 +131,7 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         }
         Assert.Equal("Success", RecheckBeforeWriteHarness.Text(MainRow(), "result"));
         Assert.Equal(1, _r.AdminNotifications());
+        AssertPartiallyWritten(false);
     }
 
     // ---- a write whose outcome is not known ----
@@ -154,6 +156,132 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         Assert.Contains("? Stopped at the calendar permissions", rendered, StringComparison.Ordinal);
         Assert.DoesNotContain($"x Permission: {Coordinators}", rendered, StringComparison.Ordinal);
         Assert.DoesNotContain("x Stopped at", rendered, StringComparison.Ordinal);
+    }
+
+    // ---- a mail tip clearing whose outcome is not known ----
+
+    [Fact]
+    public async Task AMailTipClearingNotAnswered_IsShownNotConfirmed_NotFailed()
+    {
+        // The room holds the mail tip of a type that has one; a type with none clears it, in a Set-Mailbox of its own
+        // after the tag's, and that second Set-Mailbox's reply is lost.
+        ((Hashtable)_h.Mailboxes[Checked.ToString("D")]!)["MailTip"] = "This is a video conference room.";
+        var setMailbox = 0;
+        _h.AtCall = command =>
+        {
+            if (command == "Set-Mailbox" && ++setMailbox == 2)
+                _h.Failures["Set-Mailbox"] = new HttpRequestException("The request was not answered.");
+        };
+
+        var banner = await ApplyTheType(synced: false, type: "Standard");
+
+        Assert.Equal(2, setMailbox);
+        Assert.True(banner.Undetermined, banner.Message);
+        var step = Assert.Single(banner.Steps, s => s.Stage == ConferenceRoomService.MailTipStage);
+        Assert.False(step.Success);
+        Assert.True(step.NotConfirmed);
+        // What the administrator sees: the "?" mark, never the failure mark, on a tree the renderer accepts.
+        var rendered = System.Text.RegularExpressions.Regex.Replace(RenderedText(), @"\s+", " ");
+        Assert.Contains($"? {ConferenceRoomService.MailTipStage}", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain($"x {ConferenceRoomService.MailTipStage}", rendered, StringComparison.Ordinal);
+    }
+
+    // ---- a success that rests on what was already in place ----
+
+    [Fact]
+    public async Task ASuccessThatFoundAnEntryAlreadyGone_SaysSoInTheRowAndTheMail_AndStaysASuccess()
+    {
+        _h.AtCall = command => { if (command == "Remove-MailboxFolderPermission") TakeTheEntryAway("previous.editor@contoso.test"); };
+
+        var banner = await ApplyTheType(synced: false, removeExisting: true);
+
+        Assert.True(banner.Success, banner.Message);
+        Assert.NotNull(banner.AlreadyInPlace);
+        Assert.StartsWith(ConferenceRoomService.AlreadyInPlaceLead, banner.AlreadyInPlace, StringComparison.Ordinal);
+        Assert.Contains(banner.AlreadyInPlace, banner.Message, StringComparison.Ordinal);
+        var row = MainRow();
+        Assert.Equal("Success", RecheckBeforeWriteHarness.Text(row, "result"));
+        Assert.Equal([ConferenceRoomService.PermissionRemovalInPlace],
+            row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray().Select(e => e.GetString()));
+        var mail = Assert.Single(_r.AdminMails());
+        Assert.Contains(" - SUCCESS - ", mail.Subject, StringComparison.Ordinal);
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]!;
+        Assert.Equal(banner.AlreadyInPlace, details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
+    }
+
+    // ---- an apply that wrote part of what it set out to ----
+
+    // The administrators are told PARTIAL - PARTIAL - NOT CONFIRMED beside a write whose outcome is not known - never
+    // FAILED, with each kind of outcome on a row of its own; the audit row keeps its result.
+    [Theory]
+    [InlineData("working hours refused")]
+    [InlineData("a permission refused, a later one not answered")]
+    [InlineData("working hours refused, synced")]
+    public async Task AnApplyThatWroteSomeOfWhatItSetOutTo_IsMailedPartial_WithEachKindOfOutcomeApart(string how)
+    {
+        var synced = how.EndsWith("synced", StringComparison.Ordinal);
+        var notKnown = how == "a permission refused, a later one not answered";
+        if (notKnown)
+        {
+            _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Anonymous"] = ExchangeWriteHarness.Refused("The stand-in refuses Anonymous.");
+            _h.FolderPermissionRefusals["Set-MailboxFolderPermission|Default"] = new HttpRequestException("The request was not answered.");
+            _h.FolderPermissionRefusals["Get-MailboxFolderPermission|Default"] = new HttpRequestException("The read was not answered.");
+        }
+        else
+            _h.Failures["Set-MailboxCalendarConfiguration"] = ExchangeWriteHarness.Refused("The stand-in refuses the working hours.");
+
+        var banner = await ApplyTheType(synced);
+
+        Assert.True(banner.Partial, banner.Message);
+        Assert.Equal(notKnown, banner.Undetermined);
+        // The on-premises side's own rows carry the apply's fact too.
+        AssertPartiallyWritten(true);
+        if (synced)
+        {
+            Assert.NotEmpty(SideRows(ConferenceRoomService.RoomTypeSideWrite));
+            Assert.Equal(ConferenceRoomService.PartialNotice, Assert.Single(_r.AdminNoticeStates()));
+            return;
+        }
+        Assert.Equal(notKnown ? ConferenceRoomService.PartialNotConfirmedNotice : ConferenceRoomService.PartialNotice, Assert.Single(_r.AdminNoticeStates()));
+        var mail = Assert.Single(_r.AdminMails());
+        Assert.Contains(notKnown ? " - PARTIAL - NOT CONFIRMED - " : " - PARTIAL - ", mail.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", mail.Subject, StringComparison.Ordinal);
+        var notice = Assert.Single(_r.AdminNotices());
+        Assert.Equal(banner.Message, notice.Error);
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)).GetArguments()[6]!;
+        if (notKnown)
+        {
+            Assert.Equal("the booking policy, the room type tag", details[ConferenceRoomService.WrittenNotificationRow]);
+            Assert.Equal("the calendar permission of Default", details[ConferenceRoomService.NotConfirmedNotificationRow]);
+            // The permission Exchange Online refused, and the permissions never sent, are said apart - in the mail, the
+            // result sentence (the row's error) and the step the apply stopped at.
+            Assert.Equal("1 of the 6 calendar permissions", details[ConferenceRoomService.FailedOrRefusedNotificationRow]);
+            const string NotAttempted = " Not attempted: the other 4 calendar permission(s), the time zone, the working hours.";
+            Assert.Equal(NotAttempted[" Not attempted: ".Length..^1], details[ConferenceRoomService.NotAttemptedNotificationRow]);
+            Assert.Contains(" Not written: 1 of the 6 calendar permissions." + NotAttempted, banner.Message, StringComparison.Ordinal);
+            Assert.EndsWith(NotAttempted, Assert.Single(banner.Steps, s => s.Stage.StartsWith("Stopped at ", StringComparison.Ordinal)).Error, StringComparison.Ordinal);
+            Assert.Equal(banner.Message, RecheckBeforeWriteHarness.Text(MainRow(), "error"));
+        }
+        else
+        {
+            Assert.Equal("the booking policy, the room type tag, the calendar permissions, the time zone", details[ConferenceRoomService.WrittenNotificationRow]);
+            Assert.Equal("nothing", details[ConferenceRoomService.NotConfirmedNotificationRow]);
+            Assert.Equal("the working hours", details[ConferenceRoomService.FailedOrRefusedNotificationRow]);
+            Assert.Equal("nothing", details[ConferenceRoomService.NotAttemptedNotificationRow]);
+        }
+        Assert.Equal("nothing", details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
+        Assert.Equal(notKnown ? "Undetermined" : "Failed", RecheckBeforeWriteHarness.Text(MainRow(), "result"));
+        AssertPartiallyWritten(true);
+    }
+
+    // Every row of the apply's action says, as a JSON boolean, whether the apply wrote part and did not complete.
+    private void AssertPartiallyWritten(bool expected)
+    {
+        Assert.NotEmpty(TypeRows());
+        Assert.All(TypeRows(), row => Assert.Equal(expected ? JsonValueKind.True : JsonValueKind.False,
+            row.GetProperty(ConferenceRoomService.PartiallyWrittenAuditKey).ValueKind));
     }
 
     // ---- a write after the first ----

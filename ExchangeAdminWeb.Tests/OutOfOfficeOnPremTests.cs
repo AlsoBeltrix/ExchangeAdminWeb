@@ -61,8 +61,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         .Build();
 
     /// <summary>The service with its on-premises credential lookup and connect replaced, each counted.</summary>
-    private sealed class Service(ExchangeWriteHarness h, bool serverSet = true)
-        : OutOfOfficeService(h.Pool, null!, NullLogger<OutOfOfficeService>.Instance, Configuration(serverSet), null!, h.Trace)
+    private sealed class Service(ExchangeWriteHarness h, bool serverSet = true, ILogger<OutOfOfficeService>? logger = null)
+        : OutOfOfficeService(h.Pool, null!, logger ?? NullLogger<OutOfOfficeService>.Instance, Configuration(serverSet), null!, h.Trace)
     {
         public int Connects;
         public int CredentialLookups;
@@ -651,6 +651,58 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Single(_h.CallsTo("Set-MailboxAutoReplyConfiguration"));
     }
 
+    // The only way the cloud write is attempted again after its answer was lost: the shared failure log throws in the
+    // pre-flight error's words, which replace the attempt's own error, so the pool sends the write again - and Exchange
+    // refuses that second attempt. The first attempt may have landed, so the change is one whose outcome is not known -
+    // shown so, recorded Undetermined and mailed NOT CONFIRMED - never Exchange's plain refusal.
+    [Fact]
+    public async Task ACloudWriteWhoseAnswerIsLost_ThenRefusedOnTheAttemptAFailingLogCausedAgain_StaysAnUnknownOutcome()
+    {
+        var (page, email, _) = BuildPage(CloudAddress, Cloud);
+        SetProperty(page, "OofService", new Service(_h, logger: new FailureLineThrowingLogger()));
+        _h.Failures["Set-MailboxAutoReplyConfiguration"] =
+            new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing.");
+        var sends = 0;
+        _h.AtCall = command =>
+        {
+            if (command == "Set-MailboxAutoReplyConfiguration" && ++sends == 2)
+                _h.Failures["Set-MailboxAutoReplyConfiguration"] = ExchangeWriteHarness.Refused("The auto-reply could not be saved.");
+        };
+
+        await SetOof(page);
+
+        var shown = GetField<PermissionResult>(page, "setResult");
+        Assert.False(shown.Success);
+        Assert.True(shown.Unconfirmed, shown.Message);
+        Assert.StartsWith($"Whether the auto-reply of {Typed} was changed could not be confirmed:", shown.Message, StringComparison.Ordinal);
+        Assert.Contains(shown.Message, Rendered(page), StringComparison.Ordinal);
+        var row = SingleRow("OutOfOffice_Set");
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        Assert.Equal(shown.Message, row.GetProperty("error").GetString());
+        AssertMailedNotConfirmed(Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync))),
+            "SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
+        Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    /// <summary>A logging provider that fails on the first Exchange operation failure line it is given, in the pre-flight error's words.</summary>
+    private sealed class FailureLineThrowingLogger : ILogger<OutOfOfficeService>
+    {
+        private int _failureLines;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (formatter(state, exception).StartsWith("Exchange operation failed", StringComparison.Ordinal)
+                && Interlocked.Increment(ref _failureLines) == 1)
+            {
+                throw new InvalidOperationException("You must call Connect-ExchangeOnline before calling any other cmdlet.");
+            }
+        }
+    }
+
     // Exchange Online answered the command with an error - its own refusal, whatever its words: a failed change that
     // was sent, never an unknown outcome.
     [Theory]
@@ -709,9 +761,8 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal(shown.Message, row.GetProperty("error").GetString());
         Assert.Equal(Cloud.ToString("D"), row.GetProperty(ValidatedMailbox.AuditKey).GetString());
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
-        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        AssertMailedNotConfirmed(Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync))),
+            "SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }
 
@@ -742,10 +793,23 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.Equal("Undetermined", row.GetProperty("result").GetString());
         Assert.Equal(shown.Message, row.GetProperty("error").GetString());
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
-        var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        AssertMailedNotConfirmed(Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync))),
+            "SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
+    }
+
+    /// <summary>
+    /// The administrators' mail as it is sent - its subject and its Status row - says NOT CONFIRMED under
+    /// <paramref name="action"/>: never FAILED for a change that may have been made.
+    /// </summary>
+    internal static void AssertMailedNotConfirmed(object?[] notice, string action, string ticket = Ticket)
+    {
+        Assert.Equal(action, notice[2]);
+        var (subject, body) = EmailService.ModuleNotificationMail((string)notice[0]!, (string)notice[1]!, (string)notice[2]!,
+            (bool)notice[3]!, (string)notice[4]!, (IReadOnlyDictionary<string, string>)notice[5]!, (string?)notice[6], (bool)notice[7]!);
+        Assert.Equal($"[Admin] {action} - NOT CONFIRMED - Ticket #{ticket}", subject);
+        Assert.Contains("<tr><td>Status</td><td>NOT CONFIRMED</td></tr>", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("FAILED", subject + body, StringComparison.Ordinal);
     }
 
     // ---- a state Exchange did not report -----------------------------------------------------------
@@ -1234,8 +1298,7 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
 
         var notice = Assert.Single(Mails(email, nameof(EmailService.SendAdminNotificationAsync)));
-        Assert.Equal("OnPrem_SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        AssertMailedNotConfirmed(notice, "OnPrem_SetOutOfOffice_Enabled" + PermissionChangeNotifier.UnconfirmedSuffix);
         Assert.Equal(shown.Message, notice[6]);
         Assert.Empty(Mails(email, nameof(EmailService.SendOofNotificationAsync)));
     }

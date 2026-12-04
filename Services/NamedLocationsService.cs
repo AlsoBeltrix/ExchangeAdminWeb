@@ -152,8 +152,12 @@ public class NamedLocationsService
         return done();
     }
 
+    /// <param name="created">
+    /// The result of a create Graph confirmed, handed a reader of the new location's id. The id is for the log alone: the
+    /// reader may throw on an answer whose id cannot be decoded, so it is called only inside a best-effort log call.
+    /// </param>
     private Task<NamedLocationResult> CreateAsync(string displayName, Dictionary<string, object> body, WriteAuthority? authority,
-        Func<string?, NamedLocationResult> created) =>
+        Func<Func<string?>, NamedLocationResult> created) =>
         WriteAsync(authority, "a named location create", CreatedNotKnown(displayName),
             (client, token) => client.PreparePostNoContent(LocationsEndpoint, body, token),
             request => request.SendForDocumentAsync(),
@@ -164,7 +168,8 @@ public class NamedLocationsService
                     // The status decides the create: only 201 Created confirms it. An answer that leaves the outcome
                     // unknown - a gateway time-out among them - and another success - an accepted request still in
                     // progress - are not a create done, nor one refused. The id is for the log alone, read only where the
-                    // answer carries it as a string on an object; any other shape leaves it unknown and the create still done.
+                    // answer carries it as a string on an object; any other shape, or a string that cannot be decoded,
+                    // leaves it unknown and the create still done.
                     if (GraphTokenClient.LeavesTheOutcomeUnknown(answer.StatusCode))
                         return NotKnown($"Graph's answer ({(int)answer.StatusCode}) does not show whether {CreatedNotKnown(displayName)}");
 
@@ -177,7 +182,8 @@ public class NamedLocationsService
                             + "Refresh the list to see whether it exists before trying again.");
                     }
 
-                    return created(answer.Document is { RootElement: { ValueKind: JsonValueKind.Object } root }
+                    var document = answer.Document;
+                    return created(() => document is { RootElement: { ValueKind: JsonValueKind.Object } root }
                         && root.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
                             ? idProp.GetString()
                             : null);
@@ -214,9 +220,9 @@ public class NamedLocationsService
             }).ToList()
         };
 
-        return CreateAsync(displayName, body, authority, id =>
+        return CreateAsync(displayName, body, authority, readId =>
         {
-            AuthorizationRecheck.Report(() => _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, id));
+            AuthorizationRecheck.Report(() => _logger.LogInformation("Created IP named location '{Name}' (id={Id})", displayName, readId()));
             return new NamedLocationResult { Success = true, Message = $"Created IP location '{displayName}'." };
         });
     }

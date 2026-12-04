@@ -442,7 +442,7 @@ lives first, and reads or writes on that side.
   not be made, `ProtectedPrincipalCheck` for a protected mailbox the operator may no longer service; a refusal found
   after the first check also carries `foundAtRecheck` `true`. No mail is sent for a refusal.
 - **Mail:** the administrators are mailed for every change that reaches the write; the action starts `OnPrem_` for an
-  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome or `_PARTIAL` for a change in place with a
+  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome (mailed NOT CONFIRMED) or `_PARTIAL` for a change in place with a
   difference. The mailbox owner is mailed for a change that succeeded and, for a change in place with a difference,
   when the auto-reply is in the state asked for - then with what is in place, a schedule with the window in place.
   The owner's notice goes to the primary address of the mailbox that was checked and written, never to the address
@@ -1271,14 +1271,16 @@ Dedicated bulk member replacement for broadcast distribution lists.
 - Replacements run as durable background jobs. A separate Submitted notice confirms enqueue;
   **Your jobs** on this page shows all your active replacements and paged retained history,
   including job messages, ticket/times and recorded Resolve/Replace stage outcomes. A Completed
-  job may contain failures or no recorded stages. Missing AD credentials do not hide history;
+  job may contain failures or no recorded stages. A confirmed Replace stage adds that the cloud's member count follows
+  the organization's next directory synchronization, where there is one. Missing AD credentials do not hide history;
   current Comms-10k permission and enablement still gate access. A submission that fails with an
   error is never recorded as refused: if its job is in the store it is said as queued; if not, the
   outcome is not known (`Comms10k_Replace`, `Undetermined`, `Outcome` `CouldNotConfirm`, mailed as
   outcome unknown) and the page gives the job's id and says to check the list's members and Your
   jobs before replacing again. Either way the confirmed upload, its validation and any member
   preview are retired. A failed Preview or Download CSV is shown in the member list's card, and a
-  failed errors-CSV download beside its button; neither replaces a replace's result banner.
+  failed errors-CSV download beside its button; neither replaces a replace's result banner, and each goes when what it
+  was about does (a new file or validation for the errors CSV, a submitted replace for both).
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.
@@ -1472,9 +1474,14 @@ Room mailbox metadata configuration and booking policy management.
     list's create or the room's add, read by the app's one rule (see "What makes a result `Undetermined`") - is "Not
     confirmed: ..." in the step list (marked `?`, whose hover tip says so), never failed: the row stops there, says
     "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
-    re-running." A single-room apply's mail says NOT CONFIRMED. In a CSV job the row is labelled UNKNOWN and counted
-    partial; the job's completion mail says NOT CONFIRMED when every row it did not complete is one whose outcome is not
-    known, and FAILED otherwise. Set-Place and the time zone are read back once on the same connection (Get-Place,
+    re-running." In a CSV job the row is labelled UNKNOWN and counted partial. *The administrators' mail* of an apply or
+    a job says SUCCESS when everything was done; FAILED when nothing was written and something failed or was refused;
+    NOT CONFIRMED when the only parts not done are writes whose outcome is not known; PARTIAL when something was written
+    and something failed, was refused or was not attempted; PARTIAL - NOT CONFIRMED when, beside that, a write's outcome
+    is not known; and FAILED - NOT CONFIRMED when nothing was written, something failed and a write's outcome is not
+    known. A Room Type apply's mail that is not a success lists, on rows of their own, what was written, already in
+    place, not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
+    in part, not confirmed, failed or refused, not attempted). Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
     present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
     is shown by an empty or null value, never by a property the answer leaves out); the room's add
@@ -1556,7 +1563,10 @@ Room mailbox metadata configuration and booking policy management.
     be made: "Whether the room type was written on-premises is not known", filed `Undetermined`. If the Exchange Online
     steps do not complete, the on-premises write is not started and the message says so. An apply that stops after
     Exchange Online took earlier writes is **Partial**, not Failed: "Partial: the Exchange Online changes stopped at
-    <step>: <error> Written before that: ... Not written: ...". One that stops before anything was taken is Failed.
+    <step>: <error> Written before that: ... Not written: ... Not attempted: ...". "Not written" is what Exchange
+    Online refused; "Not attempted" is what was never sent - the rest of the step it stopped in (the calendar
+    permissions after it, say) and every step after - and the step it stopped at names them too. One that stops before
+    anything was taken is Failed.
   - *An Exchange Online write that was sent and whose failure is not Exchange Online's answer* - the request timed out,
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
@@ -1628,7 +1638,15 @@ Room mailbox metadata configuration and booking policy management.
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
     counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
     mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
-  - *Audit.* Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
+  - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
+    and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
+    `true` when the apply wrote at least one change and did not complete - its `result` stays `Failed`, or
+    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise;
+    and `alreadyInPlace`, a JSON array of what the apply found in place rather than wrote (`CalendarPermission`,
+    `PermissionRemoval`, `RoomListMembership`; empty when nothing). A success that rests on such a finding stays a
+    success: its message (which a job's row keeps) says it, and the administrators' mail carries it on an "Already in
+    place" row.
+    Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
     sent. An apply with no mail tip to write or clear on-premises has no mail tip row. An apply that could not
@@ -3433,7 +3451,8 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
   Permissions send Target Mailbox, Affected User and Permission Type (for a CSV run: "Bulk Operation", the file and its
   row count). A change or run whose only outcomes not done are not known is NOT CONFIRMED under its own action; one with
   a failure beside them is FAILED as `<action>_UNCONFIRMED` - except MFA Reset, whose reset with any method not
-  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not. A Mailbox Permissions change in which Exchange answered a
+  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not, and Out of
+  Office, whose one write of unknown outcome is NOT CONFIRMED as `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a
   right as already as asked adds a Changes row: "No change was made" when that is every right, otherwise which rights
   were changed and which were not
 - One administrator mail keeps its own subject: the Send As follow-up, sent when only one side of a Send As change on a
