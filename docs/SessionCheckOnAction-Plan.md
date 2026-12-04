@@ -1401,7 +1401,11 @@ browser's developer console, which is the call the server makes when a tab latch
 
 8. On a page with a value typed into a box and a box ticked, he calls the function. He sees the notice
    with "Reload the page to continue" and the page dimmed. Clicking and typing on the page do nothing,
-   and the Tab key reaches only the notice. The page can still be scrolled and read. He presses Reload:
+   and the Tab key reaches only the notice and, in a browser that lets the keyboard reach a scroll area,
+   the page's scroll area, which then scrolls with the arrow keys and does nothing else. On a page taller
+   than the window, at full width and narrowed below 641 pixels, the wheel and the scrollbar still
+   scroll the page and its lower part can be read. Its text cannot be selected or copied, and the
+   browser's find does not find it (the HTML standard's rule for inert content). He presses Reload:
    the page loads again and works.
 9. After that reload the typed value and the tick are gone - the page shows what the server holds - in
    each browser the administrators use. The same after the browser's own reload button.

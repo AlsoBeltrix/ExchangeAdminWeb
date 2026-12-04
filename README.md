@@ -3135,8 +3135,9 @@ an open tab once the answer that tab was confirmed on is older than the interval
   trigger `Activity`). When the check cannot be made, nothing that waited runs and the session is
   NOT ended, but the tab takes nothing more until it is reloaded: nothing it sends afterwards is
   run or checked again, also once the directory answers, so an outage costs one check and one
-  audit line (reason `Unverified`, trigger `Activity`) for each tab. The tab is dimmed and blocked
-  under "Access could not be verified with Active Directory just now. Reload the page to continue.
+  audit line (reason `Unverified`, trigger `Activity`) for each tab. The tab is dimmed and blocked -
+  it can still be scrolled and read, but its text cannot be selected, copied or found with the
+  browser's find - under "Access could not be verified with Active Directory just now. Reload the page to continue.
   Work already started on this page may still be running, and reloading can stop it - check what
   it changed before repeating it." The notice is sent to the browser by a script call, outside the
   page's repaints (again whenever the tab reconnects), and stays until the page is loaded again. A
