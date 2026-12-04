@@ -940,8 +940,8 @@ A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 - Browse audit events by date (one file per rotation period).
 - Filter by category, user, IP address, and result (Success, Failed, Ineligible, Undetermined, Cancelled).
 - With "Show diagnostics" on, an operation's trace rows are shown beside its audit row. The trace's `Complete` row says
-  the result the audit row was filed under: a change whose outcome could not be confirmed reads `Undetermined` in the
-  same yellow badge, never a red `Failed`.
+  the result the audit row was filed under: an operation filed `Undetermined` reads `Undetermined` in the same yellow
+  badge, never a red `Failed`, and a cancel reads `Cancelled`.
 - Displays full event detail in an expandable JSON view.
 - Download CSV includes a `Ticket` column carrying the stored audit/trace ticket field.
 - A line in a log file that cannot be parsed is not shown, and the page says how many such lines
@@ -951,9 +951,11 @@ A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 anonymous usage view: per module, how many times it was opened, how many audited actions ran,
 how many failed, how many were not confirmed and how many visits touched it (every module is listed, so a module nobody
 opens shows zeros); per theme, how many visits ended on it; and a one-line visit summary. An action whose audit record
-is filed `Undetermined` - a change whose outcome could not be confirmed - is counted under "Not confirmed", never under
-"Failed"; it is stored with no success flag, so a build from before that column counts it as an action and not as
-failed. Every other result but `Success` (`Failed`, `Cancelled`, `Ineligible`) is counted failed. The
+is filed `Undetermined` - a change whose outcome could not be confirmed, or a Migration eligibility check that reached
+no verdict, where nothing was sent - is counted under "Not confirmed", not under "Failed". Such actions recorded by a
+build from before that column were stored as failed and stay under "Failed" until they are deleted at 90 days. It is
+stored with no success flag, so a build from before that column counts it as an action and not as failed. Every other
+result but `Success` (`Failed`, `Cancelled`, `Ineligible`) is counted failed. The
 rows behind it come from `config/exchangeadmin-usage.db`, a separate database that is never
 promoted between instances and is not part of the config backup. What is recorded: a throwaway
 per-visit id, a timestamp, the route or module opened, the audit category and action name of a
@@ -997,20 +999,26 @@ tactical account; resetting a Global Administrator is the module's normal operat
 - **Force password change at next sign-in is checked by default** - the password travels by email,
   so forcing a change makes it a one-time handover. Clearable per reset for an account whose
   sign-in path cannot service a change prompt.
-- A send failure after the write discards the password rather than showing it, logs at Critical
-  and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one. A mail
-  the mail server accepted is reported sent whatever fails after the acceptance (a closing
-  connection, a log line).
+- The password mail has three answers. Accepted by the mail server: the reset is done, whatever
+  fails after the acceptance (a closing connection, the mail client's disposal, a log line).
+  Certainly not sent - nothing was transmitted (the connection or the sign-in failed) or the
+  server refused it with a failure status: the password is discarded rather than shown, logged at Critical and audited
+  `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: SendFailed`; running the reset
+  again issues a new one. Transmitted with no definite answer (a dropped connection, a time-out):
+  the owner may have it, so it is the `Unconfirmed` end below, never "discarded".
 - A reset that fails unexpectedly is answered by how far it got. Before the password was changed:
   "The reset failed", audited `CloudPasswordReset_Execute` with `passwordDelivery: NotAttempted`,
   no alert. Changed but neither shown nor handed to the mail: the password "was changed but could
   not be shown" (or "delivered"), "discarded", "Run the reset again" - audited
   `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: Discarded`, alert FAILED. Handed to
-  the mail with no answer: the password "was changed, but whether it was delivered could not be
+  the mail with no definite answer from the mail server, or a failure in the mail step: the
+  password "was changed, but whether it was delivered could not be
   confirmed. Check with the account's owner before running the reset again" - audited
   `CloudPasswordReset_Execute`, filed Undetermined, `passwordDelivery: Unconfirmed`, alert NOT
   CONFIRMED. Shown, or accepted by the mail server: the success stands, with its one row and one
-  alert. `Discarded` and `Unconfirmed` are the two values this adds to `passwordDelivery`.
+  alert. The `Discarded` and `Unconfirmed` alerts say in their Result row that the password was
+  changed, and what became of it. `Discarded` and `Unconfirmed` are the two values this adds to
+  `passwordDelivery`.
 - A password to be shown on screen is shown only to the account that asked for it: once Entra has
   accepted the write, the reset and reveal permissions are asked once more, held to the account of
   the reset's first ask. A changed account, a revoked session or a withdrawn reveal permission
@@ -1460,11 +1468,11 @@ Room mailbox metadata configuration and booking policy management.
   - *The mail tip a room already holds.* One rule on both sides, decided from the tip read where it is written -
     Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
     sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
-    with '<new>'." A type with no mail tip (Standard, Exception, CEO - and one whose mail tip setting is stored empty) clears the
+    with '<new>'." A type with no mail tip (Standard, Exception, CEO - and Restricted outside the ADGT site or Executive while its mail tip setting is empty - the module supplies no text for those two) clears the
     room's only when it is a room type's. Its text - without Exchange's html wrapper, white space collapsed - is
     recognised as one when it is a tip the settings produce now for some type at some site, one of the module's
-    built-in texts ("This is a video conference room.", "Only exec admins may book this room."), or one of its built-in
-    templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
+    own texts ("This is a video conference room.", and "Only exec admins may book this room.", which it gave Executive
+    rooms before that type's tip became its setting's alone), or one of its own templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
     this room.", and the ADGT one, "... if you need assistance with booking this room."): a tip set under an earlier
     contact address is still recognised. "The room's mail tip '<old>', one a room type sets, was cleared." Any other
     stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
@@ -3129,16 +3137,25 @@ an open tab once the answer that tab was confirmed on is older than the interval
   since. A fresh tab's activity runs at once. Otherwise it waits for the tab's one check (normally
   no lookup, or one directory read; at most 60 seconds), and what waited runs in the order it was
   sent. When the directory says no, nothing that waited runs and the session ends as above (audit
-  trigger `Activity`). When the check cannot be made, nothing that waited runs, nothing is retried,
-  and the session is NOT ended: the tab shows "Access could not be verified with Active Directory
-  just now, so what you asked for was not carried out. Try again in a moment. If a run was under
-  way, check its results before retrying." until its next confirmed check, and writes one audit
-  line (reason `Unverified`, trigger `Activity`) when the notice comes up, none while it stays.
-  The next thing the browser sends tries again. A reply that is not run stops what waited on it: a
-  repaint's after-render work, a prompt's result (the page's call times out after a minute), an
-  upload (it fails); a navigation that is not run can show the error banner with its Reload. A tab
-  that is only being repainted (the status bar, a job list) is checked at most once per interval
-  while updates arrive; a tab that is sent nothing sends nothing. A tab whose sign-in holds none of
+  trigger `Activity`). When the check cannot be made, nothing that waited runs and the session is
+  NOT ended, but the tab takes nothing more until it is reloaded: nothing it sends afterwards is
+  run or checked again, also once the directory answers, so an outage costs one check and one
+  audit line (reason `Unverified`, trigger `Activity`) for each tab. The tab is dimmed and blocked
+  under "Access could not be verified with Active Directory just now. Reload the page to continue.
+  Work already started on this page may still be running, and reloading can stop it - check what
+  it changed before repeating it." The notice is sent to the browser by a script call, outside the
+  page's repaints (again whenever the tab reconnects), and stays until the page is loaded again. A
+  reload works once the directory answers; until then it shows "This page was not shown", audited
+  as any page request. Work already running is not stopped, but its progress may no longer be
+  shown, and the reload can end it as leaving any page can; the browser's own "leave this page?"
+  question is asked first only where the page had turned it on before the tab was blocked. A
+  prompt or a download whose answer is lost simply does not finish (the page's call times out
+  after a minute); an upload still streaming ends the tab a minute later. To see what a run
+  changed, read the module's own audit lines in the Event Log and the target itself. Until the
+  timer is removed, two failed reads in a row of its own still end a session (above). A tab that
+  is only being repainted (the status bar, a job list) is checked at most once per interval while
+  updates arrive, and when the directory cannot be asked its first acknowledgement blocks it; a
+  tab that is sent nothing sends nothing. A tab whose sign-in holds none of
   the groups the app grants through is checked on every activity, without a directory lookup. A tab
   whose sign-in is not authenticated, or whose name, account and groups are not one identity's, has
   nothing it sends run, as when the check cannot be made (a sign-in of that second kind is refused
@@ -3425,9 +3442,11 @@ that failed - are not refusals and carry none of these; their `error` says why.
   is that row's: `Success`, `Failed`, `Undetermined`, `Cancelled` or `Ineligible` (any other value reads `Failed`). An
   operation whose audit row is `Undetermined` completes `Undetermined`, never `Failed` - so does one a module opens
   itself (a Blocked Senders unblock; a Licensing Updates run whose only unfinished rows are not confirmed; an AD Attribute Editor undo not confirmed; an Emergency Disable or Sign out again whose only open steps are not
-  confirmed) - and a SIEM search for failed operations does not count a change that may
-  have landed. A standalone backend step completes `Failed`,
-  `Undetermined` (a step that ended not confirmed) or `Success`.
+  confirmed; a Conference Rooms Room Finder or Room Type apply, on the page or as a bulk job row, filed `Undetermined`)
+  - and a SIEM search for failed operations does not count a change that may
+  have landed. An operator's cancel filed `Cancelled` completes `Cancelled`, a module's own operation included (a
+  Blocked Senders unblock, a Conference Rooms Room Finder apply or bulk job row). A standalone backend step completes
+  `Failed`, `Undetermined` (a step that ended not confirmed), `Cancelled` or `Success`.
 
 Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`, `module`, `action`, `stage`, `backend`, `command`, `target`, `ticket`, `result`, `durationMs`, `details`, and `errorType`. Raw exception messages are not written to trace records. Secret-like detail keys (`password`, `secret`, `token`, `apiKey`, `clientSecret`) are masked as `***`. Shared backend services also emit standalone operation trace records when no operation scope is active, so vault and EXO connection failures are still visible in the trace stream. Disable trace records with `OperationTrace:Enabled = false` if needed; audit records remain active.
 

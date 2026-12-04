@@ -507,7 +507,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.2.17",
+            Version = "1.2.18",
             MainPermission = new(
                 "Access",
                 "CloudPasswordReset",
@@ -565,7 +565,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.22.16",
+            Version = "2.22.18",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -582,8 +582,8 @@ public sealed class ModuleCatalog
                 new("ConfCEOGroup", "CEO Room Group", "Group for CEO room booking (e.g. ceo-room@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ConfExceptionGroup", "Exception Room Group", "Group for exception room booking (e.g. exception-room@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ADGTAdminsGroup", "ADGT Meeting Room Admins", "ADGT site-specific admins group (e.g. adgt-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),
-                new("RestrictedMailTip", "Restricted Room MailTip", "Default mail tip for restricted rooms; blank uses the built-in default."),
-                new("ExecMailTip", "Executive Room MailTip", "Mail tip for executive rooms; blank uses the built-in default."),
+                new("RestrictedMailTip", "Restricted Room MailTip", "Mail tip given to Restricted rooms outside the ADGT site; leave it blank and those rooms get no mail tip."),
+                new("ExecMailTip", "Executive Room MailTip", "Mail tip given to Executive rooms; leave it blank and Executive rooms get no mail tip."),
                 new("RestrictedContactEmail", "Restricted Contact Email", "Contact email shown in restricted room responses (e.g. conf-admins@example.com)"),
                 new("ExecContactEmail", "Exec Contact Email", "Contact email shown in exec room responses (e.g. exec-admins@example.com)"),
                 new("ADGTContactEmail", "ADGT Contact Email", "Contact email for ADGT restricted rooms (e.g. adgt-admins@example.com)")
@@ -954,7 +954,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.16",
+            Version = "1.5.17",
             MainPermission = new(
                 "Access",
                 "EventLog",

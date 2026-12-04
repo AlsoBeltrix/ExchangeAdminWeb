@@ -5,6 +5,7 @@ using ExchangeAdminWeb.Authorization;
 using ExchangeAdminWeb.Modules;
 using ExchangeAdminWeb.Services;
 using ExchangeAdminWeb.Services.Storage;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Components.Server.Circuits;
@@ -1360,7 +1361,85 @@ public class CircuitRevalidationTests
     }
 
     [Fact(Timeout = 20000)]
-    public async Task AfterAFailedCheck_NothingIsRetried_ASecondFailureWritesNoLine_AndALaterConfirmationClearsTheNotice()
+    public async Task AfterAFailedCheck_TheDirectoryAnsweringAgainAndIntervalsPassing_NothingTheTabSendsIsCheckedOrRun()
+    {
+        using var h = new Harness();
+        var (gate, _, handler, ran, _) = await MarkedTabAsync(h);
+        var calls = DirectoryCalls(h);
+
+        // The directory answers "member, enabled" to anything asked from here on, and the answers age out again and again.
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        for (var i = 0; i < 3; i++)
+        {
+            await Send(handler, "after").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            h.Clock.Advance(h.Options.Interval);
+        }
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(calls, DirectoryCalls(h));
+        Assert.Equal(2, gate.ChecksStarted);
+        Assert.True(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Single(h.AuditEvents());
+    }
+
+    // An opened tab, one activity run on the open check's answer, the answer aged out, and one activity whose check could not
+    // be made: from there the tab is marked. The directory answers "member, enabled" to anything asked after that failure.
+    private static async Task<(CircuitRevocationGate Gate, MembershipRevalidatingAuthenticationStateProvider Provider,
+        Func<CircuitInboundActivityContext, Task> Handler, System.Collections.Concurrent.ConcurrentQueue<string> Ran, ClaimsPrincipal User)>
+        MarkedTabAsync(Harness h)
+    {
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, user);
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
+            _ => DirectoryDown(), _ => Task.FromResult(Membership(enabled: true, SectionGroupSid)));
+        await Send(handler, "dropped").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.True(h.Notice.IsRaised);
+        return (gate, provider, handler, ran, user);
+    }
+
+    // Lines at Information or above from the gate, the provider and the access check.
+    private static int LinesLogged(Harness h) =>
+        new[] { h.GateLog, h.ProviderLog, h.AccessLog }.Sum(log => log.Entries.Count(entry => entry.Level >= LogLevel.Information));
+
+    [Fact(Timeout = 20000)]
+    public async Task AFailedCheck_MarksTheTab_AndALaterActivityIsDroppedWithNoCheckNoLookupNoLogLineAndNoAuditLine()
+    {
+        using var h = new Harness();
+        var (gate, provider, handler, ran, user) = await MarkedTabAsync(h);
+        var grants = provider.CapturedGrants;
+        var checks = gate.ChecksStarted;
+        var calls = DirectoryCalls(h);
+        var logged = LinesLogged(h);
+
+        await Send(handler, "later").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(checks, gate.ChecksStarted);
+        Assert.Equal(calls, DirectoryCalls(h));
+        Assert.Equal(logged, LinesLogged(h));
+
+        // Not ended, the principal and the grants as they were, and the one line written when the tab was marked.
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Same(user, (await provider.GetAuthenticationStateAsync()).User);
+        Assert.Equal(grants, provider.CapturedGrants);
+        Assert.False(provider.IsClosed);
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal("Unverified", audit.GetProperty("reason").GetString());
+        Assert.Equal("Activity", audit.GetProperty("trigger").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task NoActivitySentAfterOneAFailedCheckDropped_EverRuns()
     {
         using var h = new Harness();
         h.Grant("MailboxPermissions", SectionGroupSid);
@@ -1371,35 +1450,366 @@ public class CircuitRevalidationTests
         await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
         h.Clock.Advance(h.Options.Interval);
 
-        // The directory fails once and would answer at once after: the failed check's waiters are not run on a second try.
-        var calls = DirectoryCalls(h);
+        // The first lookup waits and then fails; every lookup after it would answer "member, enabled" at once.
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failing = new TaskCompletionSource<OperatorDirectoryMembership>(TaskCreationOptions.RunContinuationsAsynchronously);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(
-            _ => DirectoryDown(), _ => Task.FromResult(Membership(enabled: true, SectionGroupSid)));
-        await Send(handler, "dropped").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            _ =>
+            {
+                asked.TrySetResult();
+                return failing.Task;
+            },
+            _ => Task.FromResult(Membership(enabled: true, SectionGroupSid)));
+
+        var waited = new List<Task> { Send(handler, "a"), Send(handler, "b"), Send(handler, "c") };
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        waited.Add(Send(handler, "in flight"));
+        Task? fromTheMark = null;
+        h.Notice.Changed += () => fromTheMark = Send(handler, "from the mark");
+
+        failing.SetException(new InvalidOperationException("The controller did not answer (stand-in)."));
+        await Task.WhenAll(waited).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.NotNull(fromTheMark);
+        await fromTheMark.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await Send(handler, "afterwards").WaitAsync(TimeSpan.FromSeconds(15), Ct);
 
         Assert.Equal(["first"], ran.ToArray());
-        Assert.Equal(calls + 1, DirectoryCalls(h));
-        Assert.True(h.Notice.IsRaised);
+        Assert.Equal(2, gate.ChecksStarted);
         Assert.Single(h.AuditEvents());
+    }
 
-        // The next activity starts a new check; it fails too, and the notice already up writes nothing more.
+    [Fact(Timeout = 20000)]
+    public async Task AnOpenCheckThatCouldNotBeMade_DoesNotMarkTheTab_AndSendsNoNotice()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
         h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
-        await Send(handler, "dropped again").WaitAsync(TimeSpan.FromSeconds(15), Ct);
-        Assert.Equal(["first"], ran.ToArray());
-        Assert.Equal(calls + 2, DirectoryCalls(h));
-        Assert.Single(h.AuditEvents());
-        Assert.False(h.Revocation.IsRevoked);
+        var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
 
-        // The next one is confirmed: it runs, and the notice comes down.
-        h.DirectoryReturns(enabled: true, SectionGroupSid);
-        var changes = 0;
-        h.Notice.Changed += () => changes++;
-        await Send(handler, "confirmed").WaitAsync(TimeSpan.FromSeconds(15), Ct);
-        Assert.Equal(["first", "confirmed"], ran.ToArray());
+        // Not opened, as before: the tab never runs anything, so there is nothing to mark.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => gate.OnCircuitOpenedAsync(null!, Ct));
+        await gate.OnConnectionUpAsync(null!, Ct);
+
+        Assert.True(h.Revocation.IsRevoked);
         Assert.False(h.Notice.IsRaised);
-        Assert.Equal(1, changes);
-        Assert.Single(h.AuditEvents());
-        Assert.Equal(4, gate.ChecksStarted);
+        Assert.Empty(h.Script.Calls);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task APolicyAndTheSharedAskThatCouldNotBeMade_DoNotMarkTheTab_ItsNextBrowserMessageDoes()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, user);
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+        var authorization = h.Authorization();
+
+        // A page's own ask, through the real handler, and a write's shared ask: each refused as "could not be made".
+        var policy = await authorization.AuthorizeAsync(user, "MailboxPermissions");
+        var refusal = await new WritePermission(provider, authorization, h.Revocation, NullLogger.Instance, "a test write")
+            .Requiring("MailboxPermissions", SelfGrantRefusalRecord.ReauthorizationDenied)
+            .ForTarget(TargetProtection.NotProtected)
+            .AskAsync();
+
+        Assert.False(policy.Succeeded);
+        Assert.Contains(policy.Failure!.FailureReasons, reason => reason is AuthorizationStoreUnreadable);
+        Assert.NotNull(refusal);
+        Assert.True(refusal.CouldNotBeMade);
+        Assert.False(h.Notice.IsRaised);
+        Assert.Empty(h.Script.Calls);
+        Assert.Empty(h.AuditEvents());
+
+        // The tab that asked is checked at the next thing its browser sends, and is marked there.
+        await Send(handler, "the repaint's acknowledgement").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.True(h.Notice.IsRaised);
+        Assert.Equal([CircuitAccessNotice.ScriptFunction], h.Script.Calls.ToArray());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheProvidersCheck_HasMarkedTheTabBeforeItReturnsCouldNotBeMade()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (_, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        h.Clock.Advance(h.Options.Interval);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+
+        var outcome = await provider.CheckForActivityAsync(CancellationToken.None);
+
+        Assert.Equal(ActivityCheckOutcome.Unverified, outcome.Outcome);
+        Assert.True(h.Notice.IsRaised);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ACheckThatThrows_IsCaughtByTheGate_WhichMarksTheTab_WritesOneLine_AndChecksNothingMore()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, user);
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        provider.CheckingForActivity = () => throw new InvalidOperationException("The check broke (stand-in).");
+        await Send(handler, "dropped").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        provider.CheckingForActivity = null;
+        var checks = gate.ChecksStarted;
+        await Send(handler, "later").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.True(h.Notice.IsRaised);
+        Assert.Equal(checks, gate.ChecksStarted);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Same(user, (await provider.GetAuthenticationStateAsync()).User);
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal("Unverified", audit.GetProperty("reason").GetString());
+        Assert.Equal("Activity", audit.GetProperty("trigger").GetString());
+        Assert.Equal(OperatorName, audit.GetProperty("target").GetString());
+        Assert.Single(h.ProviderLog.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Equal([CircuitAccessNotice.ScriptFunction], h.Script.Calls.ToArray());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AMarkedTabThatIsFresh_PassesNothing_AtOnceAndWithNoAllocation()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var sentinel = Task.FromResult(0);
+        var ran = 0;
+        var handler = gate.CreateInboundActivityHandler(_ =>
+        {
+            ran++;
+            return sentinel;
+        });
+        await handler(null!).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.True(provider.IsFreshForActivity());
+        Assert.True(h.Notice.TryRaise());
+        var checks = gate.ChecksStarted;
+
+        for (var i = 0; i < 10; i++)
+            _ = handler(null!);
+
+        var other = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            if (!handler(null!).IsCompletedSuccessfully)
+                other++;
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, other);
+        Assert.Equal(0, allocated);
+        Assert.Equal(1, ran);
+        Assert.Equal(checks, gate.ChecksStarted);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityThatPassedTheFirstReadJustBeforeTheTabWasMarked_IsDroppedWithNoCheckAndNoLookup()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+        var checks = gate.ChecksStarted;
+        var calls = DirectoryCalls(h);
+
+        // The directory would confirm it; the tab is marked after the activity's first read and before it takes the lock.
+        gate.PastTheFirstRead = () => h.Notice.TryRaise();
+        await Send(handler, "past the first read").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        gate.PastTheFirstRead = null;
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(checks, gate.ChecksStarted);
+        Assert.Equal(calls, DirectoryCalls(h));
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ACheckUnderWayWhenTheTabIsMarked_ReleasesNothingWhenItConfirms_AndTheTabIsNotFresh()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var waiting = new[] { Send(handler, "a"), Send(handler, "b") };
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.True(h.Notice.TryRaise());
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Task.WhenAll(waiting).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.False(provider.IsFreshForActivity());
+        Assert.False(h.Revocation.IsRevoked);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityHeldOnTheOpenCheck_IsNotReleasedOntoATabMarkedMeanwhile()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+
+        var held = Send(handler, "held on the open check");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.True(h.Notice.TryRaise());
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await gate.OnCircuitOpenedAsync(null!, Ct);
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Empty(ran);
+        Assert.False(h.Revocation.IsRevoked);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AFailedCheck_NeverMakesTheTabFresh_WhateverIsRecordedForTheAccountAfterwards()
+    {
+        using var h = new Harness();
+        var (gate, provider, handler, ran, _) = await MarkedTabAsync(h);
+
+        // Another tab, or a page request, records a usable answer that would confirm this tab.
+        h.Clock.Advance(TimeSpan.FromSeconds(1));
+        h.AccessCheck.Record(OperatorSid, Membership(enabled: true, SectionGroupSid), h.Clock.GetTimestamp());
+        Assert.NotNull(h.AccessCheck.UsableAnswerFor(OperatorSid));
+
+        Assert.False(provider.IsFreshForActivity());
+        await Send(handler, "after the new answer").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(2, gate.ChecksStarted);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AReconnect_LeavesAMarkedTabMarked_AndWhatItSendsAfterwardsIsDroppedWithNoCheck()
+    {
+        using var h = new Harness();
+        var (gate, provider, handler, ran, _) = await MarkedTabAsync(h);
+        var checks = gate.ChecksStarted;
+        var calls = DirectoryCalls(h);
+
+        SignIn(provider, Operator(SectionGroupSid));
+        await gate.OnConnectionUpAsync(null!, Ct);
+        await Send(handler, "after the reconnect").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.True(h.Notice.IsRaised);
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(checks, gate.ChecksStarted);
+        Assert.Equal(calls, DirectoryCalls(h));
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task WorkReleasedBeforeTheTabWasMarked_CompletesNormally_AndNothingIsEndedClosedOrReplaced()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var user = Operator(SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, user);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = gate.CreateInboundActivityHandler(_ =>
+        {
+            started.TrySetResult();
+            return finish.Task;
+        });
+
+        // A run started before the failure: released, and still running when the tab is marked.
+        var running = handler(null!);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.False(running.IsCompleted);
+        h.Clock.Advance(h.Options.Interval);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+        var dropped = gate.CreateInboundActivityHandler(_ => Task.CompletedTask)(null!);
+        await dropped.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.True(h.Notice.IsRaised);
+
+        finish.SetResult();
+        await running.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.True(running.IsCompletedSuccessfully);
+        Assert.False(provider.IsClosed);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Same(user, (await provider.GetAuthenticationStateAsync()).User);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheNotice_IsOneScriptCallWhenTheTabIsMarked_WithNoComponentSubscribed_AndOneMoreOnEachReconnect()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+
+        // Not marked: a reconnect sends nothing.
+        await gate.OnConnectionUpAsync(null!, Ct);
+        Assert.Empty(h.Script.Calls);
+
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = Recording(gate, ran);
+        await Send(handler, "first").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        h.Clock.Advance(h.Options.Interval);
+        h.Directory.GetMembershipAsync(AnySid, AnyDomain, AnyToken).Returns(_ => DirectoryDown());
+        Assert.Null(typeof(CircuitAccessNotice)
+            .GetField(nameof(CircuitAccessNotice.Changed), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(h.Notice));
+        await Send(handler, "dropped").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await Send(handler, "dropped too").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal([CircuitAccessNotice.ScriptFunction], h.Script.Calls.ToArray());
+
+        await gate.OnConnectionUpAsync(null!, Ct);
+        await gate.OnConnectionUpAsync(null!, Ct);
+        Assert.Equal(Enumerable.Repeat(CircuitAccessNotice.ScriptFunction, 3), h.Script.Calls.ToArray());
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData(nameof(ScriptAnswer.Throws))]
+    [InlineData(nameof(ScriptAnswer.Faults))]
+    [InlineData(nameof(ScriptAnswer.NeverAnswers))]
+    public async Task AScriptCallThatFailsOrIsNeverAnswered_LeavesTheTabMarked_ThrowsNothing_WaitsForNothing_AndWarnsOfNothing(
+        string answer)
+    {
+        using var h = new Harness();
+        h.Script.Answer = Enum.Parse<ScriptAnswer>(answer);
+        var (gate, _, handler, ran, _) = await MarkedTabAsync(h);
+
+        var reconnect = gate.OnConnectionUpAsync(null!, Ct);
+        Assert.True(reconnect.IsCompletedSuccessfully);
+        await Send(handler, "later").WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.True(h.Notice.IsRaised);
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(2, h.Script.Calls.Count);
+        Assert.DoesNotContain(h.GateLog.Entries, entry => entry.Level >= LogLevel.Warning);
     }
 
     [Fact(Timeout = 20000)]
@@ -1797,18 +2207,35 @@ public class CircuitRevalidationTests
     }
 
     [Fact(Timeout = 20000)]
-    public async Task TheTimersOwnConfirmationOfTheTabsPrincipal_TakesTheNoticeDown()
+    public async Task TheTimersOwnConfirmationOfTheTabsPrincipal_LeavesAMarkedTabMarked_AndWhatItSendsAfterIsDropped()
     {
         using var h = new Harness();
-        h.Grant("MailboxPermissions", SectionGroupSid);
-        h.DirectoryReturns(enabled: true, SectionGroupSid);
-        var user = Operator(SectionGroupSid);
-        var (_, provider) = await OpenedTabAsync(h, user);
-        Assert.True(h.Notice.TryRaise());
+        var (gate, provider, handler, ran, user) = await MarkedTabAsync(h);
+        var checks = gate.ChecksStarted;
 
         Assert.True(await provider.ValidateAsync(user, "Interval", Ct));
+        await Send(handler, "after the timer").WaitAsync(TimeSpan.FromSeconds(15), Ct);
 
-        Assert.False(h.Notice.IsRaised);
+        Assert.True(h.Notice.IsRaised);
+        Assert.Equal(["first"], ran.ToArray());
+        Assert.Equal(checks, gate.ChecksStarted);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheTimersRefusalOnAMarkedTab_EndsTheSession_WithItsOneLineOfTriggerInterval()
+    {
+        using var h = new Harness();
+        var (_, provider, _, _, user) = await MarkedTabAsync(h);
+        h.DirectoryReturns(enabled: true, DomainUsersSid);
+
+        Assert.False(await provider.ValidateAsync(user, "Interval", Ct));
+
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+        var lines = h.AuditEvents().Select(e => e.RootElement).ToArray();
+        Assert.Equal(2, lines.Length);
+        Assert.Equal("Unverified", lines[0].GetProperty("reason").GetString());
+        Assert.Equal("MembershipChanged", lines[1].GetProperty("reason").GetString());
+        Assert.Equal("Interval", lines[1].GetProperty("trigger").GetString());
     }
 
     [Fact(Timeout = 20000)]
@@ -1964,15 +2391,21 @@ public class CircuitRevalidationTests
         var message = CircuitAccessNotice.Message;
 
         Assert.Equal(
-            "Access could not be verified with Active Directory just now, so what you asked for was not carried out. "
-            + "Try again in a moment. If a run was under way, check its results before retrying.",
+            "Access could not be verified with Active Directory just now. Reload the page to continue. "
+            + "Work already started on this page may still be running, and reloading can stop it - check what it changed "
+            + "before repeating it.",
             message);
         Assert.True(message.Length < 350);
+        var sentences = message.Split(". ", StringSplitOptions.None);
+        Assert.Equal(3, sentences.Length);
         Assert.Equal(3, message.Count(c => c == '.'));
+        Assert.Contains("Reload the page to continue", sentences);
+        Assert.DoesNotContain("not carried out", message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Try again", message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void TheAccessNotice_IsRaisedOnceAndClearedOnce()
+    public void TheAccessNotice_IsRaisedOnce_AndNothingTakesItDown()
     {
         var notice = new CircuitAccessNotice();
         var changes = 0;
@@ -1980,29 +2413,164 @@ public class CircuitRevalidationTests
 
         Assert.True(notice.TryRaise());
         Assert.False(notice.TryRaise());
-        Assert.True(notice.IsRaised);
-        Assert.True(notice.Clear());
-        Assert.False(notice.Clear());
 
-        Assert.False(notice.IsRaised);
-        Assert.Equal(2, changes);
+        Assert.True(notice.IsRaised);
+        Assert.Equal(1, changes);
+
+        // Its only members: the flag, the one way to raise it, and the event. No member can lower it.
+        var members = typeof(CircuitAccessNotice)
+            .GetMembers(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+            .OfType<System.Reflection.MethodInfo>()
+            .Select(method => method.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["TryRaise", "add_Changed", "get_IsRaised", "remove_Changed"], members);
     }
 
     [Fact]
-    public void TheSessionEndedNotice_ShowsTheAccessNoticeNotModal_AndRepaintsWhenItChanges()
+    public void TheAccessNoticeObject_IsNeitherMarkedNorRegisteredForCircuitStatePersistence()
     {
-        var notice = File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Shared", "SessionEndedNotice.razor"));
-        Assert.Contains("@inject CircuitAccessNotice AccessNotice", notice, StringComparison.Ordinal);
-        Assert.Contains("else if (AccessNotice.IsRaised)", notice, StringComparison.Ordinal);
-        Assert.Contains("@CircuitAccessNotice.Message", notice, StringComparison.Ordinal);
-        Assert.Contains("AccessNotice.Changed += OnNoticeChanged", notice, StringComparison.Ordinal);
-        Assert.Contains("AccessNotice.Changed -= OnNoticeChanged", notice, StringComparison.Ordinal);
-        Assert.Contains("InvokeAsync(StateHasChanged)", notice, StringComparison.Ordinal);
+        var all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+        var attributes = typeof(CircuitAccessNotice).GetCustomAttributes(inherit: true)
+            .Concat(typeof(CircuitAccessNotice).GetMembers(all).SelectMany(member => member.GetCustomAttributes(inherit: true)));
 
-        // The ended session's card is the only modal; the access notice is a status line beside the page.
-        var accessBranch = notice[notice.IndexOf("else if (AccessNotice.IsRaised)", StringComparison.Ordinal)..];
-        Assert.DoesNotContain("aria-modal", accessBranch, StringComparison.Ordinal);
-        Assert.Contains("role=\"status\"", accessBranch, StringComparison.Ordinal);
+        Assert.DoesNotContain(attributes, attribute => attribute.GetType().Name.StartsWith("PersistentState", StringComparison.Ordinal));
+        Assert.DoesNotContain("RegisterPersistentService", ProgramCode(), StringComparison.Ordinal);
+    }
+
+#pragma warning disable BL0006 // the render tree is read as the renderer reads it
+    // A component's own render tree - its BuildRenderTree into a builder, checked as the renderer checks it - written out as
+    // markup: elements with their attributes, text and markup as they are, a child component as an empty element of its type
+    // name. An attribute holding anything but text or true (an event handler) is written with its type name.
+    private static string RenderedMarkup(Microsoft.AspNetCore.Components.IComponent component)
+    {
+        using var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+        component.GetType().GetMethod("BuildRenderTree", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(component, [builder]);
+        (typeof(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder)
+                .GetMethod("AssertTreeIsValid", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("RenderTreeBuilder.AssertTreeIsValid not found - this test is stale"))
+            .Invoke(builder, [component]);
+        var frames = builder.GetFrames();
+        var markup = new System.Text.StringBuilder();
+        Write(frames.Array.Take(frames.Count).ToArray(), 0, frames.Count, markup);
+        return markup.ToString();
+
+        static void Write(Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrame[] all, int from, int to, System.Text.StringBuilder markup)
+        {
+            for (var i = from; i < to;)
+            {
+                var frame = all[i];
+                switch (frame.FrameType)
+                {
+                    case Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Element:
+                        var end = i + frame.ElementSubtreeLength;
+                        var j = i + 1;
+                        markup.Append('<').Append(frame.ElementName);
+                        for (; j < end && all[j].FrameType == Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Attribute; j++)
+                        {
+                            switch (all[j].AttributeValue)
+                            {
+                                case false:
+                                    break;
+                                case true:
+                                    markup.Append(' ').Append(all[j].AttributeName);
+                                    break;
+                                case string text:
+                                    markup.Append(' ').Append(all[j].AttributeName).Append("=\"").Append(text).Append('"');
+                                    break;
+                                case var other:
+                                    markup.Append(' ').Append(all[j].AttributeName).Append("=\"{").Append(other?.GetType().Name).Append("}\"");
+                                    break;
+                            }
+                        }
+
+                        markup.Append('>');
+                        Write(all, j, end, markup);
+                        markup.Append("</").Append(frame.ElementName).Append('>');
+                        i = end;
+                        break;
+                    case Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Text:
+                        markup.Append(frame.TextContent);
+                        i++;
+                        break;
+                    case Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Markup:
+                        markup.Append(frame.MarkupContent);
+                        i++;
+                        break;
+                    case Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Component:
+                        markup.Append('<').Append(frame.ComponentType.Name).Append("></").Append(frame.ComponentType.Name).Append('>');
+                        i += frame.ComponentSubtreeLength;
+                        break;
+                    case Microsoft.AspNetCore.Components.RenderTree.RenderTreeFrameType.Region:
+                        Write(all, i + 1, i + frame.RegionSubtreeLength, markup);
+                        i += frame.RegionSubtreeLength;
+                        break;
+                    default:
+                        i++;
+                        break;
+                }
+            }
+        }
+    }
+#pragma warning restore BL0006
+
+    [Fact]
+    public void TheLayoutAsTheServerFirstDrawsIt_CarriesTheNoticeHidden_WithItsWordsAndAPlainFullLoadReload()
+    {
+        var layout = RenderedMarkup(new ExchangeAdminWeb.Components.Layout.MainLayout());
+
+        var notice = Regex.Match(layout, @"<div id=""access-unverified""(?<attributes>[^>]*)>(?<inside>.*?)</div>\s*</div>", RegexOptions.Singleline);
+        Assert.True(notice.Success, "The layout does not draw the access notice.");
+        Assert.Matches(new Regex(@"(^|\s)hidden(\s|$)"), notice.Groups["attributes"].Value);
+        Assert.Contains(CircuitAccessNotice.Message, notice.Groups["inside"].Value, StringComparison.Ordinal);
+
+        var reload = Regex.Match(notice.Groups["inside"].Value, @"<a (?<attributes>[^>]*)>Reload</a>");
+        Assert.True(reload.Success, "The notice has no Reload link.");
+        Assert.Contains("data-enhance-nav=\"false\"", reload.Groups["attributes"].Value, StringComparison.Ordinal);
+        Assert.DoesNotMatch(new Regex(@"(^|\s)on\w+="), reload.Groups["attributes"].Value);
+        Assert.DoesNotContain("{", reload.Groups["attributes"].Value, StringComparison.Ordinal);
+
+        // Drawn by the layout itself, after the page's content and the ended-session island, inside neither: the page's
+        // content is what the script blocks, and that content is the layout's app shell.
+        Assert.Contains("<div class=\"app-shell\"", layout, StringComparison.Ordinal);
+        Assert.True(notice.Index > layout.IndexOf("<SessionEndedNotice>", StringComparison.Ordinal));
+        Assert.True(layout.IndexOf("<SessionEndedNotice>", StringComparison.Ordinal) > layout.IndexOf("<div class=\"app-shell\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheSessionEndedNotice_DrawsNoAccessNotice()
+    {
+        var notice = new ExchangeAdminWeb.Components.Shared.SessionEndedNotice();
+        var type = notice.GetType();
+        var all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        Assert.DoesNotContain(type.GetProperties(all), property => property.PropertyType == typeof(CircuitAccessNotice));
+        Assert.DoesNotContain(type.GetFields(all), field => field.FieldType == typeof(CircuitAccessNotice));
+
+        type.GetProperty("Revocation", all)!.SetValue(notice, new CircuitRevocation());
+        var markup = RenderedMarkup(notice);
+
+        Assert.DoesNotContain(CircuitAccessNotice.Message, markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("access-unverified", markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheRootDocumentAsTheServerRendersIt_DefinesTheFunctionTheServerCalls_UnderExactlyThatName()
+    {
+        var app = new ExchangeAdminWeb.Components.App();
+        typeof(ExchangeAdminWeb.Components.App)
+            .GetProperty("Configuration", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)!
+            .SetValue(app, new ConfigurationBuilder().Build());
+
+        var document = RenderedMarkup(app);
+        var defined = Regex.Matches(document, @"<script>(?<code>.*?)</script>", RegexOptions.Singleline)
+            .SelectMany(script => Regex.Matches(script.Groups["code"].Value, @"window\[\s*'(?<name>[^']+)'\s*\]\s*=\s*function\b"))
+            .Select(definition => definition.Groups["name"].Value)
+            .ToArray();
+
+        Assert.Contains(CircuitAccessNotice.ScriptFunction, defined);
     }
 
     [Fact]
@@ -2269,6 +2837,7 @@ public class CircuitRevalidationTests
 
         // What AddInteractiveServerComponents() registers, then the Program.cs registrations.
         services.TryAddScoped<AuthenticationStateProvider, ServerAuthenticationStateProvider>();
+        services.TryAddScoped(_ => Substitute.For<Microsoft.JSInterop.IJSRuntime>());
         services.AddSingleton(new CircuitRevalidationOptions(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(60)));
         services.AddSingleton(Substitute.For<IOperatorMembershipDirectory>());
         services.AddSingleton<SectionAccessService>(_ => null!);
@@ -2300,7 +2869,7 @@ public class CircuitRevalidationTests
             circuit.ServiceProvider.GetRequiredService<CircuitRevocation>(),
             other.ServiceProvider.GetRequiredService<CircuitRevocation>());
 
-        // One access notice per circuit too, raised by the provider and shown by the notice of that circuit only.
+        // One access notice per circuit too, raised by that circuit's provider and read by that circuit's gate only.
         Assert.NotSame(
             circuit.ServiceProvider.GetRequiredService<CircuitAccessNotice>(),
             other.ServiceProvider.GetRequiredService<CircuitAccessNotice>());
@@ -2540,6 +3109,46 @@ public class CircuitRevalidationTests
         public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
     }
 
+    /// <summary>How the stand-in browser answers a script call.</summary>
+    private enum ScriptAnswer
+    {
+        Answers,
+        NeverAnswers,
+        Throws,
+        Faults,
+    }
+
+    /// <summary>The circuit's script runtime, standing in for the browser: records every call's function name.</summary>
+    private sealed class ScriptRuntime : Microsoft.JSInterop.IJSRuntime
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
+
+        public volatile ScriptAnswer Answer = ScriptAnswer.Answers;
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) =>
+            InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            Calls.Enqueue(identifier);
+            return Answer switch
+            {
+                ScriptAnswer.Throws => throw new InvalidOperationException("The script call could not be issued (stand-in)."),
+                ScriptAnswer.Faults => ValueTask.FromException<TValue>(new Microsoft.JSInterop.JSException("The page's script failed (stand-in).")),
+                ScriptAnswer.NeverAnswers => Unanswered<TValue>(cancellationToken),
+                _ => ValueTask.FromResult(default(TValue)!),
+            };
+        }
+
+        // As the framework's runtime does: a call nobody answers ends as a cancellation when its token is cancelled.
+        private static ValueTask<TValue> Unanswered<TValue>(CancellationToken cancellationToken)
+        {
+            var pending = new TaskCompletionSource<TValue>(TaskCreationOptions.RunContinuationsAsynchronously);
+            cancellationToken.Register(() => pending.TrySetCanceled(cancellationToken));
+            return new ValueTask<TValue>(pending.Task);
+        }
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static string AnySid => Arg.Any<string>();
@@ -2726,7 +3335,24 @@ public class CircuitRevalidationTests
                     new HashSet<string>(groupSids, StringComparer.OrdinalIgnoreCase), enabled)));
 
         public CircuitRevocationGate Gate(AuthenticationStateProvider provider) =>
-            new(Revocation, provider, Options, GateLogFactory.CreateLogger<CircuitRevocationGate>());
+            new(Revocation, provider, Options, Notice, Script, GateLogFactory.CreateLogger<CircuitRevocationGate>());
+
+        /// <summary>The circuit's script runtime, standing in for the browser.</summary>
+        public ScriptRuntime Script { get; } = new();
+
+        /// <summary>Every line the provider logs (the default for <see cref="Provider"/>).</summary>
+        public CapturingLoggerProvider ProviderLog { get; } = new();
+
+        /// <summary>Every line the access check logs.</summary>
+        public CapturingLoggerProvider AccessLog { get; } = new();
+
+        private ILoggerFactory ProviderLogFactory => _providerLogFactory ??= new LoggerFactory([ProviderLog]);
+
+        private ILoggerFactory? _providerLogFactory;
+
+        private ILoggerFactory AccessLogFactory => _accessLogFactory ??= new LoggerFactory([AccessLog]);
+
+        private ILoggerFactory? _accessLogFactory;
 
         /// <summary>Every line the gate logs.</summary>
         public CapturingLoggerProvider GateLog { get; } = new();
@@ -2737,10 +3363,43 @@ public class CircuitRevalidationTests
 
         public AuthorizationGroupInventory Inventory() => new(SectionAccess, ModuleAdmins, Directory);
 
+        /// <summary>
+        /// The app's policy evaluation: the real policy handler over these stores and <see cref="AccessCheck"/>, with Mailbox
+        /// Permissions enabled.
+        /// </summary>
+        public Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization()
+        {
+            var env = Substitute.For<IWebHostEnvironment>();
+            env.ContentRootPath.Returns(_temp.Path);
+            var catalog = new ModuleCatalog();
+            var config = new ConfigurationBuilder().Build();
+            var moduleConfig = new ModuleConfigService(
+                catalog, env, TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
+            var enablementStore = new ModuleEnablementRepository(Store);
+            enablementStore.SaveAll(new Dictionary<string, bool> { ["ExchangeOnline"] = true, ["MailboxPermissions"] = true });
+            var enablement = new ModuleEnablementService(
+                catalog, env, moduleConfig, enablementStore, config, NullLogger<ModuleEnablementService>.Instance);
+            var handler = new GroupAuthorizationHandler(
+                NullLogger<GroupAuthorizationHandler>.Instance, SectionAccess, catalog, enablement, AccessCheck, Options);
+
+            var services = new ServiceCollection().AddLogging();
+            services.AddAuthorization(options => catalog.ConfigureAuthorizationPolicies(options, Array.Empty<string>()));
+            services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler>(handler);
+            var built = services.BuildServiceProvider();
+            _services.Add(built);
+            return built.GetRequiredService<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        }
+
+        private readonly List<ServiceProvider> _services = [];
+
         public CircuitMembershipRevalidator Revalidator() => new(Directory, Inventory(), Options);
 
         /// <summary>The app's one access check, as the singleton is one per app, on <see cref="Clock"/>.</summary>
-        public OperatorAccessCheck AccessCheck => _accessCheck ??= new OperatorAccessCheck(Directory, Inventory(), Options) { Clock = Clock };
+        public OperatorAccessCheck AccessCheck => _accessCheck ??= new OperatorAccessCheck(
+            Directory, Inventory(), Options, AccessLogFactory.CreateLogger<OperatorAccessCheck>())
+        {
+            Clock = Clock,
+        };
 
         private OperatorAccessCheck? _accessCheck;
 
@@ -2755,7 +3414,7 @@ public class CircuitRevalidationTests
         public MembershipRevalidatingAuthenticationStateProvider Provider(ILoggerFactory? loggerFactory = null, bool shareAnswers = false)
         {
             var provider = new MembershipRevalidatingAuthenticationStateProvider(
-                loggerFactory ?? NullLoggerFactory.Instance,
+                loggerFactory ?? ProviderLogFactory,
                 shareAnswers ? new CircuitMembershipRevalidator(Directory, Inventory(), Options, accessCheck: AccessCheck) : Revalidator(),
                 Revocation, Options, Audit, ClientInfo, AccessCheck, Notice);
             _providers.Add(provider);
@@ -2785,7 +3444,12 @@ public class CircuitRevalidationTests
             foreach (var provider in _providers)
                 ((IDisposable)provider).Dispose();
 
+            foreach (var services in _services)
+                services.Dispose();
+
             _gateLogFactory?.Dispose();
+            _providerLogFactory?.Dispose();
+            _accessLogFactory?.Dispose();
             _temp.Dispose();
         }
     }

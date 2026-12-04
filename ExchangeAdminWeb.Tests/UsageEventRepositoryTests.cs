@@ -131,11 +131,16 @@ public class UsageEventRepositoryTests
     [Fact]
     public void ANotConfirmedAction_ReadByTheCountOfABuildWithoutIt_IsAnActionAndNotAFailure()
     {
-        // The per-module count a build without the not-confirmed column runs, over a file this build wrote.
+        // One failed and one not-confirmed action in one file, read two ways: by this build's per-module count, which says
+        // each apart, and by the count a build without the not-confirmed column runs, which counts both as actions and only
+        // the failed one as failed.
         using var temp = new TempDir();
         var repo = CreateRepo(temp);
         repo.Insert(Action("s1", "MfaReset", false));
         repo.Insert(new UsageEvent(Base.AddMinutes(1), "s1", "action", "MfaReset", "MfaReset", "MfaReset_DeleteMethod", null));
+
+        var row = Assert.Single(repo.ModuleSummary(Base.AddMinutes(-1), Base.AddMinutes(10)));
+        Assert.Equal((2, 1, 1), (row.Actions, row.FailedActions, row.NotConfirmedActions));
 
         using var connection = new SqliteConnection($"Data Source={repo.DatabasePath}");
         connection.Open();

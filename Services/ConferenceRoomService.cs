@@ -50,15 +50,16 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     // The module's own mail tip texts, each written once: the fixed text of a template before and after its one slot -
     // a contact address a setting supplies - and the texts that have none. A room's mail tip is recognised as a
-    // room type's by them (IsRoomTypeMailTip), whatever value its slot holds.
+    // room type's by them (IsRoomTypeMailTip), whatever value its slot holds. The Restricted template
+    // outside the ADGT site and the Executive text are only recognised, never given: those two types' mail tips are
+    // their settings' text, and an empty setting is none.
     private const string RestrictedTipHead = "This is a restricted room. Email";
     private const string RestrictedTipTail = "for assistance with booking this room.";
     private const string AdgtRestrictedTipTail = "if you need assistance with booking this room.";
     private const string ExecTipDefault = "Only exec admins may book this room.";
 
-    private string RestrictedMailTip => Cfg("RestrictedMailTip",
-        $"{RestrictedTipHead} {Cfg("RestrictedContactEmail")} {RestrictedTipTail}");
-    private string ExecMailTip => Cfg("ExecMailTip", ExecTipDefault);
+    private string RestrictedMailTip => Cfg("RestrictedMailTip");
+    private string ExecMailTip => Cfg("ExecMailTip");
     private string AdgtRestrictedMailTip =>
         $"{RestrictedTipHead} {Cfg("ADGTContactEmail")} {AdgtRestrictedTipTail}";
 
@@ -5545,6 +5546,14 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         extra["result"] = nameof(AuditResult.Undetermined);
         return extra;
     }
+
+    /// <summary>
+    /// The result an apply's row is filed under, from the same two facts its audit call is given: Undetermined when
+    /// <see cref="WithUndetermined"/> files it so, otherwise Success or Failed from <paramref name="success"/>. A trace
+    /// operation the apply opens completes with it.
+    /// </summary>
+    public static AuditResult FiledAs(bool success, bool undetermined) =>
+        undetermined ? AuditResult.Undetermined : success ? AuditResult.Success : AuditResult.Failed;
 
     /// <summary>
     /// The <c>extra</c> key, on every audit row of a Room Finder or Room Type apply, saying whether the apply did not

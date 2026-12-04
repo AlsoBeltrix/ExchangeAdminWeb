@@ -18,10 +18,21 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.87 since `72d87f31` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.90 since `b81a0c60` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `008811d6` (package KK with master merged in; merged as `0929b21d`, the merged tree
-  equal to that tip outside `.agents`): xUnit 13979 passed, 0 failed; Release build 17 warnings, 0 errors;
+- Last gates: SUPERVISOR-RUN on `03150546` (session-check slice 3b with master merged in; merged as
+  `aebfbd8c`, the merged tree equal to that tip outside `.agents`; 2026-12-04 12:17 to 12:34): xUnit 14016
+  passed, 0 failed; Release build 17 warnings, 0 errors; format, diff-check and ASCII clean. (A first run on
+  `c9866a40` had one failure in a wall-clock test - section 5, Tests.) Before it: AGENT-RUN on `65f3fdbf`
+  (package LL with master merged in; merged as `3fe87386`): xUnit 13995 passed, 0 failed; Release build 17 warnings, 0 errors;
+  format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on `c54fda18` (package
+  KK's repairs with master merged in; merged as `4dc8d521`): xUnit 13991 passed, 0 failed; Release build 17 warnings,
+  0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on
+  `967a629b` (package JJ's repairs with master merged in; merged as `edf2d2df`, the
+  merged tree equal to that tip outside `.agents` and one plan document): xUnit 13988 passed, 0 failed;
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before
+  it: AGENT-RUN on `008811d6` (package KK with master merged in; merged as `0929b21d`): xUnit 13979 passed,
+  0 failed; Release build 17 warnings, 0 errors;
   format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on `a5d0e165` (package
   JJ with master merged in; merged as `dd52d289`): xUnit 13965 passed, 0 failed; Release build 17 warnings, 0 errors;
   format, diff-check and ASCII clean; no PowerShell file changed. Before it, SUPERVISOR-RUN ON MASTER ITSELF
@@ -493,7 +504,13 @@ Packages X, Z, V and V2:
      `CloudPasswordReset_Revealed` row, one SUCCESS alert. The new ends need a fault and cannot be provoked on
      dev (tests hold them): "changed but could not be shown / delivered ... discarded ... Run the reset again"
      with a FAILED alert, and "changed, but whether it was delivered could not be confirmed" with a NOT
-     CONFIRMED alert.
+     CONFIRMED alert (its Result row: "The password was changed and handed to the mail; whether the mail
+     server accepted it could not be confirmed."). [package JJ's repairs, `edf2d2df`] Optional, only if dev's
+     mail can safely point at a relay that refuses the test recipient: "...could not be delivered. It has been
+     discarded. Run the reset again", one `DeliveryFailed` / `SendFailed` row, one FAILED alert. A relay that
+     takes the message and drops the connection before answering gives the "could not be confirmed" end; it
+     cannot be produced on dev without a faulty relay. `unverified`: how a real relay that TIMES OUT at the
+     end of the data behaves (MailKit's documentation classes it as an I/O error, read as not known).
 137. [package KK, `0929b21d`] Event Log, Show diagnostics: for an operation filed Undetermined (an MFA reset
      whose delete Graph answered 202; a Blocked Senders unblock that stalls) the TRACE "Complete" row shows a
      yellow Undetermined badge, not a red Failed; Result = Failed does not return it, Result = Undetermined
@@ -502,6 +519,40 @@ Packages X, Z, V and V2:
 138. [package KK] Event Log, Usage: a "Not confirmed" column between Failed and Sessions; that operation is
      counted there and in Actions, not under Failed; rows recorded before this build keep their numbers. Each
      instance has its own usage database, so prod's view is unaffected while it runs the older build.
+139. [package KK's repairs, `4dc8d521`] Event Log, Show diagnostics: a Conference Rooms apply that is not
+     confirmed (a Room Finder apply on a synced room while the on-premises read-back is unavailable; or a bulk
+     job row filed Undetermined) has a yellow Undetermined TRACE "Complete" row beside its AUDIT row, never a
+     red Failed. A Blocked Senders unblock cancelled before it is sent reads Cancelled; one that stalls after
+     it was sent has a `BackendWrite` row reading NotConfirmed. Usage: hovering "Not confirmed" gives the new
+     sentence; a date range from before this build still shows old not-confirmed actions under Failed.
+140. [package LL, `3fe87386`] Conference Rooms settings: hover the two mail tip settings - each says a blank
+     one gives those rooms no mail tip. With a box empty (never saved or cleared), apply that type to a
+     Restricted room (not at the ADGT site) or an Executive room: no mail tip is set. On a room that holds
+     "Only exec admins may book this room." or the old Restricted text, apply its type with the box empty:
+     the result says the tip "one a room type sets, was cleared". With text in the box, saved: that text is
+     set.
+141. [session-check slice 3b, `aebfbd8c`; the plan's section 14, items 8 to 11, 13 and 14] THE BLOCKED TAB, on
+     demand and with no directory failure: on a page with a value typed into a box and a box ticked, open the
+     browser's developer console and run `showAccessUnverifiedNotice()`. The card appears with the words
+     "Access could not be verified with Active Directory just now. Reload the page to continue. Work already
+     started on this page may still be running, and reloading can stop it - check what it changed before
+     repeating it."; the page is dimmed; clicking and typing do nothing; the Tab key reaches only Reload; the
+     page still scrolls. Press Reload: the page loads again and works, and the typed value and the tick are
+     GONE - in each browser the administrators use, and also after the browser's own reload button (if any
+     browser puts a value back, slice 3b is not done).
+142. [slice 3b] With a job running and the status bar moving, run the function: the notice appears and stays
+     while the job runs, and through back and forward. It is still up, and the page still blocked, after the
+     workstation's network has been off for more than ten minutes and back on (press Retry if offered); while
+     the network is off the framework's reconnect display shows ABOVE the notice and its Retry answers a click.
+     On Admin Settings with an unsaved change, and on a page with a run under way, run the function and press
+     Reload: the browser asks its own "leave this page?" first.
+143. [slice 3b] With no failure and WITHOUT calling the function: type a value and tick a box, take the
+     workstation's network off for more than ten minutes, put it back. Note whether the tab comes back by
+     itself, asks for Retry or reloads, and whether the value and the tick are still on screen - if they are,
+     it goes back before prod takes slice 3b.
+144. [slice 3b] At the first REAL directory failure (it cannot be provoked): one audit line with reason
+     `Unverified` and trigger `Activity` for the blocked tab; the log shows one failed lookup for that tab,
+     not one per click; no session ended by that check; a reload works once the directory answers.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -695,6 +746,9 @@ the shared settings page. (C) leave it and say both cases in the help - an admin
 which case a box is in. Where it lives: `Services/ConferenceRoomService.cs` (`RestrictedMailTip`,
 `ExecMailTip`), `Components/Pages/ModuleConfig.razor` (the save of changed keys), branch
 `fix/queue-ll-cr-mailtip-help`.
+ANSWERED 2026-12-04: "A" - the hidden texts are removed; an empty box always means no mail tip
+(`.agents/decisions.md`). Package LL's agent finishes the branch (section 8). NO OWNER QUESTION IS OPEN: items
+1 to 8 are all answered.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -1038,7 +1092,22 @@ Out of Office:
 - No cloud read-back yet (needs a dev check of what Exchange Online returns for schedule times; slice 5).
 - The lost-answer-then-refused-retry branch has no executed test ((br)).
 
+The operation trace (package KK's review, 2026-12-04; older than the package, left):
+- Emergency Disable's "Sign out again" that errors AFTER its revoke completes its own operation Failed and
+  files its Undetermined row under a second operation.
+- A standalone not-confirmed step that carried an exception would complete Undetermined with the message
+  "Backend operation failed"; no caller passes one today.
+
+Tests (2026-12-04; not started):
+- `CircuitRevalidationTests.OneDeadlineCoversTheWholeWait_AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft`
+  measures real elapsed time (`Stopwatch`, a real `Task.Delay` of 2.4 s against a 3 s limit, asserts under
+  4.5 s) and failed once in the supervisor's gate on slice 3b while both slots were busy; alone it passes. It
+  should run on the harness's clock or carry a margin that load cannot eat.
+
 Conference Rooms (package LL's report, 2026-12-04; not started):
+- Texts written in the service and given to rooms with no setting showing them (only a contact address comes
+  from a setting): the Video mail tip and booking response; the ADGT site's Restricted mail tip and booking
+  response; the Restricted, Executive and CEO booking responses.
 - A blank contact address setting (`RestrictedContactEmail`, `ExecContactEmail`, `ADGTContactEmail`) produces a
   mail tip or a booking response with an empty address ("Email  for assistance with booking this room.");
   nothing refuses the apply. A required GROUP that is not set fails the apply closed; these do not.
@@ -1163,6 +1232,89 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted**
+  (`.agents/review/queue-ll-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). REPAIRS with the
+  package's agent, `fix/queue-ll-repairs` (worktree `qll2`, `brief-qll-repairs.md`): the two mail tip
+  settings are still marked required, so a blank one shows "required fields that are not yet configured" -
+  made optional; README says that a room holding a setting's earlier text is left in place when the setting
+  is blanked; a test that pins the ADGT site's own mail tip; the site typed in another case ("adgt") is
+  compared exactly - repaired only if every other reader of the site would treat it as that site, else handed
+  back. No further pass (UNREVIEWED).
+- **PACKAGE LL MERGED `3fe87386` (2026-12-04; Conference Rooms 2.22.18; no shared code, no base bump; one Opus
+  agent, 167K tokens over both parts).** The Restricted and Executive mail tip settings are read with no
+  fallback: an empty one - never saved or saved blank - takes the existing path of a setting stored empty,
+  and the type has no mail tip. The service's texts stay in the recognition lists, so a room holding an old
+  built-in text is recognised and a re-apply clears it ("..., one a room type sets, was cleared") or replaces
+  it. The two helps: "Mail tip given to Restricted rooms outside the ADGT site; leave it blank and those rooms
+  get no mail tip." and "Mail tip given to Executive rooms; leave it blank and Executive rooms get no mail
+  tip." Agent-run gates on the merged tip (section 1). ITS ONE BLIND REVIEW IS RUNNING on the fallback (one
+  Fable agent, `codex\qll-prompt.txt`, report `qll-last.txt`, range `25ef9b63..3fe87386`; `same-family`).
+  REPORTED, no change, recorded in section 5: the other texts written in the service and given to rooms with
+  no setting showing them.
+- **SLICE 3b MERGED `aebfbd8c` (2026-12-04; app 2.37.90 at `b81a0c60`; shared code only, no module version).**
+  The supervisor's second full gate passed whole on `03150546` (section 1). What is built: a one-way mark per
+  tab in `Authorization/CircuitAccessNotice.cs` (`Clear` is gone); set by the provider before it returns
+  "could not be made" and by the gate's own catch; read by the gate as its first test after "ended", before a
+  check, before each release and in the open hold's release, and by freshness; the notice is a
+  server-to-browser script call (one constant holds the function's name; the root document must define it),
+  sent again on reconnect, never awaited by the message path; `Components/App.razor` makes `.app-shell`
+  inert and dimmed and unhides the notice element, which `MainLayout.razor` draws; the Reload control is a
+  plain link the script points at the page's own address; the timer's confirmation no longer takes the
+  notice down. NOT seen in a browser - dev checks 141 to 144. ITS ONE BLIND REVIEW IS RUNNING on the fallback
+  (one Fable agent, `codex\sc3b-prompt.txt`, report `sc3b-last.txt`, range `2e043164..aebfbd8c`;
+  `same-family`).
+- **SLICE 3b HANDED BACK - superseded by the entry above (2026-12-04; branch `feat/session-check-3b-reload-required`, worktree `sc3b`; one Opus
+  agent, 335K tokens; its own gates passed at `37acdadc`, xUnit 14009) - NOT YET MERGED.** Master's code moved
+  under it, so the supervisor merged master in and gates it. FIRST SUPERVISOR GATE (tip `c9866a40`): 14011
+  of 14012 passed; the one failure was `CircuitRevalidationTests.OneDeadlineCoversTheWholeWait_
+  AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft`, an older test that measures real elapsed time (a
+  3 s limit, a 2.4 s real delay, an assertion of under 4.5 s); alone it passed three times of three; other
+  agents' test runs held the second slot at the time. Its message was not kept. SECOND GATE running on tip
+  `03150546` (master with package LL merged in) with each step's whole output kept (`gate-sc3b-2.log` in the
+  session scratchpad). It is merged only on a whole pass. THE TEST IS A FINDING either way (section 5).
+- **PACKAGE KK's REVIEW REPAIRS MERGED `4dc8d521` (2026-12-04; app 2.37.89 at `b22004d1`; Conference Rooms
+  2.22.17, Blocked Senders 1.5.18, Event Log 1.5.17; UNREVIEWED - gates and guard proofs only; the same Opus
+  agent, 444K tokens over both rounds).** Conference Rooms' own trace scopes (the page's Room Finder and Room
+  Type applies, the bulk job row) complete as their audit row is filed, through one `FiledAs` beside
+  `WithUndetermined`; a cancel completes Cancelled (Blocked Senders' unblock; the Conference Rooms bulk row
+  stopped by the operator, and the page's Room Finder apply cancelled before Set-Place, which used to be
+  disposed unfinished; a standalone step traced Cancelled); Blocked Senders' not-confirmed step reads
+  NotConfirmed; the usage tip and README say that actions recorded before the build stay under Failed until
+  they age out, and that the count includes a Migration eligibility check that reached no verdict. The
+  sweep of every self-completed trace scope is in the agent's hand-back: Account Lockout's four have no
+  not-confirmed outcome; Migration opens none. LEFT, recorded in section 5: Emergency Disable's "Sign out
+  again" erroring after its revoke; a standalone not-confirmed step carrying an exception would complete
+  Undetermined with the message "Backend operation failed" (no caller does that today).
+- **PACKAGE LL, SECOND PART, IN FLIGHT (2026-12-04, on the owner's "A" to item 8):** the same Opus agent on
+  `fix/queue-ll-cr-mailtip-help` (worktree `qll`, `brief-qll-2.md`): the Restricted and Executive mail tip
+  settings no longer fall back to a text in the service - never saved is the same as saved blank, no mail
+  tip; the service keeps those texts only to RECOGNISE a tip it gave a room earlier, so a re-apply clears or
+  replaces it and says so; the two corrected helps stay. One blind review after the merge (a NEW change to
+  what is written to Exchange).
+- **PACKAGE JJ's REVIEW REPAIRS MERGED `edf2d2df` (2026-12-04; app 2.37.88 at `bc7403e7`; Cloud Password Reset
+  1.2.18; UNREVIEWED - gates and guard proofs only; the same Opus agent, 338K tokens over both rounds).** The
+  password mail answers accepted / not sent / not known (`PasswordMailOutcome`): not sent only when it is
+  certain the owner did not get it (notifications off, a failure before the hand-over, or the server's own
+  refusal - `SmtpCommandException` with a status of 400 or more); anything else during or after the
+  hand-over is not known and reaches the `Unconfirmed` end. The failure log and the mail client's disposal
+  after an accepted send are guarded (the disposal by reading and a source guard - no seam reaches it); a
+  test holds the once-only success row and alert on the mail route; the `Discarded` and `Unconfirmed` alerts
+  carry the outcome sentence in their Result row; the module's document names `Unconfirmed` as filed
+  Undetermined. The other callers of the shared send report as before. Agent-run gates on the merged tip
+  (section 1).
+- **PACKAGE KK's REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; one MEDIUM and six LOW**
+  (`.agents/review/queue-kk-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). The MEDIUM,
+  confirmed by the supervisor: Conference Rooms completes its own trace scope with a yes/no
+  (`ConferenceRooms.razor`, two `op.Complete(r.Success, ...)`; the bulk processor's row), so an apply filed
+  Undetermined still completes Failed in the trace although the package's README says that never happens.
+  REPAIRS with the package's agent, `fix/queue-kk-repairs` (worktree `qkk2`, `brief-qkk-repairs.md`):
+  Conference Rooms' scopes complete as their audit row is filed, and one more sweep of every self-completed
+  scope; a cancel completes Cancelled (Blocked Senders, the Conference Rooms bulk row, the standalone-step
+  path); Blocked Senders' not-confirmed step; one test that could not fail; README and the hover tip made
+  true of actions recorded before the build and of a Migration eligibility check that could not be made.
+  LEFT and recorded (older than the package): Emergency Disable's "Sign out again" that errors after its
+  revoke completes its own operation Failed and files its Undetermined row under a second operation. No
+  further pass (UNREVIEWED).
 - **SLICE 3c IS BEING BUILT (2026-12-04, on the owner's "A" to item 7):** one Opus agent,
   `feat/session-check-3c-export-record` (worktree `sc3c`, `brief-sc3c.md`), beside slice 3b's agent: one
   shared hand-over helper; the nine audited exports on the eight pages other than Migration write their

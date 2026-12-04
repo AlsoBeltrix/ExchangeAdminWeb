@@ -3123,3 +3123,67 @@ Supervisor's triage:
 - Process, both reviewers: each wrote one scratch file outside its permitted report (one into the user temp
   folder, one into the session scratchpad) and deleted it; the repository was not touched. Recorded.
 Repairs by the package's agent on `fix/queue-jj-repairs`; gates and guard proofs; no further pass (UNREVIEWED).
+
+OUTCOME of PACKAGE JJ's repairs (2026-12-04): the package's agent, six commits (`64388110` the three answers
+of the password mail; `d1cbb014` the failure log guarded; `cab98607` the client's disposal after an accepted
+send absorbed; `5c7b34fa` the once-only test on the mail route; `23f5e09a` the alerts' Result row; `20559a3d`
+the documents; Cloud Password Reset 1.2.18), nothing admitted left. Classification read from MailKit 4.16.0's
+own XML documentation in the local package cache. Agent-run gates on the merged tip (13988 xUnit), merged
+`edf2d2df`, app 2.37.88. No further pass (UNREVIEWED).
+
+## Package KK (a not-confirmed operation is not shown or counted as Failed), merge 0929b21d - same-family (one Fable agent; the author Opus), one general pass, 2026-12-04
+
+Verbatim: `.agents/review/queue-kk-samefamily-2026-12-04.md`. The Codex harness could not run. No CRITICAL or
+HIGH. Found sound: no failure in the four modules now reads not confirmed or succeeded; no scope completes
+twice or never; the usage counts add up and are safe across versions; filters, badges, the export, the undo
+and reversed checks are unaffected.
+
+Supervisor's triage:
+- MEDIUM (Conference Rooms opens its own trace scope and completes it with a yes/no, so an apply filed
+  Undetermined completes Failed; README, as the package wrote it, says that never happens): CONFIRMED -
+  `ConferenceRooms.razor`, `op.Complete(r.Success, r.Message)` twice; the bulk processor's row. REPAIR, from
+  the same determination the audit row uses; one more sweep of every self-completed scope.
+- A cancel filed Cancelled completes Failed (Blocked Senders' unblock; the Conference Rooms bulk row); the new
+  completion cannot say Cancelled: CONFIRMED for Blocked Senders by reading. REPAIR; with it the older
+  standalone step traced Cancelled that completes Success.
+- LOW (Blocked Senders' not-confirmed unblock writes its `BackendWrite` step as Failed one line above the
+  fix): CONFIRMED by reading. REPAIR.
+- LOW (actions recorded before the build stay under Failed until they age out; README says "never"): ADMITTED.
+  REPAIR the text.
+- LOW (a Migration eligibility check that could not be made is filed Undetermined, so it now counts as Not
+  confirmed though nothing was sent; the tip and README say "a change"): ADMITTED. REPAIR the wording only -
+  no Migration code.
+- LOW (one usage repository test would pass without the fix): ADMITTED. REPAIR.
+- LOW, older (Emergency Disable's "Sign out again" that errors after its revoke completes its own operation
+  Failed and files the Undetermined row under a second operation): LEFT and recorded.
+- Process: one loosely scoped search of the reviewer listed matching lines from files it was told not to
+  read; it opened none. Recorded.
+Repairs by the package's agent on `fix/queue-kk-repairs`; no further pass (UNREVIEWED).
+
+OUTCOME of PACKAGE KK's repairs (2026-12-04): the package's agent, five commits (`45659238` Conference Rooms'
+scopes complete as their audit row is filed; `b6dd604b` a cancel completes Cancelled; `741575ac` Blocked
+Senders' not-confirmed step; `8c831268` the test that could not fail; `edafb0b8` the usage tip and README),
+with a sweep of every self-completed trace scope. Not repaired because not admitted: the reviewer's suggested
+source guard against a yes/no completion beside an Undetermined or Cancelled filing; two smaller test gaps.
+Agent-run gates on the merged tip (13991 xUnit), merged `4dc8d521`, app 2.37.89. No further pass (UNREVIEWED).
+
+## Package LL (Conference Rooms: an empty mail tip setting always means no mail tip), merge 3fe87386 - same-family (one Fable agent; the author Opus), one general pass, 2026-12-04
+
+Verbatim: `.agents/review/queue-ll-samefamily-2026-12-04.md`. The Codex harness could not run. No CRITICAL,
+HIGH or MEDIUM. Found sound: both settings read with no fallback; never saved, saved blank and white space all
+make a type with no mail tip; no room is given a wrong tip, written or cleared; synced and unsynced rooms and
+the preview use the same plan; nothing says a tip was set when none was.
+
+Supervisor's triage:
+- LOW 1 (both settings are still required by default, so a blank one shows the red asterisk and "required
+  fields that are not yet configured" although the help says to leave it blank): CONFIRMED -
+  `Modules/ModuleConfigField.cs` `Required = true`; `Services/ModuleConfigService.cs` reads it. REPAIR.
+- LOW 2 (a room holding the setting's own earlier text is left in place once the setting is blanked; README's
+  "changed since" does not plainly cover "blanked"): ADMITTED. REPAIR README; the helps stay.
+- LOW 3 (no test pins the named site's own mail tip; the theory's row passes either way): ADMITTED. REPAIR.
+- LOW 4, older cause (the Type CSV's Site is compared exactly, so "adgt" is outside the site; with the setting
+  empty that room's site tip is now cleared, not replaced): ADMITTED - repaired only if every other reader of
+  the site treats such a value as that site; otherwise handed back as its own piece.
+- Noted by the reviewer, not counted: the tip is read from settings more than once per apply over a config
+  read that fails open (older); a mock-up still says "built-in default" (recorded in state section 5).
+Repairs by the package's agent on `fix/queue-ll-repairs`; no further pass (UNREVIEWED).

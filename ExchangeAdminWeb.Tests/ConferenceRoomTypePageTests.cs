@@ -119,6 +119,8 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         Assert.Contains("Outcome not known: the working hours.", banner.Message, StringComparison.Ordinal);
         var (main, side) = Rows();
         Assert.Equal("Undetermined", Field(main, "result"));
+        // The apply's own trace operation completes as its row is filed, not Failed.
+        Assert.Equal("Undetermined", Field(_h.CompletionOf(main), "result"));
         Assert.Equal(banner.Message, Field(main, "error"));
         Assert.Null(Field(main, "refusedAt"));
 

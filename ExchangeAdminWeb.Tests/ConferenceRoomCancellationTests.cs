@@ -225,6 +225,9 @@ public sealed class ConferenceRoomCancellationTests : IDisposable
         var row = Assert.Single(_h.AuditRows(), r => r.GetProperty("action").GetString() == "ConferenceRooms_SetMetadata");
         Assert.Equal("Cancelled", row.GetProperty("result").GetString());
         Assert.Equal(Cancelled, row.GetProperty("error").GetString());
+        // The apply's own trace operation completes as the cancel's row is filed: Cancelled, not Failed.
+        Assert.Equal("Cancelled", Assert.Single(_h.Completions(), e => e.GetProperty("action").GetString() == "SetMetadata")
+            .GetProperty("result").GetString());
         var (success, error) = AdminNotification();
         Assert.False(success);
         Assert.Equal(Cancelled, error);

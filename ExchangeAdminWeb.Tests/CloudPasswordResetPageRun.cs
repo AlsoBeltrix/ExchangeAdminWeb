@@ -71,7 +71,7 @@ internal sealed class CloudPasswordResetPageRun : IDisposable
         Email = Substitute.For<EmailService>(config, Substitute.For<ILogger<EmailService>>());
         Email.UserNotificationsEnabled.Returns(true);
         Email.SendCloudPasswordResetAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
-            .Returns(Task.FromResult(true));
+            .Returns(Task.FromResult(PasswordMailOutcome.Accepted));
 
         Authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), "CloudPasswordReset")
             .Returns(_ =>

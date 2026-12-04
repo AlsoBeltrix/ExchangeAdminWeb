@@ -334,6 +334,11 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         var completion = Assert.Single(_exchange.TraceEvents(), e => e.GetProperty("eventType").GetString() == "operation.complete"
             && e.GetProperty("operationId").GetString() == operationId);
         Assert.Equal("Undetermined", completion.GetProperty("result").GetString());
+        // Its write step says the same: not confirmed. No record of the operation says Failed.
+        var steps = _exchange.TraceEvents().Where(e => e.GetProperty("operationId").GetString() == operationId).ToList();
+        Assert.Equal("NotConfirmed", steps.Last(e => e.TryGetProperty("stage", out var stage) && stage.GetString() == "BackendWrite")
+            .GetProperty("result").GetString());
+        Assert.DoesNotContain(steps, e => e.GetProperty("result").GetString() == "Failed");
 
         Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
         var shown = (PermissionResult)typeof(Page).GetField("result", PrivateInstance)!.GetValue(page)!;
@@ -370,6 +375,10 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
 
         var row = Assert.Single(_exchange.AuditEvents(), r => r.GetProperty("action").GetString() == "UnblockSender");
         Assert.Equal("Cancelled", row.GetProperty("result").GetString());
+        // The unblock's own trace operation completes as its row is filed: Cancelled, not Failed.
+        var operationId = row.GetProperty("operationId").GetString();
+        Assert.Equal("Cancelled", Assert.Single(_exchange.TraceEvents(), e => e.GetProperty("eventType").GetString() == "operation.complete"
+            && e.GetProperty("operationId").GetString() == operationId).GetProperty("result").GetString());
         var error = row.GetProperty("error").GetString();
         Assert.StartsWith($"Cancelled by the operator before the unblock of {Sender} was sent", error, StringComparison.Ordinal);
         Assert.Contains("nothing was changed", error, StringComparison.Ordinal);
