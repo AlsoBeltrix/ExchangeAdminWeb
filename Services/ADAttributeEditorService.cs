@@ -2143,6 +2143,16 @@ public class ADAttributeEditorService
             return (null, null, ReadOnlyController(controller));
         }
 
+        // A RootDSE that names its host names the controller that answered it: one positively not the located one means
+        // the located name reaches another controller, and the write and its read-back could reach different ones.
+        if (root is not null && TextOf(root.Properties["dnsHostName"]?.Value) is { } answeredBy && !SameHost(answeredBy, controller))
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
+                "AD attribute save for {Target}: the domain controller located as {Server} was answered for by {Answered}, so nothing is read again or written",
+                targetName, controller, answeredBy));
+            return (null, null, AnsweredByAnother(controller, answeredBy));
+        }
+
         var schema = root is null ? null : TextOf(root.Properties["schemaNamingContext"]?.Value);
         AuthorizationRecheck.Report(() => _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, controller));
         return (controller, schema, null);
@@ -2161,6 +2171,26 @@ public class ADAttributeEditorService
     /// <summary>The refusal of a save whose re-read before the write reported an error or did not answer with exactly one object.</summary>
     internal static string ReReadUnusable(string controller, string why) =>
         $"The account could not be read on {controller} before the write ({why}), so what to change cannot be established. Nothing was written.";
+
+    /// <summary>The refusal of a save whose located domain controller's RootDSE names another host.</summary>
+    internal static string AnsweredByAnother(string controller, string answeredBy) =>
+        $"The domain controller located as {controller} was answered for by {answeredBy}, so the write and its read-back cannot be held to one controller. Nothing was written.";
+
+    /// <summary>
+    /// Whether two host names name the same host, as DNS names: case aside, a trailing dot aside, and a name of one label
+    /// the same as a longer one whose first label it is.
+    /// </summary>
+    internal static bool SameHost(string a, string b)
+    {
+        static string Plain(string name) => name.Trim().TrimEnd('.');
+        var (x, y) = (Plain(a), Plain(b));
+        if (string.Equals(x, y, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        static bool FirstLabelOf(string shortName, string longName) =>
+            !shortName.Contains('.') && longName.StartsWith(shortName + ".", StringComparison.OrdinalIgnoreCase);
+        return FirstLabelOf(x, y) || FirstLabelOf(y, x);
+    }
 
     /// <summary>The refusal of a save whose located domain controller reports itself read-only.</summary>
     internal static string ReadOnlyController(string controller) =>

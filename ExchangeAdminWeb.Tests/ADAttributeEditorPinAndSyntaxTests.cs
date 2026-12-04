@@ -247,6 +247,54 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
     }
 
     [Fact]
+    public async Task ARootDseThatNamesAnotherHost_RefusesTheSave_NamingBoth_WithNothingWritten()
+    {
+        // The locator names dc07; the RootDSE asked of that name is answered by dc08.
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc07.example.test";
+        _h.Ad.RootDseHost = _ => "dc08.example.test";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        var refusal = ADAttributeEditorService.AnsweredByAnother("dc07.example.test", "dc08.example.test");
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Error);
+        Assert.Equal(["dc07.example.test"], _h.Ad.RootDseServers);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("DomainControllerLocation", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(refusal, Text(record, "error"));
+    }
+
+    [Theory]
+    [InlineData("DC07.EXAMPLE.TEST")]
+    [InlineData("dc07.example.test.")]
+    [InlineData("dc07")]
+    public async Task ARootDseThatNamesTheLocatedHostInAnotherSpelling_IsTheSameController_AndTheSaveGoesOn(string answeredBy)
+    {
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc07.example.test";
+        _h.Ad.RootDseHost = _ => answeredBy;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("dc07.example.test", Assert.Single(_h.Ad.Sets).Server);
+    }
+
+    [Theory]
+    [InlineData("dc07.example.test", "DC07.example.test.", true)]
+    [InlineData("dc07", "dc07.example.test", true)]
+    [InlineData("dc07.example.test", "dc07", true)]
+    [InlineData("dc07.example.test", "dc07.other.test", false)]
+    [InlineData("dc07", "dc070.example.test", false)]
+    [InlineData("dc07.example", "dc07.example.test", false)]
+    public void TwoHostNames_AreTheSameHost_OnlyAsDnsNames(string a, string b, bool same) =>
+        Assert.Equal(same, ADAttributeEditorService.SameHost(a, b));
+
+    [Fact]
     public async Task EveryCallOfTheSave_CarriesTheOneLocatedDc_NeverTheDomainName()
     {
         // A controller the locator names that the domain's name would not reach: the re-read, the schema read, the write
