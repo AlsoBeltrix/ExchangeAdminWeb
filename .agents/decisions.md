@@ -5,6 +5,22 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: mutation testing gets one more trial, with the tool's newer test runner
+
+Open decision 4 was put to the owner whole, in one message: the Stryker trial he approved on 2026-11-13 ("and,
+if it runs, the set-up") ran, and the tool does not work with this project's tests as they are - its first
+pass over the suite did not finish in forty minutes, a known unfixed fault stops it telling which tests cover
+which change, and one large service would take between half a day and several days. Three choices: (A) stop,
+recommended; (B) one more trial with the tool's newer, preview test runner, which may get past the fault; (C)
+a small script that makes the hand-made "break it and watch the test fail" proofs repeatable for one file. He
+answered "actually B."
+
+So: ONE more trial, nothing committed, in the scratch worktree. The set-up slice is still not started; what
+the second trial finds goes back to him. The supervisor's condition on the trial, not put to him because the
+standing rule "do not probe Active Directory without a direct go" already decides it: the newer runner does
+not read the run-settings filter that keeps the live-directory test classes out of every ordinary run, so the
+trial removes those classes from its scratch copy and proves they are gone before any test is run.
+
 ### 2026-12-04 - Owner: phase 4 is withdrawn; the defects its planning found are fixed as separate repairs
 
 Open decision 3 was put to the owner whole, in one message: whether to carry on with phase 4 (his go of
