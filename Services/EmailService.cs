@@ -927,11 +927,12 @@ public class EmailService
 
             // ex.Message only. The body held a password and must never reach a log through an
             // exception's ToString().
-            _logger.LogError(
+            // A logging provider that fails decides nothing: the answer is the send's.
+            AuthorizationRecheck.Report(() => _logger.LogError(
                 outcome == PasswordMailOutcome.NotKnown
                     ? "The cloud password reset mail for {TargetUpn} was handed to the mail server and no definite answer came; it may have been delivered: {Message}"
                     : "Failed to send the cloud password reset mail for {TargetUpn}: {Message}",
-                targetUpn, ex.Message);
+                targetUpn, ex.Message));
             return outcome;
         }
 

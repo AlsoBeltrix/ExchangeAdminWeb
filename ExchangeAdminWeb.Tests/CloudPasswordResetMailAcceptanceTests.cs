@@ -73,6 +73,19 @@ public class CloudPasswordResetMailAcceptanceTests
     }
 
     [Fact]
+    public async Task A_mail_whose_recipient_the_server_refused_is_not_sent_when_its_failure_log_line_fails()
+    {
+        using var smtp = new LoopbackSmtp(LoopbackSmtp.Behaviour.RefuseRecipient);
+        var logger = new CloudPasswordResetUnexpectedFailureTests.ThrowingLogger<EmailService>
+        {
+            ThrowsOn = line => line.Contains("cloud password reset mail", StringComparison.Ordinal),
+        };
+
+        Assert.Equal(PasswordMailOutcome.NotSent, await SendAsync(smtp.Port, logger));
+        Assert.Equal(0, smtp.Accepted);
+    }
+
+    [Fact]
     public async Task A_mail_the_server_refused_with_a_permanent_error_after_the_data_is_not_sent()
     {
         using var smtp = new LoopbackSmtp(LoopbackSmtp.Behaviour.RefuseAfterData);
