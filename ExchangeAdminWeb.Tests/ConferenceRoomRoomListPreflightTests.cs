@@ -517,8 +517,8 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         ExchangeWriteHarness.Bound(call, "Properties") is IEnumerable properties
         && properties.Cast<object>().Any(p => string.Equals(p?.ToString(), "member", StringComparison.OrdinalIgnoreCase));
 
-    // The domain the default group's DN names, and the writable controller of it the stand-in locator names: the
-    // preflight reads the membership on the first, the add reads it, writes and reads it back on the second.
+    // The domain the default group's DN names, and the writable controller of it the stand-in locator names: the group is
+    // re-read on the first, and the preflight and the add read its membership, write and read it back on the second.
     private const string GroupDomain = "contoso.test";
     private static readonly string GroupController = ExchangeWriteHarness.DomainController(GroupDomain);
 
@@ -555,8 +555,7 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         var reads = MembershipReads();
         Assert.Equal(2, reads.Count);
         Assert.True(reads[0] < setPlace && setPlace < reads[1], $"membership reads at {reads[0]} and {reads[1]}, Set-Place at {setPlace}");
-        AssertReadsTheGroupsMemberAttributeInItsDomain(calls[reads[0]], GroupDomain);
-        AssertReadsTheGroupsMemberAttributeInItsDomain(calls[reads[1]], GroupController);
+        Assert.All(reads, i => AssertReadsTheGroupsMemberAttributeInItsDomain(calls[i], GroupController));
     }
 
     [Theory]
@@ -868,9 +867,9 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
     public async Task TheGroupFoundInTheForest_IsReReadInItsOwnDomain_SoThePreflightAndTheAddResolveTheSameObject()
     {
         // Both phases resolve the group the same way: the catalog search, then a re-read of the DN it found
-        // on the domain that DN names, then the membership read of that DN - the preflight's before Set-Place
-        // on that domain, the add's after on the writable controller located for it - and the write names the
-        // objectGUID those re-reads answered, on that controller.
+        // on the domain that DN names, then the membership read of that DN on the writable controller the
+        // preflight located for that domain - the preflight's before Set-Place, the add's after - and the write
+        // names the objectGUID those re-reads answered, on that controller.
         SyncedListTheRoomIsNotOnInExchange();
         PlaceAGroupInTheOtherDomain();
 
@@ -893,9 +892,8 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
             Assert.Equal(OtherDomainGroupDn, ExchangeWriteHarness.Bound(calls[reReads[phase]], "Identity"));
             Assert.Equal(OtherDomainName, ExchangeWriteHarness.Bound(calls[reReads[phase]], "Server"));
             Assert.Equal(OtherDomainGroupDn, ExchangeWriteHarness.Bound(calls[memberReads[phase]], "Identity"));
-            // The preflight reads on the domain's name; the add on the writable controller located for that domain.
-            Assert.Equal(phase == 0 ? OtherDomainName : ExchangeWriteHarness.DomainController(OtherDomainName),
-                ExchangeWriteHarness.Bound(calls[memberReads[phase]], "Server"));
+            // Both on the writable controller the preflight located for that domain.
+            Assert.Equal(ExchangeWriteHarness.DomainController(OtherDomainName), ExchangeWriteHarness.Bound(calls[memberReads[phase]], "Server"));
         }
         Assert.True(memberReads[0] < setPlace && setPlace < searches[1],
             $"the preflight's membership read at {memberReads[0]}, Set-Place at {setPlace}, the add's search at {searches[1]}");
@@ -968,13 +966,45 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
             .ToList();
     }
 
-    // No writable controller of the group's domain is located once the room's metadata is written: the add is not made -
-    // nothing is read on a controller and nothing is sent - and the row is the partial that says the room was not added
-    // to the list and why, as for a list's address that no longer leads to the group checked before the writes.
+    // The directory calls made before Set-Place, the same way.
+    private List<(string Command, object? Server)> DirectoryCallsBeforeSetPlace()
+    {
+        var calls = _h.Calls.Cast<Hashtable>().ToList();
+        var setPlace = calls.FindIndex(c => (string)c["__Command"]! == "Set-Place");
+        Assert.True(setPlace >= 0, "no Set-Place");
+        return calls.Take(setPlace)
+            .Where(c => ((string)c["__Command"]!).Contains("-AD", StringComparison.Ordinal))
+            .Select(c => ((string)c["__Command"]!, ExchangeWriteHarness.Bound(c, "Server")))
+            .ToList();
+    }
+
+    // The list's group moves to another domain of the forest once the room's metadata is written, keeping its objectGUID:
+    // the controller the preflight located is not one of its domain, so the add is not made and nothing is sent to it.
+    [Fact]
+    public async Task AGroupMovedOutOfTheDomainItsControllerWasLocatedFor_IsNotAdded_AndNothingIsSent()
+    {
+        SyncedListTheRoomIsNotOnInExchange();
+        _h.DirectoryDomains.Add(OtherDomainDn);
+        _h.AtSetPlace = () => _h.DirectoryGroupDomains[ExchangeWriteHarness.DefaultDirectoryGroupGuid] = OtherDomainDn;
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.False(result.Success);
+        Assert.True(result.Partial);
+        Assert.Empty(_h.CallsTo("Set-ADGroup"));
+        Assert.Single(_h.CallsTo("Get-ADDomainController"));
+        Assert.Equal($"Partial: room metadata was set, but the room was not added to room list '{List}': its on-premises group "
+            + $"{ExchangeWriteHarness.DirectoryGroupDn(ExchangeWriteHarness.DefaultDirectoryGroupGuid, OtherDomainDn)} is no longer in {GroupDomain}, the domain whose "
+            + $"writable domain controller {GroupController} was located before the writes, so nothing was sent to add the room.", result.Message);
+        Assert.Single(MembershipReads());
+    }
+
+    // No writable controller of the group's domain is located by the room-list preflight: the row is refused there, before
+    // any write - the preflight's step, its "Nothing was written." - and no membership is read and nothing is sent.
     [Theory]
     [InlineData("fails", "The locator is unavailable")]
     [InlineData("names none", "the locator named no domain controller")]
-    public async Task NoWritableControllerOfTheGroupsDomain_LeavesTheRoomNotAdded_AsAPartial_WithNothingSent(string locator, string why)
+    public async Task NoWritableControllerOfTheGroupsDomain_RefusesTheRowInItsPreflight_BeforeAnyWrite(string locator, string why)
     {
         SyncedListTheRoomIsNotOnInExchange();
         if (locator == "fails")
@@ -985,27 +1015,63 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         var result = await Apply(new Service(_h), Room());
 
         Assert.False(result.Success);
-        Assert.True(result.Partial);
+        Assert.False(result.Partial);
         Assert.False(result.Undetermined);
-        Assert.False(result.WriteSent);
         Assert.Null(result.RecheckRefusal);
         Assert.Null(result.WrittenDirectoryObject);
-        Assert.Null(result.DirectoryMembershipConfirmed);
-        var said = $"no writable domain controller of the domain of its on-premises group {GroupDn} could be located ({why}), so nothing was sent to add the room.";
-        Assert.Equal($"Partial: room metadata was set, but the room was not added to room list '{List}': {said}", result.Message);
-        var step = Assert.Single(result.Steps, s => s.Stage == $"Add to '{List}' (on-prem)");
+        var said = $"Room list '{List}' is synchronized from on-premises, and no writable domain controller of the domain of its on-premises group {GroupDn} "
+            + $"could be located ({why}), so the room cannot be added to it. Nothing was written.";
+        Assert.Equal(said, result.Message);
+        var step = Assert.Single(result.Steps);
+        Assert.Equal("Room list preflight", step.Stage);
         Assert.False(step.Success);
         Assert.Equal(said, step.Error);
-        Assert.Equal(["Set-Place", "Set-MailboxRegionalConfiguration", "Set-MailboxCalendarConfiguration"], _h.Writes);
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Set-ADGroup"));
         var located = Assert.Single(_h.CallsTo("Get-ADDomainController"));
         Assert.Equal(GroupDomain, ExchangeWriteHarness.Bound(located, "DomainName"));
-        Assert.Equal("Get-ADDomainController", DirectoryCallsAfterSetPlace().Last().Command);
-        Assert.Single(MembershipReads());
+        Assert.Empty(MembershipReads());
     }
 
-    // The located controller takes the add's membership read, its write and its read-back - every call of the add after the
-    // locator's - and the result names it where the membership was read back from. The locator is asked once for the add:
-    // naming another controller on a later call changes nothing.
+    // The add reached without a preflight that located a controller - called outside a row here - locates one itself: none
+    // located, the add is not made and nothing is sent; one located takes its membership read, its write and its read-back.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAddNoPreflightLocatedAControllerFor_LocatesOneItself_OrIsNotMade(bool located)
+    {
+        const string Located = "dc7.contoso.test";
+        SyncedListTheRoomIsNotOnInExchange();
+        if (located)
+            _h.DomainControllers[GroupDomain] = Located;
+        else
+            _h.Failures["Get-ADDomainController"] = "The locator is unavailable.";
+
+        var result = await new Service(_h).AddToRoomListAsync(Room(), Typed, Typed, TheSyncedList());
+
+        Assert.Single(_h.CallsTo("Get-ADDomainController"));
+        if (!located)
+        {
+            Assert.False(result.Success);
+            Assert.True(result.RoomListAddNotMade);
+            Assert.Equal($"no writable domain controller of the domain of its on-premises group {GroupDn} could be located (The locator is unavailable), so nothing was sent to add the room.", result.Message);
+            Assert.Empty(_h.CallsTo("Set-ADGroup"));
+            Assert.Empty(MembershipReads());
+            return;
+        }
+        Assert.True(result.Success, result.Message);
+        var calls = _h.Calls.Cast<Hashtable>().ToList();
+        var locate = calls.FindIndex(c => (string)c["__Command"]! == "Get-ADDomainController");
+        Assert.Equal(["Get-ADGroup", "Set-ADGroup", "Get-ADGroup"],
+            calls.Skip(locate + 1).Where(c => ((string)c["__Command"]!).Contains("-AD", StringComparison.Ordinal)).Select(c => (string)c["__Command"]!));
+        Assert.All(calls.Skip(locate + 1).Where(c => ((string)c["__Command"]!).Contains("-AD", StringComparison.Ordinal)),
+            c => Assert.Equal(Located, ExchangeWriteHarness.Bound(c, "Server")));
+    }
+
+    // The preflight locates the controller before any write and reads the membership on it; the add after the writes
+    // locates none and takes the preflight's controller for its membership read, its write and its read-back, and the
+    // result names it where the membership was read back from. The locator is asked once for the row: naming another
+    // controller on a later call changes nothing.
     [Theory]
     [InlineData("added")]
     [InlineData("not shown afterwards")]
@@ -1038,8 +1104,11 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Equal("ADWS", ExchangeWriteHarness.Bound(located, "Service"));
         Assert.True(located.ContainsKey("Discover") && located.ContainsKey("Writable"));
         Assert.False(located.ContainsKey("ForceDiscover"));
-        // The room's object, the catalog and the group's search and re-read; then the locator, and the add's three calls.
-        (string Command, object? Server)[] expected =
+        var calls = _h.Calls.Cast<Hashtable>().ToList();
+        Assert.True(calls.IndexOf(located) < calls.FindIndex(c => (string)c["__Command"]! == "Set-Place"), "the controller is located before Set-Place");
+        // Before the writes: the room's object, the catalog, the group's search and re-read, the locator, the membership
+        // read on its controller. After them: the same object and group reads, then the add's three calls on it.
+        (string Command, object? Server)[] before =
         [
             ("Get-ADUser", null),
             ("Get-ADForest", null),
@@ -1047,12 +1116,22 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
             ("Get-ADGroup", GroupDomain),
             ("Get-ADDomainController", null),
             ("Get-ADGroup", Located),
+        ];
+        Assert.Equal(before, DirectoryCallsBeforeSetPlace());
+        (string Command, object? Server)[] expected =
+        [
+            ("Get-ADUser", null),
+            ("Get-ADForest", null),
+            ("Get-ADGroup", ExchangeWriteHarness.GlobalCatalogEndpoint),
+            ("Get-ADGroup", GroupDomain),
+            ("Get-ADGroup", Located),
             ("Set-ADGroup", Located),
             ("Get-ADGroup", Located),
         ];
         Assert.Equal(expected, DirectoryCallsAfterSetPlace());
         var reads = MembershipReads();
-        var calls = _h.Calls.Cast<Hashtable>().ToList();
+        Assert.Equal(3, reads.Count);
+        AssertReadsTheGroupsMemberAttributeInItsDomain(calls[reads[0]], Located);
         AssertReadsTheGroupsMemberAttributeInItsDomain(calls[reads[^2]], Located);
         AssertReadsTheGroupsMemberAttributeInItsDomain(calls[reads[^1]], Located);
         Assert.Equal(RoomDn, ExchangeWriteHarness.AddedMember(Assert.Single(_h.CallsTo("Set-ADGroup"))));

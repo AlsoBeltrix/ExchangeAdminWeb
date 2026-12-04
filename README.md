@@ -1709,11 +1709,15 @@ Room mailbox metadata configuration and booking policy management.
   on-premises takes a room's membership on its on-premises group (`Set-ADGroup`, proven before anything is written).
   The add writes to the group proven then, by its objectGUID: if the list's address leads to another group by the time
   of the add, or to none, the add is not made and the row is the partial "room metadata was set, but the room was not
-  added to room list '<list>': <why>". The add's read of the group's membership, its write and its read-back all go to
-  one writable domain controller of the group's domain, located for the add and named where the membership is read back
-  from; when none can be located the add is not sent and the row is the same partial, its reason "no writable domain
-  controller of the domain of its on-premises group <group> could be located (<why>), so nothing was sent to add the
-  room." An add sent whose read-back cannot be made is an outcome not known (audited
+  added to room list '<list>': <why>". One writable domain controller of the group's domain is located by that check,
+  before anything is written, and the check's membership read, the add's own read, its write and its read-back all go
+  to it, named where the membership is read back from. When none can be located the row is refused there with nothing
+  written: "Room list '<list>' is synchronized from on-premises, and no writable domain controller of the domain of its
+  on-premises group <group> could be located (<why>), so the room cannot be added to it. Nothing was written." A group
+  that has moved to another domain by the time of the add is not added to, the same partial as above; and an add that
+  no check located a controller for (the room shown on the list in Exchange at the check, gone by the add) locates one
+  itself and, finding none, is that partial with "... could be located (<why>), so nothing was sent to add the room."
+  An add sent whose read-back cannot be made is an outcome not known (audited
   `Undetermined`, mailed NOT CONFIRMED), and the row asks for the list's on-premises membership to be checked before
   re-running. The add is not sent to Exchange Online, which refuses a membership write on a synced group, so a Room Finder row
   never rests on that refusal being sent or on how it reads. A list not reported as synchronized is added to in
