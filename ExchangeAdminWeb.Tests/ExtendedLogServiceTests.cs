@@ -454,9 +454,8 @@ public class ExtendedLogServiceTests
     [Fact]
     public void ALogFolderThatCannotBeCreatedAtStartUp_StillBuildsTheService_AndTheEntryItRefusesIsDroppedAndCounted()
     {
-        // aud-a64. The constructor still created the folder, with no guard, after aud-a56 moved that into every entry's write:
-        // a log root the folder could not be made in at start-up stopped this singleton being built, its consumer already
-        // running, instead of each entry being dropped, counted and reported.
+        // A log root the folder cannot be made in at start-up must not stop this singleton being built: the service is
+        // built, says so, and each entry it cannot write is dropped, counted and reported - until the folder can be made.
         using var temp = new TempDirectory();
         var folder = Path.Combine(temp.Path, "ExchangeAdminWeb");
         File.WriteAllBytes(folder, []);
@@ -469,11 +468,11 @@ public class ExtendedLogServiceTests
         service.SetLevel("Error");
         service.Write(LogEventLevel.Error, "while the folder cannot be made", "Test");
 
-        // The shared bound for the consumer - another thread - to count the entry it could not write: a signal, not a
-        // timing, so only a consumer that never does its part fails it (kd-16, kd-22, kd-25).
-        Assert.True(SpinWait.SpinUntil(() => service.DroppedEntryCount == 1, ConsumerWait),
-            "the entry the folder refused was not dropped and counted");
-        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error);
+        // The consumer - another thread - counts the entry it could not write and then reports it, in that order, so the
+        // test waits for both: a count seen alone does not mean the report has been made yet.
+        Assert.True(SpinWait.SpinUntil(
+                () => service.DroppedEntryCount == 1 && logger.Entries.Any(e => e.Level == LogLevel.Error), ConsumerWait),
+            "the entry the folder refused was not dropped, counted and reported");
 
         File.Delete(folder);
         service.Write(LogEventLevel.Error, "once it can be", "Test");
@@ -930,7 +929,15 @@ public class ExtendedLogServiceTests
 
         settings ??= TestConfigStore.CreateAppSettings(appDir);
 
-        return new ExtendedLogService(config, env, settings, logger ?? Substitute.For<ILogger<ExtendedLogService>>());
+        // Most tests here call Dispose to have every entry written before they read the file. Dispose returns the moment
+        // the consumer has finished, but gives up after its floor (5 s by default), and a loaded host has stalled the
+        // consumer longer than that: the entry still being written was then neither in the file nor counted when the test
+        // read it. With the shared bound as the floor, only a consumer that never finishes fails a test; a test about
+        // Dispose's own bound sets the floor it needs after this.
+        return new ExtendedLogService(config, env, settings, logger ?? Substitute.For<ILogger<ExtendedLogService>>())
+        {
+            DisposeFloor = ConsumerWait,
+        };
     }
 
     private static string GetTodayLogPath(string logRoot)

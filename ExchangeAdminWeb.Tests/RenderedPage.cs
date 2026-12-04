@@ -61,6 +61,51 @@ internal sealed class RenderedPage : IDisposable
             .ToList()).GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Sends <paramref name="eventName"/> (an attribute such as "oninput" or "onclick") to the one element of the page's
+    /// rendered tree that <paramref name="element"/> picks, as the browser sends it: through the renderer's own event
+    /// dispatch, to the handler the rendered tree holds. The element is picked by its name and its attributes, and by
+    /// the text inside it. Returns the handler's task.
+    /// </summary>
+    public Task Dispatch(Func<string, IReadOnlyDictionary<string, object?>, string, bool> element, string eventName, EventArgs args)
+    {
+        Text();
+        var handlerId = _renderer.Dispatcher.InvokeAsync(() =>
+        {
+            var frames = _renderer.Frames(_componentId!.Value);
+            var found = new List<ulong>();
+            for (var i = 0; i < frames.Length; i++)
+            {
+                if (frames[i].FrameType != RenderTreeFrameType.Element)
+                    continue;
+
+                var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
+                ulong? handler = null;
+                var text = new System.Text.StringBuilder();
+                for (var j = i + 1; j < i + frames[i].ElementSubtreeLength; j++)
+                {
+                    if (frames[j].FrameType == RenderTreeFrameType.Attribute && j == i + 1 + attributes.Count)
+                    {
+                        attributes[frames[j].AttributeName] = frames[j].AttributeValue;
+                        if (frames[j].AttributeName == eventName)
+                            handler = frames[j].AttributeEventHandlerId;
+                    }
+                    else if (frames[j].FrameType == RenderTreeFrameType.Text)
+                    {
+                        text.Append(frames[j].TextContent);
+                    }
+                }
+
+                if (handler is { } id && element(frames[i].ElementName, attributes, text.ToString().Trim()))
+                    found.Add(id);
+            }
+
+            return Assert.Single(found);
+        }).GetAwaiter().GetResult();
+
+        return _renderer.Dispatcher.InvokeAsync(() => _renderer.DispatchEventAsync(handlerId, null, args));
+    }
+
     public void Dispose() => _renderer.Dispose();
 
     private sealed class PageRenderer(IServiceProvider services) : Renderer(services, NullLoggerFactory.Instance)

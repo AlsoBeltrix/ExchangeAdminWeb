@@ -388,6 +388,9 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
 
         public List<string> Requests { get; } = [];
 
+        /// <summary>The body of each request, in the order sent, beside its "METHOD path" ("" for a request with none).</summary>
+        public List<(string Request, string Body)> Bodies { get; } = [];
+
         /// <summary>How many access tokens were asked for.</summary>
         public int TokenRequests { get; private set; }
 
@@ -427,8 +430,12 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
             }
 
             var sent = $"{request.Method} {Uri.UnescapeDataString(uri.PathAndQuery).Replace("/v1.0", "", StringComparison.Ordinal)}";
+            var body = request.Content is null ? "" : request.Content.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
             lock (Requests)
+            {
                 Requests.Add(sent);
+                Bodies.Add((sent, body));
+            }
             Seen?.Invoke(sent);
             OnRequest?.Invoke(sent);
             if (Faults.TryGetValue(sent, out var fault))

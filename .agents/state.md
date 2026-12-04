@@ -18,11 +18,11 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.82 since `b834b1ea` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.83 since `8115edeb` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13827 passed, AGENT-RUN on `a63f73a3` (package FF, test code only,
-  with master merged in; merged as `e68e1da6`, merged tree equal to that tip); Release build 17 warnings, 0
-  errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13850 passed, AGENT-RUN on `012a6421` (package EE's review repairs
+  with master merged in; merged as `7045efee`, merged tree equal to that tip; the version commit `8115edeb`
+  follows it); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -430,6 +430,15 @@ Packages X, Z, V and V2:
 117. [same] Module Config's Verify reports Migration's excluded groups and the Attribute Editor's search bases
      as before.
 118. [same] a Defender secret that cannot be read shows "configured vault client".
+119. [package DD, `53ffa245`] a Conference Rooms Room Type apply on a test room where one Exchange Online step
+     fails after the booking policy: the mail subject reads "- PARTIAL -" and its body counts written, already
+     in place, not confirmed, failed or refused and not attempted apart; the audit row has `result` Failed,
+     `partiallyWritten` true and an `alreadyInPlace` list - and Splunk receives the two new fields as a boolean
+     and an array.
+120. [same] a Room Finder row whose room is already on its room list: the job row ends with the "already on the
+     list" sentence and the audit row has `alreadyInPlace` holding `RoomListMembership`.
+121. [same] a CSV job cancelled part-way: its mail says PARTIAL and its summary says how many rows were not
+     attempted.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -736,6 +745,10 @@ Shared pieces and the audit trail:
 - App-wide (package AA's write review, 2026-12-03): an operation recorded Undetermined shows as Failed in the
   diagnostics trace's completion row (Event Log with Show diagnostics) and counts as failed in usage telemetry -
   both take a yes/no from the audit result. Left; belongs with the uniform changes of owner decision 3.
+- `ExchangeServiceBase.RunAsync` logs a failed operation with an unguarded log call: a logger that throws there
+  replaces the operation's own error, and the connection pool can then take the logger's exception for the
+  pre-flight error and send a write again (seen for Out of Office after a lost answer; package EE's write
+  review). Left: five Migration create tests reach "a throw once a write may have been sent" through that line.
 - MFA Reset sends its delete through the buffered Graph send: a status whose body breaks off is read as "no
   answer came back" and the reset stops there (package AA's review; older than it; left).
 - The test-only seam `BulkJobService.AfterTheInsert` (internal; nothing in the app sets it; (et)).
@@ -824,12 +837,11 @@ Migration:
 Conference Rooms:
 - A stored blank mail tip setting reads as blank though the field help says blank uses the built-in text; README
   and a test say a stored blank means no tip - help and README disagree, so it is OWNER DECISION 6 (section 3).
-- IN FLIGHT as package DD (section 8). Administrator mails for a run that wrote part (package BB stopped on it,
-  `84a8c7e2`; its reviews rate it HIGH): a single apply's mail
-  says FAILED or NOT CONFIRMED even when it wrote part; a job with some rows written and some failed is mailed
-  FAILED; the job summary does not count rows not attempted. The banner is already right. Repairing it changes
-  the shared test harness's reading of administrator notices and about 30 expectations - queued as its own
-  package (the agent's unapplied attempt is `qbb-item3-partial.patch` in the session scratchpad).
+- REPAIRED in package DD (`53ffa245`): a part-written apply or job is mailed PARTIAL (with NOT CONFIRMED beside
+  an unknown outcome), its audit row keeps the three result values and carries `partiallyWritten` and
+  `alreadyInPlace`, refused and not-attempted are said apart. Left by it: the Room Finder's own results carry
+  no per-kind counts in a single-room mail (only the job notice counts rows); two new mail labels exist only
+  here ("PARTIAL - NOT CONFIRMED", "FAILED - NOT CONFIRMED").
 - A page result that is green for a room "not managed here" (rounds 4 and 5 review LOW; documented in README;
   left - changing it is the owner's).
 - The on-premises room-list add passes the group's domain name as `-Server`, so Windows picks any controller of
@@ -908,10 +920,17 @@ Documents, tests and tooling:
   scans in Migration's tests (`MigrationReportInvalidationTests.ThePageNeverDiscardsEveryOperatorsReports`, a
   bare does-not-contain; `MigrationStatusPageTests` near line 1978) - seen by package FF, not touched (closed
   module). The `GlobalProgressWiringTests` scans were repaired there.
-- Load-sensitive tests, seen once or twice, not investigated: `ExtendedLogServiceTests` (two different tests,
-  among them `ALogFolderThatCannotBeCreatedAtStartUp...`), `MessageTraceSubmittedValueTests.AKeystrokeLanding
-  WhileADetailLoads...`, `SettingsModuleMoveTests.ASaveWaitingForABusyStoreWhenTheRouteChangeGivesUp_IsTheBusy
-  Refusal(tab: "Section Access")` ((cc)); `MigrationStubExchange.CallList()` races (CR round 5).
+- Load-sensitive tests, investigated 2026-12-03 (package FF's last item, merged `c75e2c5f`, test code only,
+  not reviewed): `ExtendedLogServiceTests` REPAIRED - two timing assumptions in the tests (an assertion made
+  before the consumer's error report; Dispose's five-second floor taken for "the consumer has finished");
+  20 of 20 class runs passed. `SettingsModuleMoveTests.ASaveWaitingForABusyStore...` - the race is PROVEN and
+  left: a one-second delay stands in for "the save is inside the busy wait", and a save held up before its
+  second cancellation check is recorded as page-moved, not store-busy; a test cannot see that point without a
+  seam in `SqliteConfigStore` (not added; the same delay shape is in `SqliteConfigStoreCancellationTests` and
+  `AdminBulkJobsCancelAuditTests`). `MessageTraceSubmittedValueTests.AKeystrokeLandingWhileADetailLoads...` -
+  no timing assumption found in the test; the likely cause is a settings read from the test's store failing
+  under load so the handler ends before the held connection (an inference - the original failure text was
+  never recorded). `MigrationStubExchange.CallList()` races (CR round 5) - not looked at (closed module).
   `MessageTraceDetailJobProcessorTests.Runner_AJobThatNeverRanARow...` was fixed at `5339f889`.
 - The test temp fix does not cover the Pester suite's folders directly under `%TEMP%` (`cdt*_`, `tfacl_`,
   `sqbk_`, `mcds_`, `jsw_`, `a40_`, `eaw-mv-*`, `eaw-builtapp-*`, `Pester_*`) or `tools/make-favicon*.ps1`'s
@@ -973,13 +992,24 @@ As of `ef66da3b`.
   `1a7abc5c..84a8c7e2`) returned NOT CLEAN, the two passes agreeing
   (`.agents/review/queue-bb-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE BB"): its six
   repairs MERGED as `13452261` (Conference Rooms 2.22.12; UNREVIEWED - gates and guard proofs only).
-  IN FLIGHT, package DD (one Opus agent, `fix/queue-dd-cr-partial`, worktree `qdd`, `brief-qdd.md`, dispatched
-  from `13452261`; a new change - one blind review and the write pass after it merges): a part-written
-  Conference Rooms apply
-  is mailed PARTIAL through the existing notice states; its audit row keeps the three published result values
-  and says in a field of its own that part was written; the summary counts refused and not-attempted apart; a
-  success resting on "already in place" says so in the row and the mail; the shared test harness's reading of
-  administrator notices changes with it. Package CC's review on its branch returned NOT CLEAN
+  Package DD MERGED as `53ffa245` (Conference Rooms 2.22.13; no base version change - module code and one
+  test harness): a part-written Conference Rooms apply or job is mailed PARTIAL through the existing notice
+  states; its audit row keeps the three published result values and says `partiallyWritten` (a boolean) and
+  `alreadyInPlace` (a closed list) in fields of their own on every apply row; refused and not-attempted are
+  said apart; about thirty existing expectations moved from FAILED to PARTIAL and to the new wording (listed in
+  the token log's entry and the agent's hand-back). A safety check flagged its agent for audit tampering while
+  it worked: the supervisor compared base and tip - no audit call was removed and the shared audit and mail
+  services are untouched (a false alarm from editing audit-row code). Its ONE blind review (general `qdd` and
+  the write pass `qdd-writes`, range `8bd82179..53ffa245`) returned NOT CLEAN, the two passes agreeing and
+  neither finding a change to what is written (`.agents/review/queue-dd-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs on `fix/queue-dd-repairs`
+  (worktree `qdd2`): the first agent did one (the shared test harness, `69e563ac`) and handed back with its
+  context full; a FRESH Opus agent continues the other twelve on the same branch (`brief-qdd-repairs.md`,
+  dispatched from tip `e609f2bc`) - above all, the two new audit fields and the mail's rows must say only what is known (a
+  step satisfied by a read-back after a lost reply is neither "written" nor "already in place"), a job keeps
+  each room's facts apart, and rows that were not read prove nothing. No further pass after them. NOTED: the
+  Conference Rooms audit record already has a fourth `result` value, `Cancelled` (older; the supervisor's
+  brief wrongly said three). Package CC's review on its branch returned NOT CLEAN
   (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): its nine repairs were made and
   package CC MERGED as `57883a68` (PowerShell and documents only; no app version change; Pester 752). Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
   Event Log 1.5.14, MFA Reset 1.6.22; no base version change): the two report pages keep their own check and
@@ -1000,19 +1030,33 @@ As of `ef66da3b`.
   unreachable lost-answer branch in Out of Office's cloud write (defence only); Recipient Lookup holds its own
   copy of the browser-zone read (display only). Its ONE blind review (general `qee` and the write pass
   `qee-writes`, range `b42d195d..71f917bd`) returned NOT CLEAN, the two passes agreeing
-  (`.agents/review/queue-ee-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE EE"): eight
-  repairs are with the same agent on `fix/queue-ee-repairs` (worktree `qee2`), the first an older defect the
-  review surfaced - an Out of Office change whose answer was lost is mailed FAILED where README says NOT
-  CONFIRMED; two of them touch shared files (one log call each), so the base version is bumped at the merge.
-  No further pass after them.
+  (`.agents/review/queue-ee-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE EE"): its
+  repairs MERGED as `7045efee`, app 2.37.83 (`8115edeb`; Out of Office 1.2.13, Named Locations 1.6.16, Comms-10k
+  1.4.37; UNREVIEWED - gates and guard proofs only): an Out of Office change whose answer was lost is mailed
+  NOT CONFIRMED (it was FAILED) and stays not known whatever a later attempt answers; Named Locations settles a
+  create from its status before reading the id and binds its name box on input; Comms-10k's download errors go
+  with what they were about and its sync sentence sits with the confirmed stage in Your jobs; the shared
+  time-zone reader's warnings are best-effort. TAKEN BACK OUT: making the shared Exchange base's failure log
+  best-effort - five Migration create tests model "a throw once a write may have been sent" through that very
+  line, and Migration is closed; so a logger that throws there can still cause a lost-answer Out of Office
+  write to be sent a second time (the outcome is then still said as not known). Section 5 keeps it.
+- IN FLIGHT (dispatched 2026-12-03 from `8115edeb`, one Opus agent): package HH, `fix/queue-hh-dc-locator`
+  (worktree `qhh`, `brief-qhh.md`) - a directory change and its read-back go to ONE located writable domain
+  controller: the Attribute Editor (it falls back to the domain name today), an unchecked RootDSE answer, DHCP
+  Authorization's private discovery; Conference Rooms and Emergency Disable are report only. A new change: one
+  blind review and the write pass after it merges.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
   progress-wiring scans prove they found what they scan; the account-switch fixture reaches the on-premises
   prompt. No strengthened test failed against today's code. Reported, not repaired: nine pages draw the result
-  banner by hand (section 5). Its ONE blind review (general `qff`, range `421f177d..e68e1da6`) is running.
-- IN FLIGHT (dispatched 2026-12-03 from `e68e1da6`, one Opus agent): package FF's unfinished item, the four
-  load-sensitive tests, `fix/queue-ff-load-tests` (worktree `qff6`, item 6 of `brief-qff.md`), test code only.
+  banner by hand (section 5). Its ONE blind review (general `qff`, range `421f177d..e68e1da6`) returned NOT CLEAN
+  (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): nine
+  repairs, all in test code, are with a fresh agent on `fix/queue-ff-repairs` (worktree `qffr`,
+  `brief-qff-repairs.md`); five findings about spellings the text-matching tripwires still miss are left.
+- MERGED 2026-12-03: package FF's last item as `c75e2c5f`, test code only (one file, no test added): the
+  extended-log tests wait for the consumer's own signal. Two other load-sensitive tests were examined and left
+  (section 5). Not reviewed (one test file).
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
@@ -1277,13 +1321,15 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `a63f73a3` (merged as `e68e1da6`): 13827 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `012a6421` (merged as `7045efee`): 13850 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
-  `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)). Rewriting them needs the owner's authority.
+  `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)); `1a4df589` (package EE's repairs: committed with
+  a guard-proof mutation left in `OutOfOfficeService`, removed by the next commit `c0d8801d`); `4be3f433` to
+  `6c4e93ee` on the same branch (the shared-base log change is in, and five Migration create tests fail). Rewriting them needs the owner's authority.
 
 Not exercised by any gate: browser rendering (there is no bUnit harness; `.agents/decisions.md`
 2026-10-01, "Rendered is not visible"), live writes, and the live forest and tenant.
