@@ -845,7 +845,14 @@ Shared pieces and the audit trail:
     made (the room's metadata stays, the row is Partial) when none is located. Left by it: the room-list
     PREFLIGHT's membership read before any write, and the group's look-up by name inside the shared resolver,
     still go through the domain name (neither guards the write: the add reads the membership again on the
-    located controller, which checks the group's GUID again but not its mail address). Its own discovery differs from the shared one only in forced rediscovery and
+    located controller, which checks the group's GUID again but not its mail address). (The preflight's read
+    is being moved onto the located controller - in flight, `fix/queue-ii-repairs`.)
+  - OLDER, found by package II's review and left: the ROOM is found by a read that is not on the located
+    controller and is added to the list by its distinguished NAME. A room renamed or moved and not yet
+    replicated to that controller is not found there (the row then says the group does not hold it though it
+    does); a name another object has taken there would add that object. The cure is Group Management's form
+    (the member read by GUID on the located controller, written as a GUID binding), whose own acceptance by
+    the directory module is still an open dev check. Its own discovery differs from the shared one only in forced rediscovery and
     error wording; its private exception walk follows fewer children of an aggregate than the shared one, so
     moving it could reclassify an error - left.
   - Emergency Disable locates once per run and, when it cannot, goes on WITHOUT a controller: every later read
@@ -1138,9 +1145,14 @@ As of `ef66da3b`.
 - MERGED 2026-12-03: package II as `a5e80ff7` (Conference Rooms 2.22.15; no base version change): the
   on-premises room-list add locates one writable controller of the group's domain and uses it for its
   membership read, the add and the read-back; not made, with nothing sent, when none is located. Its ONE
-  blind review could NOT run on the Codex harness (its settings file is damaged - `## Blockers`), so it runs
+  blind review could NOT run on the Codex harness (its settings file is damaged - `## Blockers`), so it ran
   on the recorded fallback: two fresh Claude agents on Fable (the author was Opus), read-only and blind, on
-  the same range `713af62d..a5e80ff7` and the same two prompts (general and write pass); `same-family`. It
+  the same range `713af62d..a5e80ff7` and the same two prompts (general and write pass); `same-family`
+  (`.agents/review/queue-ii-samefamily-2026-12-03.md`; triage in `reviewer-comparison.md`). Result: no
+  CRITICAL, HIGH or MEDIUM; the write pass found nothing. IN FLIGHT with the package's agent,
+  `fix/queue-ii-repairs` (worktree `qii2`): the controller is located in the room-list PREFLIGHT, before the
+  row writes anything, and handed to the add; failures before the write name the controller; one vacuous
+  assertion and a missing test. No further pass after them. It
   was the LAST queued repair: after its review's repairs the queue holds only what needs a plan or the owner
   (section 3 and the open findings of section 5).
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
