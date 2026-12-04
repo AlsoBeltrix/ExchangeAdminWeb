@@ -1041,7 +1041,8 @@ same-family arrangement is the fallback). The supervisor's spend rule, told to t
 writes to AD, Exchange, Graph or the vault; a repair of review findings is verified by the gates and its guard
 proofs, gets no further pass, and is recorded UNREVIEWED, never clean; an ops-script change is reviewed on its
 branch before it merges. Launch scripts: the session scratchpad's `codex\` folder; start two runs a few seconds
-apart (they collide on the harness's config file, (bo)).
+apart (they collide on the harness's config file, (bo)) - NEVER in the same tool call: on 2026-12-03 two
+started in the same second damaged that file and stopped the harness (see `## Blockers`).
 
 ### 8. In progress and queued
 
@@ -1137,7 +1138,9 @@ As of `ef66da3b`.
 - MERGED 2026-12-03: package II as `a5e80ff7` (Conference Rooms 2.22.15; no base version change): the
   on-premises room-list add locates one writable controller of the group's domain and uses it for its
   membership read, the add and the read-back; not made, with nothing sent, when none is located. Its ONE
-  blind review (general `qii` and the write pass `qii-writes`, range `713af62d..a5e80ff7`) is running. It
+  blind review could NOT run on the Codex harness (its settings file is damaged - `## Blockers`), so it runs
+  on the recorded fallback: two fresh Claude agents on Fable (the author was Opus), read-only and blind, on
+  the same range `713af62d..a5e80ff7` and the same two prompts (general and write pass); `same-family`. It
   was the LAST queued repair: after its review's repairs the queue holds only what needs a plan or the owner
   (section 3 and the open findings of section 5).
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
@@ -1357,6 +1360,19 @@ lines not marked otherwise were carried as they stood.
   Password Reset, `## Blockers`), 17 (True Last Logon), 20 (Comms-10k) and 24 (item 24).
 
 ## Blockers
+
+- **THE REVIEW HARNESS CANNOT RUN (since 2026-12-03, about 22:36 local) - the owner's to repair.** Its settings
+  file `C:\Users\mcoelho\.codex-commercial\config.toml` is damaged: the supervisor started two review runs in
+  the same second (against this file's own rule in section 7 to start them a few seconds apart), both rewrote
+  the file, and it now begins with a truncated copy of itself (33 whole lines and a broken 34th), followed by
+  the complete, good copy. The harness refuses to load it ("unexpected key or value" at line 34), so no Codex
+  review can run - and the owner's own use of that harness is broken too. THE SUPERVISOR'S ERROR. The repair
+  is to delete the truncated copy at the top, so the file again begins at the SECOND line that reads
+  `model = "gpt-6.2-astra"` (it sits in the middle of line 34). The supervisor tried to do exactly that (with
+  a backup first and a check that the removed part is a prefix of what stays) and was REFUSED permission to
+  change a file outside the project; it did not try another way. Nothing else was touched. Until it is
+  repaired, reviews run on the fallback of `.agents/repo-guidance.md` ("Review is blind"): a fresh Claude
+  agent on a different model from the author's, read-only, blind, recorded `same-family`.
 
 - **Cloud Password Reset (queue 10 and 11) is blocked on the owner**, and nothing works until he
   creates a dedicated Entra app registration (`User.Read.All`, `User-PasswordProfile.ReadWrite.All`
