@@ -160,7 +160,11 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.False(alert.Success);
         Assert.Equal("Discarded", alert.Details["Delivery"]);
         Assert.Equal(1, AllAdminAlerts(run));
-        Assert.Contains("FAILED", Assert.Single(run.AdminMails(ResetAlert)).Subject, StringComparison.Ordinal);
+        var mail = Assert.Single(run.AdminMails(ResetAlert));
+        Assert.Contains("FAILED", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("The password was changed and the reset failed before it was shown or sent; it is discarded.",
+            mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(written!, mail.Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -189,6 +193,8 @@ public class CloudPasswordResetUnexpectedFailureTests
         var alert = Assert.Single(run.AdminAlerts(ResetAlert));
         Assert.False(alert.Success);
         Assert.Equal("No", alert.Details["Password revealed to operator"]);
+        Assert.Equal("The password was changed and the reset failed before it was shown or sent; it is discarded.",
+            alert.Details["Result"]);
         Assert.Equal(1, AllAdminAlerts(run));
     }
 
@@ -199,7 +205,7 @@ public class CloudPasswordResetUnexpectedFailureTests
     {
         using var run = MailingRun();
         run.Email.SendCloudPasswordResetAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
-            .Returns<Task<bool>>(_ => throw new InvalidOperationException("The mail step failed."));
+            .Returns<Task<PasswordMailOutcome>>(_ => throw new InvalidOperationException("The mail step failed."));
         run.Preflight();
 
         run.Confirm();
@@ -224,6 +230,72 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.Equal("Unconfirmed", alert.Details["Delivery"]);
         Assert.Equal(1, AllAdminAlerts(run));
         Assert.Contains("NOT CONFIRMED", Assert.Single(run.AdminMails(ResetAlert)).Subject, StringComparison.Ordinal);
+        Assert.Equal("The password was changed and handed to the mail; whether the mail server accepted it could not be confirmed.",
+            alert.Details["Result"]);
+    }
+
+    [Fact]
+    public void A_mail_whose_answer_is_not_known_says_the_password_was_changed_and_its_delivery_is_not_confirmed()
+    {
+        using var run = MailingRun();
+        run.Email.SendCloudPasswordResetAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(Task.FromResult(PasswordMailOutcome.NotKnown));
+        run.Preflight();
+
+        run.Confirm();
+
+        var written = run.WrittenPassword;
+        Assert.NotNull(written);
+        Assert.Single(run.OwnerMails);
+        Assert.Null(run.RevealedPassword);
+        Assert.False(run.ResultSuccess);
+        Assert.Equal($"The password for {Upn} was changed, but whether it was delivered could not be confirmed. "
+            + "Check with the account's owner before running the reset again.", run.ResultMessage);
+        Assert.DoesNotContain(written!, run.RenderedText(), StringComparison.Ordinal);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal("Unconfirmed", Text(row, "passwordDelivery"));
+
+        var alert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.False(alert.Success);
+        Assert.Equal("Unconfirmed", alert.Details["Delivery"]);
+        Assert.Equal(1, AllAdminAlerts(run));
+        var mail = Assert.Single(run.AdminMails(ResetAlert));
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("The password was changed and handed to the mail; whether the mail server accepted it could not be confirmed.",
+            mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(written!, mail.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_mail_that_was_certainly_not_sent_still_says_it_could_not_be_delivered_and_was_discarded()
+    {
+        using var run = MailingRun();
+        run.Email.SendCloudPasswordResetAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>())
+            .Returns(Task.FromResult(PasswordMailOutcome.NotSent));
+        run.Preflight();
+
+        run.Confirm();
+
+        Assert.NotNull(run.WrittenPassword);
+        Assert.Single(run.OwnerMails);
+        Assert.Null(run.RevealedPassword);
+        Assert.False(run.ResultSuccess);
+        Assert.Equal($"The password for {Upn} was changed but could not be delivered. It has been discarded. Run the reset again.",
+            run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_DeliveryFailed", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal("SendFailed", Text(row, "passwordDelivery"));
+
+        var alert = Assert.Single(run.AdminAlerts(ResetAlert));
+        Assert.False(alert.Success);
+        Assert.Equal("SendFailed", alert.Details["Delivery"]);
+        Assert.Equal(1, AllAdminAlerts(run));
+        Assert.Contains("FAILED", Assert.Single(run.AdminMails(ResetAlert)).Subject, StringComparison.Ordinal);
     }
 
     // ----- after the password was shown, or the mail server accepted it -----
@@ -289,6 +361,30 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.True(Assert.Single(run.AdminAlerts(ResetAlert)).Success);
         Assert.Equal(1, AllAdminAlerts(run));
         Assert.False(Field<bool>(run.Page, "isBusy"));
+    }
+
+    [Fact]
+    public void A_failure_after_the_mailed_reset_was_recorded_and_alerted_writes_neither_again()
+    {
+        // The line logged once the success row and alert are made fails: the handler's catch answers by the success, and
+        // the row and the alert already made stay the only ones.
+        using var run = MailingRun();
+        run.Preflight();
+        FailToLog(run, line => line.Contains("mailed to its owner", StringComparison.Ordinal));
+
+        run.Confirm();
+
+        Assert.Single(run.OwnerMails);
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.Equal($"The password for {Upn} was reset and emailed to {Owner}.", run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("Sent", Text(row, "passwordDelivery"));
+
+        Assert.True(Assert.Single(run.AdminAlerts(ResetAlert)).Success);
+        Assert.Equal(1, AllAdminAlerts(run));
     }
 
     /// <summary>A logger that fails on the lines it is told to, as a logging provider that fails does.</summary>

@@ -108,7 +108,7 @@ public class CloudPasswordResetEmailTests
         // this caller has already changed the password by the time it asks.
         var method = typeof(EmailService).GetMethod(nameof(EmailService.SendCloudPasswordResetAsync));
 
-        Assert.Equal(typeof(Task<bool>), method!.ReturnType);
+        Assert.Equal(typeof(Task<PasswordMailOutcome>), method!.ReturnType);
     }
 
     [Fact]
@@ -154,6 +154,27 @@ public class EmailSendHandoffTests
         // The disconnect must sit inside a try that starts after the send.
         var betweenSendAndDisconnect = afterSend[..disconnectIndex];
         Assert.Contains("try", betweenSendAndDisconnect);
+    }
+
+    [Fact]
+    public void A_dispose_failure_after_a_successful_send_is_absorbed()
+    {
+        // The client is created by the send itself, so no test can make its Dispose throw: the shape is what is held.
+        // Disposed in a finally, and a failure of it absorbed once the server has accepted the message.
+        var source = Source();
+
+        var send = source.IndexOf("await client.SendAsync(message);", StringComparison.Ordinal);
+        Assert.True(send > 0, "SendAsync call not found - this guard is pinned to the wrong method.");
+
+        var afterSend = source[send..];
+        var accepted = afterSend.IndexOf("accepted = true;", StringComparison.Ordinal);
+        var dispose = afterSend.IndexOf("client.Dispose();", StringComparison.Ordinal);
+        Assert.True(accepted > 0 && dispose > accepted, "The client must be disposed after the acceptance is noted.");
+        Assert.DoesNotContain("using var client", source[..send], StringComparison.Ordinal);
+
+        var tail = afterSend[dispose..];
+        Assert.Contains("finally", afterSend[accepted..dispose], StringComparison.Ordinal);
+        Assert.Contains("catch (Exception ex) when (accepted)", tail[..Math.Min(200, tail.Length)], StringComparison.Ordinal);
     }
 
     [Fact]

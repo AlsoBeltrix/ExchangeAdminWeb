@@ -142,6 +142,7 @@
                         <th class="text-end">Opens</th>
                         <th class="text-end">Actions</th>
                         <th class="text-end">Failed</th>
+                        <th class="text-end" title="Actions filed Undetermined - a change whose outcome could not be confirmed, or an eligibility check that reached no verdict - counted in Actions but not in Failed.">Not confirmed</th>
                         <th class="text-end">Sessions</th>
                         <th class="text-end">Actions per open</th>
                     </tr>
@@ -160,6 +161,7 @@
                             <td class="text-end">@row.Opens</td>
                             <td class="text-end">@row.Actions</td>
                             <td class="text-end @(row.Failed > 0 ? "text-danger" : "")">@row.Failed</td>
+                            <td class="text-end">@row.NotConfirmed</td>
                             <td class="text-end">@row.Sessions</td>
                             <td class="text-end">@row.ActionsPerOpen.ToString("0.00")</td>
                         </tr>
@@ -1620,7 +1622,8 @@
         int Opens,
         int Actions,
         int Failed,
-        int Sessions)
+        int Sessions,
+        int NotConfirmed = 0)
     {
         /// <summary>Actions per open; zero opens means zero rather than a division by zero.</summary>
         public double ActionsPerOpen => Opens == 0 ? 0d : Actions / (double)Opens;
@@ -1748,7 +1751,8 @@
                 used?.Opens ?? 0,
                 used?.Actions ?? 0,
                 used?.FailedActions ?? 0,
-                used?.DistinctSessions ?? 0));
+                used?.DistinctSessions ?? 0,
+                used?.NotConfirmedActions ?? 0));
         }
 
         foreach (var leftover in byKey.Values.OrderBy(r => r.Module, StringComparer.OrdinalIgnoreCase))
@@ -1759,7 +1763,8 @@
                 leftover.Opens,
                 leftover.Actions,
                 leftover.FailedActions,
-                leftover.DistinctSessions));
+                leftover.DistinctSessions,
+                leftover.NotConfirmedActions));
         }
 
         return rows;

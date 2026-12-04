@@ -216,6 +216,28 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
         Assert.False(notice.Details.ContainsKey("Not confirmed"));
     }
 
+    // An undo whose reversal could not be confirmed is filed Undetermined, and its trace operation completes so: the Event
+    // Log with diagnostics on shows the undo's completion as Undetermined, not as Failed.
+    [Fact]
+    public async Task AnUndoNotConfirmed_CompletesItsTraceOperationUndetermined()
+    {
+        var alex = _h.Ad.AddAlex(title: "Lead Analyst");
+        _h.Ad.SetAppliesThenFails = "The operation has timed out";
+        _h.Ad.ReadBackFailure = "The server is not operational";
+        var undo = _h.CreateUndoService();
+
+        var result = await undo.ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0005", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+        Assert.False(result.Success);
+        var row = Assert.Single(_h.AuditEvents(), e => e.GetProperty("action").GetString() == "ADAttributeEditor_Undo");
+        Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        var completion = Assert.Single(_h.TraceEvents(), e => e.GetProperty("eventType").GetString() == "operation.complete"
+            && e.GetProperty("operationId").GetString() == row.GetProperty("operationId").GetString());
+        Assert.Equal("Undetermined", completion.GetProperty("result").GetString());
+    }
+
     [Fact]
     public async Task AnUnsendableNotice_DoesNotFailTheSave()
     {

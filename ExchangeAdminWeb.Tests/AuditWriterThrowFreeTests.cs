@@ -138,13 +138,13 @@ public sealed class AuditWriterThrowFreeTests : IDisposable
     public void TheTripwire_CoversTheMethodsThatExistToday()
     {
         // So the theory above cannot pass by finding nothing: the thirteen audit methods, the three trace ones and
-        // the scope's two, each with a parameter the argument builder knows.
+        // the scope's four, each with a parameter the argument builder knows.
         var keys = Writers().Select(Key).ToList();
 
         Assert.Equal(13, keys.Count(k => k.StartsWith("AuditService.", StringComparison.Ordinal)));
         Assert.Equal(["BeginOperation", "BeginRootOperation", "Step"],
             Writers().Where(m => m.DeclaringType == typeof(OperationTraceService)).Select(m => m.Name).Order());
-        Assert.Equal(["Complete", "Dispose"],
+        Assert.Equal(["Complete", "Complete", "CompleteCancelled", "Dispose"],
             Writers().Where(m => m.DeclaringType == typeof(OperationTraceService.OperationScope)).Select(m => m.Name).Order());
         Assert.All(Writers().SelectMany(m => m.GetParameters()), p => Argument(p));
         // Sixteen: the connection-pool drain's record takes a refusal's fields too.
@@ -609,7 +609,7 @@ public sealed class AuditWriterThrowFreeTests : IDisposable
         if (type == typeof(List<AttributeChange>))
             return new List<AttributeChange> { new("title", "Job Title", "Analyst", "Lead Analyst") };
         // aud-a73: the permission rows' explicit result - the one value they are given besides their bool.
-        if (type == typeof(AuditResult?))
+        if (type == typeof(AuditResult?) || type == typeof(AuditResult))
             return AuditResult.Undetermined;
 
         throw new InvalidOperationException(

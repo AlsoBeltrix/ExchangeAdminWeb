@@ -938,7 +938,10 @@ Global admins see all module config links; module admins see only their delegate
 A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 
 - Browse audit events by date (one file per rotation period).
-- Filter by category, user, IP address, and result (Success/Failed).
+- Filter by category, user, IP address, and result (Success, Failed, Ineligible, Undetermined, Cancelled).
+- With "Show diagnostics" on, an operation's trace rows are shown beside its audit row. The trace's `Complete` row says
+  the result the audit row was filed under: an operation filed `Undetermined` reads `Undetermined` in the same yellow
+  badge, never a red `Failed`, and a cancel reads `Cancelled`.
 - Displays full event detail in an expandable JSON view.
 - Download CSV includes a `Ticket` column carrying the stored audit/trace ticket field.
 - A line in a log file that cannot be parsed is not shown, and the page says how many such lines
@@ -946,12 +949,17 @@ A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 
 **Usage telemetry.** An "Events | Usage" toggle above the filters switches the page to an
 anonymous usage view: per module, how many times it was opened, how many audited actions ran,
-how many failed and how many visits touched it (every module is listed, so a module nobody
-opens shows zeros); per theme, how many visits ended on it; and a one-line visit summary. The
+how many failed, how many were not confirmed and how many visits touched it (every module is listed, so a module nobody
+opens shows zeros); per theme, how many visits ended on it; and a one-line visit summary. An action whose audit record
+is filed `Undetermined` - a change whose outcome could not be confirmed, or a Migration eligibility check that reached
+no verdict, where nothing was sent - is counted under "Not confirmed", not under "Failed". Such actions recorded by a
+build from before that column were stored as failed and stay under "Failed" until they are deleted at 90 days. It is
+stored with no success flag, so a build from before that column counts it as an action and not as failed. Every other
+result but `Success` (`Failed`, `Cancelled`, `Ineligible`) is counted failed. The
 rows behind it come from `config/exchangeadmin-usage.db`, a separate database that is never
 promoted between instances and is not part of the config backup. What is recorded: a throwaway
 per-visit id, a timestamp, the route or module opened, the audit category and action name of a
-completed action with its success flag, and the selected theme id. What is NOT recorded: the
+completed action with its success flag (none when its outcome could not be confirmed), and the selected theme id. What is NOT recorded: the
 user, the IP address, the target of the action, the ticket number, or any operator-typed text.
 Rows older than 90 days are deleted at startup. Turn it off with the "Record anonymous usage"
 setting on the Event Log module in Admin Settings; the Home page notice announcing collection
@@ -991,20 +999,26 @@ tactical account; resetting a Global Administrator is the module's normal operat
 - **Force password change at next sign-in is checked by default** - the password travels by email,
   so forcing a change makes it a one-time handover. Clearable per reset for an account whose
   sign-in path cannot service a change prompt.
-- A send failure after the write discards the password rather than showing it, logs at Critical
-  and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one. A mail
-  the mail server accepted is reported sent whatever fails after the acceptance (a closing
-  connection, a log line).
+- The password mail has three answers. Accepted by the mail server: the reset is done, whatever
+  fails after the acceptance (a closing connection, the mail client's disposal, a log line).
+  Certainly not sent - nothing was transmitted (the connection or the sign-in failed) or the
+  server refused it with a failure status: the password is discarded rather than shown, logged at Critical and audited
+  `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: SendFailed`; running the reset
+  again issues a new one. Transmitted with no definite answer (a dropped connection, a time-out):
+  the owner may have it, so it is the `Unconfirmed` end below, never "discarded".
 - A reset that fails unexpectedly is answered by how far it got. Before the password was changed:
   "The reset failed", audited `CloudPasswordReset_Execute` with `passwordDelivery: NotAttempted`,
   no alert. Changed but neither shown nor handed to the mail: the password "was changed but could
   not be shown" (or "delivered"), "discarded", "Run the reset again" - audited
   `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: Discarded`, alert FAILED. Handed to
-  the mail with no answer: the password "was changed, but whether it was delivered could not be
+  the mail with no definite answer from the mail server, or a failure in the mail step: the
+  password "was changed, but whether it was delivered could not be
   confirmed. Check with the account's owner before running the reset again" - audited
   `CloudPasswordReset_Execute`, filed Undetermined, `passwordDelivery: Unconfirmed`, alert NOT
   CONFIRMED. Shown, or accepted by the mail server: the success stands, with its one row and one
-  alert. `Discarded` and `Unconfirmed` are the two values this adds to `passwordDelivery`.
+  alert. The `Discarded` and `Unconfirmed` alerts say in their Result row that the password was
+  changed, and what became of it. `Discarded` and `Unconfirmed` are the two values this adds to
+  `passwordDelivery`.
 - A password to be shown on screen is shown only to the account that asked for it: once Entra has
   accepted the write, the reset and reveal permissions are asked once more, held to the account of
   the reset's first ask. A changed account, a revoked session or a withdrawn reveal permission
@@ -3395,7 +3409,15 @@ that failed - are not refusals and carry none of these; their `error` says why.
 **Operation trace records:** Each audit transaction writes structured trace events with the same `operationId`:
 - `operation.start` — transaction accepted by the logging pipeline
 - `operation.step` — significant step such as `AuditWritten`, plus shared backend steps where available
-- `operation.complete` — final transaction result and elapsed duration
+- `operation.complete` — final transaction result and elapsed duration. For the operation an audit row opens, `result`
+  is that row's: `Success`, `Failed`, `Undetermined`, `Cancelled` or `Ineligible` (any other value reads `Failed`). An
+  operation whose audit row is `Undetermined` completes `Undetermined`, never `Failed` - so does one a module opens
+  itself (a Blocked Senders unblock; a Licensing Updates run whose only unfinished rows are not confirmed; an AD Attribute Editor undo not confirmed; an Emergency Disable or Sign out again whose only open steps are not
+  confirmed; a Conference Rooms Room Finder or Room Type apply, on the page or as a bulk job row, filed `Undetermined`)
+  - and a SIEM search for failed operations does not count a change that may
+  have landed. An operator's cancel filed `Cancelled` completes `Cancelled`, a module's own operation included (a
+  Blocked Senders unblock, a Conference Rooms Room Finder apply or bulk job row). A standalone backend step completes
+  `Failed`, `Undetermined` (a step that ended not confirmed), `Cancelled` or `Success`.
 
 Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`, `module`, `action`, `stage`, `backend`, `command`, `target`, `ticket`, `result`, `durationMs`, `details`, and `errorType`. Raw exception messages are not written to trace records. Secret-like detail keys (`password`, `secret`, `token`, `apiKey`, `clientSecret`) are masked as `***`. Shared backend services also emit standalone operation trace records when no operation scope is active, so vault and EXO connection failures are still visible in the trace stream. Disable trace records with `OperationTrace:Enabled = false` if needed; audit records remain active.
 
