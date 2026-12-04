@@ -665,6 +665,24 @@ two lines (sent, then failed); it changes those nine pages and adds one shared p
 version and those modules' versions go up. The alternative: leave the pages as they are, a known limit.
 Not answered.
 
+ITEM 8, ADDED 2026-12-04 (from package LL's report; to be put to him after item 7, whole, in these words - a
+defect with a recommendation, not a choice about wording): Conference Rooms - an empty mail tip box that was
+never saved. The settings page shows the two mail tip boxes (Restricted, Executive) empty both when the
+setting was saved blank and when it was never saved; they look the same. Saved blank, rooms of that type get
+no mail tip. Never saved, they get a text written in the code that the page does not show: "Only exec admins
+may book this room." for Executive, "This is a restricted room. Email <contact address> for assistance with
+booking this room." for Restricted. And the page cannot store a blank in a never-saved box (it saves only
+what changed, and empty-to-empty is no change): an administrator can switch the hidden text off only by
+saving some text and then clearing it. Choices: (A) recommended - remove the hidden texts, so an empty box
+always means no mail tip, which is what the page shows and what the corrected help says; what changes is
+only where one of the two settings has never been saved - rooms of that type set up or re-applied from then
+on get no mail tip; where the boxes hold text nothing changes. (B) keep the hidden texts and show them: a
+never-saved box shows the text rooms will get, so the administrator sees it and can clear it - a change to
+the shared settings page. (C) leave it and say both cases in the help - an administrator still cannot tell
+which case a box is in. Where it lives: `Services/ConferenceRoomService.cs` (`RestrictedMailTip`,
+`ExecMailTip`), `Components/Pages/ModuleConfig.razor` (the save of changed keys), branch
+`fix/queue-ll-cr-mailtip-help`.
+
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
 - Prod left stopped after a promotion whose rollback cannot be confirmed (asked 2026-11-16, P0). ANSWERED by
@@ -1007,6 +1025,13 @@ Out of Office:
 - No cloud read-back yet (needs a dev check of what Exchange Online returns for schedule times; slice 5).
 - The lost-answer-then-refused-retry branch has no executed test ((br)).
 
+Conference Rooms (package LL's report, 2026-12-04; not started):
+- A blank contact address setting (`RestrictedContactEmail`, `ExecContactEmail`, `ADGTContactEmail`) produces a
+  mail tip or a booking response with an empty address ("Email  for assistance with booking this room.");
+  nothing refuses the apply. A required GROUP that is not set fails the apply closed; these do not.
+- `docs/mockups/q1-tabbed.html` still shows the placeholder "built-in default" for the two mail tip settings (a
+  mockup, not shipped).
+
 Cloud Password Reset:
 - Its two known defects ("not attempted" after the password was changed; "not delivered" for a mail that was
   accepted) are IN FLIGHT as package JJ (owner decision 3 answered "A", 2026-12-04; section 8).
@@ -1125,6 +1150,16 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL HANDED BACK (2026-12-04; branch `fix/queue-ll-cr-mailtip-help`, worktree `qll`, tip `0dfa50fa`
+  with master `4c664ed0` merged; agent-run gates pass, xUnit 13967 = 13965 + 2; Conference Rooms 2.22.17) -
+  NOT MERGED, HELD FOR OWNER ITEM 8.** It corrected the two helps ("... leave it blank and those rooms get no
+  mail tip") and REPORTED what makes them still untrue: a mail tip box that was NEVER SAVED looks exactly like
+  one saved blank (an empty box), yet rooms of that type get the text written in the service; and the settings
+  page cannot store a blank in a never-saved box (it saves only changed keys, and empty-to-empty is no
+  change) - a blank can only be stored by saving some text and clearing it again. That is behaviour an
+  administrator would not expect, so by the owner's rule of 2026-12-04 it goes to him as a defect with a
+  recommendation (section 3, item 8, after item 7). The branch is finished by the same agent when he answers.
+  Also reported, recorded in section 5: a blank contact address setting produces text with an empty address.
 - **THE RELOAD-REQUIRED PLAN IS MERGED `6bf2b748` (2026-12-04; its review's nine findings repaired by the planner
   at `d2ace908` - UNREVIEWED; planner 444K tokens for the repair round).** SLICE 3b IS BEING BUILT: one Opus
   agent, `feat/session-check-3b-reload-required` (worktree `sc3b`, `brief-sc3b.md`); its one blind review
