@@ -570,7 +570,7 @@ public class AuditService
             var result = GetString(evt, "result");
             var operationSucceeded = IsSuccessfulAuditResult(result);
             var operationMessage = operationSucceeded ? null : NotSucceededMessage(result);
-            implicitScope?.Complete(operationSucceeded, operationMessage);
+            implicitScope?.CompleteAsAudited(result, operationMessage);
         }
         finally
         {

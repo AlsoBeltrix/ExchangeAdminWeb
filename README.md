@@ -938,7 +938,10 @@ Global admins see all module config links; module admins see only their delegate
 A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 
 - Browse audit events by date (one file per rotation period).
-- Filter by category, user, IP address, and result (Success/Failed).
+- Filter by category, user, IP address, and result (Success, Failed, Ineligible, Undetermined, Cancelled).
+- With "Show diagnostics" on, an operation's trace rows are shown beside its audit row. The trace's `Complete` row says
+  the result the audit row was filed under: a change whose outcome could not be confirmed reads `Undetermined` in the
+  same yellow badge, never a red `Failed`.
 - Displays full event detail in an expandable JSON view.
 - Download CSV includes a `Ticket` column carrying the stored audit/trace ticket field.
 - A line in a log file that cannot be parsed is not shown, and the page says how many such lines
@@ -3383,7 +3386,11 @@ that failed - are not refusals and carry none of these; their `error` says why.
 **Operation trace records:** Each audit transaction writes structured trace events with the same `operationId`:
 - `operation.start` — transaction accepted by the logging pipeline
 - `operation.step` — significant step such as `AuditWritten`, plus shared backend steps where available
-- `operation.complete` — final transaction result and elapsed duration
+- `operation.complete` — final transaction result and elapsed duration. For the operation an audit row opens, `result`
+  is that row's: `Success`, `Failed`, `Undetermined`, `Cancelled` or `Ineligible` (any other value reads `Failed`). An
+  operation whose audit row is `Undetermined` completes `Undetermined`, never `Failed`, so a SIEM search for failed
+  operations does not count a change that may have landed. A standalone backend step completes `Failed`,
+  `Undetermined` (a step that ended not confirmed) or `Success`.
 
 Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`, `module`, `action`, `stage`, `backend`, `command`, `target`, `ticket`, `result`, `durationMs`, `details`, and `errorType`. Raw exception messages are not written to trace records. Secret-like detail keys (`password`, `secret`, `token`, `apiKey`, `clientSecret`) are masked as `***`. Shared backend services also emit standalone operation trace records when no operation scope is active, so vault and EXO connection failures are still visible in the trace stream. Disable trace records with `OperationTrace:Enabled = false` if needed; audit records remain active.
 
