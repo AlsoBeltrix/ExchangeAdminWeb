@@ -76,8 +76,10 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
         var notice = Assert.Single(_h.Notices);
         Assert.Equal("ADAttributeEditor_Update", notice.Action);
         Assert.False(notice.Success);
-        Assert.Equal("Insufficient access rights to perform the operation", notice.Details["Error"]);
-        Assert.Equal("Insufficient access rights to perform the operation", notice.Error);
+        // The directory's refusal leads, followed by what the read-back on the same controller found.
+        Assert.StartsWith("Insufficient access rights to perform the operation", notice.Details["Error"], StringComparison.Ordinal);
+        Assert.Equal(result.Error, notice.Details["Error"]);
+        Assert.Equal(result.Error, notice.Error);
     }
 
     [Fact]
@@ -161,8 +163,9 @@ public sealed class ADAttributeEditorNotificationTests : IDisposable
         var notice = Assert.Single(_h.Notices);
         Assert.Equal("ADAttributeEditor_Undo", notice.Action);
         Assert.False(notice.Success);
-        Assert.Equal("Insufficient access rights to perform the operation", notice.Details["Error"]);
-        Assert.Equal("Insufficient access rights to perform the operation", notice.Error);
+        // The directory's refusal leads, followed by what the read-back on the same controller found.
+        Assert.StartsWith("Insufficient access rights to perform the operation", notice.Details["Error"], StringComparison.Ordinal);
+        Assert.StartsWith("Insufficient access rights to perform the operation", notice.Error, StringComparison.Ordinal);
         Assert.Equal("op-forward-1", notice.Details["Original operation"]);
     }
 

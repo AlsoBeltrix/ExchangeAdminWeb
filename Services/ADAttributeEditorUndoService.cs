@@ -348,7 +348,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
                         ? throw new InvalidOperationException("Whether the AD Attribute Editor module is enabled could not be read.")
                         : enabledNow ? null : new WriteRefusal(ModuleDisabled, "ModuleEnablement"))),
                 maxLevel,
-                reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
+                reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId),
+                // The values the change being undone left, checked again on the controller the reversal is written to:
+                // the look-up above may have been answered by another.
+                expectedValues: changedAttributes.Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(
+                    attr => attr, attr => GetString(auditEvent, $"new_{attr}"), StringComparer.OrdinalIgnoreCase));
 
             if (!saveResult.Success)
             {
@@ -359,7 +363,9 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 // The servicer note is the save's: of the ask that let a write go that then failed, and none for a
                 // save that was refused or ended before it wrote.
                 LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error,
-                    saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal);
+                    saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal,
+                    refusedAt: saveResult.RecheckRefusal is null ? saveResult.RefusedAt : null,
+                    filedAs: saveResult.OutcomeUnknown ? AuditResult.Undetermined : null);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
@@ -513,7 +519,9 @@ public class ADAttributeEditorUndoService : IUndoableModule
         // Set only for a refusal before the save (aud-a28d): nothing reached the directory.
         string? refusedAt = null,
         // Set only for a save refused at its authorization re-check: nothing reached the directory either.
-        WriteRefusal? recheckRefusal = null)
+        WriteRefusal? recheckRefusal = null,
+        // Set for a reversal that was sent and whose outcome is not known.
+        AuditResult? filedAs = null)
     {
         var extra = new Dictionary<string, object?>
         {
@@ -550,7 +558,8 @@ public class ADAttributeEditorUndoService : IUndoableModule
             success: success,
             ticketNumber: ticket,
             errorDetail: errorDetail,
-            extra: extra);
+            extra: extra,
+            filedAs: filedAs);
     }
     /// <summary>
     /// Audit finding A9. The audit event names its target by UPN, and a UPN can be reassigned

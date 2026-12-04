@@ -79,7 +79,7 @@ internal sealed class AttributeEditorHarness : IDisposable
         Email = Substitute.For<EmailService>(Config, NullLogger<EmailService>.Instance);
         Email.SendAdminNotificationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
-                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>())
+                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>())
             .Returns(call =>
             {
                 lock (_notices)
@@ -88,7 +88,7 @@ internal sealed class AttributeEditorHarness : IDisposable
                         call.ArgAt<string>(0), call.ArgAt<string>(1), call.ArgAt<string>(2), call.ArgAt<bool>(3),
                         call.ArgAt<string>(4),
                         new Dictionary<string, string>(call.ArgAt<IReadOnlyDictionary<string, string>>(5)),
-                        call.ArgAt<string?>(6)));
+                        call.ArgAt<string?>(6), call.ArgAt<bool>(7)));
                 }
 
                 return FailSends
@@ -152,7 +152,7 @@ internal sealed class AttributeEditorHarness : IDisposable
 
     public sealed record Notice(
         string PerformedBy, string Ip, string Action, bool Success, string Ticket,
-        IReadOnlyDictionary<string, string> Details, string? Error);
+        IReadOnlyDictionary<string, string> Details, string? Error, bool OutcomeUnknown = false);
 
     /// <summary>An authenticated operator holding <paramref name="groupSids"/> (default: the module's access group).</summary>
     public static ClaimsPrincipal Operator(params string[] groupSids)
@@ -504,9 +504,16 @@ internal sealed class AttributeEditorHarness : IDisposable
             if (logLevel != LogLevel.Warning)
                 return;
 
+            var line = formatter(state, exception);
+            if (ThrowsOn is { } throwsOn && line.Contains(throwsOn, StringComparison.Ordinal))
+                throw new InvalidOperationException("the logging provider failed");
+
             lock (_warnings)
-                _warnings.Add(formatter(state, exception));
+                _warnings.Add(line);
         }
+
+        /// <summary>When set, a warning whose text holds this throws from the logger, as a failing provider does.</summary>
+        public string? ThrowsOn { get; set; }
     }
 
     private sealed class NoNetwork : HttpMessageHandler
@@ -569,6 +576,27 @@ internal sealed class LocalAd
     /// the stream despite SilentlyContinue, as a nested command's error is, and nothing returned).
     /// </summary>
     public Dictionary<string, string> FailingBases { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// When set, a Get-ADUser by identity before any write writes this message as an error record without throwing,
+    /// and still answers - with <see cref="PreWriteReadDrops"/> left out of its row: a partial answer beside an error.
+    /// </summary>
+    public string? PreWriteReadError { get; set; }
+
+    /// <summary>
+    /// The values a Get-ADUser by identity to a named -Server answers with before any write, in place of what the account
+    /// holds: a controller the lookup (sent to no server) did not reach, holding what it holds.
+    /// </summary>
+    public Dictionary<string, string?> PinnedReadHolds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The attributes a Get-ADUser by identity before any write leaves out of its row.</summary>
+    public HashSet<string> PreWriteReadDrops { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many times a Get-ADUser by identity before any write emits the object it found (0: none, without an error).</summary>
+    public int PreWriteReadCopies { get; set; } = 1;
+
+    /// <summary>When set, Set-ADUser applies the change and then fails with this message as a terminating error: a reply lost.</summary>
+    public string? SetAppliesThenFails { get; set; }
 
     /// <summary>When set, Set-ADUser fails with this message as a terminating error.</summary>
     public string? SetFailure { get; set; }
@@ -668,6 +696,15 @@ internal sealed class LocalAd
         host is not null && ReadOnlyDcs.Contains(host)
             ? ["1.2.840.113556.1.4.800", "1.2.840.113556.1.4.1920"]
             : ["1.2.840.113556.1.4.800"];
+
+    /// <summary>When set, Get-ADRootDSE writes this message as an error record without throwing, and answers nothing.</summary>
+    public string? RootDseReportsError { get; set; }
+
+    /// <summary>When true, Get-ADRootDSE answers nothing, and reports nothing.</summary>
+    public bool RootDseAnswersNothing { get; set; }
+
+    /// <summary>When set, the schema read writes this message as an error record without throwing, and answers nothing.</summary>
+    public string? SchemaReportsError { get; set; }
 
     /// <summary>Sweep-f item 27. When set, Get-ADRootDSE fails with this message as a terminating error.</summary>
     public string? RootDseFailure { get; set; }
@@ -929,6 +966,15 @@ internal sealed class LocalAd
                     [System.InvalidOperationException]::new("Cannot find an object with identity: '$Identity'"),
                     'ObjectNotFound', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Identity))
             }
+            if ($Identity -and -not $global:AttributeWriteSent) {
+                foreach ($row in $found) { foreach ($name in $directory.PreWriteReadDrops) { $row.PSObject.Properties.Remove($name) } }
+                if ($Server) {
+                    foreach ($row in $found) { foreach ($held in $directory.PinnedReadHolds.GetEnumerator()) { $row | Add-Member -NotePropertyName $held.Key -NotePropertyValue $held.Value -Force } }
+                }
+                if ($directory.PreWriteReadError) { Write-Error -Message $directory.PreWriteReadError -ErrorAction Continue }
+                for ($copy = 0; $copy -lt $directory.PreWriteReadCopies; $copy++) { $found }
+                return
+            }
             $found
             """));
 
@@ -942,6 +988,8 @@ internal sealed class LocalAd
                     [System.InvalidOperationException]::new($directory.RootDseFailure),
                     'RootDseUnavailable', [System.Management.Automation.ErrorCategory]::ResourceUnavailable, $Server))
             }
+            if ($directory.RootDseReportsError) { Write-Error -Message $directory.RootDseReportsError -ErrorAction Continue; return }
+            if ($directory.RootDseAnswersNothing) { return }
             $rootHost = $directory.RootDseHost.Invoke([string]$Server)
             [pscustomobject]@{ dnsHostName = $rootHost; schemaNamingContext = $directory.SchemaContext; supportedCapabilities = $directory.CapabilitiesOf($rootHost) }
             """));
@@ -970,6 +1018,7 @@ internal sealed class LocalAd
                     [System.InvalidOperationException]::new($directory.SchemaFailure),
                     'SchemaUnavailable', [System.Management.Automation.ErrorCategory]::ReadError, $SearchBase))
             }
+            if ($directory.SchemaReportsError) { Write-Error -Message $directory.SchemaReportsError -ErrorAction Continue; return }
             $directory.FindSchema([string]$SearchBase, [string]$LDAPFilter, [string]$Server)
             """));
 
@@ -992,6 +1041,11 @@ internal sealed class LocalAd
                 $PSCmdlet.ThrowTerminatingError($refusal)
             }
             $directory.RecordSet([string]$Identity, $Replace, $Clear, [string]$Server)
+            if ($directory.SetAppliesThenFails) {
+                $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                    [System.TimeoutException]::new($directory.SetAppliesThenFails),
+                    'ReplyLost', [System.Management.Automation.ErrorCategory]::OperationTimeout, $Identity))
+            }
             if ($directory.SetReportsErrorWithoutThrowing) {
                 Write-Error -Message $directory.SetReportsErrorWithoutThrowing -ErrorAction Continue
             }

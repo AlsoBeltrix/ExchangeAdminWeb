@@ -43,13 +43,26 @@ public sealed record AttributeLegendEntry(string Description, string? Note = nul
 /// ask that let its write go - whatever became of the write - or, where it found nothing to change, of its first
 /// check. Null for an account that is not protected, and for a save that was refused or ended before it wrote.
 /// </param>
+/// <param name="RefusedAt">
+/// The step a save was refused at on the directory side before anything was sent - no controller to pin, or no usable
+/// re-read on it - for a caller that records the refusal again (the undo); null otherwise.
+/// </param>
+/// <param name="OutcomeUnknown">
+/// The write was sent, reported an error, and could not be read back: whether it landed is not known.
+/// </param>
+/// <param name="ConfirmedAfterError">
+/// For a save that succeeded although its write reported an error: the sentence saying the read-back confirmed it.
+/// </param>
 public sealed record AttributeSaveResult(
     bool Success,
     string? Error,
     List<AttributeChange>? AppliedChanges,
     WriteRefusal? RecheckRefusal = null,
     string? ServicedNote = null,
-    IReadOnlyList<string>? ConfirmedNames = null)
+    IReadOnlyList<string>? ConfirmedNames = null,
+    string? RefusedAt = null,
+    bool OutcomeUnknown = false,
+    string? ConfirmedAfterError = null)
 {
     /// <summary>The save was refused by the authorization re-check asked immediately before the write.</summary>
     public bool ReauthorizationRefused => RecheckRefusal is not null;
@@ -1102,10 +1115,13 @@ public class ADAttributeEditorService
         WritePermission? permission,
         int? maxLevel = null,
         // Set by the undo path only, so the notice reads as a reversal rather than another update.
-        AttributeEditReversal? reversal = null)
+        AttributeEditReversal? reversal = null,
+        // Set by the undo path: the value each attribute must still hold, on the controller the save is pinned to, for
+        // the save to go on - the values the change being undone left. Null: no such check.
+        IReadOnlyDictionary<string, string?>? expectedValues = null)
     {
         var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, permission, maxLevel,
-            isReversal: reversal is not null);
+            isReversal: reversal is not null, expectedValues);
         if (result.RecheckRefusal is not { } refusal || IsTheSavesOwn(refusal))
             await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
         return result;
@@ -1206,7 +1222,8 @@ public class ADAttributeEditorService
         System.Security.Claims.ClaimsPrincipal? actingUser,
         WritePermission? permission,
         int? maxLevel,
-        bool isReversal)
+        bool isReversal,
+        IReadOnlyDictionary<string, string?>? expectedValues)
     {
         var allowlist = GetAllowlist();
         if (allowlist == null)
@@ -1309,7 +1326,7 @@ public class ADAttributeEditorService
             // them the operator's authorization is asked once more - after everything that takes time or can change
             // the outcome, as the last thing awaited before the write is sent.
             var (ended, prepared) = await Task.Run(() =>
-                PrepareSave(target, proposedValues, creds.Value, allowlist, performedBy, ip, ticket, servicedNote));
+                PrepareSave(target, proposedValues, creds.Value, allowlist, performedBy, ip, ticket, servicedNote, expectedValues));
             if (prepared is null)
                 return ended ?? throw new InvalidOperationException("The save's preparation ended with neither a result nor a write to make.");
 
@@ -1585,7 +1602,8 @@ public class ADAttributeEditorService
         string performedBy,
         string ip,
         string ticket,
-        string? servicedNote)
+        string? servicedNote,
+        IReadOnlyDictionary<string, string?>? expectedValues)
     {
         // The re-read before the write, the write, the schema read and the read-back all go to one writable domain
         // controller of the account's own domain, located for this save (PinDomainController), so each is answered by
@@ -1594,6 +1612,7 @@ public class ADAttributeEditorService
         string? server = null;
         string? schemaContext = null;
         string? notPinned = null;
+        string? reReadError = null;
 
         // Closed on every way out of this half but the last, which hands it on to the write half.
         using var session = new SaveSession(CreateDirectoryRunspace());
@@ -1627,7 +1646,12 @@ public class ADAttributeEditorService
                   .AddParameter("ErrorAction", "Stop")
                   .AddParameter("Server", server);
                 reReadResult = ps.Invoke();
+                // A read that reported an error has proved nothing about what the account holds, whatever row came
+                // with it: a value it left out would read as empty.
+                if (ps.HadErrors)
+                    reReadError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Get-ADUser reported an error";
                 ps.Commands.Clear();
+                ps.Streams.Error.Clear();
             }
         }
         catch (Exception ex)
@@ -1641,14 +1665,18 @@ public class ADAttributeEditorService
         {
             var refused = notPinned ?? NoWritableController(null);
             LogRefusal(target, performedBy, ip, ticket, ControllerLocationStep, refused);
-            return Ended(new(false, refused, null));
+            return Ended(new(false, refused, null, RefusedAt: ControllerLocationStep));
         }
 
-        if (reReadResult.Count == 0)
+        // Exactly one object, read without an error, decides what the write changes; anything else ends the save here.
+        var unusable = reReadError
+            ?? (reReadResult.Count == 1 && reReadResult[0] is not null ? null
+                : reReadResult.Count == 0 ? "no object answered" : $"{reReadResult.Count} objects answered");
+        if (unusable is not null)
         {
-            const string notFoundMsg = "Target object no longer exists or could not be re-read.";
-            LogAudit(target, [], performedBy, ip, ticket, false, notFoundMsg);
-            return Ended(new(false, notFoundMsg, null));
+            var notRead = ReReadUnusable(server, unusable);
+            LogRefusal(target, performedBy, ip, ticket, ReReadStep, notRead);
+            return Ended(new(false, notRead, null, RefusedAt: ReReadStep));
         }
 
         var reReadUser = reReadResult[0];
@@ -1687,6 +1715,15 @@ public class ADAttributeEditorService
         {
             LogAudit(target, [], performedBy, ip, ticket, false, notSingleText);
             return Ended(new(false, notSingleText, null));
+        }
+
+        // Every value the caller expects, read on the controller the write goes to, before anything is decided from it:
+        // one read anywhere else could be a controller the change being undone has not reached, or one that has
+        // since taken a newer value.
+        if (NotAsExpected(reReadUser, expectedValues, server) is { } differs)
+        {
+            LogRefusal(target, performedBy, ip, ticket, ExpectedValueStep, differs);
+            return Ended(new(false, differs, null, RefusedAt: ExpectedValueStep));
         }
 
         // Each proposed attribute's syntax, from the schema the pinned DC holds, so a value is judged by
@@ -1732,15 +1769,16 @@ public class ADAttributeEditorService
         // command's or one written past the preference, and then a write the directory had taken was
         // reported and recorded as failed, with nothing to undo. So -ErrorAction Stop is load-bearing
         // here: a non-terminating refusal is caught only because it is thrown.
+        // A write that ended in an error may still have been applied - a reply lost after the change landed - so it is
+        // read back on the same controller, never sent again, before it is called failed.
+        string? writeError = null;
         try
         {
             ps.Invoke();
         }
         catch (Exception ex)
         {
-            var thrownMsg = ex.InnerException?.Message ?? ex.Message;
-            LogAudit(target, changes, performedBy, ip, ticket, false, thrownMsg);
-            return new(false, thrownMsg, null);
+            writeError = ex.InnerException?.Message ?? ex.Message;
         }
         finally
         {
@@ -1752,7 +1790,7 @@ public class ADAttributeEditorService
             ps.Streams.Error.Clear();
         }
 
-        return ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote);
+        return ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote, writeError);
     }
 
     /// <summary>
@@ -1798,7 +1836,8 @@ public class ADAttributeEditorService
         string performedBy,
         string ip,
         string ticket,
-        string? servicedNote)
+        string? servicedNote,
+        string? writeError)
     {
         var ps = prepared.Shell;
         var credential = prepared.Credential;
@@ -1811,7 +1850,31 @@ public class ADAttributeEditorService
         // save not confirmed is recorded failed with no old/new pair - the event log offers no Undo of a change its
         // record cannot vouch for - and a confirmed one is recorded with the values read: what the directory holds,
         // not what was proposed.
-        var (confirmError, asRead, confirmed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes);
+        var (confirmError, asRead, confirmed, readFailed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes);
+        if (writeError is not null && confirmError is not null)
+        {
+            // The write reported an error. Not read back at all, whether it landed is not known: filed Undetermined with
+            // what it tried, mailed NOT CONFIRMED, never Failed. Read back unlike what was sent, it failed, and is
+            // recorded as a failed write always was.
+            if (readFailed)
+            {
+                var notKnown = WriteOutcomeNotKnown(target.UserPrincipalName, writeError, confirmError);
+                LogAudit(target, [], performedBy, ip, ticket, false, notKnown, attempted: changes, filedAs: AuditResult.Undetermined);
+                return new(false, notKnown, null, ConfirmedNames: confirmed, OutcomeUnknown: true);
+            }
+
+            var failed = $"{writeError} {confirmError}";
+            LogAudit(target, changes, performedBy, ip, ticket, false, failed);
+            return new(false, failed, null, ConfirmedNames: confirmed);
+        }
+
+        if (writeError is not null)
+        {
+            var note = ConfirmedAfterWriteError(writeError);
+            LogAudit(target, asRead, performedBy, ip, ticket, true, null, servicedNote, confirmedAfterError: note);
+            return new(true, null, asRead, ConfirmedAfterError: note);
+        }
+
         if (confirmError != null)
         {
             // What it tried is recorded as attempted_<name>, old and proposed, not as old_/new_ pairs:
@@ -1831,7 +1894,7 @@ public class ADAttributeEditorService
     // failures name the object, what was sent and the domain controller asked, because the record they become has no
     // old/new pair to say it. The read is answered by the controller the write was sent to, so a value read that is
     // not the one written is not a replication delay.
-    private (string? Error, List<AttributeChange> AsRead, List<string> Confirmed) ConfirmWrite(
+    private (string? Error, List<AttributeChange> AsRead, List<string> Confirmed, bool ReadFailed) ConfirmWrite(
         PowerShell ps,
         ResolvedDirectoryPrincipal target,
         string? objectGuid,
@@ -1857,7 +1920,7 @@ public class ADAttributeEditorService
         {
             var failed = readError ?? "nothing was read";
             _logger.LogWarning("Set-ADUser on {Target} could not be confirmed by reading it back by objectGUID {ObjectGuid} from {Server}: {Error}", target.UserPrincipalName, objectGuid, asked, failed);
-            return ($"Set-ADUser on {target.UserPrincipalName} was sent but could not be confirmed: reading {string.Join(", ", written.Select(c => c.Name))} back by objectGUID {objectGuid ?? "(none)"} from {asked} failed: {failed}", written, []);
+            return ($"Set-ADUser on {target.UserPrincipalName} was sent but could not be confirmed: reading {string.Join(", ", written.Select(c => c.Name))} back by objectGUID {objectGuid ?? "(none)"} from {asked} failed: {failed}", written, [], true);
         }
 
         // Each row's Type, by name, the first row for a name as everywhere else the allowlist is searched.
@@ -1871,10 +1934,10 @@ public class ADAttributeEditorService
             var detail = string.Join("; ", unconfirmed);
             _logger.LogWarning("Set-ADUser on {Target} was not confirmed by reading it back by objectGUID {ObjectGuid} from {Server}: {Detail}", target.UserPrincipalName, objectGuid, asked, detail);
             var why = $"The read-back was answered by {server}, the domain controller the write was sent to.";
-            return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written, confirmed);
+            return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written, confirmed, false);
         }
 
-        return (null, asRead, confirmed);
+        return (null, asRead, confirmed, false);
     }
 
     // aud-a26j. The written attributes, read back by the objectGUID the re-read returned for the DN the
@@ -2094,44 +2157,69 @@ public class ADAttributeEditorService
         var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, distinguishedName);
         if (controller is null)
         {
-            _logger.LogWarning(
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
                 "AD attribute save for {Target}: no writable domain controller of its domain was located ({Reason}), so nothing is read again or written",
-                targetName, notLocated);
+                targetName, notLocated));
             return (null, null, NoWritableController(notLocated));
         }
 
+        // Only the directory read is inside the try: what it found is decided after it, and no log line can turn that
+        // decision into "the RootDSE could not be read".
+        PSObject? root = null;
         try
         {
             ps.AddCommand("Get-ADRootDSE")
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop")
               .AddParameter("Server", controller);
-            var root = ps.Invoke();
-            var clean = !ps.HadErrors && root.Count == 1;
-            ps.Commands.Clear();
-            ps.Streams.Error.Clear();
-
-            if (clean && IsReadOnlyDomainController(root[0]))
+            var answered = ps.Invoke();
+            if (!ps.HadErrors && answered.Count == 1)
             {
-                _logger.LogWarning(
-                    "AD attribute save for {Target}: the domain controller {Server} located as writable reports itself read-only, so nothing is read again or written",
-                    targetName, controller);
-                return (null, null, ReadOnlyController(controller));
+                root = answered[0];
             }
-
-            var schema = clean ? TextOf(root[0].Properties["schemaNamingContext"]?.Value) : null;
-            _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, controller);
-            return (controller, schema, null);
+            else
+            {
+                var why = ps.HadErrors
+                    ? ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Get-ADRootDSE reported an error"
+                    : $"{answered.Count} objects answered";
+                AuthorizationRecheck.Report(() => _logger.LogWarning(
+                    "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read ({Error}); the save stays pinned to it and the schema comparison is skipped",
+                    targetName, controller, why));
+            }
         }
         catch (Exception ex)
         {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(ex,
+                "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read; the save stays pinned to it and the schema is not read",
+                targetName, controller));
+        }
+        finally
+        {
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
-            _logger.LogWarning(ex,
-                "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read; the save stays pinned to it and the schema is not read",
-                targetName, controller);
-            return (controller, null, null);
         }
+
+        if (root is not null && IsReadOnlyDomainController(root))
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
+                "AD attribute save for {Target}: the domain controller {Server} located as writable reports itself read-only, so nothing is read again or written",
+                targetName, controller));
+            return (null, null, ReadOnlyController(controller));
+        }
+
+        // A RootDSE that names its host names the controller that answered it: one positively not the located one means
+        // the located name reaches another controller, and the write and its read-back could reach different ones.
+        if (root is not null && TextOf(root.Properties["dnsHostName"]?.Value) is { } answeredBy && !SameHost(answeredBy, controller))
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
+                "AD attribute save for {Target}: the domain controller located as {Server} was answered for by {Answered}, so nothing is read again or written",
+                targetName, controller, answeredBy));
+            return (null, null, AnsweredByAnother(controller, answeredBy));
+        }
+
+        var schema = root is null ? null : TextOf(root.Properties["schemaNamingContext"]?.Value);
+        AuthorizationRecheck.Report(() => _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, controller));
+        return (controller, schema, null);
     }
 
     /// <summary>The step a save is refused at when no writable domain controller could be pinned: nothing was sent.</summary>
@@ -2139,11 +2227,70 @@ public class ADAttributeEditorService
 
     /// <summary>The refusal of a save for which no writable domain controller of the account's domain was located.</summary>
     internal static string NoWritableController(string? notLocated) =>
-        $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the account was not read again and nothing was written.";
+        $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the save stopped before its own read of the account on the controller for the write, and nothing was written.";
+
+    /// <summary>The account of a write that reported an error and could not then be read back.</summary>
+    internal static string WriteOutcomeNotKnown(string target, string writeError, string readBack) =>
+        $"Whether the change to {target} was made is NOT CONFIRMED: Set-ADUser reported an error ({writeError}) and the change "
+        + $"could not be read back. {readBack} Check the account before saving again.";
+
+    /// <summary>The sentence a save carries whose write reported an error and whose read-back shows every value written.</summary>
+    internal static string ConfirmedAfterWriteError(string writeError) =>
+        $"Set-ADUser reported an error ({writeError}); the change was confirmed by reading it back from the same domain controller.";
+
+    /// <summary>The step a save is refused at when an attribute does not hold the value its caller expects: nothing was sent.</summary>
+    internal const string ExpectedValueStep = "ConflictCheck";
+
+    // The refusal for the first expected value the account, as read on the controller, does not hold - compared as the
+    // event log's conflict check compares them: the text read, an empty value and an absent one alike - or null.
+    private static string? NotAsExpected(PSObject read, IReadOnlyDictionary<string, string?>? expectedValues, string controller)
+    {
+        foreach (var (name, value) in expectedValues ?? new Dictionary<string, string?>())
+        {
+            var expected = EmptyAsAbsent(value);
+            var held = EmptyAsAbsent(ReadDirectoryValue(read, name)?.ToString());
+            if (!string.Equals(expected, held, StringComparison.Ordinal))
+                return NotAsExpectedOn(controller, name, expected, held);
+        }
+
+        return null;
+    }
+
+    /// <summary>The refusal of a save whose account, read on the controller for the write, does not hold a value the caller expects.</summary>
+    internal static string NotAsExpectedOn(string controller, string name, string? expected, string? held) =>
+        $"Conflict on attribute '{name}': the domain controller {controller}, where the change would be written, holds "
+        + $"'{held ?? "(empty)"}', not '{expected ?? "(empty)"}' as expected. Nothing was written.";
+
+    /// <summary>The step a save is refused at when its re-read before the write gave no one usable object: nothing was sent.</summary>
+    internal const string ReReadStep = "ReReadBeforeWrite";
+
+    /// <summary>The refusal of a save whose re-read before the write reported an error or did not answer with exactly one object.</summary>
+    internal static string ReReadUnusable(string controller, string why) =>
+        $"The account could not be read on {controller} before the write ({why}), so what to change cannot be established. Nothing was written.";
+
+    /// <summary>The refusal of a save whose located domain controller's RootDSE names another host.</summary>
+    internal static string AnsweredByAnother(string controller, string answeredBy) =>
+        $"The domain controller located as {controller} was answered for by {answeredBy}, so the write and its read-back cannot be held to one controller. Nothing was written.";
+
+    /// <summary>
+    /// Whether two host names name the same host, as DNS names: case aside, a trailing dot aside, and a name of one label
+    /// the same as a longer one whose first label it is.
+    /// </summary>
+    internal static bool SameHost(string a, string b)
+    {
+        static string Plain(string name) => name.Trim().TrimEnd('.');
+        var (x, y) = (Plain(a), Plain(b));
+        if (string.Equals(x, y, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        static bool FirstLabelOf(string shortName, string longName) =>
+            !shortName.Contains('.') && longName.StartsWith(shortName + ".", StringComparison.OrdinalIgnoreCase);
+        return FirstLabelOf(x, y) || FirstLabelOf(y, x);
+    }
 
     /// <summary>The refusal of a save whose located domain controller reports itself read-only.</summary>
     internal static string ReadOnlyController(string controller) =>
-        $"The domain controller {controller} located for the account's domain reports itself read-only: the account was not read again and nothing was written.";
+        $"The domain controller {controller} located for the account's domain reports itself read-only: the save stopped before its own read of the account on it, and nothing was written.";
 
     /// <summary>
     /// rev-d1. LDAP_CAP_ACTIVE_DIRECTORY_PARTIAL_SECRETS_OID: a RootDSE whose <c>supportedCapabilities</c> carries it is a
@@ -2191,11 +2338,16 @@ public class ADAttributeEditorService
             if (server is not null)
                 ps.AddParameter("Server", server);
             var found = ps.Invoke();
-            var clean = !ps.HadErrors;
+            var reported = ps.HadErrors ? ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Get-ADObject reported an error" : null;
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
-            if (!clean)
+            if (reported is not null)
+            {
+                AuthorizationRecheck.Report(() => _logger.LogWarning(
+                    "AD attribute save for {Target}: the schema syntax of {Attributes} could not be read on {Server} ({Error}); the schema comparison is skipped and the read-back judges by the values' own types",
+                    targetName, string.Join(", ", wanted), server, reported));
                 return syntaxes;
+            }
 
             foreach (var entry in found)
             {
@@ -2520,7 +2672,8 @@ public class ADAttributeEditorService
         }
     }
 
-    private void LogAudit(ResolvedDirectoryPrincipal target, List<AttributeChange> changes, string performedBy, string ip, string ticket, bool success, string? errorDetail, string? servicedNote = null, List<AttributeChange>? attempted = null)
+    private void LogAudit(ResolvedDirectoryPrincipal target, List<AttributeChange> changes, string performedBy, string ip, string ticket, bool success, string? errorDetail, string? servicedNote = null, List<AttributeChange>? attempted = null,
+        AuditResult? filedAs = null, string? confirmedAfterError = null)
     {
         var changedAttrs = changes.Select(c => c.Name).ToArray();
         var details = new Dictionary<string, object?>
@@ -2534,7 +2687,7 @@ public class ADAttributeEditorService
         if (attempted is not null)
             details["attemptedChanges"] = attempted.Select(c => new { c.Name, c.OldValue, ProposedValue = c.NewValue }).ToArray();
 
-        _operationTrace.Step("AttributeWriteCompleted", success ? "Success" : "Failed", details: details);
+        _operationTrace.Step("AttributeWriteCompleted", success ? "Success" : filedAs == AuditResult.Undetermined ? "Undetermined" : "Failed", details: details);
 
         // Audit finding A9. The UPN is a label and can be reassigned to a different person;
         // the GUID cannot. Undo resolves this record back to an object, so without the GUID
@@ -2548,8 +2701,10 @@ public class ADAttributeEditorService
         // one inside an object, so a clear's proposed value reads as null instead of vanishing.
         foreach (var change in attempted ?? [])
             extra[$"attempted_{change.Name}"] = new Dictionary<string, object?> { ["old"] = change.OldValue, ["proposed"] = change.NewValue };
+        if (confirmedAfterError is not null)
+            extra["confirmedAfterError"] = confirmedAfterError;
 
-        _audit.LogADAttributeEdit(performedBy, ip, target.UserPrincipalName, changes, success, ticket, errorDetail, extra: extra);
+        _audit.LogADAttributeEdit(performedBy, ip, target.UserPrincipalName, changes, success, ticket, errorDetail, extra: extra, filedAs: filedAs);
     }
 
     private const string NoChangeNeeded =
@@ -2610,7 +2765,8 @@ public class ADAttributeEditorService
                 await _email.SendAdminNotificationAsync(
                     performedBy, ip, AttributeEditReversal.NoticeAction, result.Success, ticket,
                     reversal.NoticeDetails(result.Success, error,
-                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : result.ConfirmedNames), error);
+                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : result.ConfirmedNames), error,
+                    outcomeUnknown: result.OutcomeUnknown);
                 return;
             }
 
@@ -2626,8 +2782,12 @@ public class ADAttributeEditorService
                 details["Error"] = error ?? "Unknown";
             }
 
+            if (result.ConfirmedAfterError is { } confirmedAfterError)
+                details["Note"] = confirmedAfterError;
+
             await _email.SendAdminNotificationAsync(
-                performedBy, ip, "ADAttributeEditor_Update", result.Success, ticket, details, error);
+                performedBy, ip, "ADAttributeEditor_Update", result.Success, ticket, details, error,
+                outcomeUnknown: result.OutcomeUnknown);
         }
         catch (Exception ex)
         {
