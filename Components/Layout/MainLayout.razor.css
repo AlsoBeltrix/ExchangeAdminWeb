@@ -168,7 +168,10 @@ main {
 
 /* The notice for a tab whose access could not be verified, and the page it blocks (App.razor's script sets both).
    Above the page and below the ended-session card (2000) and the framework's reconnect display (10000). The overlay
-   lets the wheel through, so the dimmed page can still be scrolled and read; only the card takes clicks. */
+   lets the wheel through and only the card takes clicks. The script makes everything in and around the page's scroll
+   area inert but not the scroll area itself, so the dimmed page can still be scrolled and read; its text cannot be
+   selected, copied or found with the browser's find, which is what inert means. The [hidden] rule is needed because
+   display: flex above would otherwise show the notice before the script asks for it. */
 .app-shell.access-blocked {
     opacity: 0.45;
 }

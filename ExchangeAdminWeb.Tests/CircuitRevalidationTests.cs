@@ -1701,8 +1701,14 @@ public class CircuitRevalidationTests
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         h.AccessCheck.Record(OperatorSid, Membership(enabled: true, SectionGroupSid), h.Clock.GetTimestamp());
         Assert.NotNull(h.AccessCheck.UsableAnswerFor(OperatorSid));
-
         Assert.False(provider.IsFreshForActivity());
+
+        // Even a confirmation of the tab's own principal on that answer, as a check already under way when the tab was marked
+        // would bring, leaves it not fresh: only the mark says so, since the confirmation is on the account's current answer.
+        var confirmation = await provider.CheckForActivityAsync(CancellationToken.None);
+        Assert.Equal(ActivityCheckOutcome.Confirmed, confirmation.Outcome);
+        Assert.False(provider.IsFreshForActivity());
+
         await Send(handler, "after the new answer").WaitAsync(TimeSpan.FromSeconds(15), Ct);
         Assert.Equal(["first"], ran.ToArray());
         Assert.Equal(2, gate.ChecksStarted);
@@ -2571,6 +2577,49 @@ public class CircuitRevalidationTests
             .ToArray();
 
         Assert.Contains(CircuitAccessNotice.ScriptFunction, defined);
+    }
+
+    // This holds the TEXT of the browser function's steps in the document and layout the server renders, not what a browser
+    // does with them: the project has no browser test runner, and the behaviour is the dev check's (plan, section 14).
+    [Fact]
+    public void TheNoticesScriptAndStyle_AsTheServerRendersThem_CarryEveryStepOfTheBlock_TextNotBehaviour()
+    {
+        var app = new ExchangeAdminWeb.Components.App();
+        typeof(ExchangeAdminWeb.Components.App)
+            .GetProperty("Configuration", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)!
+            .SetValue(app, new ConfigurationBuilder().Build());
+        var definition = $"window['{CircuitAccessNotice.ScriptFunction}'] = function";
+        var script = Squash(Assert.Single(
+            Regex.Matches(RenderedMarkup(app), @"<script>(?<code>.*?)</script>", RegexOptions.Singleline)
+                .Select(match => match.Groups["code"].Value),
+            code => code.Contains(definition, StringComparison.Ordinal)));
+
+        // The page's scroll area is found, everything in it and around it is made inert, and it is not.
+        Assert.Contains("var scroller = content.querySelector('article.content');", script, StringComparison.Ordinal);
+        Assert.Contains("if (!element.hasAttribute('inert')) { element.setAttribute('inert', ''); }", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "for (var child = scroller.firstElementChild; child; child = child.nextElementSibling) { block(child); }",
+            script, StringComparison.Ordinal);
+        Assert.Contains("if (sibling !== node) { block(sibling); }", script, StringComparison.Ordinal);
+        Assert.Contains("content.classList.add('access-blocked')", script, StringComparison.Ordinal);
+
+        // The notice is shown, its Reload points at this page, and the block is kept through every rewrite of the page.
+        Assert.Contains("notice.removeAttribute('hidden');", script, StringComparison.Ordinal);
+        Assert.Contains("var here = window.location.href.split('#')[0];", script, StringComparison.Ordinal);
+        Assert.Contains("reload.setAttribute('href', here);", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "new MutationObserver(apply).observe(document.body, { childList: true, subtree: true, attributes: true, "
+            + "attributeFilter: ['inert', 'hidden', 'class', 'href'] });",
+            script, StringComparison.Ordinal);
+        Assert.Contains("window.Blazor.addEventListener('enhancedload', apply);", script, StringComparison.Ordinal);
+
+        // The layout draws the scroll area the script looks for, and the notice under the stylesheet's scope, whose rule
+        // keeps it hidden until the script unhides it.
+        var layout = RenderedMarkup(new ExchangeAdminWeb.Components.Layout.MainLayout());
+        Assert.Matches(new Regex(@"<article [^>]*class=""content(\s[^""]*)?"""), layout);
+        Assert.Matches(new Regex(@"<div id=""access-unverified"" class=""access-unverified""[^>]* b-[a-z0-9]{10}[\s>]"), layout);
+        var css = Squash(File.ReadAllText(Path.Combine(RepoRoot(), "Components", "Layout", "MainLayout.razor.css")));
+        Assert.Contains(".access-unverified[hidden] { display: none; }", css, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -125,18 +125,38 @@
         // is a script call rather than a repaint because the tab's repaints may no longer get through. All of it runs
         // in the browser: the layout's content is made inert (no click, key or focus) and dimmed, the notice is shown
         // with its Reload pointed at this page's own address, and both are kept so whenever the page is rewritten,
-        // until the document is loaded again. The document's body is never made inert: the framework adds its
-        // reconnect display there, and its Retry must keep working.
+        // until the document is loaded again. The page's scroll area itself is not made inert - everything in it and
+        // everything around it is - so the wheel, which passes through inert content, still scrolls it. The
+        // document's body is never made inert: the framework adds its reconnect display there, and its Retry must
+        // keep working.
         (function () {
             var blocked = false;
+
+            function block(element) {
+                if (!element.hasAttribute('inert')) { element.setAttribute('inert', ''); }
+            }
 
             function apply() {
                 if (!blocked) { return; }
 
                 var content = document.querySelector('.app-shell');
                 if (content) {
-                    if (!content.hasAttribute('inert')) { content.setAttribute('inert', ''); }
                     if (!content.classList.contains('access-blocked')) { content.classList.add('access-blocked'); }
+
+                    var scroller = content.querySelector('article.content');
+                    if (scroller) {
+                        for (var child = scroller.firstElementChild; child; child = child.nextElementSibling) {
+                            block(child);
+                        }
+
+                        for (var node = scroller; node !== content; node = node.parentElement) {
+                            for (var sibling = node.parentElement.firstElementChild; sibling; sibling = sibling.nextElementSibling) {
+                                if (sibling !== node) { block(sibling); }
+                            }
+                        }
+                    } else {
+                        block(content);
+                    }
                 }
 
                 var notice = document.getElementById('access-unverified');
@@ -151,7 +171,12 @@
             window['@CircuitAccessNotice.ScriptFunction'] = function () {
                 if (!blocked) {
                     blocked = true;
-                    document.addEventListener('blazor:enhancedload', apply);
+                    // The framework raises enhancedload only to listeners registered through Blazor.addEventListener,
+                    // once it has started - which it has, since the server is calling this. The observer below covers
+                    // any other rewrite of the page.
+                    if (window.Blazor && typeof window.Blazor.addEventListener === 'function') {
+                        window.Blazor.addEventListener('enhancedload', apply);
+                    }
                     new MutationObserver(apply).observe(document.body, {
                         childList: true,
                         subtree: true,
