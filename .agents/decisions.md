@@ -5,6 +5,27 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: the deploy script's automatic rollback is withdrawn (go-item 15 of 2026-11-13)
+
+Open decision 2 was put to the owner whole, in one message: whether `deploy.ps1` backs the binaries up before
+the copy and rolls back a failed dev mirror, as his one-line decision of 2026-11-13 asked. He was told that
+the first build was taken back out the day it merged (its review found it could delete a neighbouring folder
+and restore from a copy that could not be trusted); that the plan to do it properly was stopped by its review
+with six critical findings, because on a server that also hosts production a script that deletes and restores
+a site's files by itself must be certain which database the running app uses, that no link leads out of the
+folder, that nothing else is still writing, and that what it restored is the old build - none of which a
+contained change can make certain; that what a rollback would save is re-running the dev deploy after a failed
+copy, which today leaves the dev app stopped and its folder half replaced until the deploy is run again; and,
+with it, that after a failed copy the dev deploy, the generic installer and the one-time config-database
+cutover script each leave the pool they stopped not started (read, not run), which his rule "prod is always
+started" does not reach because those three have no rollback. Three choices: (A) withdraw the item,
+recommended; (B) keep a checked copy beside the folder and never restore by itself; (C) the full automatic
+rollback as a larger piece of work. He answered "A".
+
+So: the item is withdrawn. `deploy.ps1`, the installer and the cutover script stay as they are; a failed dev
+copy is repaired by running the deploy again. The two branches kept only for this decision were removed
+(`.agents/state.md` section 8).
+
 ### 2026-12-04 - Owner: after a check that could not be made, the tab takes nothing more until it is reloaded
 
 Open decision 1 was put to the owner whole, in one message: what a browser tab does after the app could not

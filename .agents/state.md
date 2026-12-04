@@ -583,8 +583,12 @@ Amendments from later entries, folded in:
   that could not be made the tab takes nothing more until it is reloaded, and the notice says "Reload the page
   to continue"; no session is ended, nothing is audited as a removal (`.agents/decisions.md` 2026-12-04). The
   plan amendment for it is in flight (section 8). The slice 3 repairs that did not need it merged at
-  `82ed5c05`. THE NEXT TO PUT IS ITEM 2 - put to him 2026-12-04 in the same message that confirmed item 1,
-  with the stopped-pool note below; not answered. There are SIX items, not seven (item 6 is the last).
+  `82ed5c05`. There are SIX items, not seven (item 6 is the last).
+- Item 2 is ANSWERED (2026-12-04): put to him whole, with the stopped-pool note; he answered "A" - the item is
+  WITHDRAWN. `deploy.ps1` gets no backup and no rollback of the binaries; a failed dev copy is repaired by
+  running the deploy again; the three scripts that leave a stopped pool after a failed copy stay as they are
+  (`.agents/decisions.md` 2026-12-04). The two branches kept for it were removed (section 8). THE NEXT TO PUT
+  IS ITEM 3 - put to him 2026-12-04 in the message that confirmed item 2; not answered.
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -1029,7 +1033,8 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   dev by `tools/deploy-pipeline.ps1 -Dev`; `-Prod` runs only the promotion.
   `tools/Install-ExchangeAdminWeb.ps1` - the same two shapes (near 1303 to 1344, "deliberately LEFT STOPPED").
   `tools/Move-ConfigDbToShared.ps1` (the one-time cutover) - a failure after an `appsettings.json` was touched
-  restarts neither pool, and it has no `finally` (near 852 to 939). None changed; belongs with owner decision 2.
+  restarts neither pool, and it has no `finally` (near 852 to 939). None changed, and none is to be: owner decision 2 was answered "A" (withdrawn) on 2026-12-04, after he was
+  told of these three with it - they stay as they are.
 
 ### 6. The vault move (old Secret Server to the Delinea Platform)
 
@@ -1248,15 +1253,14 @@ As of `e541181d` (2026-12-04).
 - WAITS ON THE OWNER'S DEV DEPLOYMENT: session-check slice 4 (the timer deleted) - its gate is check 36; Delinea
   slice 3, after dev is proven and prod is switched (section 6); every check of section 2. The ONE reminder in
   `## Next` is owed in the hand-over before the deployment that includes Delegate Settings.
-- WAITS ON AN OWNER DECISION (section 3, one at a time): item 1 (the tab after a check that could not be made;
-  session-check slice 3 review findings 4, 5, 6 and 8); item 2 (the deploy script's rollback, go-item 15);
+- WAITS ON AN OWNER DECISION (section 3, one at a time; items 1 and 2 were ANSWERED 2026-12-04):
   item 3 (phase 4; Cloud Password Reset's two defects); item 4 (mutation testing); item 5 (forest-wide
   searches, go-item 20). Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
-  - `fix/queue-w-deploy-backup` (worktree `qw`, `c6133950`): package W, merged then REVERTED on master
-    (`b86272e7`) - the starting point if the owner chooses a deploy backup (decision 2).
-  - `plan/deploy-binaries-backup` (worktree `pw`, `576daa4e`): the deploy-backup plan, blocked by its review -
-    waits on decision 2.
+  - REMOVED 2026-12-04, on decision 2 answered "A" (withdrawn): `fix/queue-w-deploy-backup` (worktree `qw`,
+    tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and
+    `plan/deploy-binaries-backup` (worktree `pw`; one unmerged commit, the blocked draft plan
+    `docs/DeployBinariesBackup-Plan.md`, tip `576daa4e` - recoverable by that id until git prunes it).
   - `plan/operation-runner` (worktree `p4`, `82fcbc4f`): the phase 4 plan, revision 3 - waits on decision 3.
   - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): waits on decision 4.
   - `plan/delegate-settings-2` (worktree `plan-ds2`, `88de24c8`): the Delegate Settings plan revision 6, parked.
