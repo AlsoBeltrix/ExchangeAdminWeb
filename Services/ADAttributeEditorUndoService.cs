@@ -348,7 +348,11 @@ public class ADAttributeEditorUndoService : IUndoableModule
                         ? throw new InvalidOperationException("Whether the AD Attribute Editor module is enabled could not be read.")
                         : enabledNow ? null : new WriteRefusal(ModuleDisabled, "ModuleEnablement"))),
                 maxLevel,
-                reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId));
+                reversal: new AttributeEditReversal(target, changedAttributes, originalOperationId),
+                // The values the change being undone left, checked again on the controller the reversal is written to:
+                // the look-up above may have been answered by another.
+                expectedValues: changedAttributes.Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(
+                    attr => attr, attr => GetString(auditEvent, $"new_{attr}"), StringComparer.OrdinalIgnoreCase));
 
             if (!saveResult.Success)
             {

@@ -154,6 +154,67 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         Assert.DoesNotContain("not read again", result.Error, StringComparison.Ordinal);
     }
 
+    private Task<UndoResult> UndoTheTitle(LocalAd.User user) =>
+        _h.CreateUndoService().ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(user, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0100", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+    [Theory]
+    [InlineData("Analyst")]
+    [InlineData("Director")]
+    public async Task AnUndo_WhoseControllerDoesNotHoldTheValueTheChangeLeft_IsRefused_NothingWritten_AndTheEditStaysUndoable(string held)
+    {
+        // The look-up (no server) finds the forward edit's value; the controller the reversal would be written to holds
+        // the old value (the edit has not reached it) or a third, newer one. Neither is "nothing to change".
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.PinnedReadHolds["title"] = held;
+
+        var result = await UndoTheTitle(jordan);
+
+        var refusal = ADAttributeEditorService.NotAsExpectedOn("dc01.example.test", "title", "Lead Analyst", held);
+        Assert.False(result.Success);
+        Assert.Contains(refusal, result.Error, StringComparison.Ordinal);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("Lead Analyst", jordan.Attributes["title"]);
+        var refused = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEdit_Refused");
+        Assert.Equal(ADAttributeEditorService.ExpectedValueStep, Text(refused, "refusedAt"));
+        var undo = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal(ADAttributeEditorService.ExpectedValueStep, Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AnUndo_WhoseControllerHoldsTheValueTheChangeLeft_IsWrittenThere_AndConfirmed()
+    {
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.PinnedReadHolds["title"] = "Lead Analyst";
+
+        var result = await UndoTheTitle(jordan);
+
+        Assert.True(result.Success, result.Error);
+        var set = Assert.Single(_h.Ad.Sets);
+        Assert.Equal("Analyst", set.Replace["title"]);
+        Assert.Equal("dc01.example.test", set.Server);
+        Assert.Equal("Analyst", jordan.Attributes["title"]);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
+    }
+
+    [Fact]
+    public async Task AnOrdinarySave_IsNotCheckedAgainstExpectedValues()
+    {
+        // A save with no expected values goes on whatever the controller holds.
+        var jordan = AddJordan();
+        _h.Ad.PinnedReadHolds["title"] = "Director";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Single(_h.Ad.Sets);
+    }
+
     [Fact]
     public async Task AnUndoWhoseReReadOnTheControllerIsUnusable_RecordsTheRefusalStepOnTheUndosOwnRow()
     {

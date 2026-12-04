@@ -583,6 +583,12 @@ internal sealed class LocalAd
     /// </summary>
     public string? PreWriteReadError { get; set; }
 
+    /// <summary>
+    /// The values a Get-ADUser by identity to a named -Server answers with before any write, in place of what the account
+    /// holds: a controller the lookup (sent to no server) did not reach, holding what it holds.
+    /// </summary>
+    public Dictionary<string, string?> PinnedReadHolds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The attributes a Get-ADUser by identity before any write leaves out of its row.</summary>
     public HashSet<string> PreWriteReadDrops { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -959,6 +965,9 @@ internal sealed class LocalAd
             }
             if ($Identity -and -not $global:AttributeWriteSent) {
                 foreach ($row in $found) { foreach ($name in $directory.PreWriteReadDrops) { $row.PSObject.Properties.Remove($name) } }
+                if ($Server) {
+                    foreach ($row in $found) { foreach ($held in $directory.PinnedReadHolds.GetEnumerator()) { $row | Add-Member -NotePropertyName $held.Key -NotePropertyValue $held.Value -Force } }
+                }
                 if ($directory.PreWriteReadError) { Write-Error -Message $directory.PreWriteReadError -ErrorAction Continue }
                 for ($copy = 0; $copy -lt $directory.PreWriteReadCopies; $copy++) { $found }
                 return

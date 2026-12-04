@@ -1107,10 +1107,13 @@ public class ADAttributeEditorService
         WritePermission? permission,
         int? maxLevel = null,
         // Set by the undo path only, so the notice reads as a reversal rather than another update.
-        AttributeEditReversal? reversal = null)
+        AttributeEditReversal? reversal = null,
+        // Set by the undo path: the value each attribute must still hold, on the controller the save is pinned to, for
+        // the save to go on - the values the change being undone left. Null: no such check.
+        IReadOnlyDictionary<string, string?>? expectedValues = null)
     {
         var result = await SaveAndAuditAsync(target, proposedValues, performedBy, ip, ticket, actingUser, permission, maxLevel,
-            isReversal: reversal is not null);
+            isReversal: reversal is not null, expectedValues);
         if (result.RecheckRefusal is not { } refusal || IsTheSavesOwn(refusal))
             await NotifyAdministratorsAsync(target, performedBy, ip, ticket, result, reversal);
         return result;
@@ -1211,7 +1214,8 @@ public class ADAttributeEditorService
         System.Security.Claims.ClaimsPrincipal? actingUser,
         WritePermission? permission,
         int? maxLevel,
-        bool isReversal)
+        bool isReversal,
+        IReadOnlyDictionary<string, string?>? expectedValues)
     {
         var allowlist = GetAllowlist();
         if (allowlist == null)
@@ -1314,7 +1318,7 @@ public class ADAttributeEditorService
             // them the operator's authorization is asked once more - after everything that takes time or can change
             // the outcome, as the last thing awaited before the write is sent.
             var (ended, prepared) = await Task.Run(() =>
-                PrepareSave(target, proposedValues, creds.Value, allowlist, performedBy, ip, ticket, servicedNote));
+                PrepareSave(target, proposedValues, creds.Value, allowlist, performedBy, ip, ticket, servicedNote, expectedValues));
             if (prepared is null)
                 return ended ?? throw new InvalidOperationException("The save's preparation ended with neither a result nor a write to make.");
 
@@ -1590,7 +1594,8 @@ public class ADAttributeEditorService
         string performedBy,
         string ip,
         string ticket,
-        string? servicedNote)
+        string? servicedNote,
+        IReadOnlyDictionary<string, string?>? expectedValues)
     {
         // The re-read before the write, the write, the schema read and the read-back all go to one writable domain
         // controller of the account's own domain, located for this save (PinDomainController), so each is answered by
@@ -1702,6 +1707,15 @@ public class ADAttributeEditorService
         {
             LogAudit(target, [], performedBy, ip, ticket, false, notSingleText);
             return Ended(new(false, notSingleText, null));
+        }
+
+        // Every value the caller expects, read on the controller the write goes to, before anything is decided from it:
+        // one read anywhere else could be a controller the change being undone has not reached, or one that has
+        // since taken a newer value.
+        if (NotAsExpected(reReadUser, expectedValues, server) is { } differs)
+        {
+            LogRefusal(target, performedBy, ip, ticket, ExpectedValueStep, differs);
+            return Ended(new(false, differs, null, RefusedAt: ExpectedValueStep));
         }
 
         // Each proposed attribute's syntax, from the schema the pinned DC holds, so a value is judged by
@@ -2180,6 +2194,29 @@ public class ADAttributeEditorService
     /// <summary>The refusal of a save for which no writable domain controller of the account's domain was located.</summary>
     internal static string NoWritableController(string? notLocated) =>
         $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the save stopped before its own read of the account on the controller for the write, and nothing was written.";
+
+    /// <summary>The step a save is refused at when an attribute does not hold the value its caller expects: nothing was sent.</summary>
+    internal const string ExpectedValueStep = "ConflictCheck";
+
+    // The refusal for the first expected value the account, as read on the controller, does not hold - compared as the
+    // event log's conflict check compares them: the text read, an empty value and an absent one alike - or null.
+    private static string? NotAsExpected(PSObject read, IReadOnlyDictionary<string, string?>? expectedValues, string controller)
+    {
+        foreach (var (name, value) in expectedValues ?? new Dictionary<string, string?>())
+        {
+            var expected = EmptyAsAbsent(value);
+            var held = EmptyAsAbsent(ReadDirectoryValue(read, name)?.ToString());
+            if (!string.Equals(expected, held, StringComparison.Ordinal))
+                return NotAsExpectedOn(controller, name, expected, held);
+        }
+
+        return null;
+    }
+
+    /// <summary>The refusal of a save whose account, read on the controller for the write, does not hold a value the caller expects.</summary>
+    internal static string NotAsExpectedOn(string controller, string name, string? expected, string? held) =>
+        $"Conflict on attribute '{name}': the domain controller {controller}, where the change would be written, holds "
+        + $"'{held ?? "(empty)"}', not '{expected ?? "(empty)"}' as expected. Nothing was written.";
 
     /// <summary>The step a save is refused at when its re-read before the write gave no one usable object: nothing was sent.</summary>
     internal const string ReReadStep = "ReReadBeforeWrite";
