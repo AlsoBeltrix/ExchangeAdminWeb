@@ -7,6 +7,8 @@ Revision: 2 (2026-12-01), rewritten after the plan's one review - Codex, not rea
 Amended 2026-12-04 for the owner's decision of that date (`.agents/decisions.md`): sections 4a, 5.11 and 5.12
 and slices 3b and 3c are new; the exec summary, 3, 5.1, 5.6 to 5.9, 7 to 12 and 14 to 16 are changed where
 they said, or rested on, a tab that carries on at the next click. Each changed passage carries the date.
+The amendment had its one review the same day (same-family: no critical or high, nine findings, all
+admitted); the text is as repaired after it.
 Last verified against code: branch `plan/session-check-on-action` with master `936258a9` merged (app 2.37.42) / 2026-12-01;
 the amendment against branch `plan/session-check-reload` at master `46504a2d` (app 2.37.85) / 2026-12-04
 Evidence: `Authorization/GroupAuthorizationHandler.cs`, `Authorization/MembershipRevalidatingAuthenticationStateProvider.cs`,
@@ -48,27 +50,38 @@ asks again before it writes - and only if its answer for that account is older t
 as their browser sends something on an open tab, that tab takes nothing more until it is reloaded. What
 was sent is not carried out, the page is dimmed and blocked, and a notice says: "Access could not be
 verified with Active Directory just now. Reload the page to continue. Work already started on this page
-may still be running, and reloading can stop it - check what it changed before repeating it." No session
-is ended and nothing is recorded as a removal. A reload brings the page back as soon as Active Directory
-answers. This replaces the tab that showed "try again in a moment" and carried on at the next click: a
-box ticked or a value typed during the failure can no longer go out later with the old value, a screen
-can no longer stop updating while its buttons still act, the notice no longer says a download did not
-happen, and an outage no longer costs a directory lookup and a log warning for every click. Work the tab
-had already started on the server is not stopped, but its progress may no longer reach that screen.
-**Cost:** every tab that sent something, or was being sent updates, during the failure must be reloaded,
-and what was typed there and not yet submitted is lost; one more slice of shared code (3b), no module,
-setting or deploy change. **Biggest risk:** the notice must reach a screen that may have stopped
-updating; it is sent by a separate route, and dev shows what the browser does with it before prod takes
-it. **Your "1" authorises** slice 3b and its tests, no more.
+may still be running, and reloading can stop it - check what it changed before repeating it." The failed
+check ends no session and records no removal: one audit line for each blocked tab says the check could
+not be made. Until the timer is removed (slice 4), the timer can still end a session after two failed
+reads in a row, as today. A reload brings the page back as soon as Active Directory answers; a reload
+made before that is refused and audited, as any page request is today. This replaces the tab that showed
+"try again in a moment" and carried on at the next click: a box ticked or a value typed during the
+failure can no longer go out later with the old value, a screen can no longer stop updating while its
+buttons still act, the notice no longer says a download did not happen, and an outage no longer costs a
+directory lookup and a log warning for every click. **Cost:** every tab that sent something, or was
+being sent updates, during the failure must be reloaded, and what was typed there and not yet submitted
+is lost. If a run was going on that tab, it goes on, but the screen may stop showing its progress; the
+reload stops whatever is left of it; and what a finished run showed on the screen is lost with the
+reload. A queued job is not affected. One more slice of shared code (3b); no module, setting or deploy
+change. **Biggest risk:** the notice must reach a screen that may have stopped updating; it is sent by a
+separate route, and dev shows what the browser does with it before prod takes it. **Your "1" authorises**
+slice 3b and its tests, no more.
 
 **Not decided - one question for you (2026-12-04): the record of a download.** Twelve exports on nine
-pages write their audit line only after the browser confirms the download. If that confirmation is lost
-to a failed check, the file may have arrived while its audit line is missing (nine of them) or says the
-export failed (three). Slice 3b does not change that. Recommended, as slice 3c: those pages write the
-line when the file is handed to the browser, and show an unconfirmed hand-over as "sent, not confirmed"
-instead of as a failure. No new audit name, field or value; it changes those nine pages and nothing else.
-The alternative that needs nothing from you: leave the pages as they are and keep this as a known limit.
-Slice 3c is not built without your yes.
+pages write their audit line only after the browser confirms the download. When that confirmation is
+lost - to a failed check, or on a blocked tab - the file may have arrived while its audit line is missing
+(nine of them) or says the export failed (three). Slice 3b does not change that. The choice is which
+mistake the record may make. Written after the browser's answer, as today, the line can miss an export
+that did arrive. Written when the app sends the file, it can record an export that never arrived,
+because the operator's connection may have been down at that moment. Recommended, as slice 3c: write the
+line when the file is sent, and have the page say "sent, not confirmed" when the browser does not answer,
+where today it says "failed", shows an error text or says nothing - for a record of who was given what,
+one line too many is the safer mistake. The line would then mean "sent", not "received"; no audit name,
+field or value is added. On the three pages that record a failed export today, an export the browser
+itself reports as failed would leave two lines: sent, then failed. It changes those nine pages and adds
+one shared piece of code they all call; the app version and those modules' versions go up, and README
+changes. The alternative that needs nothing from you: leave the pages as they are and keep this as a
+known limit. Slice 3c is not built without your yes.
 
 **What you get.** No directory reads for a tab that is neither used nor being sent updates. No sign-out
 because a controller was down. **What is removed.** The timer; "two failed reads in a row end the
@@ -414,7 +427,7 @@ follow, and both are stated limits rather than mechanisms:
 | A navigation inside the tab | Runs after it | The page request for it is refused first by its own check. Where that request passes and the update that would make the new page live is not run, the page stays as the server first drew it and nothing on it works; only a new tab's first update, when it is not run, faults the tab (section 9; corrected 2026-12-04) |
 | An acknowledgement of a repaint | The page's after-render work waits | That repaint's after-render work does not run; the framework keeps at most 10 unacknowledged repaints and then stops repainting the tab until one is acknowledged (section 9) |
 | The result of a call the server made to the browser (a confirm prompt, a download) | The waiting code waits | The waiting call ends with the framework's time-out, one minute, as an error in that page's code |
-| A piece of an upload | The upload waits | The upload fails |
+| A piece of an upload | The upload waits | The upload fails; what its time-out then does to the tab is in 5.11 (2026-12-04) |
 
 Every one of these is the closed direction: something stops; nothing runs unchecked. Since 2026-12-04 the
 right-hand column is also what happens to everything a latched tab's browser sends, for as long as that
@@ -553,9 +566,13 @@ with nothing waiting, a failed check never makes a tab fresh, and nothing but a 
 are the queue itself: all are dropped. A message handed on before the latch was set had arrived before
 every message the failed check drops.
 
-**The timer, until slice 4.** It still runs on a latched tab as on any open tab. Its refusal ends the
-session and audits it exactly as today; the browser goes on showing the reload notice, and the reload
-then shows the refusal page with its reason. Its confirmation changes nothing on a latched tab: the line
+**The timer, until slice 4.** It still runs on a latched tab as on any open tab, and it still ends
+sessions exactly as today: on a removal or a disabled account, and by its own rule that two failed reads
+in a row end the session (provider 213-215, 230), which slice 4 deletes. So between slice 3b and slice 4
+an outage that outlasts two of the timer's reads still ends sessions, latched tabs included, each with
+its audit line, and "no session is ended" is whole only after slice 4. On a latched tab whose session
+the timer ends, the browser goes on showing the reload notice, and the reload is decided by its own page
+request. The timer's confirmation changes nothing on a latched tab: the line
 that took the notice down on the timer's own confirmation (provider 222-225) is deleted. That line
 repaired "a timer confirmation leaves the notice up", and it was right while the notice meant "try
 again": a confirmation made that notice untrue. The notice now means "this tab dropped something and must
@@ -577,11 +594,14 @@ marks nothing, registers nothing and never pauses a circuit (none of `Persistent
 happens only when the framework evicts a circuit that stayed disconnected. The gate, the provider and the
 latch are per-circuit objects and are not carried over: the resumed tab is a new circuit, held on its own
 open check like a reloaded one, with page components that start from nothing. So on the server a resume
-ends the latch exactly as a reload does. In the browser it does not: no document is loaded, so the
-browser's own flag is still set, the notice is still up, and the page stays blocked until the operator
-reloads. That is the closed side of the one thing here that could not be verified - whether a resumed
-circuit redraws every field of the page from its new state (section 9, assumptions). Slice 3b adds a test
-that the latch object is neither marked nor registered for persistence.
+ends the latch exactly as a reload does. In the browser it does not, where the notice had arrived: no
+document is loaded, so the browser's own flag is still set, the notice is still up, and the page stays
+blocked until the operator reloads. Where the notice never arrived - the tab latched while its connection
+was down, and the framework dropped the circuit before the browser came back - there is no flag: the tab
+is resumed as a new circuit with nothing blocking it. That what it then shows is what the new circuit
+holds rests on the framework drawing each interactive part again on a resume, which was read in its
+source and not seen in a browser (section 9, assumptions). That case is a stated limit (section 15).
+Slice 3b adds a test that the latch object is neither marked nor registered for persistence.
 
 **A browser restoring form fields on reload.** A reload is a new document, and the page's interactive
 parts are drawn again by the new circuit: "On the first render for each root component, clear any
@@ -615,22 +635,34 @@ does, slice 3b is not done.
   same circuit's connection comes up (the gate's `OnConnectionUpAsync`; the framework calls it on a
   reconnect, section 9). That hook never throws - "the exception is fatal to the circuit" - and does not
   wait for the browser's answer, because the framework waits for the hook before the reconnect completes.
-  A tab whose circuit is gone shows the framework's own reconnect and reload prompts.
+  A browser that comes back after the framework has dropped the circuit is not sent the notice: the
+  framework resumes it as a new circuit, or shows its own display's refusal if it cannot (section 9). That
+  tab is the limit stated in section 15.
 - *What the function does, all of it in the browser.* It sets a flag in page memory, shows the notice,
-  and blocks the rest of the page. The notice is an element that is part of every page as the server
+  and blocks the page's own content. The notice is an element that is part of every page as the server
   first draws it, outside every interactive part (as the error banner is,
-  `Components/Layout/MainLayout.razor` 65-69), and hidden until then. The rest of the page is made to
-  take no click, no key and no focus (the HTML `inert` attribute) and is dimmed; it can still be scrolled
-  and read, because the operator may need what a run left on it. The function keeps all three in place
-  when the framework rewrites the page, the way the theme script already does (`Components/App.razor`
-  73-81: again on `blazor:enhancedload`, and from a `MutationObserver`). Only a document load clears the
-  flag.
+  `Components/Layout/MainLayout.razor` 65-69), and hidden until then. The page's own content - what the
+  layout draws, not the document's body - is made to take no click, no key and no focus (the HTML `inert`
+  attribute) and is dimmed; it can still be scrolled and read, because the operator may need what a run
+  left on it. The function never makes the framework's reconnect display inert: the framework adds that
+  display to the document's body when the connection is lost, and its Retry has to go on working
+  (section 9). The notice sits above the page's content and below that display. The function keeps all of
+  this in place when the framework rewrites the page, the way the theme script already does
+  (`Components/App.razor` 73-81: again on `blazor:enhancedload`, and from a `MutationObserver`). Only a
+  document load clears the flag.
 - *The Reload control* is an ordinary link to the page's own address that the browser follows as a full
   load (`data-enhance-nav="false"`, as the ended-session card's is, `SessionEndedNotice.razor` 29). It has
-  no Blazor handler and needs nothing from the server. Where the page had asked the browser to confirm
-  leaving - unsaved settings (`Components/Shared/UnsavedChangesGuard.razor` 11), foreground work still
-  running (`Components/Shared/InFlightWorkGuard.razor` 28) - the browser asks its own "leave this page?"
-  first; that question is the browser's.
+  no Blazor handler and needs nothing from the server.
+- *The browser's own "leave this page?" question is a limit, not a guard.* Two components ask the browser
+  to put it - for unsaved settings (`Components/Shared/UnsavedChangesGuard.razor` 11) and for foreground
+  work still running (`Components/Shared/InFlightWorkGuard.razor` 28) - and the framework turns it on and
+  off only in the after-render step of a repaint (section 9), which runs only when the browser's
+  acknowledgement of that repaint is handed on. So on a latched tab the browser asks before the reload
+  only if the page had turned the question on before the tab latched. A run whose first repaint was among
+  those the latch dropped is not protected: the reload goes ahead unasked, and the run is asked to
+  cancel. A value typed during the failure never reached the server, so no "unsaved" question is raised
+  for it. And a question turned on before the latch stays on until the reload, also after the run it was
+  put for has ended.
 - *The words* - one note, three sentences, under 350 characters: "Access could not be verified with
   Active Directory just now. Reload the page to continue. Work already started on this page may still be
   running, and reloading can stop it - check what it changed before repeating it." It says nothing about
@@ -649,22 +681,26 @@ cancel the tab's token, dispose the circuit or any component, or cancel any acti
 - Page code that the server itself wakes - a job's movement, on the pages that list jobs (5.6, section 8)
   - still runs on a latched tab and still asks what it asked before.
 - What the work loses is the browser. An answer it waits for never comes: to a prompt, to a download, the
-  rest of an upload, the after-render step of a repaint. The waiting call ends after the framework's
-  minute as a cancellation in that page's code (section 9), and an upload still streaming fails; the two
-  runs that write after an upload read the file whole before the first row
-  (`Services/CalendarPermissionService.cs` 664, `Services/MailboxPermissionService.cs` 1986). What a page
-  does with the cancellation is the page's. The navigation guard keeps the work running
-  (`InFlightWorkGuard.razor` 178-184). A handler with no catch lets it escape, and an escaped exception
-  ends the circuit - the app has no error boundary (`Components/Pages/BlockedSenders.razor` 362-367) -
-  which asks every activity still running on that tab to cancel (`Services/Progress/ActivityProgress.cs`
-  276-287). That path exists today for any answer lost during an outage; the latch also reaches an answer
-  that arrives after the directory is back. Slice 3c closes it for the twelve audited downloads; for the
-  rest it is a stated limit (section 15).
+  after-render step of a repaint. A call waiting for such an answer ends after the framework's minute as
+  a cancellation in that page's code (section 9). What a page does with it is the page's: the navigation
+  guard keeps the work running (`InFlightWorkGuard.razor` 178-184); a handler with no catch ends as a
+  cancellation, which the framework ignores (section 9) - whatever followed the await in that handler is
+  skipped, no repaint is made for it, the circuit stays up, and other work on the tab is not touched.
+- An upload still streaming is the one loss that is not a cancellation. Its remaining pieces are dropped
+  like everything else, and a minute after the last piece arrived the framework ends the read with a
+  time-out that it treats as an unhandled error: it ends the circuit (section 9), which asks every
+  activity still running on that tab to cancel (`Services/Progress/ActivityProgress.cs` 276-287). The
+  same has followed a piece dropped by a failed check since slice 3. It cuts no write of the upload's own
+  run: the two runs that write after an upload read the file whole before the first row
+  (`Services/CalendarPermissionService.cs` 664, `Services/MailboxPermissionService.cs` 1986), and the
+  other six upload reads feed a preview, an analysis or an eligibility check (the sweep of 5.12). Other
+  foreground work running on that tab at that moment is asked to cancel: a stated limit (section 15).
+  That an upload from a page is read through this stream is an assumption (section 9).
 - Its progress may not reach the screen: repaints are no longer acknowledged, and after ten the framework
   sends no more. The page behind the notice can be out of date.
 - A reload ends the old circuit, and that asks foreground work still running there to cancel, as leaving a
-  page with running work does today; the browser asks first where the page had told it to. A queued job
-  is not touched (section 8).
+  page with running work does today. The browser asks first only where its question had been turned on
+  before the tab latched (above). A queued job is not touched (section 8).
 - The operator is told by the notice's third sentence. README says where to look: the module's own audit
   lines, and the target itself.
 
@@ -673,24 +709,25 @@ cancel the tab's token, dispose the circuit or any component, or cancel any acti
 The browser's answer to a download is one of the messages a failed check drops, and one a latched tab
 never takes. The file may have arrived: the script starts the download before it answers
 (`Components/App.razor` 102-120). So the notice may not say that what was asked "was not carried out" -
-5.11's words do not - and the record must not depend on the answer.
+5.11's words do not. Whether the record should go on depending on that answer is the question put to the
+owner.
 
 Every place the app hands a file to a browser, read at `46504a2d` (pages are under `Components/Pages/`):
 
 | Kind | Where: the hand-over's line, then the audit's | When the browser's answer does not come |
 | --- | --- | --- |
-| The audit line is written only after the answer, and nothing stands in for it: nine exports | `BitLockerRecovery.razor` 529, 533-540; `BlockedSenders.razor` 279, 281-289; `Comms10k.razor` 484, 485 and 579-583, 584-585; `DhcpAuthorization.razor` 229, 231-239; `Migration.razor` 3366-3368, 3370-3381 and 4962, 4964-4972 and 5040-5041, 5043-5051; `NamedLocations.razor` 703, 705-713 | The await ends after the framework's minute as a cancellation, and the line after it is never reached: no audit line for a file that may have arrived. Comms-10k catches and shows the exception's text (490, 589-593); the other seven let it escape the click handler, which ends the circuit |
+| The audit line is written only after the answer, and nothing stands in for it: nine exports | `BitLockerRecovery.razor` 529, 533-540; `BlockedSenders.razor` 279, 281-289; `Comms10k.razor` 484, 485 and 579-583, 584-585; `DhcpAuthorization.razor` 229, 231-239; `Migration.razor` 3366-3368, 3370-3381 and 4962, 4964-4972 and 5040-5041, 5043-5051; `NamedLocations.razor` 703, 705-713 | The await ends after the framework's minute as a cancellation, and the line after it is never reached: no audit line for a file that may have arrived. Comms-10k catches it and shows the exception's text (490, 589-593). The other seven have no catch: the handler ends as a cancellation, which the framework ignores (section 9), so the circuit stays up and the page says nothing |
 | The same, with a failure line written in its place: three exports | `DefenderEndpointDevices.razor` 1082-1083, 1089-1091, catch 1107-1120; `MessageTrace.razor` 1343, 1347, catch 1362-1365; `MessageTraceReports.razor` 262-263, 285-290, catch 292-301 | The export is recorded as failed, and the page says so, for a file that may have arrived |
-| Operator data with no audit line for the export at all: four | `AdminEventLog.razor` 1530; `CalendarPermissions.razor` 1075; `MailboxPermissions.razor` 1171; `MessageTrace.razor` 1144 | No record to make true. The exception escapes the click handler |
-| Static sample files: six | `CalendarPermissions.razor` 1091; `Comms10k.razor` 1142; `ConferenceRooms.razor` 2122, 2134; `MailboxPermissions.razor` 1182; `Migration.razor` 5099 | Nothing is recorded. The exception escapes the click handler |
+| Operator data with no audit line for the export at all: four | `AdminEventLog.razor` 1530; `CalendarPermissions.razor` 1075; `MailboxPermissions.razor` 1171; `MessageTrace.razor` 1144 | No record to make true. The handler ends as a cancellation, which the framework ignores |
+| Static sample files: six | `CalendarPermissions.razor` 1091; `Comms10k.razor` 1142; `ConferenceRooms.razor` 2122, 2134; `MailboxPermissions.razor` 1182; `Migration.razor` 5099 | Nothing is recorded. The handler ends as a cancellation, which the framework ignores |
 
 The activity's own "This did not finish." is shown to nobody (`Services/Progress/ActivityProgress.cs`
 295-313: the result is dropped), so the status frame tells no operator that a download failed.
 
 How this was read: the twelve exports of the first two rows, the four of the third and the two sample
 sites in `CalendarPermissions.razor` and `MailboxPermissions.razor` line by line for this amendment; the
-other four sample sites, and the theme and time-zone calls below, from a sweep of every `JS.Invoke` call
-in the app made for it and not read again.
+other four sample sites, the theme and time-zone calls below and the upload reads named in 5.11, from a
+sweep of every `JS.Invoke` call and every `OpenReadStream` in the app made for it and not read again.
 
 Other calls the server makes to the browser, and what a lost answer costs them; none carries an audit
 line. The two confirm prompts: `Components/Shared/InFlightWorkGuard.razor` 176 is caught and fails closed
@@ -701,31 +738,41 @@ The browser's time zone: `Services/BrowserTimeZone.cs` 30 and `RecipientLookup.r
 a Migration schedule whose zone cannot be read again is not run (`Migration.razor` 3695-3702). No page
 takes a call from the browser's script.
 
-**The rule.** An export's audit line is written when the file is handed to the browser - once the call
-has been issued without an immediate fault - and not after the browser answers. It keeps its action, its
-fields and `success: true`. What it records is that the app released that data to that operator's
-browser, which is what happened whichever way the answer goes; the browser's answer never meant "saved",
-only that the script ran.
+**The rule.** An export's audit line is written when the file is sent - once the call to the browser has
+been issued without an immediate fault - and not after the browser answers. It keeps its action, its
+fields and `success: true`. What the line then records is that the app sent that file on the tab's
+connection. It does not record that the browser received it: a call issued while the tab's connection is
+down raises no fault and is lost (section 9), so the line can stand for a file that never arrived. That
+is the trade, and it is the owner's to make. Written at the send, the line can record an export that
+never arrived. Written after the browser's answer, as today, it can miss one that did - and the browser's
+answer never meant "saved", only that the script ran.
 
 - The answer comes: nothing else changes.
-- No answer comes (the framework's time-out, or the connection or circuit went away after the call was
-  issued): the line stands. The page says, in one sentence that is the same on every page, that the file
-  was sent to the browser and its arrival was not confirmed. It does not say failed, writes no failure
-  line, and lets no exception leave the click handler.
-- The call could not be issued: nothing is recorded as exported, and the page reports the failure as it
-  does today (the three pages that write a failure line write it).
-- The browser answers that its script failed: the page reports that as it does today, after the line that
-  says the file was sent.
+- No answer comes (the framework's time-out; the tab latched, or its connection or circuit went away,
+  after the call was issued): the line stands. The handler does not end as a cancellation: the page says,
+  in one sentence that is the same on every page, that the file was sent to the browser and its arrival
+  was not confirmed. It does not say failed and writes no failure line. On a latched tab that sentence
+  may not reach the screen.
+- The call could not be issued (the circuit is gone for good, or the call faults before it is sent):
+  nothing is recorded as sent, and the page does what it does today with that fault; the three pages
+  that write a failure line write it.
+- The browser answers that its script failed: the line that says the file was sent has been written, and
+  the page does what it does today with that error. On the three pages that write a failure line today
+  (`DefenderEndpointDevices.razor` 1118-1120, `MessageTrace.razor` 1365, `MessageTraceReports.razor`
+  297-298) that leaves two lines for one export - sent, with `success: true`, then failed. On the other
+  six pages it leaves the one line.
 
-No audit action, field or value is added, renamed or re-typed (`.agents/decisions.md` 2026-09-10). In the
-one case that changes, a line that exists today is written where today there is none (nine exports) or in
-place of a failure line (three). One hand-over helper holds the order, so no page can drift from it. How
-the file travels is not changed (`docs/DownloadMemoryRetention-Plan.md` is a draft and is not touched).
+No audit action, field or value is added, renamed or re-typed (`.agents/decisions.md` 2026-09-10); what
+changes is when an existing line is written, and so what it stands for: "sent", where today it stands
+for "the browser answered". When no answer comes, a line that exists today is written where today there
+is none (nine exports) or in place of a failure line (three). One hand-over helper in shared code holds
+the order, so no page can drift from it. How the file travels is not changed
+(`docs/DownloadMemoryRetention-Plan.md` is a draft and is not touched).
 
-**Why this is the owner's.** It edits nine pages and changes what they show an operator whose browser
-did not confirm a download. His answer of 2026-12-04 covers the tab and its notice; any other change of a
-page's behaviour goes back to him (`.agents/decisions.md`, that entry). The question is in the exec
-summary.
+**Why this is the owner's.** It changes what an existing audit line stands for, edits nine pages, and
+changes what they show an operator whose browser did not confirm a download. His answer of 2026-12-04
+covers the tab and its notice; any other change of a page's behaviour goes back to him
+(`.agents/decisions.md`, that entry). The question, with the trade, is in the exec summary.
 
 **Without slice 3c** the notice is true, and this limit stays: a download whose answer meets a failed
 check, or arrives at a latched tab, can lack its audit line or be recorded as failed. It is reachable
@@ -835,9 +882,11 @@ framework's 10.)
 **A tab that has latched** (2026-12-04) takes nothing more from its browser until it is reloaded (5.11).
 Promised: nothing sent after a dropped message runs on that tab; no session is ended by it and no removal
 is recorded; a reload works as soon as the directory answers. Not promised: that work already running
-there finishes, or is seen to finish (5.11); that the notice shows on a tab whose connection is down - it
-shows when the tab reconnects; that a download's record is right when the browser's answer was lost,
-unless slice 3c is built (5.12).
+there finishes, or is seen to finish (5.11); that the browser asks before the reload ends it (5.11);
+that the notice shows on a tab whose connection is down - it shows when the tab reconnects to the same
+circuit, and a tab whose circuit the framework dropped meanwhile never shows it (section 15); that no
+session is ended while the timer still runs (5.11); that a download's record is right when the browser's
+answer was lost (5.12).
 
 **What the comparison does not cover.** Self-Service Groups can allow a change through a group on the target
 group's own access-control list, read from the sign-in at the moment of the call
@@ -934,6 +983,46 @@ file's text as quotations; the builder of slice 3b reads each quoted line again 
   tab's first update, when it is dropped, faults the tab.
 - "On the first render for each root component, clear any existing content (e.g., prerendered)"
   (`src/Components/Web.JS/src/Rendering/BrowserRenderer.ts`, `updateComponent`).
+- A handler that ends as a cancellation is ignored. "Ignore errors due to task cancellations.":
+  `if (!taskToHandle.IsCanceled) { HandleExceptionViaErrorBoundary(ex, owningComponentState); }`
+  (`src/Components/Components/src/RenderTree/Renderer.cs`, `GetErrorHandledTask`, which
+  `DispatchEventAsync` wraps an event handler's task in). "Ignore exceptions from task cancellations, but
+  don't bother issuing a state change.": `if (task.IsCanceled) { return; }`
+  (`src/Components/Components/src/ComponentBase.cs`, `CallStateHasChangedOnAsyncCompletion`). An async
+  method that lets a cancellation escape returns a cancelled task: `exception is
+  OperationCanceledException oce ? task.TrySetCanceled(oce.CancellationToken, oce) :
+  task.TrySetException(exception)` (github.com/dotnet/runtime, `release/10.0`,
+  `AsyncTaskMethodBuilderT.cs`, `SetException`). An exception that is not a cancellation and meets no
+  error boundary is fatal: "It's unhandled, so treat as fatal" (`Renderer.cs`,
+  `HandleExceptionViaErrorBoundary`).
+- An upload read that gets no piece within the call time-out does not end as a cancellation: `var
+  timeoutException = new TimeoutException("Did not receive any data in the allotted time.");` ...
+  `_runtime.RaiseUnhandledException(timeoutException);`
+  (`src/Components/Server/src/Circuits/RemoteJSDataStream.cs`, `ThrowOnTimeout`). The circuit host is
+  subscribed to that event (`JSRuntime.UnhandledException += ReportAndInvoke_UnhandledException;`, under
+  "We want to notify the client if it's still connected, and then tear-down the circuit", `CircuitHost.cs`),
+  and the registry then disposes the circuit (`CircuitRegistry.cs`, `CircuitHost_UnhandledException`:
+  "This will dispose the circuit and remove it from the registry").
+- The browser's "leave this page?" question is turned on and off in the after-render step only: `await
+  JSRuntime.InvokeVoidAsync(NavigationLockInterop.EnableNavigationPrompt, _id);` and its
+  `DisableNavigationPrompt` twin are in `IHandleAfterRender.OnAfterRenderAsync`; the component's disposal
+  turns it off too (`src/Components/Web/src/Routing/NavigationLock.cs`).
+- A call issued while the connection is down raises no fault: `SendCoreAsync` throws only `if (Client ==
+  null)`, and `SetDisconnected` clears `Connected`, not `Client`
+  (`src/Components/Server/src/Circuits/CircuitClientProxy.cs`); `RemoteJSRuntime.BeginInvokeJS` throws only
+  when `_clientProxy is null`, which is the circuit that is gone for good, and does not wait for the send.
+- The framework's reconnect display is an element the framework itself adds to the document's body when
+  the connection is lost - `this.document.body.appendChild(this.host);` - and it holds the Retry and
+  Resume buttons (`src/Components/Web.JS/src/Platform/Circuits/DefaultReconnectDisplay.ts`). It is used
+  when the page has no element of its own under the display's id
+  (`src/Components/Web.JS/src/Platform/Circuits/DefaultReconnectionHandler.ts`, `onConnectionDown`); the
+  app has none. When the server no longer has the circuit, the browser tries to resume, and shows that
+  display's refusal if it cannot: "Try to resume the circuit if the reconnect failed" ...
+  `this.reconnectDisplay.rejected();` (same file, `attemptPeriodicReconnection`).
+- On a resume each interactive part is marked to have its content cleared at its next render, and is
+  added again: `setClearContentOnRootComponentRerender(value.descriptor.start as unknown as
+  LogicalElement);` (`src/Components/Web.JS/src/Services/WebRootComponentManager.ts`,
+  `onComponentReload`).
 
 Not in Microsoft's documentation, and therefore assumptions:
 
@@ -953,8 +1042,12 @@ Added 2026-12-04:
   dispatcher. Nothing in `RemoteJSRuntime.BeginInvokeJS` or `JSRuntime.InvokeAsync` asks for the
   dispatcher, and the documentation does not say. If the builder finds otherwise the call goes through
   the dispatcher; what 5.11 promises does not change.
-- That a resumed circuit redraws every field of the page from its new state. The browser's resume path
-  was read only as far as its call to reload the components. Closed by the browser's own flag (5.11).
+- That a resumed circuit shows only what its new state holds. The browser's resume path marks each
+  interactive part to be cleared and adds it again (above); what a browser then shows was not seen. The
+  browser's own flag keeps this closed only where the notice had reached the browser (5.11); where it had
+  not, this assumption is all there is (section 15). Section 14, item 14 shows it.
+- That a file a page uploads is read on the server through the stream whose time-out is quoted above
+  (5.11). The framework's upload component was not read.
 - That no browser puts a value back into a field after the page has become live (5.11; section 14, item
   9).
 - When a reloaded tab's old circuit ends: at once, if the browser tells the server it is leaving, or when
@@ -1060,8 +1153,9 @@ Build (5.11): the latch in the tab's notice object, one-way, with the member tha
 gate's test for it, second in its order; the loop that decides what waits reading it before a check and
 before each release, and the open hold's release reading it; the gate's own catch latching; the timer's
 confirmation no longer taking the notice down; the notice's new words; the script call when the tab
-latches, and again when its connection comes up; the page's script function, the notice element and its
-Reload link; the notice's branch and its subscription removed from `SessionEndedNotice.razor`.
+latches, and again when its connection comes up, under a function name held in one constant; the page's
+script function of that name, the notice element and its Reload link; the notice's branch and its
+subscription removed from `SessionEndedNotice.razor`, the notice object's `Changed` event kept.
 
 Tests, through the real gate and the real provider with the fake directory, clock and audit store of
 `CircuitRevalidationTests`, and a recording script runtime in place of the browser:
@@ -1074,9 +1168,16 @@ Tests, through the real gate and the real provider with the fake directory, cloc
   still dropped and the directory is not asked. (Rewrites the test at `CircuitRevalidationTests.cs`
   1363-1403.)
 - No window: three activities waiting on a check that fails, one sent while that check is in flight, one
-  sent from inside the notification that the notice came up (the earliest moment after the latch is set),
-  and one sent afterwards. None runs, with the directory answering "member, enabled" to anything asked
-  after the failure.
+  sent from inside the notice object's `Changed` event, and one sent afterwards. None runs, with the
+  directory answering "member, enabled" to anything asked after the failure. `Changed` is the seam: the
+  event stays, raised once and outside the object's lock when the tab latches
+  (`Authorization/CircuitAccessNotice.cs` 45), which is the earliest moment after the latch is set; no
+  component subscribes to it any more, and the test does.
+- What does not latch (5.11's list). An open check that could not be made: the tab is not opened, as
+  today, its notice object is not raised and no script call is made. On an opened tab, a policy evaluated
+  through the real handler - which is what a page's own ask is - and a write's shared ask, each coming
+  out "could not be made": the refusal is the asker's, the tab's notice object is not raised and no
+  script call is made.
 - The latch is set first: when the provider's check returns "could not be made", the notice is already
   up. The same for the gate's own catch, with a provider whose check throws: the tab is latched, one audit
   line is written, and a later activity is dropped with no check.
@@ -1112,6 +1213,10 @@ Tests, through the real gate and the real provider with the fake directory, cloc
   element is there, hidden, with the words and a Reload link that is a plain link with
   `data-enhance-nav="false"` and no Blazor handler; `SessionEndedNotice` draws no access notice.
   (Replaces the source scan at 1992.)
+- The function's name: the name the server calls is read from the one constant, and the root document as
+  the server renders it (`Components/App.razor`) carries a script that defines a function of exactly
+  that name. The notice-route test above reads the same constant, so a name changed on one side only
+  fails here.
 
 What the browser does with the call - the notice showing, the page blocked, the reload - cannot be tested
 here. Section 14, items 8 to 11 show it.
@@ -1123,7 +1228,8 @@ order, out of the loop before a check, out of the loop before a release, or out 
 release; mark the tab fresh on a failed check; log or audit for a dropped message; end the
 session, replace the principal or cancel the tab's token on a latch; send the notice only as a repaint;
 not send it again from `OnConnectionUpAsync`; wait there for the browser's answer, or throw on it; keep
-"was not carried out" in the words.
+"was not carried out" in the words; raise the latch when the open check could not be made, or where the
+shared ask finds that its check could not be made; rename the function in `App.razor` only.
 
 May not change: the open hold, its throw and its backstop; a refusal (mark, warning, one audit line,
 anonymous principal); a confirmation, and the order of what waited; the fresh fast path; the off switch;
@@ -1135,34 +1241,40 @@ Versions: the base app version, at merge. No module version. README: the bullet 
 of "Session Revalidation" is rewritten for the latch (section 11). In-app help: the notice's words. No
 write control is added, so `ClickGateRegistry` is not touched.
 
-### Slice 3c - an export's audit line is written when the file is handed over (NOT APPROVED)
+### Slice 3c - an export's audit line is written when the file is sent (NOT APPROVED)
 
 It waits for the owner's yes to the question in the exec summary, and is not started without it.
 
 Build (5.12): one hand-over helper in shared code. It issues the call, writes the page's audit line once
-the call is issued, then waits for the browser's answer and reports one of four things: answered, not
-answered, could not be issued, the browser's script failed. The twelve audited exports of 5.12 call it in
-place of their own `JS.InvokeVoidAsync("downloadFile", ...)`, each keeping its audit action and fields.
-The ten hand-overs that write no audit line are not touched.
+the call is issued, then waits for the browser's answer and tells the page whether one came. A fault
+raised as the call is issued, and a script error the browser answers with, reach the page as the
+exceptions they are today, so what each page does with them is unchanged. The twelve audited exports of
+5.12 call the helper in place of their own `JS.InvokeVoidAsync("downloadFile", ...)`, each keeping its
+audit action and fields. The ten hand-overs that write no audit line are not touched.
 
 Tests. For the helper, with a script runtime that answers, never answers, faults at once, and answers
-with a script error: the audit write happens before the answer is awaited, and exactly once; "not
-answered" throws nothing and is reported as such; "could not be issued" writes no line. For each of the
-nine pages, rendered with the test project's page harness and the same four runtimes: answered - one
-line, with the action and fields it has today; never answered - that same line with `success` true, no
-failure line, the "sent, not confirmed" sentence shown, and nothing thrown from the click handler; could
-not be issued - no success line, and today's failure report; script error - today's failure report,
-after the line. One tripwire: none of the twelve calls the script function directly.
+with a script error: the audit write happens before the answer is awaited, and exactly once; "no answer"
+throws nothing and is reported as such; a fault at once writes no line and is thrown on; a script error
+is thrown on after the line. For each of the nine pages, rendered with the test project's page harness
+and the same four runtimes: answered - one line, with the action and fields it has today; never
+answered - that same line with `success` true, no failure line, the "sent, not confirmed" sentence
+shown, and the click handler ending normally, not as a cancellation; a fault at once - no line that says
+sent, and what the page does today, the failure line included on the three pages that write one; a
+script error - the line that says sent, then what the page does today: on the three pages that write a
+failure line, that line too, so two lines; on the other six, the one line. One tripwire: none of the
+twelve calls the script function directly.
 Mutations that must fail: write the line after the answer; write a failure line when no answer comes; let
-the cancellation leave the handler; change an action name or a field; say "failed" or "downloaded" of a
-hand-over that was not answered.
+the cancellation end the handler; change an action name or a field; say "failed" or "downloaded" of a
+hand-over that was not answered; write the line that says sent when the call faulted at once.
 
 May not change: how the file travels to the browser; any export's action name, fields or values; the
 exports that write no audit line today; anything else on those nine pages.
 
 Versions: the base app version, for the helper, and each module whose page is edited, in
-`Modules/ModuleCatalog.cs`. README and help, in the same slice: each of those modules' README text where
-it says its export is audited, and any page note that describes the download.
+`Modules/ModuleCatalog.cs`. README and help, in the same slice: README says what an export's audit line
+now stands for - the file was sent on the tab's connection, not that the browser received it - and each
+of those modules' README text where it says its export is audited, and any page note that describes the
+download, is brought into line with it.
 
 Gate to slice 4: section 14, item 1. If an untouched tab that is sent nothing is seen to start a check, stop
 and hand back; the timer is not removed on an assumption that did not hold. Slice 3b - and 3c, if it is
@@ -1211,15 +1323,19 @@ Amended 2026-12-04. Slice 3b rewrites README's bullet "What an open tab sends" (
 runs, the session is not ended, and the tab takes nothing more until it is reloaded, so nothing it sends
 is checked again and an outage costs one check and one audit line for each tab; the notice's words; that
 the notice is sent to the browser outside the page's repaints and stays until the page is loaded again;
-that a reload works once the directory answers and shows "This page was not shown" until then; that work
-already running is not stopped, may no longer be shown, and can be ended by the reload as by leaving any
-page; where to check what it changed. It loses "until its next confirmed check" and "The next thing the
-browser sends tries again". Its sentence on a tab that is only being repainted stays, and gains: when the
-directory cannot be asked, that tab's first acknowledgement latches it. In-app help: the notice is the
-help, and its words are 5.11's - one note, three sentences, under 350 characters. Slice 3c, if it is
-approved: README says once, under auditing, that an export's audit line is written when the file is
-handed to the browser and what the page shows when the browser does not confirm it, and each edited
-module's section points there.
+that a reload works once the directory answers and shows "This page was not shown" until then, each such
+refusal audited as any page request's; that work already running is not stopped, may no longer be shown,
+and can be ended by the reload as by leaving any page; that the browser's own "leave this page?" question
+is asked before that reload only where the page had turned it on before the tab was blocked; that a
+prompt or a download whose answer is lost simply does not finish, while an upload still streaming ends
+the tab a minute later; that until the timer is removed it still ends a session after two failed reads
+in a row; where to check what a run changed. It loses "until its next confirmed check" and "The next
+thing the browser sends tries again". Its sentence on a tab that is only being repainted stays, and
+gains: when the directory cannot be asked, that tab's first acknowledgement latches it. In-app help: the
+notice is the help, and its words are 5.11's - one note, three sentences, under 350 characters. Slice
+3c, if it is approved: README says once, under auditing, that an export's audit line is written when the
+file is sent on the tab's connection, that it does not say the browser received it, and what the page
+shows when the browser does not confirm it; each edited module's section points there.
 
 ## 12. Rollback
 
@@ -1285,14 +1401,28 @@ browser's developer console, which is the call the server makes when a tab latch
 10. With a job running and the status bar moving, he calls the function: the notice appears, and stays
     while the job runs. It stays when he uses the browser's back and forward buttons. It is still there,
     and the page still blocked, after the workstation's network has been off for more than ten minutes
-    and is back (pressing Retry if the browser offers it).
+    and is back (pressing Retry if the browser offers it). While the network is off the framework's own
+    reconnect display shows above the notice, and its Retry answers a click.
 11. On Admin Settings with an unsaved change, and on a page with a run under way, he calls the function
-    and presses Reload: the browser asks its own "leave this page?" first, and then reloads.
+    and presses Reload: the browser asks its own "leave this page?" first, and then reloads. This shows
+    one thing: a question the page had already turned on is still asked on a blocked page. Called by
+    hand, the function blocks the screen while the server goes on taking what the browser sends, so this
+    cannot show the two cases 5.11 states as limits - a run whose question was never turned on because
+    the tab was blocked first, and a question left on after its run has ended.
 12. (Slice 3c.) Each of the twelve exports still arrives, and the Event Log shows its one line, with the
     action and fields it had before.
 13. From the first real failure: an audit line with reason `Unverified` and trigger `Activity` for a tab
     whose operator saw the notice, and for whom a reload worked once the directory answered; the log
-    shows one failed lookup for that tab, not one for each click; no session was ended.
+    shows one failed lookup for that tab, not one for each click; no session was ended by that check.
+14. A tab that comes back as a new circuit, with no failure and no call of the function: on a page with a
+    value typed into a box and a box ticked, neither submitted, the workstation's network is taken off
+    for more than ten minutes and put back. He writes down whether the tab comes back by itself, asks
+    for Retry, or reloads, and whether the typed value and the tick are still on the screen afterwards.
+    This is the one step of section 15's limit "a tab blocked while its connection was down" that can be
+    shown: whether a tab the framework resumes shows only what its new circuit holds. If the value or
+    the tick is still shown, that limit is real, and it is handed back before prod takes slice 3b. The
+    limit as a whole - a failed check, a connection lost before the notice arrived, and a circuit
+    dropped before the browser came back - cannot be staged.
 
 Not reproducible on demand: a controller that does not answer, and so everything in the right-hand column of
 the table in 5.6. Nothing may be done to a real controller to provoke it. The gate's own behaviour is pinned
@@ -1309,8 +1439,14 @@ by fakes, the browser's half by items 8 to 11, and the two together are read fro
   without failing, and only then does the notice appear. Page loads already behave this way.
 - **Steady work pauses once per interval.** The only remedy that needs no timer is a longer interval, which
   lengthens the removal window by the same amount.
-- **An interval shorter than a lookup** makes every check Unverified. A healthy lookup takes seconds and the
-  minimum is 30.
+- **An interval shorter than a lookup** makes every check Unverified, and since 2026-12-04 each tab so
+  checked latches and must be reloaded, although the directory is healthy. A healthy lookup takes
+  seconds and the minimum is 30.
+- **A check made again inside an already long wait can run out of time** (2026-12-04). When a tab is
+  handed a principal - a reconnect - while what waited is being decided or released, the check is made
+  again for the new principal inside the same wait's 60 seconds (gate 246-251 and 275-280; provider
+  380-381). If those are spent, the outcome is "could not be made" (provider 369-373) and the tab
+  latches, although the directory had answered.
 - **During an outage** a tab that sends anything latches and must be reloaded (5.11; amended 2026-12-04, in
   place of "a tab is inert ... each new browser message tries the directory again"). It is checked once.
   Reloads made during the outage are page requests, each refused with its own audit line; the four slots
@@ -1319,16 +1455,32 @@ by fakes, the browser's half by items 8 to 11, and the two together are read fro
   passing failure included, and tabs that were only being repainted. What was typed and not submitted,
   and what a finished run left on the screen, go with the reload. This is the cost the owner accepted.
 - **The notice depends on one script call reaching the browser** (2026-12-04). It is made again on a
-  reconnect. Were the function missing from the page, the tab would be dead with nothing to say why; the
-  rendered-layout test of slice 3b and section 14, item 8 guard that.
+  reconnect. Were the function missing from the page, or called by a name the page does not define, the
+  tab would be dead with nothing to say why; slice 3b's tests of the rendered layout and of the
+  function's name in the rendered root document, and section 14, item 8, guard that.
 - **Work running on a latched tab can be asked to cancel** (2026-12-04): by the reload, as the notice
-  says; or by a lost answer that escapes a click handler and ends the circuit (5.11). The second needs
-  an answer lost between a click that passed and its reply. Slice 3c removes it for the twelve audited
-  downloads; it stays for the ten hand-overs that write no audit line, and for a theme change.
+  says; and by an upload that was still streaming when the tab latched, whose time-out ends the circuit
+  a minute later (5.11). A lost answer to a download or a prompt does not: the handler that waited for it
+  ends as a cancellation, which the framework ignores, and the circuit stays up.
+- **The browser's "leave this page?" question is not a guard on a latched tab** (2026-12-04). It is
+  asked before the reload only if the page had turned it on before the tab latched. A run whose first
+  repaint the latch dropped is reloaded away unasked; a value typed during the failure raises no
+  question; and a question turned on before the latch stays on until the reload, also after its run has
+  ended (5.11).
 - **A resumed circuit no longer holds the latch on the server** (2026-12-04). It was checked when it
-  opened, and the browser's notice stays up until the reload (5.11).
+  opened. Where the notice had reached the browser it stays up, and the page blocked, until the reload
+  (5.11).
+- **A tab blocked while its connection was down, whose circuit the framework then drops, is never shown
+  the notice** (2026-12-04). The call was lost, the resend has no circuit left to come from, and the
+  browser has no flag. When the browser comes back the framework resumes the tab as a new circuit, which
+  is checked when it opens, and nothing blocks the page. That a box ticked or a value typed during the
+  failure cannot still show there rests on one assumption: that the framework draws each interactive
+  part again on a resume (section 9). It needs a failed check, a connection lost before the notice
+  arrived, and a disconnect long enough for the framework to drop the circuit. Section 14, item 14 shows
+  the redraw; the case as a whole cannot be staged.
 - **Without slice 3c** a download whose answer was lost can lack its audit line, or be recorded as failed
-  (5.12).
+  (5.12). **With it** a line can stand for a file that never arrived, because the tab's connection was
+  down when the file was sent, and three pages can write two lines for one export (5.12).
 - **Page code the server wakes on a latched tab still asks the directory** during an outage - Comms-10k
   on every job movement - one lookup at a time for each account. Until slice 4 the timer does too.
 - **Four exports of operator data write no audit line at all** (5.12, the table's third row). Found while
@@ -1380,6 +1532,7 @@ Within the choice he took, considered and not taken:
 - **Latch the tab when a write's ask could not be made.** It is not what was put to him, and nothing the
   browser sent was dropped there (5.11).
 - **Carry the latch into a resumed circuit** through the framework's persisted state. The server would
-  then refuse a resumed tab too. The browser's notice already stays up, and the feature cannot be
-  exercised in the tests.
+  then refuse a resumed tab too, the tab that never got its notice included (section 15). It would put
+  the app's own state into the framework's persistence, which the tests cannot exercise, for a case that
+  needs a failed check, a lost connection and a dropped circuit together.
 - **A new audit value for an unconfirmed download** (5.12).
