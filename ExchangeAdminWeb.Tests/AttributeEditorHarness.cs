@@ -688,6 +688,15 @@ internal sealed class LocalAd
             ? ["1.2.840.113556.1.4.800", "1.2.840.113556.1.4.1920"]
             : ["1.2.840.113556.1.4.800"];
 
+    /// <summary>When set, Get-ADRootDSE writes this message as an error record without throwing, and answers nothing.</summary>
+    public string? RootDseReportsError { get; set; }
+
+    /// <summary>When true, Get-ADRootDSE answers nothing, and reports nothing.</summary>
+    public bool RootDseAnswersNothing { get; set; }
+
+    /// <summary>When set, the schema read writes this message as an error record without throwing, and answers nothing.</summary>
+    public string? SchemaReportsError { get; set; }
+
     /// <summary>Sweep-f item 27. When set, Get-ADRootDSE fails with this message as a terminating error.</summary>
     public string? RootDseFailure { get; set; }
 
@@ -967,6 +976,8 @@ internal sealed class LocalAd
                     [System.InvalidOperationException]::new($directory.RootDseFailure),
                     'RootDseUnavailable', [System.Management.Automation.ErrorCategory]::ResourceUnavailable, $Server))
             }
+            if ($directory.RootDseReportsError) { Write-Error -Message $directory.RootDseReportsError -ErrorAction Continue; return }
+            if ($directory.RootDseAnswersNothing) { return }
             $rootHost = $directory.RootDseHost.Invoke([string]$Server)
             [pscustomobject]@{ dnsHostName = $rootHost; schemaNamingContext = $directory.SchemaContext; supportedCapabilities = $directory.CapabilitiesOf($rootHost) }
             """));
@@ -995,6 +1006,7 @@ internal sealed class LocalAd
                     [System.InvalidOperationException]::new($directory.SchemaFailure),
                     'SchemaUnavailable', [System.Management.Automation.ErrorCategory]::ReadError, $SearchBase))
             }
+            if ($directory.SchemaReportsError) { Write-Error -Message $directory.SchemaReportsError -ErrorAction Continue; return }
             $directory.FindSchema([string]$SearchBase, [string]$LDAPFilter, [string]$Server)
             """));
 

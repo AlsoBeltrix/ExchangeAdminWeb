@@ -294,6 +294,39 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
     public void TwoHostNames_AreTheSameHost_OnlyAsDnsNames(string a, string b, bool same) =>
         Assert.Equal(same, ADAttributeEditorService.SameHost(a, b));
 
+    [Theory]
+    [InlineData("reports an error", "could not be read (The server is busy)")]
+    [InlineData("answers nothing", "could not be read (0 objects answered)")]
+    public async Task ARootDseThatReportsAnErrorOrAnswersNothing_KeepsTheSaveOnTheLocatedDc_AndWarnsTheSchemaIsSkipped(string how, string said)
+    {
+        var jordan = AddJordan();
+        if (how == "reports an error")
+            _h.Ad.RootDseReportsError = "The server is busy";
+        else
+            _h.Ad.RootDseAnswersNothing = true;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("dc01.example.test", Assert.Single(_h.Ad.Sets).Server);
+        Assert.Empty(_h.Ad.SchemaReads);
+        Assert.Contains(_h.Logger.Warnings, w => w.Contains("dc01.example.test", StringComparison.Ordinal)
+            && w.Contains(said, StringComparison.Ordinal) && w.Contains("schema comparison is skipped", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ASchemaReadThatReportsAnError_IsWarnedOf_NamingTheController()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SchemaReportsError = "The server is busy";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Contains(_h.Logger.Warnings, w => w.Contains("could not be read on dc01.example.test (The server is busy)", StringComparison.Ordinal)
+            && w.Contains("schema comparison is skipped", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task EveryCallOfTheSave_CarriesTheOneLocatedDc_NeverTheDomainName()
     {

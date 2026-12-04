@@ -2121,7 +2121,18 @@ public class ADAttributeEditorService
               .AddParameter("Server", controller);
             var answered = ps.Invoke();
             if (!ps.HadErrors && answered.Count == 1)
+            {
                 root = answered[0];
+            }
+            else
+            {
+                var why = ps.HadErrors
+                    ? ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Get-ADRootDSE reported an error"
+                    : $"{answered.Count} objects answered";
+                AuthorizationRecheck.Report(() => _logger.LogWarning(
+                    "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read ({Error}); the save stays pinned to it and the schema comparison is skipped",
+                    targetName, controller, why));
+            }
         }
         catch (Exception ex)
         {
@@ -2242,11 +2253,16 @@ public class ADAttributeEditorService
             if (server is not null)
                 ps.AddParameter("Server", server);
             var found = ps.Invoke();
-            var clean = !ps.HadErrors;
+            var reported = ps.HadErrors ? ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Get-ADObject reported an error" : null;
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
-            if (!clean)
+            if (reported is not null)
+            {
+                AuthorizationRecheck.Report(() => _logger.LogWarning(
+                    "AD attribute save for {Target}: the schema syntax of {Attributes} could not be read on {Server} ({Error}); the schema comparison is skipped and the read-back judges by the values' own types",
+                    targetName, string.Join(", ", wanted), server, reported));
                 return syntaxes;
+            }
 
             foreach (var entry in found)
             {
