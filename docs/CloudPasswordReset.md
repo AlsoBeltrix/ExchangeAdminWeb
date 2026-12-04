@@ -166,7 +166,9 @@ Category `CloudPasswordReset`, actions `CloudPasswordReset_Execute`,
 success when Entra accepted it, Undetermined when Entra's answer did not show whether it was saved
 (`WriteIndeterminate`), failure otherwise, with the reason (a status code at most) as its error. A
 password write whose outcome is not known (`passwordDelivery` `Indeterminate`) is filed Undetermined
-too, and both alerts of such a write are sent NOT CONFIRMED, never FAILED.
+too, and both alerts of such a write are sent NOT CONFIRMED, never FAILED. So is a password that was
+certainly changed and whose mail to the owner got no definite answer (`passwordDelivery`
+`Unconfirmed`, under `CloudPasswordReset_Execute`): the owner may hold it.
 
 **These events go to Splunk, so the field names are an interface, not a convenience.** Successes
 and refusals carry the same key set, with the string `"n/a"` where a field does not apply - the
@@ -226,7 +228,8 @@ succeeded: "The reset failed", `CloudPasswordReset_Execute`, `passwordDelivery` 
 alert. After it, before the password was shown or handed to the mail: changed and discarded, as
 above, `CloudPasswordReset_DeliveryFailed` with `passwordDelivery` `Discarded`, alert FAILED. In
 the mail step - a mail transmitted with no definite answer from the mail server, or a failure of
-the step itself: the password was changed and its delivery is not confirmed - check with the owner before running it again - `CloudPasswordReset_Execute` filed
+the step itself: the password was changed and its delivery is not confirmed - check with the owner
+before running it again - `CloudPasswordReset_Execute` filed
 Undetermined with `passwordDelivery` `Unconfirmed`, alert NOT CONFIRMED. Once the password is on
 the page or the mail server accepted it, the success stands, with one row and one alert. A failure
 after the write is logged by its type only, at **Critical** while the password is not delivered.

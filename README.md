@@ -992,9 +992,9 @@ tactical account; resetting a Global Administrator is the module's normal operat
   so forcing a change makes it a one-time handover. Clearable per reset for an account whose
   sign-in path cannot service a change prompt.
 - The password mail has three answers. Accepted by the mail server: the reset is done, whatever
-  fails after the acceptance (a closing connection, the mail client's disposal, a log line). Certainly not sent - nothing was
-  transmitted (the connection or the sign-in failed) or the server refused it with a failure
-  status: the password is discarded rather than shown, logged at Critical and audited
+  fails after the acceptance (a closing connection, the mail client's disposal, a log line).
+  Certainly not sent - nothing was transmitted (the connection or the sign-in failed) or the
+  server refused it with a failure status: the password is discarded rather than shown, logged at Critical and audited
   `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: SendFailed`; running the reset
   again issues a new one. Transmitted with no definite answer (a dropped connection, a time-out):
   the owner may have it, so it is the `Unconfirmed` end below, never "discarded".
@@ -1003,7 +1003,8 @@ tactical account; resetting a Global Administrator is the module's normal operat
   no alert. Changed but neither shown nor handed to the mail: the password "was changed but could
   not be shown" (or "delivered"), "discarded", "Run the reset again" - audited
   `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: Discarded`, alert FAILED. Handed to
-  the mail with no definite answer from the mail server, or a failure in the mail step: the password "was changed, but whether it was delivered could not be
+  the mail with no definite answer from the mail server, or a failure in the mail step: the
+  password "was changed, but whether it was delivered could not be
   confirmed. Check with the account's owner before running the reset again" - audited
   `CloudPasswordReset_Execute`, filed Undetermined, `passwordDelivery: Unconfirmed`, alert NOT
   CONFIRMED. Shown, or accepted by the mail server: the success stands, with its one row and one
