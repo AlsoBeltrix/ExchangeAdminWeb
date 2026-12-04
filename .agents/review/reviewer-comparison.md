@@ -3035,3 +3035,29 @@ OUTCOME of the DHCP change's repairs (2026-12-03): the same agent, one commit ea
 OUTCOME of PACKAGE DD's repairs (2026-12-03): thirteen items, one commit each - the first by the package's own agent (`69e563ac`, the shared test harness), the other twelve by a fresh agent (`96781654` the fields, the tally and the mail rows say only what is known; `26cccec1` per-room facts in the stored row; `6b0e1fad` rows not read prove nothing; `d984d65d` an interrupted job; `39d1d9b1` a queued job cancelled before it starts; `32d67343` a job that could not start; `d9cbd971` the page's job summary; `71ea922b` the single-room subject; `61fb3735` room-list membership; `299f9ddd` the first write refused; `47a1fe51` an on-premises command never sent; `cb8f9d0b` the small ones and Conference Rooms 2.22.14). No other job kind was found with the could-not-start-is-success predicate (Comms-10k sends its own result; the message-trace job's completion was not read in full - recorded unverified). The supervisor checked the audit calls are as many as on master, merged master in twice (it moved) and gated `7a35d453`: build 17 warnings, xUnit 13942 (13916 + 26), format, diff-check, ASCII clean. Merged `47b41588`. No further pass: UNREVIEWED.
 
 PACKAGE II (2026-12-03), merged `a5e80ff7`, range `713af62d..a5e80ff7`: the cross-family review COULD NOT RUN. Both Codex runs (general `qii`, write pass `qii-writes`) exited at once: the harness's settings file was damaged by the supervisor starting the two in the same second (`.agents/state.md`, Blockers). Per the guidance's fallback the range is reviewed SAME-FAMILY: two fresh Claude agents on Fable (author Opus), read-only, blind, on the same two prompts. Results and triage follow below when they return.
+
+PACKAGE II - RESULT AND TRIAGE (2026-12-03), SAME-FAMILY (two fresh Claude agents on Fable, the author on
+Opus; read-only, blind; general pass and narrow write pass; both reports in
+`.agents/review/queue-ii-samefamily-2026-12-03.md`). No cross-family result exists for this range: the harness
+could not run. General pass: no CRITICAL, HIGH or MEDIUM; two LOW; one older residual; test notes. Write
+pass: no finding at any severity; the same older residual as an observation. Both verified from the code that
+the add's membership read, the write and the read-back carry the one located controller, that it is located
+once and never reused, and that the no-controller refusal precedes anything sent and the permission ask.
+Supervisor's triage against the code:
+- LOW 1 (the controller is located only at the add, AFTER the row's metadata is written, while the preflight
+  still goes through the domain name; so a row can end Partial for a reason that was knowable before any
+  write, and a located controller that does not answer is not replaced): CONFIRMED. REPAIR: the room-list
+  preflight locates the controller before any write, refuses there with nothing written when none is located,
+  reads on it, and hands it to the add. A forced rediscovery when the located controller fails its first read
+  only if the shared locator offers a rate-limited one on this path; otherwise reported.
+- LOW 2 (a failure on the located controller before the write does not name it, and a clean add logs it
+  nowhere): CONFIRMED. REPAIR.
+- Test notes (an assertion that cannot fail; no test for a located controller whose first read fails; the two
+  audit fields not asserted at the no-controller end; two stale comments): REPAIR.
+- Older residual, both passes (the room is found by a read that is not on the located controller and is added
+  by its distinguished NAME; a room renamed or moved and not yet replicated there is not found, and a name
+  taken by another object would add that object): LEFT and recorded. The cure is Group Management's form (the
+  member read by GUID on the located controller and written as a GUID binding), whose own acceptance by the
+  directory module is still an open dev check.
+Repairs by the package's agent on `fix/queue-ii-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).
