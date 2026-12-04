@@ -224,6 +224,43 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
         Assert.Equal(ListedThen(operation, Dc), empty.Calls);
     }
 
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task AWritableFlagHandedBackWrapped_IsTaken_AndAStringFalseIsNot(string operation)
+    {
+        // The first row's flag is the text "False", which says nothing; the second's is the Boolean false in a PSObject.
+        using var session = new Session(discover: "", filter: """
+            [pscustomobject]@{ HostName = 'text.example.test'; IsReadOnly = 'False' }
+            [pscustomobject]@{ HostName = 'dc08.example.test'; IsReadOnly = [psobject]::AsPSObject($false) }
+            """);
+
+        var result = await session.Run(operation);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(ListedThen(operation, "dc08.example.test"), session.Calls);
+    }
+
+    [Fact]
+    public void AWritableFlag_IsOnlyTheBooleanFalse_BareOrWrapped()
+    {
+        static PSObject Row(object? flag)
+        {
+            var row = new PSObject();
+            row.Properties.Add(new PSNoteProperty("IsReadOnly", flag));
+            return row;
+        }
+
+        Assert.True(DhcpAuthorizationService.SaysWritable(Row(false)));
+        Assert.True(DhcpAuthorizationService.SaysWritable(Row(PSObject.AsPSObject(false))));
+        Assert.False(DhcpAuthorizationService.SaysWritable(Row(true)));
+        Assert.False(DhcpAuthorizationService.SaysWritable(Row(PSObject.AsPSObject(true))));
+        Assert.False(DhcpAuthorizationService.SaysWritable(Row("False")));
+        Assert.False(DhcpAuthorizationService.SaysWritable(Row(new object[] { false })));
+        Assert.False(DhcpAuthorizationService.SaysWritable(Row(null)));
+        Assert.False(DhcpAuthorizationService.SaysWritable(new PSObject()));
+    }
+
     private static void AssertRefusedWithNothingSent(DhcpOperationResult result, Session session)
     {
         Assert.False(result.Success);

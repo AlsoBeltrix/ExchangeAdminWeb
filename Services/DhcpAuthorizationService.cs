@@ -237,6 +237,18 @@ public class DhcpAuthorizationService
         return string.IsNullOrWhiteSpace(host) ? null : host.Trim();
     }
 
+    /// <summary>
+    /// Whether a controller row says it is writable: its <c>IsReadOnly</c> is the Boolean false, as handed back or wrapped
+    /// in a <c>PSObject</c>. A string, a collection or no value says nothing, and is not taken for writable.
+    /// </summary>
+    internal static bool SaysWritable(PSObject? row) =>
+        row?.Properties["IsReadOnly"]?.Value switch
+        {
+            bool readOnly => !readOnly,
+            PSObject { BaseObject: bool wrapped } => !wrapped,
+            _ => false,
+        };
+
     /// <summary>The step a change is refused at when no writable domain controller was found: nothing was sent.</summary>
     internal const string ControllerDiscoveryStep = "DomainControllerDiscovery";
 
@@ -302,7 +314,7 @@ public class DhcpAuthorizationService
             // The first row that both says it is writable and names a host: a writable row with no usable name is passed
             // over for a later one that has both.
             var dc = clean
-                ? results.Where(r => r?.Properties["IsReadOnly"]?.Value is false).Select(HostNameOf).FirstOrDefault(host => host is not null)
+                ? results.Where(SaysWritable).Select(HostNameOf).FirstOrDefault(host => host is not null)
                 : null;
             if (!string.IsNullOrEmpty(dc))
             {
