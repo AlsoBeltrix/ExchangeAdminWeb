@@ -2305,8 +2305,6 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             _logger.LogWarning("Room Type apply for {Room} stopped at {Step}: {Error} (outcome not known: {Unknown})", roomEmail, stoppedAt, error,
                 sent.Unknown.Count > 0 ? WriteLedger.Listed(sent.Unknown) : "nothing");
 
-            // Stopped before Exchange Online took anything, and nothing sent is unanswered: a failure, in the error's own
-            // words - with what Exchange Online answered is already in place, when anything is.
             // Refused at the first write's ask, no write command having been sent: the refusal it is.
             if (withheldBy is not null && !sent.AnyIssued)
             {
@@ -2325,16 +2323,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     result.Tally.NotAttempted.Add(MailTipOnPremises);
                 result.Tally.NotAttempted.Add(RoomTypeOnPremises);
             }
-            if (withheldBy is null && !sent.AnyInPlaceBySending && sent.Unknown.Count == 0)
-            {
-                result.Message = sent.AlreadyInPlaceSaid is { } alreadyThere
-                    ? $"{failure} {alreadyThere}{onPremises}"
-                    : synced ? $"{failure}{onPremises}" : error;
-                return result;
-            }
-
-            // Stopped after Exchange Online took earlier writes, or at a write that was sent and not answered: the result
-            // says what was written before the stop, what was sent with its outcome not known, and what was not written.
+            // Whatever it stopped at - a refusal of its very first write included - the result says what was written
+            // before the stop, what was sent with its outcome not known, what was not written and what was not attempted.
             // Partial for what is known written; filed Undetermined, never Failed, when an outcome is not known.
             result.Partial = sent.AnyInPlaceBySending;
             result.Undetermined = sent.Unknown.Count > 0;

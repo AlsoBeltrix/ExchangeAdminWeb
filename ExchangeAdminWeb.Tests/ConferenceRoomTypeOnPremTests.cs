@@ -795,8 +795,16 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.False(result.Partial);
-        Assert.Equal("The calendar settings could not be saved.", result.Message);
-        Assert.DoesNotContain(result.Steps, s => !s.Success);
+        // Nothing was written, so it is a failure; and the result, the banner, the job row and the audit error say what was
+        // not written and what was never sent, as the mail's rows do.
+        Assert.Equal("The Exchange Online changes stopped at the booking policy: The calendar settings could not be saved."
+            + " Not written: the booking policy. Not attempted: the room type tag, the calendar permissions, the time zone, the working hours."
+            + " Re-run after fixing the cause.", result.Message);
+        var stop = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal("Stopped at the booking policy", stop.Stage);
+        Assert.False(stop.NotConfirmed);
+        Assert.False(result.KnownWritten);
+        Assert.Equal(["the booking policy"], result.Tally!.FailedOrRefused);
     }
 
     // ---- an Exchange Online write that was sent and not answered is told as outcome unknown, never as not written ----
@@ -2485,7 +2493,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Success);
         Assert.Empty(_h.CallsTo("Set-ADUser"));
         Assert.Contains("The calendar settings could not be saved.", result.Message, StringComparison.Ordinal);
-        Assert.EndsWith(" The room type was not written on-premises, because the Exchange Online changes did not complete.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" The room type was not written on-premises, because the Exchange Online changes did not complete. Re-run after fixing the cause.", result.Message, StringComparison.Ordinal);
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, "the Exchange Online changes did not complete", null), result.OnPremRoomType);
         Assert.Null(result.WrittenDirectoryObject);
     }

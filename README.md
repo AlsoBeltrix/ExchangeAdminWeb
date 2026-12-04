@@ -1569,7 +1569,9 @@ Room mailbox metadata configuration and booking policy management.
     <step>: <error> Written before that: ... Not written: ... Not attempted: ...". "Not written" is what Exchange
     Online refused; "Not attempted" is what was never sent - the rest of the step it stopped in (the calendar
     permissions after it, say) and every step after - and the step it stopped at names them too. One that stops before
-    anything was taken is Failed.
+    anything was taken is Failed, and says the same, without "Partial": "The Exchange Online changes stopped at the
+    booking policy: <error> Not written: the booking policy. Not attempted: ..." - in the banner, the job's row and the
+    audit row's error, as in the mail's rows.
   - *An Exchange Online write that was sent and whose failure is not Exchange Online's answer* - the request timed out,
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
