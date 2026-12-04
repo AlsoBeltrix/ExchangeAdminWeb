@@ -20,7 +20,10 @@ at the tip.
 
 - Base app version 2.37.90 since `b81a0c60` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: SUPERVISOR-RUN on `03150546` (session-check slice 3b with master merged in; merged as
+- Last gates: AGENT-RUN on `acccbdfe` (package LL's repairs with master merged in; merged as `2c9d7391`, the
+  merged tree equal to that tip outside `.agents`): xUnit 14020 passed, 0 failed; Release build 17 warnings,
+  0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: SUPERVISOR-RUN on
+  `03150546` (session-check slice 3b with master merged in; merged as
   `aebfbd8c`, the merged tree equal to that tip outside `.agents`; 2026-12-04 12:17 to 12:34): xUnit 14016
   passed, 0 failed; Release build 17 warnings, 0 errors; format, diff-check and ASCII clean. (A first run on
   `c9866a40` had one failure in a wall-clock test - section 5, Tests.) Before it: AGENT-RUN on `65f3fdbf`
@@ -530,7 +533,10 @@ Packages X, Z, V and V2:
      Restricted room (not at the ADGT site) or an Executive room: no mail tip is set. On a room that holds
      "Only exec admins may book this room." or the old Restricted text, apply its type with the box empty:
      the result says the tip "one a room type sets, was cleared". With text in the box, saved: that text is
-     set.
+     set. [package LL's repairs, `2c9d7391`] With one of the two mail tip boxes blank and everything else
+     set: no red asterisk beside it and no "required fields that are not yet configured" banner. Restricted
+     applied at the ADGT site, with the Restricted setting blank and then with text in it: the room gets the
+     ADGT site's own tip both times.
 141. [session-check slice 3b, `aebfbd8c`; the plan's section 14, items 8 to 11, 13 and 14] THE BLOCKED TAB, on
      demand and with no directory failure: on a page with a value typed into a box and a box ticked, open the
      browser's developer console and run `showAccessUnverifiedNotice()`. The card appears with the words
@@ -1104,6 +1110,15 @@ Tests (2026-12-04; not started):
   4.5 s) and failed once in the supervisor's gate on slice 3b while both slots were busy; alone it passes. It
   should run on the harness's clock or carry a margin that load cannot eat.
 
+Conference Rooms, the Type CSV's Site (package LL's review and repairs, 2026-12-04; needs its own piece):
+- The page offers only "none" and "ADGT"; the CSV keeps the Site as typed (trimmed), and every reader but one
+  compares it exactly with "ADGT" - the booking policy, delegates and response, the calendar permissions and
+  their preview, the mail tip. So a row whose Site is "adgt" gets the NON-site booking policy, permissions and
+  mail tip (with the Restricted setting empty, its site mail tip is now cleared), while the tag builder
+  treats any site other than "none" as a site and writes "RoomType:adgt-Restricted". The cure is at the CSV's
+  read: normalise a known site's case, or refuse an unknown Site - not a small repair.
+- No test covers a synced room or the Type CSV preview with an empty mail tip setting.
+
 Conference Rooms (package LL's report, 2026-12-04; not started):
 - Texts written in the service and given to rooms with no setting showing them (only a contact address comes
   from a setting): the Video mail tip and booking response; the ADGT site's Restricted mail tip and booking
@@ -1232,6 +1247,12 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL's REVIEW REPAIRS MERGED `2c9d7391` (2026-12-04; Conference Rooms 2.22.19; no shared code, no base
+  bump; UNREVIEWED - gates and guard proofs only).** The two mail tip settings are optional (`Required` drives
+  only the asterisk and the "required fields" banner - no apply, preflight or refusal reads it); README says a
+  room holding a setting's earlier text keeps it on a re-apply once the setting is blanked, and must be
+  cleared by hand; a test pins the ADGT site's own mail tip. NOT REPAIRED, handed back as the brief allowed
+  and recorded in section 5: the Type CSV's Site typed in another case.
 - **PACKAGE LL's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted**
   (`.agents/review/queue-ll-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). REPAIRS with the
   package's agent, `fix/queue-ll-repairs` (worktree `qll2`, `brief-qll-repairs.md`): the two mail tip

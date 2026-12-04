@@ -3187,3 +3187,9 @@ Supervisor's triage:
 - Noted by the reviewer, not counted: the tip is read from settings more than once per apply over a config
   read that fails open (older); a mock-up still says "built-in default" (recorded in state section 5).
 Repairs by the package's agent on `fix/queue-ll-repairs`; no further pass (UNREVIEWED).
+
+OUTCOME of PACKAGE LL's repairs (2026-12-04): the package's agent, three commits (`b139ce47` the two settings
+optional; `00e9e889` README; `fec1e5d1` the ADGT site's test; Conference Rooms 2.22.19). LOW 4 NOT repaired:
+the agent's list showed no reader treats "adgt" as the site and the tag builder disagrees with the rest, so
+the brief's condition for a small repair was not met - recorded as an open finding. Agent-run gates on the
+merged tip (14020 xUnit), merged `2c9d7391`. No further pass (UNREVIEWED).
