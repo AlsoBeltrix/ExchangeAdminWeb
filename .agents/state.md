@@ -704,6 +704,9 @@ the shared settings page. (C) leave it and say both cases in the help - an admin
 which case a box is in. Where it lives: `Services/ConferenceRoomService.cs` (`RestrictedMailTip`,
 `ExecMailTip`), `Components/Pages/ModuleConfig.razor` (the save of changed keys), branch
 `fix/queue-ll-cr-mailtip-help`.
+ANSWERED 2026-12-04: "A" - the hidden texts are removed; an empty box always means no mail tip
+(`.agents/decisions.md`). Package LL's agent finishes the branch (section 8). NO OWNER QUESTION IS OPEN: items
+1 to 8 are all answered.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -1172,6 +1175,12 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL, SECOND PART, IN FLIGHT (2026-12-04, on the owner's "A" to item 8):** the same Opus agent on
+  `fix/queue-ll-cr-mailtip-help` (worktree `qll`, `brief-qll-2.md`): the Restricted and Executive mail tip
+  settings no longer fall back to a text in the service - never saved is the same as saved blank, no mail
+  tip; the service keeps those texts only to RECOGNISE a tip it gave a room earlier, so a re-apply clears or
+  replaces it and says so; the two corrected helps stay. One blind review after the merge (a NEW change to
+  what is written to Exchange).
 - **PACKAGE JJ's REVIEW REPAIRS MERGED `edf2d2df` (2026-12-04; app 2.37.88 at `bc7403e7`; Cloud Password Reset
   1.2.18; UNREVIEWED - gates and guard proofs only; the same Opus agent, 338K tokens over both rounds).** The
   password mail answers accepted / not sent / not known (`PasswordMailOutcome`): not sent only when it is
