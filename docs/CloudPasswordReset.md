@@ -216,6 +216,16 @@ once more, held to the account of the reset's first ask. A changed account, a re
 withdrawn reveal permission drops the password unshown, logs at **Critical** and audits as
 `CloudPasswordReset_DeliveryFailed` with `passwordDelivery` `RevealRefused`. Run the reset again.
 
+**The reset failed unexpectedly.** It is answered by how far it got. Before the password write
+succeeded: "The reset failed", `CloudPasswordReset_Execute`, `passwordDelivery` `NotAttempted`, no
+alert. After it, before the password was shown or handed to the mail: changed and discarded, as
+above, `CloudPasswordReset_DeliveryFailed` with `passwordDelivery` `Discarded`, alert FAILED. In
+the mail step, with no answer from the mail service: the password was changed and its delivery is
+not confirmed - check with the owner before running it again - `CloudPasswordReset_Execute` filed
+Undetermined with `passwordDelivery` `Unconfirmed`, alert NOT CONFIRMED. Once the password is on
+the page or the mail server accepted it, the success stands, with one row and one alert. A failure
+after the write is logged by its type only, at **Critical** while the password is not delivered.
+
 **An operator can still direct a password wrongly, but only by changing the directory.** The
 module reads the destination from the directory and does not second-guess it. If the directory
 holds the wrong mailbox for an employee ID, the password goes to the wrong person. That is a
