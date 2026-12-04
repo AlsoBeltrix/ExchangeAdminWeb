@@ -106,7 +106,7 @@ public class CloudPasswordResetWritePathTests
         // Owner ruling 2026-09-10: "if the send itself fails, then fail closed." Showing it here
         // would hand every operator a way to see a password by provoking a send failure.
         var body = HandlerBody();
-        var sendFailed = IndexOf(body, "if (!sent)");
+        var sendFailed = IndexOf(body, "if (mailed != PasswordMailOutcome.Accepted)");
         var block = body.Substring(sendFailed, Math.Min(900, body.Length - sendFailed));
 
         Assert.DoesNotContain("revealedPassword = outcome.Password", block);
