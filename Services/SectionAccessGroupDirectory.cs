@@ -98,8 +98,9 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
     /// domain half would turn a real cross-domain grant into an unresolvable row.
     ///
     /// Internal rather than private because circuit revalidation routes an operator's account
-    /// read to that account's own domain the same way (<see cref="OperatorMembershipDirectory"/>,
-    /// aud-a29b). One mapping rule, not two.
+    /// read to that account's own domain the same way (<see cref="OperatorMembershipDirectory"/>).
+    /// One mapping rule, not two. A RootDSE read that reported an error, or answered with no
+    /// configuration naming context, maps no server: it throws <see cref="DirectoryUnavailableException"/>.
     ///
     /// Both lookups run under <paramref name="cancellationToken"/> and stop with it: a cancelled one throws
     /// <see cref="OperationCanceledException"/> and returns nothing a caller could cache.
@@ -119,6 +120,10 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
             rootDseParameters["Server"] = server;
 
         var rootDseResult = commands.InvokeCancellable("Get-ADRootDSE", rootDseParameters, cancellationToken);
+
+        // A read that reported an error has proved nothing, whatever row came with it: no server is mapped from it.
+        if (rootDseResult.Error is not null)
+            throw new DirectoryUnavailableException($"Reading the directory's RootDSE failed: {rootDseResult.Error}");
 
         var rootDse = rootDseResult.Rows.FirstOrDefault(o => o is not null);
 
