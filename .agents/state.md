@@ -18,9 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.85 since `0e006fdf` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.86 since `4c664ed0` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, SUPERVISOR-RUN ON MASTER ITSELF at `e541181d` (2026-12-04 00:01, the tip after the last queued
+- Last gates: AGENT-RUN on `a5d0e165` (package JJ with master merged in; merged as `dd52d289`, the merged tree
+  equal to that tip outside `.agents`): xUnit 13965 passed, 0 failed; Release build 17 warnings, 0 errors;
+  format, diff-check and ASCII clean; no PowerShell file changed. Before it, SUPERVISOR-RUN ON MASTER ITSELF
+  at `e541181d` (2026-12-04 00:01, the tip after the last queued
   repair): xUnit 13956 passed, 0 failed; Pester 752 passed, 0 failed (from a fresh shell); Release build 17
   warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after.
   Earlier: Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
@@ -481,6 +484,14 @@ Packages X, Z, V and V2:
      (before `Set-Place`), and the add logs "through domain controller <host>". A row whose located controller
      fails its first read is refused with nothing written and names that host; a re-run gets the same host for
      as long as Windows remembers it (the app does not force a rediscovery on this path).
+136. [package JJ, `dd52d289`] Cloud Password Reset, ordinary use unchanged: reset a test cloud account whose
+     owner has a mailbox - "...was reset and emailed to <owner>", the owner gets one mail, the administrators
+     one SUCCESS alert, the Event Log one `CloudPasswordReset_Execute` Success row. With the reveal permission
+     and an account with no resolvable owner: the password shown once ("is shown below"), one
+     `CloudPasswordReset_Revealed` row, one SUCCESS alert. The new ends need a fault and cannot be provoked on
+     dev (tests hold them): "changed but could not be shown / delivered ... discarded ... Run the reset again"
+     with a FAILED alert, and "changed, but whether it was delivered could not be confirmed" with a NOT
+     CONFIRMED alert.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1105,6 +1116,47 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE JJ MERGED `dd52d289` (2026-12-04; app 2.37.86 at `4c664ed0`; Cloud Password Reset 1.2.17).** The
+  reset handler tracks how far it got and its catch answers by it: before any write, as before; after the
+  write and before the password was shown or handed to the mail - "changed but could not be shown /
+  delivered ... discarded ... Run the reset again", a `CloudPasswordReset_DeliveryFailed` row with
+  `passwordDelivery: Discarded`, a FAILED alert; a throw in the mail step - "changed, but whether it was
+  delivered could not be confirmed", a `CloudPasswordReset_Execute` row filed Undetermined with
+  `passwordDelivery: Unconfirmed`, a NOT CONFIRMED alert; after the password was shown or the mail accepted -
+  the success stands, its row and alert once. `Services/EmailService.cs` (shared): only the send is inside
+  the try that returns false; the log lines after an accepted send are guarded. TWO audit values are new
+  (`Discarded`, `Unconfirmed`; approved with decision 3) and TWO administrators' alerts are new (the owner was
+  told of the NOT CONFIRMED one on 2026-12-04; the FAILED "Discarded" one is to be told with the result).
+  Agent-run gates on the merged tip (section 1). ITS ONE BLIND REVIEW IS RUNNING on the fallback: two Fable
+  agents, general (`codex\qjj-prompt.txt`, report `qjj-last.txt`) and the write pass (`qjj-writes-*`), range
+  `7c08fa68..dd52d289`; `same-family`. The phase 4 plan branch `plan/operation-runner` (worktree `p4`) was
+  REMOVED after the merge (unmerged tip `82fcbc4f`; its three reviews stay under `.agents/review/`).
+- **THE PLAN AMENDMENT'S REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; nine findings, all admitted**
+  (`.agents/review/session-check-reload-plan-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`).
+  The planner is repairing them in one further commit on `plan/session-check-reload` (no further pass:
+  UNREVIEWED). THEN: merge the plan; an Opus build of slice 3b; its one blind review. TO BE TOLD TO THE OWNER
+  with it (the exec summary gains the sentence): on a blocked tab a run's progress may stop showing, the
+  reload stops whatever is left of that run, and what a finished run showed on the screen is lost with the
+  reload. Item 7 of section 3 (the record of a download) is reworded by the same repair before it is put: a
+  line written at hand-over can record an export that never arrived; a line written after the browser's
+  answer can miss one that did.
+- **THE SECOND MUTATION-TESTING TRIAL RETURNED (2026-12-04): IT WORKS.** Stryker.NET 5.2.0 with its
+  Microsoft.Testing.Platform runner (preview): the initial run of the whole suite took about 8 minutes;
+  per-test coverage works once the tests' temp redirect (`ExchangeAdminWeb.Tests/TestTempRun.cs`) is skipped
+  under Stryker; a run on two pure-logic files with a test filter by class took 5m47s and gave a report (168
+  mutants tested, 145 killed, 23 survived - real gaps in `Models/BulkOperationResult.cs`'s tests). Without a
+  test filter the coverage capture alone is about 2.3 hours. NO test reached a real system: the two
+  live-directory classes were taken out of the scratch copy's compilation and the built assembly was scanned
+  before each run (the runner reads no run-settings filter and rejects trait filters). Report:
+  `.agents/review/mutation-trial-2-2026-12-04.md`. THE SET-UP is covered by the owner's go of 2026-11-13
+  ("and, if it runs, the set-up") and is QUEUED BEHIND the deployment-bound work (the supervisor's ordering;
+  it ships nothing): it needs a plan amendment to `docs/ReviewIndependence-Plan.md` first - the live-directory
+  classes moved out of the main test project (a compile-time boundary), the temp redirect made Stryker-aware
+  without losing the guard that keeps C: from filling, a tool manifest and config, and
+  `tools/Invoke-MutationTest.ps1`, which refuses to start unless a metadata scan of the built test assembly
+  finds no live-directory test. The scratch worktree `stryker` is kept for that planner (two uncommitted
+  scratch edits of tracked files; reports under `StrykerOutput\`). One 4-byte file the tool left in the user
+  temp folder was removed by the supervisor.
 - **IN FLIGHT since 2026-12-04, on owner decision 6: PACKAGE LL**, `fix/queue-ll-cr-mailtip-help` (worktree
   `qll`, `brief-qll.md`), one Opus agent: Conference Rooms' two mail tip settings' hover help says what the
   page does (a blank setting means no mail tip); nothing a room gets changes. It also REPORTS (no change)
@@ -1328,10 +1380,11 @@ As of `e541181d` (2026-12-04).
     tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and
     `plan/deploy-binaries-backup` (worktree `pw`; one unmerged commit, the blocked draft plan
     `docs/DeployBinariesBackup-Plan.md`, tip `576daa4e` - recoverable by that id until git prunes it).
-  - `plan/operation-runner` (worktree `p4`, `82fcbc4f`): the phase 4 plan, revision 3 - decision 3 answered "A"
-    (withdrawn) 2026-12-04; kept ONLY until package JJ has merged, then removed.
+  - REMOVED 2026-12-04 after package JJ merged: `plan/operation-runner` (worktree `p4`; unmerged, tip
+    `82fcbc4f` - the phase 4 plan, revision 3, withdrawn by decision 3).
   - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): decision 4 answered "B"
-    2026-12-04 - the second trial runs in it; kept until its result has been put to the owner.
+    2026-12-04 - the second trial ran in it (two uncommitted scratch edits of tracked files, its configs and
+    reports); kept for the set-up's planner.
   - `plan/delegate-settings-2` (worktree `plan-ds2`, `88de24c8`): the Delegate Settings plan revision 6, parked.
   - `feat/promotion-swap` (`722a9c41`, no worktree): dropped by the owner, shelved unmerged.
   - `fix/deploy-premirror-backup` (worktree `dep`, `bcabd651`) and `fix/deploy-premirror-backup-c` (worktree
