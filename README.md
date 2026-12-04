@@ -3391,8 +3391,9 @@ that failed - are not refusals and carry none of these; their `error` says why.
 - `operation.step` — significant step such as `AuditWritten`, plus shared backend steps where available
 - `operation.complete` — final transaction result and elapsed duration. For the operation an audit row opens, `result`
   is that row's: `Success`, `Failed`, `Undetermined`, `Cancelled` or `Ineligible` (any other value reads `Failed`). An
-  operation whose audit row is `Undetermined` completes `Undetermined`, never `Failed`, so a SIEM search for failed
-  operations does not count a change that may have landed. A standalone backend step completes `Failed`,
+  operation whose audit row is `Undetermined` completes `Undetermined`, never `Failed` - so does one a module opens
+  itself (a Blocked Senders unblock) - and a SIEM search for failed operations does not count a change that may
+  have landed. A standalone backend step completes `Failed`,
   `Undetermined` (a step that ended not confirmed) or `Success`.
 
 Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`, `module`, `action`, `stage`, `backend`, `command`, `target`, `ticket`, `result`, `durationMs`, `details`, and `errorType`. Raw exception messages are not written to trace records. Secret-like detail keys (`password`, `secret`, `token`, `apiKey`, `clientSecret`) are masked as `***`. Shared backend services also emit standalone operation trace records when no operation scope is active, so vault and EXO connection failures are still visible in the trace stream. Disable trace records with `OperationTrace:Enabled = false` if needed; audit records remain active.

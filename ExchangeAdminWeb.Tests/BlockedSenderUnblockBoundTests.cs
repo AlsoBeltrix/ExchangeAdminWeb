@@ -329,6 +329,12 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         Assert.Equal(Sender, row.GetProperty("target").GetString());
         Assert.Contains("could not be confirmed", row.GetProperty("error").GetString(), StringComparison.Ordinal);
 
+        // The unblock's own trace operation completes as its row is filed: Undetermined, not Failed.
+        var operationId = row.GetProperty("operationId").GetString();
+        var completion = Assert.Single(_exchange.TraceEvents(), e => e.GetProperty("eventType").GetString() == "operation.complete"
+            && e.GetProperty("operationId").GetString() == operationId);
+        Assert.Equal("Undetermined", completion.GetProperty("result").GetString());
+
         Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
         var shown = (PermissionResult)typeof(Page).GetField("result", PrivateInstance)!.GetValue(page)!;
         Assert.False(shown.Success);

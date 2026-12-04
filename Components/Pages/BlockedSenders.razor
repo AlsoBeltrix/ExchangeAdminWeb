@@ -570,7 +570,7 @@
         catch (BlockedSenderUnblockUnconfirmedException ex)
         {
             OperationTrace.Step("BackendWrite", "Failed", backend: "ExchangeOnline", exception: ex);
-            scope.Complete(false, "Unblock not confirmed", ex);
+            scope.Complete(AuditResult.Undetermined, "Unblock not confirmed", ex);
             // The service's own sentence: "Unblock failed" would tell the operator it did not happen.
             opResult = PermissionResult.Fail(ex.Message);
             outcomeUnknown = true;
