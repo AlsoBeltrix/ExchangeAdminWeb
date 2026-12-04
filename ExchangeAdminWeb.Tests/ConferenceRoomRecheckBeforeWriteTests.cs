@@ -844,10 +844,19 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
     {
         var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
         {
-            Id = "j1", ModuleId = "ConferenceRooms", JobType = ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload.FinderJobType,
-            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Cancelled, SubmittedBy = "jdoe", SubmittedIp = "10.0.0.9",
-            AuthSnapshotJson = "{}", PayloadJson = "{}", SubmittedAtUtc = DateTime.UtcNow, StartedAtUtc = DateTime.UtcNow,
-            TotalRows = 3, ProcessedRows = 1, SuccessCount = 1,
+            Id = "j1",
+            ModuleId = "ConferenceRooms",
+            JobType = ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload.FinderJobType,
+            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Cancelled,
+            SubmittedBy = "jdoe",
+            SubmittedIp = "10.0.0.9",
+            AuthSnapshotJson = "{}",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
+            StartedAtUtc = DateTime.UtcNow,
+            TotalRows = 3,
+            ProcessedRows = 1,
+            SuccessCount = 1,
         };
         RecheckBeforeWriteHarness.SetField(_page.Value, "finderJob", job);
         RecheckBeforeWriteHarness.SetField(_page.Value, "finderRows", (IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow>)

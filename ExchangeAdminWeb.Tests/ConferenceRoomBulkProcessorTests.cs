@@ -971,9 +971,17 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var f = CreateFixture();
         var job = new BulkJob
         {
-            Id = "j1", ModuleId = "ConferenceRooms", JobType = ConferenceRoomJobPayload.TypeJobType, Status = BulkJobStatus.Completed,
-            SubmittedBy = "jdoe", SubmittedIp = "10.0.0.9", Ticket = "INC1", AuthSnapshotJson = "{}", PayloadJson = "{not json",
-            SubmittedAtUtc = DateTime.UtcNow, Message = "Job could not start: the payload is not JSON.",
+            Id = "j1",
+            ModuleId = "ConferenceRooms",
+            JobType = ConferenceRoomJobPayload.TypeJobType,
+            Status = BulkJobStatus.Completed,
+            SubmittedBy = "jdoe",
+            SubmittedIp = "10.0.0.9",
+            Ticket = "INC1",
+            AuthSnapshotJson = "{}",
+            PayloadJson = "{not json",
+            SubmittedAtUtc = DateTime.UtcNow,
+            Message = "Job could not start: the payload is not JSON.",
         };
 
         await f.Processor.OnJobCompletedAsync(job, null);
@@ -1008,8 +1016,12 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         else
             JobRows.Recorded.Add(new BulkJobRow
             {
-                JobId = job.Id, RowIndex = 1, Target = "room2@x", RecordedAtUtc = DateTime.UtcNow,
-                Status = rows == "only not known" ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed, Message = "Second room.",
+                JobId = job.Id,
+                RowIndex = 1,
+                Target = "room2@x",
+                RecordedAtUtc = DateTime.UtcNow,
+                Status = rows == "only not known" ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed,
+                Message = "Second room.",
             });
         job.Status = BulkJobStatus.Completed;
         (job.TotalRows, job.ProcessedRows, job.PartialCount, job.FailedCount, job.SuccessCount) = rows switch
@@ -1078,7 +1090,12 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
             .Concat(Enumerable.Repeat(BulkJobRowStatus.Failed, failed));
         JobRows.Recorded.AddRange(statuses.Select((status, i) => new BulkJobRow
         {
-            JobId = job.Id, RowIndex = i, Target = $"room{i + 1}@x", Status = status, Message = $"{status}.", RecordedAtUtc = DateTime.UtcNow,
+            JobId = job.Id,
+            RowIndex = i,
+            Target = $"room{i + 1}@x",
+            Status = status,
+            Message = $"{status}.",
+            RecordedAtUtc = DateTime.UtcNow,
         }));
     }
 
