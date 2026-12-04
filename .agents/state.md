@@ -1099,7 +1099,12 @@ As of `ef66da3b`.
   itself otherwise refuses the save; the undo's row carries the refusal; a log call cannot undo the read-only
   verdict. The repairs are UNREVIEWED. STOPPED, rightly: the protection check on the located controller
   (section 5 - it needs the shared protection service changed). The DHCP change is a NEW change: its one blind
-  review (general `qhd` and the write pass `qhd-writes`, the one commit `86dd88f8`) is running.
+  review (general `qhd` and the write pass `qhd-writes`, the one commit `86dd88f8`) returned NOT CLEAN
+  (`.agents/review/dhcp-writable-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): five repairs are
+  with the same agent on `fix/queue-hh-dhcp-repairs` (worktree `qhh3`) - above all, an OLDER defect the review
+  surfaced: the module's discovery call passes `-Discover` with `-Credential`, which the cmdlet does not take,
+  so on a real host the discovery has never worked and every change has gone through the list of controllers.
+  No further pass after them.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
