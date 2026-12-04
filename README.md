@@ -1712,6 +1712,10 @@ Room mailbox metadata configuration and booking policy management.
   does not show the room leaves the failure as it was. The on-premises add reads the group's membership back after
   a refused or failing write in the
   same way ("Membership confirmed present after Active Directory refused the add as a value already there").
+  A room the list already held before the add - in Exchange Online, or on-premises where the Exchange Online copy is
+  behind - or that Exchange answered as already there is recorded as already in place (`alreadyInPlace` holds
+  `RoomListMembership`) and said as "Already in room list '<list>': no membership change was needed."; one first seen by
+  the read after an add that got no answer or another error is in place after a lost reply or error, not already in place.
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is

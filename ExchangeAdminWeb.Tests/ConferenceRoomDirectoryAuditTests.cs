@@ -267,6 +267,19 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         Assert.Equal("Success", row.GetProperty("result").GetString());
         Assert.Empty(_h.CallsTo("Set-ADGroup"));
         Assert.False(row.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _), row.ToString());
+        // The membership the group already held is recorded as already in place, in the audit's closed list.
+        Assert.Equal([ConferenceRoomService.RoomListMembershipInPlace],
+            row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray().Select(e => e.GetString()));
+    }
+
+    // The on-premises no-op is said in the result's message - which a job's row keeps - in words about the membership,
+    // not as "nothing was written" after the metadata write.
+    [Fact]
+    public void ANoOpMembership_IsSaidAsAMembershipThatNeededNoChange()
+    {
+        Assert.Equal("Already in on-prem room list 'L': no membership change was needed.",
+            ConferenceRoomService.BuildOnPremRoomListNotWrittenMessage("L", confirmedAfterWrite: false));
+        Assert.Equal("Already in room list 'L': no membership change was needed.", ConferenceRoomService.BuildRoomListAlreadyInMessage("L"));
     }
 
     [Theory]

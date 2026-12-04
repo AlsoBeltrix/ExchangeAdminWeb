@@ -339,13 +339,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     internal static string BuildOnPremRoomListNotWrittenMessage(string roomListName, bool confirmedAfterWrite)
         => confirmedAfterWrite
             ? $"In on-prem room list '{roomListName}', confirmed by reading its group back after this row's add was refused or reported an error: not recorded as written by this row."
-            : $"Already in on-prem room list '{roomListName}': nothing was written.";
+            : $"Already in on-prem room list '{roomListName}': no membership change was needed.";
 
     // aud-a2q. The cloud add's message when its membership read found the room already on the list and nothing was
     // written: the on-prem no-op's message above, for a cloud list. That no-op said "Added to room list". Pure + static
     // for unit testing.
     internal static string BuildRoomListAlreadyInMessage(string roomListName)
-        => $"Already in room list '{roomListName}': nothing was written.";
+        => $"Already in room list '{roomListName}': no membership change was needed.";
 
     // Step result for "Remove existing permissions": any captured error makes the
     // step fail so the failedSteps aggregation surfaces it. A CEO conversion must
@@ -1534,6 +1534,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Message = adWritten is not null
                     ? BuildRoomListAddedMessage(roomListName, viaOnPrem: true)
                     : BuildOnPremRoomListNotWrittenMessage(roomListName, confirmedAfterWrite: adConfirmed is not null);
+                // A membership the group held before the add was sent - the cloud copy behind it - is already in place,
+                // and is recorded as that, as the cloud list's is.
+                if (alreadyMember)
+                {
+                    result.AlreadyInPlace = result.Message;
+                    result.AlreadyInPlaceKinds.Add(RoomListMembershipInPlace);
+                }
                 return result;
             }
 
