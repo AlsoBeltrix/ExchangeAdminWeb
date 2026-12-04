@@ -200,7 +200,9 @@ The administrator alert names the target, the operator, the ticket, the destinat
 the password was revealed, and from `1.2.0` the fill-in's outcome and the directory account it
 read the number from. A save gets its own alert, on every outcome, naming the number, that account
 and what became of the save - including, when Entra refused it or did not answer, that the number
-was not saved or may not have been. Neither alert ever contains the password.
+was not saved or may not have been. A reset's alert for a password that was changed and then discarded
+(`Discarded`), or whose mail got no definite answer (`Unconfirmed`), says so in its Result row. No
+alert ever contains the password.
 
 ## Failure modes worth knowing
 

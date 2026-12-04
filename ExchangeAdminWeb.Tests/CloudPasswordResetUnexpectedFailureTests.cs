@@ -160,7 +160,11 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.False(alert.Success);
         Assert.Equal("Discarded", alert.Details["Delivery"]);
         Assert.Equal(1, AllAdminAlerts(run));
-        Assert.Contains("FAILED", Assert.Single(run.AdminMails(ResetAlert)).Subject, StringComparison.Ordinal);
+        var mail = Assert.Single(run.AdminMails(ResetAlert));
+        Assert.Contains("FAILED", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("The password was changed and the reset failed before it was shown or sent; it is discarded.",
+            mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(written!, mail.Body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -189,6 +193,8 @@ public class CloudPasswordResetUnexpectedFailureTests
         var alert = Assert.Single(run.AdminAlerts(ResetAlert));
         Assert.False(alert.Success);
         Assert.Equal("No", alert.Details["Password revealed to operator"]);
+        Assert.Equal("The password was changed and the reset failed before it was shown or sent; it is discarded.",
+            alert.Details["Result"]);
         Assert.Equal(1, AllAdminAlerts(run));
     }
 
@@ -224,6 +230,8 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.Equal("Unconfirmed", alert.Details["Delivery"]);
         Assert.Equal(1, AllAdminAlerts(run));
         Assert.Contains("NOT CONFIRMED", Assert.Single(run.AdminMails(ResetAlert)).Subject, StringComparison.Ordinal);
+        Assert.Equal("The password was changed and handed to the mail; whether the mail server accepted it could not be confirmed.",
+            alert.Details["Result"]);
     }
 
     [Fact]
@@ -254,7 +262,11 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.False(alert.Success);
         Assert.Equal("Unconfirmed", alert.Details["Delivery"]);
         Assert.Equal(1, AllAdminAlerts(run));
-        Assert.Contains("NOT CONFIRMED", Assert.Single(run.AdminMails(ResetAlert)).Subject, StringComparison.Ordinal);
+        var mail = Assert.Single(run.AdminMails(ResetAlert));
+        Assert.Contains("NOT CONFIRMED", mail.Subject, StringComparison.Ordinal);
+        Assert.Contains("The password was changed and handed to the mail; whether the mail server accepted it could not be confirmed.",
+            mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(written!, mail.Body, StringComparison.Ordinal);
     }
 
     [Fact]

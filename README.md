@@ -1007,7 +1007,9 @@ tactical account; resetting a Global Administrator is the module's normal operat
   confirmed. Check with the account's owner before running the reset again" - audited
   `CloudPasswordReset_Execute`, filed Undetermined, `passwordDelivery: Unconfirmed`, alert NOT
   CONFIRMED. Shown, or accepted by the mail server: the success stands, with its one row and one
-  alert. `Discarded` and `Unconfirmed` are the two values this adds to `passwordDelivery`.
+  alert. The `Discarded` and `Unconfirmed` alerts say in their Result row that the password was
+  changed, and what became of it. `Discarded` and `Unconfirmed` are the two values this adds to
+  `passwordDelivery`.
 - A password to be shown on screen is shown only to the account that asked for it: once Entra has
   accepted the write, the reset and reveal permissions are asked once more, held to the account of
   the reset's first ask. A changed account, a revoked session or a withdrawn reveal permission
