@@ -644,7 +644,8 @@
                 // A save that wrote says the cloud follows at the next sync if the sync covers it; one that found nothing to
                 // change does not.
                 operationResult = completed = (true, OnPremisesSyncNote.After(
-                    $"Successfully updated {result.AppliedChanges?.Count ?? 0} attribute(s) for {target.DisplayName}.",
+                    $"Successfully updated {result.AppliedChanges?.Count ?? 0} attribute(s) for {target.DisplayName}."
+                        + (result.ConfirmedAfterError is { } confirmedAfterError ? $" {confirmedAfterError}" : ""),
                     result.AppliedChanges is { Count: > 0 }));
 
                 showDiffPreview = false;

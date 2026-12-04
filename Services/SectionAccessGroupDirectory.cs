@@ -121,9 +121,15 @@ public sealed class SectionAccessGroupDirectory : ISectionAccessGroupDirectory
 
         var rootDseResult = commands.InvokeCancellable("Get-ADRootDSE", rootDseParameters, cancellationToken);
 
-        // A read that reported an error has proved nothing, whatever row came with it: no server is mapped from it.
+        // A read that reported an error has proved nothing, whatever row came with it: no server is mapped from it. The
+        // failure travels with the exception, so a server that did not answer is still told from one that answered.
         if (rootDseResult.Error is not null)
-            throw new DirectoryUnavailableException($"Reading the directory's RootDSE failed: {rootDseResult.Error}");
+        {
+            var message = $"Reading the directory's RootDSE failed: {rootDseResult.Error}";
+            throw rootDseResult.Cause is { } cause
+                ? new DirectoryUnavailableException(message, cause)
+                : new DirectoryUnavailableException(message);
+        }
 
         var rootDse = rootDseResult.Rows.FirstOrDefault(o => o is not null);
 

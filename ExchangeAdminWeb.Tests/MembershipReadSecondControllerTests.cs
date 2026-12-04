@@ -185,6 +185,40 @@ public class MembershipReadSecondControllerTests
     }
 
     [Fact]
+    public async Task ARouteRootDseTimeoutReportedOnTheErrorStreamBesideARow_DiscardsTheRow_AndAsksASecondController()
+    {
+        // The route controller's RootDSE answers a row and reports a time-out on its error stream: the row is not taken,
+        // and the failure is read as a controller that did not answer, so the second controller is asked.
+        var (domain, dc1, _) = TwoControllers();
+        dc1.ReportsOnTheStream = ("Get-ADRootDSE", new TimeoutException("The operation has timed out."),
+            System.Management.Automation.ErrorCategory.OperationTimeout);
+        dc1.AnswersLocator = false;
+
+        var membership = await Create(domain).GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct);
+
+        Assert.Equal(new[] { DomainUsers, GroupA }.Order(), membership.GroupSids.Order());
+        Assert.Equal([Dc1, Dc2], domain.Calls.Where(c => c.Command == "Get-ADRootDSE").Select(c => c.Server));
+        Assert.Equal([Dc2], domain.Calls.Where(c => c.Command == "Get-ADObject").Select(c => c.Server));
+        Assert.Equal([false, true], domain.Discoveries.Select(d => d.Forced));
+    }
+
+    [Fact]
+    public async Task ARouteRootDseAccessDeniedReportedOnTheErrorStream_IsTheControllersAnswer_AndNoSecondIsAsked()
+    {
+        var (domain, dc1, _) = TwoControllers();
+        dc1.ReportsOnTheStream = ("Get-ADRootDSE", new UnauthorizedAccessException("Insufficient access rights to perform the operation."),
+            System.Management.Automation.ErrorCategory.PermissionDenied);
+
+        var ex = await Assert.ThrowsAsync<DirectoryUnavailableException>(
+            () => Create(domain).GetMembershipAsync(OperatorSid, StandInDomain.NetBios, Ct));
+
+        Assert.Contains($"{Dc1} answered", ex.Message, StringComparison.Ordinal);
+        Assert.Equal([Dc1], domain.Calls.Where(c => c.Command == "Get-ADRootDSE").Select(c => c.Server));
+        Assert.DoesNotContain(domain.Calls, c => c.Command == "Get-ADObject");
+        Assert.All(domain.Discoveries, discovery => Assert.False(discovery.Forced));
+    }
+
+    [Fact]
     public async Task TheFirstDoesNotAnswer_AndTheSecondHoldsAnotherMembership_TheSecondsIsTheReads()
     {
         var (domain, dc1, dc2) = TwoControllers();

@@ -77,6 +77,12 @@ internal sealed class StandInDomain
         /// <summary>When set, the controller answers every command asked of it with this error: an answer, not an outage.</summary>
         public string? AnswersWith { get; set; }
 
+        /// <summary>
+        /// When set, the command named answers as it would and also reports this failure on its error stream - the
+        /// outcome the PowerShell runner hands back for it, its rows beside the error and the error record's failure.
+        /// </summary>
+        public (string Command, Exception Failure, System.Management.Automation.ErrorCategory Category)? ReportsOnTheStream { get; set; }
+
         /// <summary>Whether a fresh discovery finds this controller. One that is down does not answer it.</summary>
         public bool AnswersLocator { get; set; } = true;
 
@@ -378,7 +384,7 @@ internal sealed class StandInDomain
         if (controller.AnswersWith is { } failure)
             throw new InvalidOperationException(failure);
 
-        return command switch
+        var answer = command switch
         {
             "Get-ADRootDSE" => DirectoryCommandOutcome.Success(
                 Row(("configurationNamingContext", ConfigurationNc), ("dnsHostName", controller.Host))),
@@ -386,6 +392,14 @@ internal sealed class StandInDomain
             "Get-ADUser" => User(controller, parameters),
             _ => throw new InvalidOperationException($"The stand-in has no '{command}'."),
         };
+
+        if (controller.ReportsOnTheStream is { } reported && reported.Command == command)
+        {
+            var record = new System.Management.Automation.ErrorRecord(reported.Failure, "StandInStreamError", reported.Category, null);
+            return new DirectoryCommandOutcome(answer.Rows, reported.Failure.Message) { Cause = ExchangeAdminWeb.Services.PowerShellDirectoryCommands.CauseOf(record) };
+        }
+
+        return answer;
     }
 
     // A controller's host is that controller. A domain's name is the controller Windows picks for it, and no server

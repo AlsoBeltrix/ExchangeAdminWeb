@@ -147,7 +147,197 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         var refused = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEdit_Refused");
         Assert.Equal("DomainControllerLocation", Text(refused, "refusedAt"));
         Assert.False(refused.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
+        var undo = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal("DomainControllerLocation", Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.DoesNotContain("not read again", result.Error, StringComparison.Ordinal);
+    }
+
+    private Task<UndoResult> UndoTheTitle(LocalAd.User user) =>
+        _h.CreateUndoService().ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(user, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0100", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+    [Theory]
+    [InlineData("Analyst")]
+    [InlineData("Director")]
+    public async Task AnUndo_WhoseControllerDoesNotHoldTheValueTheChangeLeft_IsRefused_NothingWritten_AndTheEditStaysUndoable(string held)
+    {
+        // The look-up (no server) finds the forward edit's value; the controller the reversal would be written to holds
+        // the old value (the edit has not reached it) or a third, newer one. Neither is "nothing to change".
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.PinnedReadHolds["title"] = held;
+
+        var result = await UndoTheTitle(jordan);
+
+        var refusal = ADAttributeEditorService.NotAsExpectedOn("dc01.example.test", "title", "Lead Analyst", held);
+        Assert.False(result.Success);
+        Assert.Contains(refusal, result.Error, StringComparison.Ordinal);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("Lead Analyst", jordan.Attributes["title"]);
+        var refused = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEdit_Refused");
+        Assert.Equal(ADAttributeEditorService.ExpectedValueStep, Text(refused, "refusedAt"));
+        var undo = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal(ADAttributeEditorService.ExpectedValueStep, Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AnUndo_WhoseControllerHoldsTheValueTheChangeLeft_IsWrittenThere_AndConfirmed()
+    {
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.PinnedReadHolds["title"] = "Lead Analyst";
+
+        var result = await UndoTheTitle(jordan);
+
+        Assert.True(result.Success, result.Error);
+        var set = Assert.Single(_h.Ad.Sets);
+        Assert.Equal("Analyst", set.Replace["title"]);
+        Assert.Equal("dc01.example.test", set.Server);
+        Assert.Equal("Analyst", jordan.Attributes["title"]);
+        Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
+    }
+
+    // ---- a write that ended in an error is read back --------------------------------------------------
+
+    [Fact]
+    public async Task AWriteWhoseReplyIsLost_ButReadsBackAsWritten_IsTheSuccessItIs_AndSaysHow()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SetAppliesThenFails = "The operation has timed out";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        var note = ADAttributeEditorService.ConfirmedAfterWriteError("The operation has timed out");
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(note, result.ConfirmedAfterError);
+        Assert.Single(_h.Ad.Sets);
+        Assert.Equal(["dc01.example.test", "dc01.example.test"], _h.Ad.Reads.Select(r => r.Server));
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("Lead Analyst", Text(record, "new_title"));
+        Assert.Equal(note, Text(record, "confirmedAfterError"));
+        var notice = Assert.Single(_h.Notices);
+        Assert.True(notice.Success);
+        Assert.Equal(note, notice.Details["Note"]);
+    }
+
+    [Fact]
+    public async Task AWriteThatReportsAnError_AndReadsBackUnchanged_IsFailed_WithWhatWasRead()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SetFailure = "Insufficient access rights to perform the operation";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.False(result.OutcomeUnknown);
+        Assert.StartsWith("Insufficient access rights to perform the operation", result.Error, StringComparison.Ordinal);
+        Assert.Contains("title (Job Title) is 'Analyst'", result.Error, StringComparison.Ordinal);
+        Assert.Equal("dc01.example.test", _h.Ad.Reads[^1].Server);
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditEvents()), "result"));
+        var notice = Assert.Single(_h.Notices);
+        Assert.False(notice.Success);
+        Assert.False(notice.OutcomeUnknown);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseReplyIsLost_AndCannotBeReadBack_IsNotConfirmed_FiledUndetermined_AndMailedSo()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SetAppliesThenFails = "The operation has timed out";
+        _h.Ad.ReadBackFailure = "The server is not operational";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.True(result.OutcomeUnknown);
+        Assert.StartsWith("Whether the change to jordan.blake@example.test was made is NOT CONFIRMED", result.Error, StringComparison.Ordinal);
+        Assert.Contains("The server is not operational", result.Error, StringComparison.Ordinal);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Undetermined", Text(record, "result"));
+        Assert.False(record.TryGetProperty("new_title", out _));
+        Assert.True(record.TryGetProperty("attempted_title", out _));
+        var notice = Assert.Single(_h.Notices);
+        Assert.False(notice.Success);
+        Assert.True(notice.OutcomeUnknown);
+    }
+
+    [Fact]
+    public async Task AnOrdinarySave_IsNotCheckedAgainstExpectedValues()
+    {
+        // A save with no expected values goes on whatever the controller holds.
+        var jordan = AddJordan();
+        _h.Ad.PinnedReadHolds["title"] = "Director";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Single(_h.Ad.Sets);
+    }
+
+    [Fact]
+    public async Task AnUndoWhoseReReadOnTheControllerIsUnusable_RecordsTheRefusalStepOnTheUndosOwnRow()
+    {
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.PreWriteReadCopies = 2;
+
+        var result = await _h.CreateUndoService().ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(jordan, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0100", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+        Assert.False(result.Success);
+        Assert.Empty(_h.Ad.Sets);
+        var undo = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal(ADAttributeEditorService.ReReadStep, Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    // ---- the re-read before the write -------------------------------------------------------------
+
+    private void AssertRefusedAtTheReRead(LocalAd.User user, AttributeSaveResult result, string why)
+    {
+        var refusal = ADAttributeEditorService.ReReadUnusable("dc01.example.test", why);
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Error);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("007", user.Attributes["employeeNumber"]);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
+        Assert.Equal(ADAttributeEditorService.ReReadStep, Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(refusal, Text(record, "error"));
+    }
+
+    [Fact]
+    public async Task AReReadThatReportsAnErrorBesideAPartialRow_RefusesTheSave_SoARequestedClearIsNotDropped()
+    {
+        // The row leaves out the value to be cleared, beside an error: read as it came, the clear would be "no change".
+        var jordan = AddJordan();
+        _h.Ad.PreWriteReadError = "A referral was returned from the server";
+        _h.Ad.PreWriteReadDrops.Add("employeeNumber");
+
+        var result = await Save(jordan, new() { ["employeeNumber"] = null });
+
+        AssertRefusedAtTheReRead(jordan, result, "A referral was returned from the server");
+    }
+
+    [Theory]
+    [InlineData(0, "no object answered")]
+    [InlineData(2, "2 objects answered")]
+    public async Task AReReadThatAnswersOtherThanOneObject_RefusesTheSave_WithNothingWritten(int copies, string why)
+    {
+        var jordan = AddJordan();
+        _h.Ad.PreWriteReadCopies = copies;
+
+        var result = await Save(jordan, new() { ["employeeNumber"] = null });
+
+        AssertRefusedAtTheReRead(jordan, result, why);
     }
 
     [Fact]
@@ -183,6 +373,106 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("DomainControllerLocation", Text(record, "refusedAt"));
         Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ALoggerThatThrowsOnTheReadOnlyWarning_DoesNotTurnTheRefusalIntoASave()
+    {
+        // The verdict is settled before its log line, and a log line that fails changes nothing.
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc05.example.test";
+        _h.Ad.ReadOnlyDcs.Add("dc05.example.test");
+        _h.Ad.RootDseHost = server => server;
+        _h.Logger.ThrowsOn = "reports itself read-only";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.Equal(ADAttributeEditorService.ReadOnlyController("dc05.example.test"), result.Error);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.DoesNotContain(_h.Ad.Calls, call => call.StartsWith("Set-ADUser", StringComparison.Ordinal));
+        Assert.Equal("DomainControllerLocation", Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
+    }
+
+    [Fact]
+    public async Task ARootDseThatNamesAnotherHost_RefusesTheSave_NamingBoth_WithNothingWritten()
+    {
+        // The locator names dc07; the RootDSE asked of that name is answered by dc08.
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc07.example.test";
+        _h.Ad.RootDseHost = _ => "dc08.example.test";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        var refusal = ADAttributeEditorService.AnsweredByAnother("dc07.example.test", "dc08.example.test");
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Error);
+        Assert.Equal(["dc07.example.test"], _h.Ad.RootDseServers);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("DomainControllerLocation", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(refusal, Text(record, "error"));
+    }
+
+    [Theory]
+    [InlineData("DC07.EXAMPLE.TEST")]
+    [InlineData("dc07.example.test.")]
+    [InlineData("dc07")]
+    public async Task ARootDseThatNamesTheLocatedHostInAnotherSpelling_IsTheSameController_AndTheSaveGoesOn(string answeredBy)
+    {
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc07.example.test";
+        _h.Ad.RootDseHost = _ => answeredBy;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("dc07.example.test", Assert.Single(_h.Ad.Sets).Server);
+    }
+
+    [Theory]
+    [InlineData("dc07.example.test", "DC07.example.test.", true)]
+    [InlineData("dc07", "dc07.example.test", true)]
+    [InlineData("dc07.example.test", "dc07", true)]
+    [InlineData("dc07.example.test", "dc07.other.test", false)]
+    [InlineData("dc07", "dc070.example.test", false)]
+    [InlineData("dc07.example", "dc07.example.test", false)]
+    public void TwoHostNames_AreTheSameHost_OnlyAsDnsNames(string a, string b, bool same) =>
+        Assert.Equal(same, ADAttributeEditorService.SameHost(a, b));
+
+    [Theory]
+    [InlineData("reports an error", "could not be read (The server is busy)")]
+    [InlineData("answers nothing", "could not be read (0 objects answered)")]
+    public async Task ARootDseThatReportsAnErrorOrAnswersNothing_KeepsTheSaveOnTheLocatedDc_AndWarnsTheSchemaIsSkipped(string how, string said)
+    {
+        var jordan = AddJordan();
+        if (how == "reports an error")
+            _h.Ad.RootDseReportsError = "The server is busy";
+        else
+            _h.Ad.RootDseAnswersNothing = true;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("dc01.example.test", Assert.Single(_h.Ad.Sets).Server);
+        Assert.Empty(_h.Ad.SchemaReads);
+        Assert.Contains(_h.Logger.Warnings, w => w.Contains("dc01.example.test", StringComparison.Ordinal)
+            && w.Contains(said, StringComparison.Ordinal) && w.Contains("schema comparison is skipped", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ASchemaReadThatReportsAnError_IsWarnedOf_NamingTheController()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SchemaReportsError = "The server is busy";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Contains(_h.Logger.Warnings, w => w.Contains("could not be read on dc01.example.test (The server is busy)", StringComparison.Ordinal)
+            && w.Contains("schema comparison is skipped", StringComparison.Ordinal));
     }
 
     [Fact]

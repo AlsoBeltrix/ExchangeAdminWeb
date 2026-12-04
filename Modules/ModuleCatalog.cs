@@ -704,7 +704,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.13",
+            Version = "1.9.14",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -905,7 +905,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.29",
+            Version = "1.7.30",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",

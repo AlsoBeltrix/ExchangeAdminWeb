@@ -105,7 +105,7 @@ public class DhcpAuthorizationService
             return DiscoverDomainController(ps, credential);
         });
         if (dc == null)
-            return new DhcpOperationResult { Success = false, Message = "Could not discover a domain controller." };
+            return NoWritableController;
 
         // psl-10. The import's error stream is redirected (2>$null): the script imports and changes in one Invoke-Command,
         // whose records come back in the one stream the HadErrors check below reads, so a record the import wrote past Stop
@@ -181,7 +181,7 @@ public class DhcpAuthorizationService
             return DiscoverDomainController(ps, credential);
         });
         if (dc == null)
-            return new DhcpOperationResult { Success = false, Message = "Could not discover a domain controller." };
+            return NoWritableController;
 
         // psl-10. The import's error stream redirected, as in AuthorizeServer and for the same reason.
         var script = ScriptBlock.Create("param($DnsName, $IPAddress) Import-Module DhcpServer -ErrorAction Stop 2>$null; Remove-DhcpServerInDC -DnsName $DnsName -IPAddress $IPAddress -ErrorAction Stop");
@@ -219,19 +219,38 @@ public class DhcpAuthorizationService
         }
     }
 
+    /// <summary>The step a change is refused at when no writable domain controller was found: nothing was sent.</summary>
+    internal const string ControllerDiscoveryStep = "DomainControllerDiscovery";
+
+    /// <summary>The refusal of a change for which no writable domain controller was found.</summary>
+    internal const string NoWritableControllerMessage =
+        "Could not discover a writable domain controller. Nothing was sent.";
+
+    private static DhcpOperationResult NoWritableController => new()
+    {
+        Success = false,
+        Message = NoWritableControllerMessage,
+        RefusedAt = ControllerDiscoveryStep,
+    };
+
+    // A writable domain controller the change can be sent to: the locator's answer for a writable one, or, when that
+    // names none, the first controller of the domain's list that says it is not read-only. An answer read with an
+    // error is not taken. Null when neither names one.
     private string? DiscoverDomainController(PowerShell ps, PSCredential credential)
     {
         try
         {
             ps.AddCommand("Get-ADDomainController")
               .AddParameter("Discover", true)
+              .AddParameter("Writable", true)
               .AddParameter("Service", "ADWS")
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             var result = ps.Invoke();
+            var clean = !ps.HadErrors;
             ps.Commands.Clear();
 
-            var dc = result.FirstOrDefault()?.Properties["HostName"]?.Value?.ToString();
+            var dc = clean ? result.FirstOrDefault()?.Properties["HostName"]?.Value?.ToString() : null;
             if (!string.IsNullOrEmpty(dc))
             {
                 _logger.LogInformation("Discovered domain controller: {DC}", dc);
@@ -258,9 +277,12 @@ public class DhcpAuthorizationService
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             var results = ps.Invoke();
+            var clean = !ps.HadErrors;
             ps.Commands.Clear();
 
-            var dc = results.FirstOrDefault()?.Properties["HostName"]?.Value?.ToString();
+            var dc = clean
+                ? results.FirstOrDefault(r => r?.Properties["IsReadOnly"]?.Value is false)?.Properties["HostName"]?.Value?.ToString()
+                : null;
             if (!string.IsNullOrEmpty(dc))
             {
                 _logger.LogInformation("Using domain controller from filter query: {DC}", dc);
@@ -295,4 +317,7 @@ public class DhcpOperationResult
 
     /// <summary>The authorization re-check made immediately before the change refused it: nothing was issued.</summary>
     public WriteRefusal? RecheckRefusal { get; init; }
+
+    /// <summary>The step that refused the change before anything was sent, for the audit row; null when it was sent.</summary>
+    public string? RefusedAt { get; init; }
 }

@@ -38,6 +38,9 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
     /// <summary>Run while the domain controller is being discovered: where a test withdraws the permission.</summary>
     private Action? _duringDiscovery;
 
+    /// <summary>The discovery names nobody and the domain's list holds only a read-only controller.</summary>
+    private bool _noWritableController;
+
     public static TheoryData<string, bool> ChangesAndWithdrawals()
     {
         var data = new TheoryData<string, bool>();
@@ -243,6 +246,29 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
         Assert.Equal(1, _h.AdminNotifications());
     }
 
+    // No writable domain controller: the change is refused before the service's ask and before anything is sent, and the
+    // row says where it was refused and that nothing was attempted.
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task NoWritableDomainController_IsRefused_SendsNothing_AndRecordsNothingAttempted(string change)
+    {
+        var page = PageFor();
+        _noWritableController = true;
+
+        await Run(page, change);
+
+        Assert.Equal([$"ask {Policy}", Discovery, Discovery], _h.Sequence);
+        var row = Assert.Single(_h.AuditRows());
+        Assert.Equal($"DHCP_{change}", Text(row, "action"));
+        Assert.Equal("Failed", Text(row, "result"));
+        Assert.Equal(DhcpAuthorizationService.NoWritableControllerMessage, Text(row, "error"));
+        Assert.Equal(DhcpAuthorizationService.ControllerDiscoveryStep, Text(row, "refusedAt"));
+        Assert.False(row.GetProperty("mutationAttempted").GetBoolean());
+        var shown = Shown(page);
+        Assert.False(shown.Success);
+        Assert.Equal(DhcpAuthorizationService.NoWritableControllerMessage, shown.Message);
+    }
+
     private static DhcpOperationResult Shown(Page page) =>
         (DhcpOperationResult?)typeof(Page).GetField("operationResult", PrivateInstance)!.GetValue(page)
         ?? throw new InvalidOperationException("the page showed no result");
@@ -274,9 +300,14 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
         state.Variables.Add(new SessionStateVariableEntry("note", (Action<string>)Note, "the test's ordered record"));
         state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "nothing is loaded by a command's name"));
         state.Commands.Add(new SessionStateFunctionEntry("Import-Module", "param($Name, $ErrorAction)"));
+        state.Variables.Add(new SessionStateVariableEntry("noWritableController", _noWritableController, "only read-only controllers answer"));
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADDomainController", """
-            param($Discover, $Service, $Filter, $Credential, $ErrorAction)
+            param($Discover, $Writable, $Service, $Filter, $Credential, $ErrorAction)
             $note.Invoke('discover')
+            if ($noWritableController) {
+                if (-not $Discover) { [pscustomobject]@{ HostName = 'rodc01.example.test'; IsReadOnly = $true } }
+                return
+            }
             [pscustomobject]@{ HostName = 'dc01.example.test' }
             """));
         state.Commands.Add(new SessionStateFunctionEntry("Invoke-Command", """

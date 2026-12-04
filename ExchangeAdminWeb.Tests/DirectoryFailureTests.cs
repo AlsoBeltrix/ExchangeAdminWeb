@@ -236,6 +236,43 @@ public class DirectoryFailureTests
         Assert.Equal(DirectoryFailureKind.SessionUnavailable, DirectoryFailure.Read(error));
     }
 
+    // A failure the command reports on its error stream, beside a row, reaches the caller with its record, so the same
+    // reading tells a server that did not answer from one that answered. A local stand-in function; no directory.
+    [Theory]
+    [InlineData("timeout", "DidNotAnswer")]
+    [InlineData("denied", "Answered")]
+    public void AFailureReportedOnTheErrorStream_IsHandedBackWithItsRecord_AndReadsAsItsKind(string failure, string expected)
+    {
+        var kind = Enum.Parse<DirectoryFailureKind>(expected);
+        Runspace StandIn()
+        {
+            var state = InitialSessionState.CreateDefault();
+            state.Variables.Add(new SessionStateVariableEntry("PSModuleAutoloadingPreference", "None", "nothing is loaded by a command's name"));
+            state.Commands.Add(new SessionStateFunctionEntry("Get-ADRootDSE", $$"""
+                [CmdletBinding()] param()
+                $failure = if ('{{failure}}' -eq 'timeout') {
+                    [System.Management.Automation.ErrorRecord]::new([System.TimeoutException]::new('The operation has timed out.'), 'Timeout', 'OperationTimeout', $null)
+                } else {
+                    [System.Management.Automation.ErrorRecord]::new([System.UnauthorizedAccessException]::new('Insufficient access rights.'), 'Denied', 'PermissionDenied', $null)
+                }
+                $PSCmdlet.WriteError($failure)
+                [pscustomobject]@{ configurationNamingContext = 'CN=Configuration,DC=example,DC=test' }
+                """));
+            var runspace = RunspaceFactory.CreateRunspace(state);
+            runspace.Open();
+            return runspace;
+        }
+
+        using var session = new PowerShellDirectoryCommands(StandIn);
+
+        var outcome = session.Invoke("Get-ADRootDSE", new Dictionary<string, object?>(), TestContext.Current.CancellationToken);
+
+        Assert.Single(outcome.Rows);
+        Assert.NotNull(outcome.Error);
+        Assert.NotNull(outcome.Cause);
+        Assert.Equal(kind, DirectoryFailure.Read(new DirectoryUnavailableException("The read failed.", outcome.Cause!)));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("1")]

@@ -52,6 +52,14 @@ public sealed record DirectoryCommandOutcome(IReadOnlyList<DirectoryObject?> Row
     public static DirectoryCommandOutcome Success(params DirectoryObject?[] rows) => new(rows, null);
 
     public static DirectoryCommandOutcome Failure(string error) => new([], error);
+
+    /// <summary>
+    /// The failure behind <see cref="Error"/>, with its error record, when the command reported one on its error stream:
+    /// for a caller that turns the error into an exception, so what kind of failure it was - a server that did not
+    /// answer, or one that answered with a refusal - can still be read from its structure. Null with no error, or where
+    /// the runner has none to give.
+    /// </summary>
+    public Exception? Cause { get; init; }
 }
 
 /// <summary>

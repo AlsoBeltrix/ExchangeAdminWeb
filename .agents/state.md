@@ -18,11 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.84 since `e5f90044` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.85 since `0e006fdf` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13866 passed, SUPERVISOR-RUN on `36ad918b` (package FF's review
-  repairs, test code only, with master merged in; merged as `fed70def`, merged tree equal to that tip);
-  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13903 passed, AGENT-RUN on `7234fadc` (package HH's review repairs
+  and the DHCP change with master merged in; merged as `a9474507`, merged tree equal to that tip; the version
+  commit `0e006fdf` follows it); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same
+  tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -447,6 +448,17 @@ Packages X, Z, V and V2:
      went through.
 123. [same] an account in a child or other domain of the forest: the save locates a controller of THAT domain.
 124. [same] section-access group look-ups and the session re-check still map domain names to their servers.
+125. [package HH's repairs, `a9474507`; only a real domain shows these] a real `Get-ADRootDSE` on the located
+     controller answers with that controller's own full name: if it answers with another name every Attribute
+     Editor save is refused "was answered for by ..." - then the comparison of the two names is too strict for
+     this domain and must be looked at.
+126. [same] a forward attribute edit followed by its undo from the Event Log still succeeds; and an undo is
+     refused, with the edit still undoable, when the controller it would write to does not show the edit yet.
+127. [same] a DHCP authorize and de-authorize go through a writable controller (`Get-ADDomainController
+     -Discover -Writable` answers under the module's credential; the list's rows say `IsReadOnly` as true or
+     false).
+128. [same] a directory time-out during the session re-check leads it to a second controller (seen in the log)
+     rather than counting a failed check.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -798,9 +810,19 @@ Shared pieces and the audit trail:
   Editor (it fell back to the bare domain name in four cases; a save is now refused when no writable controller
   is located) and the section-access directory's RootDSE read (an errored read mapped a server). What remains,
   from that package's read of the code:
-  - DHCP Authorization keeps its own discovery (under the module's credential, with a fall-back to the first
-    controller listed). Moving it to the shared locator would change behaviour - not done. One defect in it IS
-    being repaired (in flight, `fix/queue-hh-dhcp-writable`): it can pick a read-only controller for a change.
+  - DHCP Authorization keeps its own discovery (under the module's credential, with a fall-back to the
+    controllers listed). Moving it to the shared locator would change behaviour - not done. REPAIRED
+    (`a9474507`): a change goes only through a writable controller and is refused when none is found. It has
+    no read-back: after a change the page reloads the list of authorized servers from whichever controller
+    answers, which can lag the one that took the change (a display refresh, not a confirmation).
+  - THE PROTECTION CHECK IS NOT ON THE LOCATED CONTROLLER, in any directory module (package HH's review, HIGH;
+    its agent stopped on it, rightly): the shared protected-principal check takes no server and reads group
+    membership through the account's DOMAIN NAME, so its answer can come from another controller than the
+    write goes to - one that does not yet know the account joined a protected group. Group Management does the
+    same (its located controller names the access-list read, the pre-check, the write and the read-back, not
+    the protection check). Repairing it means an optional controller on the shared protection service, carried
+    into its membership and OU reads - a change to an authorization piece every module uses. NOT STARTED;
+    it needs a plan of its own.
   - Conference Rooms' on-premises room-list add sends the pre-read, the add and the read-back each to the
     group's DOMAIN NAME, so each can reach a different controller. The repair is designed (locate one writable
     controller of the group's domain, use it for all three, refuse when none) and waits for package DD's
@@ -1068,14 +1090,21 @@ As of `ef66da3b`.
   an errored RootDSE read no longer maps a domain server. Stopped by its agent, rightly: DHCP Authorization
   (section 5). Its ONE blind review (general `qhh` and the write pass `qhh-writes`, range
   `6398470c..d828177d`) returned NOT CLEAN; both passes found the pin itself sound
-  (`.agents/review/queue-hh-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE HH"). IN FLIGHT
-  with the same agent, `fix/queue-hh-dhcp-writable` (worktree `qhh2`): nine repairs - FIRST the one the range
-  introduced (the session re-check takes a timeout reported beside a partial row for an answer and does not
-  try a second controller); then older Attribute Editor defects the review surfaced (an undo recorded as done
-  without a write; an errored re-read trusted; a lost reply filed Failed; a controller that names itself
-  differently; the undo row's refusal fields; a log call that can undo the read-only verdict); LAST, and
-  possibly a stop, the protection check made on the located controller - plus the follow-up that DHCP
-  Authorization never picks a read-only controller for a change. No further pass after them.
+  (`.agents/review/queue-hh-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE HH"). Its
+  repairs and the DHCP change MERGED as `a9474507`, app 2.37.85 (`0e006fdf`; AD Attribute Editor 1.7.30, DHCP
+  Authorization 1.9.14): the session re-check keeps its retry when a time-out is reported beside a partial
+  row (the one defect the range had introduced); an undo checks the values it expects on the controller it
+  writes to and is refused when they differ; a re-read that reported an error refuses; a write that ended in
+  an error is read back on the same controller (confirmed, failed, or NOT CONFIRMED); a controller that names
+  itself otherwise refuses the save; the undo's row carries the refusal; a log call cannot undo the read-only
+  verdict. The repairs are UNREVIEWED. STOPPED, rightly: the protection check on the located controller
+  (section 5 - it needs the shared protection service changed). The DHCP change is a NEW change: its one blind
+  review (general `qhd` and the write pass `qhd-writes`, the one commit `86dd88f8`) returned NOT CLEAN
+  (`.agents/review/dhcp-writable-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): five repairs are
+  with the same agent on `fix/queue-hh-dhcp-repairs` (worktree `qhh3`) - above all, an OLDER defect the review
+  surfaced: the module's discovery call passes `-Discover` with `-Credential`, which the cmdlet does not take,
+  so on a real host the discovery has never worked and every change has gone through the list of controllers.
+  No further pass after them.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
@@ -1358,7 +1387,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `36ad918b` (merged as `fed70def`): 13866 xUnit passed (SUPERVISOR-RUN); Release build 0
+- Full suite as of `7234fadc` (merged as `a9474507`): 13903 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).

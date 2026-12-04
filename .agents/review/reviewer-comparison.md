@@ -3006,3 +3006,26 @@ Repairs by the same agent on `fix/queue-hh-dhcp-writable` (with its DHCP follow-
 guard proofs; no further pass (UNREVIEWED).
 
 OUTCOME of PACKAGE FF's repairs (2026-12-03): a fresh agent, nine commits, test code only (`e5120071` the log must be the statement before the return, two named exceptions each with its own test; `d5f1934e` every declaration, local function and switch arm, and a parse failure fails the test; `916a1b86` the older counts from the parsed inventory; `c92deaf5`, `af765f19`, `170e586f` the three gate tests; `8ccf73e4` one ticket-box finder; `9af1516d` every singleton registration form; `0bfe4282` every Progress.Begin). No stricter scan found a product defect. The supervisor checked the branch holds no product change, merged master in and gated `36ad918b`: build 17 warnings, xUnit 13866 (13856 + 10), format, diff-check, ASCII clean. Merged `fed70def`. No further pass: UNREVIEWED.
+
+OUTCOME of PACKAGE HH's repairs (2026-12-03): the same agent, one commit each (`fc88e79a` a directory command's error keeps its cause, so the session re-check's retry rule sees a time-out reported on the error stream; `aa89479a` the pre-write re-read; `ff467fec` the read-only verdict and its log; `10bae0d3` a RootDSE that names another host refuses; `62613a10` the warnings README promises; `f718fda7` the undo's row and sentence; `2ba6993f` the undo's expected values checked on the pinned controller; `1b02ce91` a write that ended in an error is read back), AD Attribute Editor 1.7.30. STOPPED: the protection check on the located controller - the shared protected-principal check takes no controller, and the finished group module does not route it either; recorded as an open finding that needs its own plan. With them, a NEW change by the same agent: DHCP Authorization sends a change only through a writable controller (`86dd88f8`, 1.9.14) - reviewed on its own (`qhd`). Agent-run gates on `7234fadc` (master merged in; no code moved after): build 17 warnings, xUnit 13903 (13866 + 37), format, diff-check, ASCII clean. Merged `a9474507`, app 2.37.85. The review repairs: no further pass, UNREVIEWED.
+
+DHCP AUTHORIZATION, WRITABLE CONTROLLER (2026-12-03), the one commit `86dd88f8` (merged within `a9474507`;
+cross-family: codex-commercial, gpt-6.2-astra, xhigh; general pass `qhd` and narrow write pass `qhd-writes`;
+both verbatim in `.agents/review/dhcp-writable-codex-2026-12-03.md`). Both passes NOT CLEAN; neither found a
+change sent after a refusal. Supervisor's triage:
+- The discovery call passes `-Discover` together with `-Credential`, which the cmdlet's discover parameter
+  set does not take, so on a real host the discovery cannot bind and every change goes through the list; the
+  new test's stand-in accepts the pair, and README says discovery runs under the module's credential
+  (general 1, MEDIUM): CONFIRMED against the cmdlet's documented syntax and against the repo's other harness,
+  which models the restriction; older than the commit. REPAIR: discovery without the credential, as the
+  app's shared locator does it; the stand-in models the two parameter sets; README says what runs as whom.
+- The controller's host name is read with a plain text conversion: a list-valued name becomes a type name
+  and is used, a blank name ends the search though a later row is usable, a whitespace name is used (write
+  pass; general 3): CONFIRMED. REPAIR: the first row that gives BOTH a confirmed writable flag and a usable
+  name.
+- A writable flag wrapped by PowerShell is not recognised, so a writable controller is refused (general 2):
+  CONFIRMED. REPAIR.
+- A read error that leads to the refusal is cleared without a log line (general 4, LOW); the page's note does
+  not say a writable controller is needed (general 5, LOW): REPAIR both.
+Repairs by the same agent on `fix/queue-hh-dhcp-repairs`; verified by gates and guard proofs; no further pass
+(UNREVIEWED).
