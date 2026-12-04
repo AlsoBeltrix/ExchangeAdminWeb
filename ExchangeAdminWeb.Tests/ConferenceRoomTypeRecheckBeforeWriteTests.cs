@@ -186,6 +186,23 @@ public sealed class ConferenceRoomTypeRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain($"x {ConferenceRoomService.MailTipStage}", rendered, StringComparison.Ordinal);
     }
 
+    // The same on-premises: a synced room's mail tip whose write's outcome could not be read back is shown "?", never "x".
+    [Fact]
+    public async Task AnOnPremisesMailTipWhoseOutcomeIsNotKnown_IsShownNotConfirmed_NotFailed()
+    {
+        _h.MailTipReadBackFailure = "The on-premises server is not operational.";
+
+        var banner = await ApplyTheType(synced: true, type: "Video");
+
+        Assert.True(banner.Undetermined, banner.Message);
+        var step = Assert.Single(banner.Steps, s => s.Stage.StartsWith("Mail tip on-premises (", StringComparison.Ordinal));
+        Assert.False(step.Success);
+        Assert.True(step.NotConfirmed);
+        var rendered = System.Text.RegularExpressions.Regex.Replace(RenderedText(), @"\s+", " ");
+        Assert.Contains($"? {step.Stage}", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain($"x {step.Stage}", rendered, StringComparison.Ordinal);
+    }
+
     // ---- a success that rests on what was already in place ----
 
     [Fact]

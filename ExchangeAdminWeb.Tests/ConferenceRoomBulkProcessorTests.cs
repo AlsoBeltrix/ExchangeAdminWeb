@@ -1048,6 +1048,13 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
 
         await f.Processor.OnJobCompletedAsync(job, null);
 
+        // FAILED is the plain notice, sent as not a success and not as an outcome not known; the others are stated notices.
+        if (mailed == "FAILED")
+        {
+            var plain = Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments();
+            Assert.Equal((false, false), ((bool)plain[3]!, (bool)plain[7]!));
+            Assert.DoesNotContain(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync));
+        }
         var details = mailed == "FAILED"
             ? Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]
             : Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)

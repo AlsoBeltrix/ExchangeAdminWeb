@@ -2423,7 +2423,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 RoomTypeOnPremState.Unknown => RoomMailTipOutcome.NotKnown,
                 _ => RoomMailTipOutcome.NotMade,
             };
-            result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremStage(cmdlet), Success = tipWrite.Error is null, Error = tipWrite.Error ?? tipWrite.Confirmed });
+            result.Steps.Add(new RoomOperationStep
+            {
+                Stage = MailTipOnPremStage(cmdlet),
+                Success = tipWrite.Error is null,
+                NotConfirmed = tip.State == RoomTypeOnPremState.Unknown,
+                Error = tipWrite.Error ?? tipWrite.Confirmed,
+            });
             var clearing = mailTip is null;
             // The text this write takes away, when the room held one the type's is not: named with what became of it.
             var previous = tipPlan is { Changes: true } ? SaidTip(tipPlan.Previous) : null;
