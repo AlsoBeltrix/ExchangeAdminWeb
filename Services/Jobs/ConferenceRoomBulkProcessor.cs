@@ -60,6 +60,107 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         return unknown > 0 ? $" ({unknown} with outcome unknown)" : "";
     }
 
+    /// <summary>
+    /// What one room of a job came to, each kind apart: something its own command was answered as having written,
+    /// something failed, refused or not attempted, a write whose outcome is not known, something already in place, and
+    /// something read back in place after a lost reply or an error. A room can hold several.
+    /// </summary>
+    [Flags]
+    public enum RoomFacts
+    {
+        None = 0,
+        Written = 1,
+        NotDone = 2,
+        NotConfirmed = 4,
+        AlreadyInPlace = 8,
+        InPlaceAfterLostReply = 16,
+    }
+
+    /// <summary>
+    /// How a stored row's message opens the room's facts, after <see cref="OutcomeUnknownRow"/> when that is there: the
+    /// words of <see cref="FactWords"/>, separated by "; ", ending with a full stop. A row says them only where its status
+    /// alone does not (<see cref="FactsOfStatus"/>).
+    /// </summary>
+    internal const string RoomFactsLead = "In this room:";
+
+    private static readonly (RoomFacts Fact, string Word)[] FactWords =
+    [
+        (RoomFacts.Written, "written"),
+        (RoomFacts.NotDone, "failed, refused or not attempted"),
+        (RoomFacts.NotConfirmed, "not confirmed"),
+        (RoomFacts.AlreadyInPlace, "already in place"),
+        (RoomFacts.InPlaceAfterLostReply, "in place after a lost reply or error"),
+    ];
+
+    /// <summary>What a room's apply came to, from its result.</summary>
+    public static RoomFacts FactsOf(RoomOperationResult r)
+    {
+        var facts = RoomFacts.None;
+        if (r.KnownWritten)
+            facts |= RoomFacts.Written;
+        if (r.Undetermined)
+            facts |= RoomFacts.NotConfirmed;
+        if (r.AlreadyInPlaceKinds.Count > 0)
+            facts |= RoomFacts.AlreadyInPlace;
+        if (r.InPlaceAfterLostReplyItems.Count > 0 || r.DirectoryAttributesConfirmed is not null || r.DirectoryMembershipConfirmed is not null)
+            facts |= RoomFacts.InPlaceAfterLostReply;
+        // A Room Type apply's tally says what is known not done; a Room Finder apply stops at the first step it does not
+        // complete, so one that is not a success and whose outcome is known left something not done.
+        var notDone = r.Tally is { } tally
+            ? tally.FailedOrRefused.Count > 0 || tally.NotAttempted.Count > 0 || r.RecheckRefusal is not null
+            : !r.Success && (!r.Undetermined || r.RecheckRefusal is not null);
+        if (notDone)
+            facts |= RoomFacts.NotDone;
+        // A success that found nothing in place wrote what it set out to.
+        if (r.Success && (facts & (RoomFacts.AlreadyInPlace | RoomFacts.InPlaceAfterLostReply)) == 0)
+            facts |= RoomFacts.Written;
+        return facts;
+    }
+
+    /// <summary>
+    /// What a stored row's status says of its room by itself - the reading of a row whose message states no facts, as a
+    /// row stored by an earlier build does not: a success wrote what it set out to; a partial row wrote part and left part
+    /// not done, or, opening with <see cref="OutcomeUnknownRow"/>, has an outcome not known; a failed row left it not done.
+    /// </summary>
+    public static RoomFacts FactsOfStatus(BulkJobRowStatus status, bool outcomeUnknown) => status switch
+    {
+        BulkJobRowStatus.Success => RoomFacts.Written,
+        BulkJobRowStatus.Partial => outcomeUnknown ? RoomFacts.NotConfirmed : RoomFacts.Written | RoomFacts.NotDone,
+        _ => RoomFacts.NotDone,
+    };
+
+    /// <summary>What a stored row says of its room: the facts its message states, or what its status says by itself.</summary>
+    public static RoomFacts FactsOf(BulkJobRow row) =>
+        StatedFacts(row.Message) ?? FactsOfStatus(row.Status, IsOutcomeUnknown(row));
+
+    // The facts a row's message states, or null when it states none.
+    private static RoomFacts? StatedFacts(string? message)
+    {
+        var text = message ?? "";
+        if (text.StartsWith(OutcomeUnknownRow, StringComparison.Ordinal))
+            text = text[OutcomeUnknownRow.Length..].TrimStart();
+        if (!text.StartsWith(RoomFactsLead, StringComparison.Ordinal))
+            return null;
+        var end = text.IndexOf('.', RoomFactsLead.Length);
+        if (end < 0)
+            return null;
+        var facts = RoomFacts.None;
+        foreach (var word in text[RoomFactsLead.Length..end].Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var known = FactWords.FirstOrDefault(f => f.Word == word);
+            if (known.Word is null)
+                return null;
+            facts |= known.Fact;
+        }
+        return facts;
+    }
+
+    /// <summary>The sentence a row's message states its room's facts in; null where its status says them by itself.</summary>
+    internal static string? FactsSentence(RoomFacts facts, BulkJobRowStatus status, bool outcomeUnknown) =>
+        facts == FactsOfStatus(status, outcomeUnknown)
+            ? null
+            : $"{RoomFactsLead} {string.Join("; ", FactWords.Where(f => facts.HasFlag(f.Fact)).Select(f => f.Word))}.";
+
     /// <summary>What the completion notice says in the note's place when the job's rows could not be read to count them.</summary>
     internal const string OutcomeUnknownNotCounted = " (how many with outcome unknown could not be read)";
 
@@ -161,18 +262,21 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                         }
                     }
 
+                    // A row whose outcome is not known has no status of its own: it is counted as partial, and its message
+                    // opens by saying it is not known. Then, where the status does not say them, the room's facts, so
+                    // that the completion notice adds them up from the stored rows.
+                    var status = r.Partial || r.Undetermined ? BulkJobRowStatus.Partial : (r.Success ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed);
+                    var facts = FactsSentence(FactsOf(r), status, r.Undetermined);
                     return new BulkJobRowOutcome
                     {
                         Target = target,
-                        // A row whose outcome is not known has no status of its own: it is counted as partial, and its
-                        // message opens by saying it is not known.
-                        Status = r.Partial || r.Undetermined ? BulkJobRowStatus.Partial : (r.Success ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed),
+                        Status = status,
                         // A job shows each row's message and not its steps, so a room-list membership the
                         // on-prem read-back confirmed - not one this row is known to have written - is told
                         // in the message too, in the words the page's step and the audit use; without it the row
                         // reads as any applied add. City/State/Country the read-back found in place after
                         // Set-ADUser reported an error are told the same way, first - the order the steps ran in.
-                        Message = string.Join(" ", new[] { r.Undetermined ? OutcomeUnknownRow : null, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed }.OfType<string>())
+                        Message = string.Join(" ", new[] { r.Undetermined ? OutcomeUnknownRow : null, facts, r.Message, r.DirectoryAttributesConfirmed, r.DirectoryMembershipConfirmed }.OfType<string>())
                     };
                 }
                 catch (OperationCanceledException ex) when (isFinder && cancellationToken.IsCancellationRequested)
@@ -234,28 +338,36 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // counted from the job's recorded rows - never from this processor's own run, which a job the next start
         // completes after a restart did not make. Rows that cannot be read are said as that, not as none.
         string unknown;
-        // How many recorded rows are outcomes not known; null when the rows could not be read.
-        int? unknownRows = 0;
+        // Each recorded room's facts; null when the rows could not be read.
+        List<(BulkJobRow Row, RoomFacts Facts)>? rooms;
         try
         {
-            var rows = job.PartialCount > 0 ? _jobRows.GetRows(job.Id) : [];
+            var rows = _jobRows.GetRows(job.Id);
             unknown = OutcomeUnknownNote(rows);
-            unknownRows = rows.Count(IsOutcomeUnknown);
+            rooms = rows.Select(row => (row, FactsOf(row))).ToList();
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "The rows of bulk job {Job} could not be read for its completion notice", job.Id);
             unknown = OutcomeUnknownNotCounted;
-            unknownRows = null;
+            rooms = null;
         }
-        // A job that ran to its end whose only incomplete rows are outcomes not known is mailed NOT CONFIRMED, not FAILED.
-        var onlyNotKnown = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount > 0
-            && unknownRows == job.PartialCount;
-        // A partial row whose outcome is known wrote something; rows that could not be read are taken as partial rows
+        int Rooms(Func<BulkJobRow, RoomFacts, bool> which) => rooms?.Count(room => which(room.Row, room.Facts)) ?? 0;
+        // How many recorded rooms have a write whose outcome is not known; null when the rows could not be read.
+        int? unknownRows = rooms is null ? null : Rooms((_, facts) => facts.HasFlag(RoomFacts.NotConfirmed));
+        // A partial room whose outcome is known wrote something; rows that could not be read are taken as partial rows
         // whose outcome may not be known.
-        var knownPartial = unknownRows is { } notKnownRows ? job.PartialCount - notKnownRows : job.PartialCount;
+        var knownPartial = rooms is null ? job.PartialCount
+            : Rooms((row, facts) => row.Status == BulkJobRowStatus.Partial && !facts.HasFlag(RoomFacts.NotConfirmed));
         var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
         var notAttempted = Math.Max(0, job.TotalRows - job.SuccessCount - job.PartialCount - job.FailedCount);
+        // Each room's facts added up: what was written, and what is known not done, in any room.
+        var written = job.SuccessCount > 0 || (rooms is null ? knownPartial > 0
+            : Rooms((_, facts) => (facts & (RoomFacts.Written | RoomFacts.InPlaceAfterLostReply)) != 0) > 0);
+        var knownNotDone = job.FailedCount > 0 || notAttempted > 0 || (rooms is null ? knownPartial > 0
+            : Rooms((_, facts) => facts.HasFlag(RoomFacts.NotDone)) > 0);
+        // A job whose only parts not done are writes whose outcome is not known is mailed NOT CONFIRMED, not FAILED.
+        var onlyNotKnown = !success && notKnown && !knownNotDone;
         var summary =
             $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed" +
             (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
@@ -274,13 +386,23 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             details[ConferenceRoomService.NotConfirmedNotificationRow] = unknownRows is null ? "could not be read" : $"{unknownRows}";
             details[ConferenceRoomService.FailedOrRefusedNotificationRow] = $"{job.FailedCount}";
             details[ConferenceRoomService.NotAttemptedNotificationRow] = $"{notAttempted}";
+            // What the rooms not confirmed hold besides, each counted once on each row it belongs to.
+            var unknownWritten = Rooms((_, facts) => facts.HasFlag(RoomFacts.NotConfirmed) && facts.HasFlag(RoomFacts.Written));
+            var unknownNotDone = Rooms((_, facts) => facts.HasFlag(RoomFacts.NotConfirmed) && facts.HasFlag(RoomFacts.NotDone));
+            if (unknownWritten > 0 || unknownNotDone > 0)
+                details[NotConfirmedBesidesNotificationRow] = $"{unknownWritten} with something written, {unknownNotDone} with something failed, refused or not attempted";
         }
+        // Rooms that found something already in place, or read back in place after a lost reply or an error, are said so -
+        // a successful one too; each is still counted once above.
+        var alreadyRooms = Rooms((_, facts) => facts.HasFlag(RoomFacts.AlreadyInPlace));
+        if (alreadyRooms > 0)
+            details[ConferenceRoomService.AlreadyInPlaceNotificationRow] = $"{alreadyRooms} room(s)";
+        var afterLostRooms = Rooms((_, facts) => facts.HasFlag(RoomFacts.InPlaceAfterLostReply));
+        if (afterLostRooms > 0)
+            details[ConferenceRoomService.InPlaceAfterLostReplyNotificationRow] = $"{afterLostRooms} room(s)";
 
         // A job that wrote some rows and not all is mailed as that, never as FAILED.
-        if (ConferenceRoomService.NoticeState(success,
-                written: job.SuccessCount > 0 || knownPartial > 0,
-                knownNotDone: job.FailedCount > 0 || knownPartial > 0 || notAttempted > 0,
-                notKnown) is { } state)
+        if (ConferenceRoomService.NoticeState(success, written, knownNotDone, notKnown) is { } state)
         {
             await _email.SendModuleNotificationAsync(string.Join(", ", _email.AdminRecipients),
                 job.SubmittedBy, job.SubmittedIp, action, state, job.Ticket ?? "", details, summary);
@@ -296,6 +418,9 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
 
     /// <summary>The completion notice's row counting the rows written in part, apart from those whose outcome is not known.</summary>
     internal const string PartlyWrittenNotificationRow = "Written in part";
+
+    /// <summary>The completion notice's row saying what the rooms whose outcome is not known hold besides that.</summary>
+    internal const string NotConfirmedBesidesNotificationRow = "Rooms not confirmed, besides that";
 
     // -------------------------------------------------------------------------
     // Per-row application - delegates to the unchanged ConferenceRoomService methods.

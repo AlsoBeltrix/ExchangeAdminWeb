@@ -154,7 +154,8 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         {
             var outcome = Assert.IsType<BulkJobRowOutcome>(_bulkRow);
             Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
-            Assert.Equal($"{ConferenceRoomBulkProcessor.OutcomeUnknownRow} {said}", outcome.Message);
+            // Set-Place was written before the City/State/Country write whose outcome is not known: the row says both.
+            Assert.Equal($"{ConferenceRoomBulkProcessor.OutcomeUnknownRow} In this room: written; not confirmed. {said}", outcome.Message);
             Assert.True(ConferenceRoomBulkProcessor.IsOutcomeUnknown(new BulkJobRow { JobId = "j", RowIndex = 0, Target = Typed, Status = outcome.Status, Message = outcome.Message }));
         }
     }

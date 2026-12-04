@@ -1639,6 +1639,14 @@ Room mailbox metadata configuration and booking policy management.
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
     counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
     mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
+    Where its status does not say it, a row's message then states what its room came to - "In this room: written;
+    failed, refused or not attempted; not confirmed; already in place; in place after a lost reply or error." (those
+    that apply) - and the completion notice adds those up from the recorded rows: a room part-written with an unknown
+    outcome is mailed PARTIAL - NOT CONFIRMED as on the page, its notice says what the rooms not confirmed hold besides,
+    and rooms that found something already in place (or read back in place after a lost reply or an error) are
+    counted on rows of their own, a successful room too. Each room is still counted once in the job's totals. A row
+    stored by an earlier build, which states nothing, is read by its status: a success as written, a partial row as
+    written in part, one labelled UNKNOWN as not confirmed only, a failed row as not done.
   - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
     and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
     `true` when the apply did not complete and at least one of its writes was answered as done by its own command;
