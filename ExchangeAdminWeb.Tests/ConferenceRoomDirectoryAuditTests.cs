@@ -110,6 +110,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         var row = await ApplyAndReadAudit(surface, city: "Dublin");
 
         Assert.Equal("Success", row.GetProperty("result").GetString());
+        Assert.Equal("Success", _h.CompletionOf(row).GetProperty("result").GetString());
         Assert.Equal(CheckedObject, ExchangeWriteHarness.Bound(Assert.Single(_h.CallsTo("Set-ADUser")), "Identity"));
         Assert.Equal(CheckedObject, row.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
         Assert.False(row.TryGetProperty(ConferenceRoomService.AttributesConfirmedAuditKey, out _), row.ToString());
@@ -143,6 +144,8 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         var row = await ApplyAndReadAudit(surface, city: "Dublin");
 
         Assert.Equal("Undetermined", row.GetProperty("result").GetString());
+        // The apply's own trace operation completes as its row is filed, not Failed.
+        Assert.Equal("Undetermined", _h.CompletionOf(row).GetProperty("result").GetString());
         Assert.Single(_h.CallsTo("Set-ADUser"));
         Assert.False(row.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _), row.ToString());
         var said = row.GetProperty("error").GetString()!;
@@ -170,6 +173,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         var row = await ApplyAndReadAudit(surface, city: "Dublin");
 
         Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("Failed", _h.CompletionOf(row).GetProperty("result").GetString());
         Assert.StartsWith("Partial: Building/Capacity/Floor were set in Exchange Online, but City/State/Country failed: ", row.GetProperty("error").GetString(), StringComparison.Ordinal);
         if (surface == "bulk")
             Assert.False(Assert.IsType<BulkJobRowOutcome>(_bulkRow).Message!.StartsWith(ConferenceRoomBulkProcessor.OutcomeUnknownRow, StringComparison.Ordinal));

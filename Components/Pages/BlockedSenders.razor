@@ -569,7 +569,7 @@
         }
         catch (BlockedSenderUnblockUnconfirmedException ex)
         {
-            OperationTrace.Step("BackendWrite", "Failed", backend: "ExchangeOnline", exception: ex);
+            OperationTrace.Step("BackendWrite", "NotConfirmed", backend: "ExchangeOnline", exception: ex);
             scope.Complete(AuditResult.Undetermined, "Unblock not confirmed", ex);
             // The service's own sentence: "Unblock failed" would tell the operator it did not happen.
             opResult = PermissionResult.Fail(ex.Message);
@@ -580,7 +580,7 @@
             // kd-57. The operator's cancel, before the unblock was sent: nothing was changed, and it is not a failure. Filed
             // Cancelled, in the service's sentence, which opens with the app's phrase for a cancel. It was a failed result,
             // filed Failed.
-            scope.Complete(false, ex.Message);
+            scope.CompleteCancelled(ex.Message);
             opResult = PermissionResult.Fail(ex.Message);
             cancelled = true;
         }

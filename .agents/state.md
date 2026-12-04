@@ -18,9 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.88 since `bc7403e7` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.89 since `b22004d1` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `967a629b` (package JJ's repairs with master merged in; merged as `edf2d2df`, the
+- Last gates: AGENT-RUN on `c54fda18` (package KK's repairs with master merged in; merged as `4dc8d521`, the
+  merged tree equal to that tip outside `.agents`): xUnit 13991 passed, 0 failed; Release build 17 warnings,
+  0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on
+  `967a629b` (package JJ's repairs with master merged in; merged as `edf2d2df`, the
   merged tree equal to that tip outside `.agents` and one plan document): xUnit 13988 passed, 0 failed;
   Release build 17 warnings, 0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before
   it: AGENT-RUN on `008811d6` (package KK with master merged in; merged as `0929b21d`): xUnit 13979 passed,
@@ -511,6 +514,12 @@ Packages X, Z, V and V2:
 138. [package KK] Event Log, Usage: a "Not confirmed" column between Failed and Sessions; that operation is
      counted there and in Actions, not under Failed; rows recorded before this build keep their numbers. Each
      instance has its own usage database, so prod's view is unaffected while it runs the older build.
+139. [package KK's repairs, `4dc8d521`] Event Log, Show diagnostics: a Conference Rooms apply that is not
+     confirmed (a Room Finder apply on a synced room while the on-premises read-back is unavailable; or a bulk
+     job row filed Undetermined) has a yellow Undetermined TRACE "Complete" row beside its AUDIT row, never a
+     red Failed. A Blocked Senders unblock cancelled before it is sent reads Cancelled; one that stalls after
+     it was sent has a `BackendWrite` row reading NotConfirmed. Usage: hovering "Not confirmed" gives the new
+     sentence; a date range from before this build still shows old not-confirmed actions under Failed.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1050,6 +1059,12 @@ Out of Office:
 - No cloud read-back yet (needs a dev check of what Exchange Online returns for schedule times; slice 5).
 - The lost-answer-then-refused-retry branch has no executed test ((br)).
 
+The operation trace (package KK's review, 2026-12-04; older than the package, left):
+- Emergency Disable's "Sign out again" that errors AFTER its revoke completes its own operation Failed and
+  files its Undetermined row under a second operation.
+- A standalone not-confirmed step that carried an exception would complete Undetermined with the message
+  "Backend operation failed"; no caller passes one today.
+
 Conference Rooms (package LL's report, 2026-12-04; not started):
 - A blank contact address setting (`RestrictedContactEmail`, `ExecContactEmail`, `ADGTContactEmail`) produces a
   mail tip or a booking response with an empty address ("Email  for assistance with booking this room.");
@@ -1175,6 +1190,19 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE KK's REVIEW REPAIRS MERGED `4dc8d521` (2026-12-04; app 2.37.89 at `b22004d1`; Conference Rooms
+  2.22.17, Blocked Senders 1.5.18, Event Log 1.5.17; UNREVIEWED - gates and guard proofs only; the same Opus
+  agent, 444K tokens over both rounds).** Conference Rooms' own trace scopes (the page's Room Finder and Room
+  Type applies, the bulk job row) complete as their audit row is filed, through one `FiledAs` beside
+  `WithUndetermined`; a cancel completes Cancelled (Blocked Senders' unblock; the Conference Rooms bulk row
+  stopped by the operator, and the page's Room Finder apply cancelled before Set-Place, which used to be
+  disposed unfinished; a standalone step traced Cancelled); Blocked Senders' not-confirmed step reads
+  NotConfirmed; the usage tip and README say that actions recorded before the build stay under Failed until
+  they age out, and that the count includes a Migration eligibility check that reached no verdict. The
+  sweep of every self-completed trace scope is in the agent's hand-back: Account Lockout's four have no
+  not-confirmed outcome; Migration opens none. LEFT, recorded in section 5: Emergency Disable's "Sign out
+  again" erroring after its revoke; a standalone not-confirmed step carrying an exception would complete
+  Undetermined with the message "Backend operation failed" (no caller does that today).
 - **PACKAGE LL, SECOND PART, IN FLIGHT (2026-12-04, on the owner's "A" to item 8):** the same Opus agent on
   `fix/queue-ll-cr-mailtip-help` (worktree `qll`, `brief-qll-2.md`): the Restricted and Executive mail tip
   settings no longer fall back to a text in the service - never saved is the same as saved blank, no mail

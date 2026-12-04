@@ -93,6 +93,8 @@ public sealed class ConferenceRoomBulkCancellationTests : IDisposable
         Assert.Empty(_jobs.GetRows(JobId)); // the stopped row is no row outcome, as a row the cancel stopped before it started is not
         var row = Assert.Single(BulkRows());
         Assert.Equal("Cancelled", row.GetProperty("result").GetString());
+        // The row's own trace operation completes as the row is filed: Cancelled, not Failed.
+        Assert.Equal("Cancelled", _h.CompletionOf(row).GetProperty("result").GetString());
         Assert.Equal(ConferenceRoomBulkProcessor.CancelledRow, row.GetProperty("error").GetString());
         Assert.Equal("Cancelled by the operator. Nothing was written.", row.GetProperty("error").GetString());
         Assert.Equal("jdoe", row.GetProperty("user").GetString());
@@ -120,6 +122,7 @@ public sealed class ConferenceRoomBulkCancellationTests : IDisposable
         Assert.Empty(_h.Writes);
         var row = Assert.Single(BulkRows());
         Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("Failed", _h.CompletionOf(row).GetProperty("result").GetString());
         Assert.Equal("The service stopped before this row was written. Nothing was written.", row.GetProperty("error").GetString());
     }
 

@@ -285,7 +285,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                         ? await ApplyFinderRowAsync(payload.FinderRows![rowIndex], room, cancellationToken) // the job's token, as the page's
                         : await ApplyTypeRowAsync(payload.TypeRows![rowIndex], room);
 
-                    op.Complete(r.Success, r.Message);
+                    // Completed as the row's audit row below is filed: one whose outcome is not known is Undetermined.
+                    op.Complete(ConferenceRoomService.FiledAs(r.Success, r.Undetermined), r.Message);
 
                     // 4) Per-row audit with captured actor/ip/ticket (same as the live page), plus
                     // the identity written and - only when the service reports one written - the
@@ -341,7 +342,11 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                     // recording the row - as it does for a row the cancel stopped before it started.
                     var byTheOperator = _cancelRequests.IsCancelRequested(job.Id);
                     var said = byTheOperator ? CancelledRow : HostStoppedRow;
-                    op.Complete(false, said, ex);
+                    // Completed as the row is filed: Cancelled for the operator's cancel, Failed for the host stopping.
+                    if (byTheOperator)
+                        op.CompleteCancelled(said, ex);
+                    else
+                        op.Complete(false, said, ex);
                     Audit(job, actionAudit, target, success: false, ticket, said, room: room, cancelled: byTheOperator);
                     throw;
                 }
