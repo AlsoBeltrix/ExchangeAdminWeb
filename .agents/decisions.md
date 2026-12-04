@@ -5,6 +5,29 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: after a check that could not be made, the tab takes nothing more until it is reloaded
+
+Open decision 1 was put to the owner whole, in one message: what a browser tab does after the app could not
+check the administrator's access because Active Directory was unreachable. He was told what the built
+behaviour (drop what the browser sent, show "Access could not be verified ... Try again in a moment", carry on
+at the next click) leaves behind: a box ticked or a value typed during the failure is on screen but never
+reached the server, so a later change can go out with the old value; after about ten dropped screen updates
+the tab stops repainting for good while its buttons still act; a download that did arrive can be reported
+failed and miss its audit row; during an outage every click starts another directory lookup and another log
+warning. Three choices: (1) reload required, recommended; (2) keep as built; (3) hold what was sent and run it
+when Active Directory answers. He answered "1".
+
+What he chose, in the words put to him: after a failed check the tab accepts nothing more until it is
+reloaded, and the notice says "Reload the page to continue". No session is ended and nothing is audited as a
+removal. The cost is a reload of every tab that tried something, or was being sent updates, during the
+failure.
+
+It amends the approved `docs/SessionCheckOnAction-Plan.md` where the plan says the tab carries on at the next
+click; findings 4, 5, 6 and 8 of `.agents/review/session-check-slice3-codex-2026-12-02.md` are repaired under
+it. The supervisor's reading, labelled as such: the answer is the go for that repair (the plan amended, then
+built) under the standing find-and-fix mandate; anything the amendment needs beyond the words above - a new
+audit value, a setting, any other change of page behaviour - goes back to him.
+
 ### 2026-12-02 - Three guidance rules written down (plan row 5.5; the owner's go of 2026-11-13, item 14)
 
 `docs/SharedPiecesAndSlop-Plan.md` row 5.5 named three guidance changes "so the sprawl does not return", each an

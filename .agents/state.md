@@ -579,8 +579,12 @@ nothing is built for them yet):
 
 Amendments from later entries, folded in:
 
-- Item 1 still stands: asked once (2026-12-02), not answered (entries (dp), (ds)). The slice 3 repairs that did
-  not need it merged at `82ed5c05`.
+- Item 1 is ANSWERED (2026-12-04): put to him whole again, he answered "1" - RELOAD REQUIRED: after a check
+  that could not be made the tab takes nothing more until it is reloaded, and the notice says "Reload the page
+  to continue"; no session is ended, nothing is audited as a removal (`.agents/decisions.md` 2026-12-04). The
+  plan amendment for it is in flight (section 8). The slice 3 repairs that did not need it merged at
+  `82ed5c05`. THE NEXT TO PUT IS ITEM 2 - put to him 2026-12-04 in the same message that confirmed item 1,
+  with the stopped-pool note below; not answered. There are SIX items, not seven (item 6 is the last).
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -1060,13 +1064,21 @@ started in the same second damaged that file and stopped the harness (see `## Bl
 
 As of `e541181d` (2026-12-04).
 
-- **NOTHING IS IN FLIGHT AND THE REPAIR QUEUE IS EMPTY.** Every package dispatched on 2026-12-03 (AA to II)
+- **IN FLIGHT since 2026-12-04: the plan amendment for owner decision 1 (RELOAD REQUIRED).** A planner
+  (Fable, xhigh; brief `brief-plan-reload.md` in the session scratchpad) amends
+  `docs/SessionCheckOnAction-Plan.md` on branch `plan/session-check-reload` (worktree `prl`, cut from master at
+  the record commit that added this line): after a check that could not be made the tab takes nothing more
+  until it is reloaded; it settles findings 4, 5, 6 and 8 of slice 3's review. AFTER IT: one blind review of
+  the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
+  an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
+  put to the owner (a new audit value, a setting) goes back to him. Nothing else is in flight.
+- **As of `e541181d`: THE REPAIR QUEUE IS EMPTY.** Every package dispatched on 2026-12-03 (AA to II)
   and every round of review repairs is merged; no agent is running; the only worktrees and branches left are
   the kept ones listed below. Master's own full gate passed at `e541181d` (section 1). WHAT IS NEXT IS THE
   OWNER'S: his ONE dev deployment (`tools/deploy-pipeline.ps1 -Dev`, elevated) and then the checks of section
   2 (numbered to 135). After it, by the approved plans: session-check slice 4 and Delinea slice 3. NOT
   STARTED and not queued, because each needs a plan of its own or the owner: the open decisions of section 3
-  (seven; the first asked once and unanswered), and the open findings of section 5 - above all the protection
+  (six; item 1 answered 2026-12-04, item 2 put to him the same day), and the open findings of section 5 - above all the protection
   check that is not made on the located controller, Emergency Disable going on without a controller, the
   diagnostics trace and usage counts showing "not confirmed" as Failed, the nine hand-drawn result banners,
   and the room added to its list by name. BLOCKER for any further cross-family review: the harness's settings
