@@ -219,6 +219,46 @@ public class DhcpAuthorizationService
         }
     }
 
+    /// <summary>
+    /// The host name a controller row names, or null: a non-blank string, or the first non-blank string of a collection -
+    /// the module answers the name either way - trimmed. Anything else names no host.
+    /// </summary>
+    internal static string? HostNameOf(PSObject? row)
+    {
+        static object? Unwrapped(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+
+        var value = Unwrapped(row?.Properties["HostName"]?.Value);
+        var host = value switch
+        {
+            string single => single,
+            System.Collections.IEnumerable many => many.Cast<object?>().Select(Unwrapped).OfType<string>().FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)),
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(host) ? null : host.Trim();
+    }
+
+    /// <summary>
+    /// Whether a controller row says it is writable: its <c>IsReadOnly</c> is the Boolean false, as handed back or wrapped
+    /// in a <c>PSObject</c>. A string, a collection or no value says nothing, and is not taken for writable.
+    /// </summary>
+    internal static bool SaysWritable(PSObject? row) =>
+        row?.Properties["IsReadOnly"]?.Value switch
+        {
+            bool readOnly => !readOnly,
+            PSObject { BaseObject: bool wrapped } => !wrapped,
+            _ => false,
+        };
+
+    // Why an answer was not used, before its error stream is cleared, so a refusal from a read that failed is told apart in
+    // the log from a list of read-only controllers. The text is the directory command's own (a domain or controller name
+    // at most; the credential is never part of it). Best-effort: a log line cannot change what was found.
+    private void ReportDiscarded(PowerShell ps, string stage)
+    {
+        var error = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the command reported an error";
+        AuthorizationRecheck.Report(() => _logger.LogWarning(
+            "DHCP authorization: the answer of {Stage} was not used because the command reported an error: {Error}", stage, error));
+    }
+
     /// <summary>The step a change is refused at when no writable domain controller was found: nothing was sent.</summary>
     internal const string ControllerDiscoveryStep = "DomainControllerDiscovery";
 
@@ -235,7 +275,9 @@ public class DhcpAuthorizationService
 
     // A writable domain controller the change can be sent to: the locator's answer for a writable one, or, when that
     // names none, the first controller of the domain's list that says it is not read-only. An answer read with an
-    // error is not taken. Null when neither names one.
+    // error is not taken. Null when neither names one. The locator is asked as the app's own identity - the cmdlet's
+    // -Discover parameter set takes no credential, and the shared locator asks it the same way; the list is read under
+    // the module's credential.
     private string? DiscoverDomainController(PowerShell ps, PSCredential credential)
     {
         try
@@ -244,13 +286,14 @@ public class DhcpAuthorizationService
               .AddParameter("Discover", true)
               .AddParameter("Writable", true)
               .AddParameter("Service", "ADWS")
-              .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             var result = ps.Invoke();
             var clean = !ps.HadErrors;
+            if (!clean)
+                ReportDiscarded(ps, "the writable discovery (Get-ADDomainController -Discover)");
             ps.Commands.Clear();
 
-            var dc = clean ? result.FirstOrDefault()?.Properties["HostName"]?.Value?.ToString() : null;
+            var dc = clean ? HostNameOf(result.FirstOrDefault()) : null;
             if (!string.IsNullOrEmpty(dc))
             {
                 _logger.LogInformation("Discovered domain controller: {DC}", dc);
@@ -278,10 +321,14 @@ public class DhcpAuthorizationService
               .AddParameter("ErrorAction", "Stop");
             var results = ps.Invoke();
             var clean = !ps.HadErrors;
+            if (!clean)
+                ReportDiscarded(ps, "the domain's list of controllers (Get-ADDomainController -Filter *)");
             ps.Commands.Clear();
 
+            // The first row that both says it is writable and names a host: a writable row with no usable name is passed
+            // over for a later one that has both.
             var dc = clean
-                ? results.FirstOrDefault(r => r?.Properties["IsReadOnly"]?.Value is false)?.Properties["HostName"]?.Value?.ToString()
+                ? results.Where(SaysWritable).Select(HostNameOf).FirstOrDefault(host => host is not null)
                 : null;
             if (!string.IsNullOrEmpty(dc))
             {
