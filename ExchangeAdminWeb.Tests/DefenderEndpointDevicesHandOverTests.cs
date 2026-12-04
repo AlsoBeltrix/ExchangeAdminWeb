@@ -47,7 +47,7 @@ public sealed class DefenderEndpointDevicesHandOverTests : HandOverPageTests<Pag
             new DefenderDevice { Id = "m2", ComputerDnsName = "two.contoso.test" },
         ];
         SetField(page, "result", DefenderDeviceListResult.CompleteRun(rows, rows.Count, 1, 1, 100,
-            DefenderDiscoveryEnrichmentState.Succeeded, null, 1, 1));
+            DefenderDiscoveryEnrichmentState.Succeeded, "", 1, 1));
         return page;
     }
 

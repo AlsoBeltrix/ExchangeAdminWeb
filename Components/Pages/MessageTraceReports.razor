@@ -270,7 +270,7 @@
                 notDone = null;
                 // The line is written once the file is sent, so it records the hand-over, not the browser's answer.
                 // An audit failure must never fail the download (Constitution).
-                answered = await FileHandOver.SendAsync(JS, result.FileName, "text/csv",
+                answered = await FileHandOver.SendAsync(JS, result.FileName!, "text/csv",
                     Convert.ToBase64String(result.Bytes!), () =>
                     {
                         recorded = true;
