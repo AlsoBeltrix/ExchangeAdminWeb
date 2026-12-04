@@ -334,6 +334,11 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
         var completion = Assert.Single(_exchange.TraceEvents(), e => e.GetProperty("eventType").GetString() == "operation.complete"
             && e.GetProperty("operationId").GetString() == operationId);
         Assert.Equal("Undetermined", completion.GetProperty("result").GetString());
+        // Its write step says the same: not confirmed. No record of the operation says Failed.
+        var steps = _exchange.TraceEvents().Where(e => e.GetProperty("operationId").GetString() == operationId).ToList();
+        Assert.Equal("NotConfirmed", steps.Last(e => e.TryGetProperty("stage", out var stage) && stage.GetString() == "BackendWrite")
+            .GetProperty("result").GetString());
+        Assert.DoesNotContain(steps, e => e.GetProperty("result").GetString() == "Failed");
 
         Assert.False((bool)typeof(Page).GetField("isLoading", PrivateInstance)!.GetValue(page)!);
         var shown = (PermissionResult)typeof(Page).GetField("result", PrivateInstance)!.GetValue(page)!;
