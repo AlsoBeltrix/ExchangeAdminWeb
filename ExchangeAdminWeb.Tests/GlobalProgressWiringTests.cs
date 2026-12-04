@@ -591,27 +591,17 @@ public class GlobalProgressWiringTests
         var offenders = new List<string>();
         var beginning = new HashSet<string>(StringComparer.Ordinal);
 
+        // `Progress.Begin` without `using` means nothing guarantees the activity ends: the frame
+        // would keep showing it after the operation returned. Every Begin call on a page is found -
+        // assigned, bare or passed along - and each must be the initialiser of a `using var`; the
+        // pages seen beginning anything come from the same list.
         foreach (var file in Directory.GetFiles(Path.Combine(RepoRoot(), "Components", "Pages"), "*.razor"))
         {
-            var source = StripComments(File.ReadAllText(file));
-            if (Regex.IsMatch(source, @"\w+\s*=\s*Progress\.Begin\("))
+            var calls = ProgressBegins(StripComments(File.ReadAllText(file)));
+            if (calls.Count > 0)
                 beginning.Add(Path.GetFileName(file));
 
-            // `Progress.Begin` without `using` means nothing guarantees the activity ends. The
-            // frame would keep showing it after the operation returned - the exact stranded-
-            // readout defect that four browser-side attempts at navigation reporting produced,
-            // reintroduced one module at a time.
-            // The `using var` prefix is part of the match, not something to look for inside a
-            // match that starts after it - the first version of this started matching at
-            // "var" and so reported every correct call site as an offender.
-            foreach (Match match in Regex.Matches(source, @"(using\s+var\s+)?\w+\s*=\s*Progress\.Begin\("))
-            {
-                if (match.Groups[1].Success)
-                    continue;
-
-                var line = source[..match.Index].Count(c => c == '\n') + 1;
-                offenders.Add($"{Path.GetFileName(file)}:{line}");
-            }
+            offenders.AddRange(calls.Where(call => !call.Disposed).Select(call => $"{Path.GetFileName(file)}:{call.Line}"));
         }
 
         // Every adopted page begins an activity, so the scan must have seen each of them do it.
@@ -621,6 +611,33 @@ public class GlobalProgressWiringTests
         Assert.True(offenders.Count == 0,
             "Progress.Begin must always be assigned with `using var`, or the activity can "
             + "outlive the work and strand the status frame:\n" + string.Join("\n", offenders));
+    }
+
+    // Every `Progress.Begin(` call in the code, however it is spaced or wrapped, by line, and whether it is the whole
+    // initialiser of a `using var` - the one shape that ends the activity whatever path the work takes.
+    private static List<(int Line, bool Disposed)> ProgressBegins(string code) =>
+        Regex.Matches(code, @"\bProgress\s*\.\s*Begin\s*\(")
+            .Select(call => (
+                Line: code[..call.Index].Count(c => c == '\n') + 1,
+                Disposed: Regex.IsMatch(code[..call.Index], @"\busing\s+var\s+\w+\s*=\s*$")))
+            .ToList();
+
+    [Fact]
+    public void TheBeginScan_SeesEveryCall_AndOnlyTheUsingVarOneIsDisposed()
+    {
+        const string page = """
+            using var first = Progress.Begin("one");
+            using var wrapped =
+                Progress
+                    .Begin("two");
+            Progress.Begin("bare");
+            var kept = Progress.Begin("assigned, not disposed");
+            Hand(Progress.Begin("passed along"));
+            """;
+
+        Assert.Equal(
+            new[] { (1, true), (3, true), (5, false), (6, false), (7, false) },
+            ProgressBegins(page));
     }
 
     private static string DeclarationsOf(string css, string selector)
