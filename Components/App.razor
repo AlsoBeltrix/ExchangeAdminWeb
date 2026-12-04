@@ -171,7 +171,12 @@
             window['@CircuitAccessNotice.ScriptFunction'] = function () {
                 if (!blocked) {
                     blocked = true;
-                    document.addEventListener('blazor:enhancedload', apply);
+                    // The framework raises enhancedload only to listeners registered through Blazor.addEventListener,
+                    // once it has started - which it has, since the server is calling this. The observer below covers
+                    // any other rewrite of the page.
+                    if (window.Blazor && typeof window.Blazor.addEventListener === 'function') {
+                        window.Blazor.addEventListener('enhancedload', apply);
+                    }
                     new MutationObserver(apply).observe(document.body, {
                         childList: true,
                         subtree: true,
