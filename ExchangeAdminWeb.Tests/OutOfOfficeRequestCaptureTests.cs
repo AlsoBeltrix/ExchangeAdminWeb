@@ -71,6 +71,11 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
     private readonly Hashtable _read = Hashtable.Synchronized(new Hashtable { ["State"] = "Disabled", ["StartTime"] = null, ["EndTime"] = null });
     private readonly SemaphoreSlim _entered = new(0);
     private readonly ManualResetEventSlim _released = new(false);
+
+    // The held operation waits for the test's explicit release. Its wait is bounded only as a watchdog: a gate the test
+    // never opened is recorded here and the held step throws rather than carrying on, and the test fails on the record.
+    private static readonly TimeSpan GateWatchdog = TimeSpan.FromSeconds(60);
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _gateTimedOut = new();
     private readonly ActivityProgressService _progress = new();
     private ExoConnectionPool? _pool;
     private JsonlLogService? _jsonl;
@@ -288,6 +293,8 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         state.Variables.Add(new SessionStateVariableEntry("HoldAt", holdAt, null));
         state.Variables.Add(new SessionStateVariableEntry("Entered", _entered, null));
         state.Variables.Add(new SessionStateVariableEntry("Released", _released, null));
+        state.Variables.Add(new SessionStateVariableEntry("GateTimedOut", _gateTimedOut, null));
+        state.Variables.Add(new SessionStateVariableEntry("GateWatchdog", GateWatchdog, null));
         // The location read: every mailbox this harness is asked about lives in Exchange Online.
         state.Commands.Add(new SessionStateFunctionEntry("Get-Mailbox", """
             [CmdletBinding()]
@@ -298,14 +305,20 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
             [CmdletBinding()]
             param([string] $Identity)
             [void]$GetCalls.Add($Identity)
-            if ($HoldAt -eq 'read') { [void]$Entered.Release(); [void]$Released.Wait([TimeSpan]::FromSeconds(30)) }
+            if ($HoldAt -eq 'read') {
+                [void]$Entered.Release()
+                if (-not $Released.Wait($GateWatchdog)) { $GateTimedOut.Enqueue('read'); throw 'The held read was never released by the test.' }
+            }
             [pscustomobject]@{ AutoReplyState = $Read['State']; InternalMessage = $null; ExternalMessage = $null; StartTime = $Read['StartTime']; EndTime = $Read['EndTime'] }
             """));
         state.Commands.Add(new SessionStateFunctionEntry("Set-MailboxAutoReplyConfiguration", """
             [CmdletBinding()]
             param([string] $Identity, [string] $AutoReplyState, [string] $InternalMessage,
                   [string] $ExternalMessage, [datetime] $StartTime, [datetime] $EndTime)
-            if ($HoldAt -eq 'write') { [void]$Entered.Release(); [void]$Released.Wait([TimeSpan]::FromSeconds(30)) }
+            if ($HoldAt -eq 'write') {
+                [void]$Entered.Release()
+                if (-not $Released.Wait($GateWatchdog)) { $GateTimedOut.Enqueue('write'); throw 'The held write was never released by the test.' }
+            }
             $bound = @{}
             foreach ($key in $PSBoundParameters.Keys) { if ($key -ne 'ErrorAction') { $bound[$key] = $PSBoundParameters[$key] } }
             [void]$SetCalls.Add($bound)
@@ -360,7 +373,12 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
                 ? Task.Run(() =>
                 {
                     _entered.Release();
-                    _released.Wait(TimeSpan.FromSeconds(30));
+                    if (!_released.Wait(GateWatchdog))
+                    {
+                        _gateTimedOut.Enqueue("auth");
+                        throw new TimeoutException("The held authentication read was never released by the test.");
+                    }
+
                     return state;
                 })
                 : Task.FromResult(state));
@@ -403,7 +421,12 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
             _released.Set();
         }
         await pending;
+        AssertTheGateWasOpenedByTheTest();
     }
+
+    // No held step was let go by its watchdog: every pause ended at the test's release.
+    private void AssertTheGateWasOpenedByTheTest() =>
+        Assert.True(_gateTimedOut.IsEmpty, "a held step was released by its watchdog, not by the test: " + string.Join(", ", _gateTimedOut));
 
     private static object? Unwrap(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
 
@@ -824,12 +847,13 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         var first = SetOof(page);
         Assert.True(await _entered.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken),
             "The first submit never reached the write - this test is stale.");
-        Assert.False(first.IsCompleted, "The first submit finished before the second could land beside it.");
 
         Task second;
         try
         {
             EditEveryBoundField(page);
+            // Checked after the edit, immediately before the second submit: the first is still held at its write.
+            Assert.False(first.IsCompleted, "The first submit finished before the second could land beside it.");
             second = SetOof(page);
             Assert.True(second.IsCompleted, "A second submit while one is in flight must return at once.");
         }
@@ -839,6 +863,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         }
         await first;
         await second;
+        AssertTheGateWasOpenedByTheTest();
 
         Assert.Equal(AliceGuid.ToString("D"), Unwrap(SingleWrite()["Identity"]));
         SingleRow(AuditRows(), "OutOfOffice_Set");
@@ -919,6 +944,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         }
         await pending;
 
+        AssertTheGateWasOpenedByTheTest();
         Assert.Equal(Mailbox, Unwrap(Assert.Single(_getCalls.Cast<object?>())));
         var row = SingleRow(AuditRows(), "CheckOutOfOffice");
         Assert.Equal(Mailbox, row.GetProperty("target").GetString());
