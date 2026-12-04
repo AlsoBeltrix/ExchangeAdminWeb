@@ -31,13 +31,13 @@ public static class BrowserTimeZone
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "The browser did not report its time zone for {Purpose}", purpose);
+            AuthorizationRecheck.Report(() => logger.LogWarning(ex, "The browser did not report its time zone for {Purpose}", purpose));
             return new Reading(null, Unread(stillWorks));
         }
 
         if (string.IsNullOrWhiteSpace(id))
         {
-            logger.LogWarning("The browser reported an empty time zone for {Purpose}", purpose);
+            AuthorizationRecheck.Report(() => logger.LogWarning("The browser reported an empty time zone for {Purpose}", purpose));
             return new Reading(null, Unread(stillWorks));
         }
 
@@ -47,7 +47,7 @@ public static class BrowserTimeZone
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "This server cannot resolve the browser's time zone {ZoneId} for {Purpose}", id, purpose);
+            AuthorizationRecheck.Report(() => logger.LogWarning(ex, "This server cannot resolve the browser's time zone {ZoneId} for {Purpose}", id, purpose));
             return new Reading(null, $"Your browser reports its time zone as '{id}', but this server cannot resolve that name, so a schedule "
                 + "cannot be set here, and reloading the page will not change that. An administrator must fix the server's time-zone "
                 + "data: .NET resolves these names through ICU, which must be present on the server and not switched off "

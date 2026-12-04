@@ -358,7 +358,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.2.12",
+            Version = "1.2.13",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -447,7 +447,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.36",
+            Version = "1.4.37",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -599,7 +599,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.15",
+            Version = "1.6.16",
             MainPermission = new(
                 "Access",
                 "NamedLocations",

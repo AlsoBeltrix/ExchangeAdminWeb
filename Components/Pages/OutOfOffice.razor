@@ -703,7 +703,8 @@
                         : mailAction,
                     setResult.Success, request.Ticket,
                     new Dictionary<string, string> { ["Mailbox"] = target },
-                    setResult.Success ? null : setResult.Message);
+                    setResult.Success ? null : setResult.Message,
+                    outcomeUnknown: setResult.Unconfirmed);
             }
             catch (Exception ex)
             {

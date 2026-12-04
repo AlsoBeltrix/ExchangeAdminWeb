@@ -885,8 +885,7 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
         Assert.False(row.TryGetProperty("mutationAttempted", out _));
 
         var notice = AdminNotification(email);
-        Assert.Equal(side + "SetOutOfOffice_Scheduled" + PermissionChangeNotifier.UnconfirmedSuffix, notice[2]);
-        Assert.Equal(false, notice[3]);
+        OutOfOfficeOnPremTests.AssertMailedNotConfirmed(notice, side + "SetOutOfOffice_Scheduled" + PermissionChangeNotifier.UnconfirmedSuffix, Ticket);
         Assert.Equal(Ticket, notice[4]);
         Assert.Equal(said, notice[6]);
         Assert.DoesNotContain(email.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(EmailService.SendOofNotificationAsync));
@@ -1438,5 +1437,38 @@ public sealed class OutOfOfficeRequestCaptureTests : IDisposable
             Assert.Equal(startBefore, start);
             Assert.Equal(endBefore, end);
         }
+    }
+
+    // The page's logger throws on every line: a zone that cannot be read is still refused in the same words, and the read
+    // still finishes - the warning that goes with it is best-effort.
+    [Theory]
+    [InlineData(null, ZoneUnreadSaid)]
+    [InlineData("", ZoneUnreadSaid)]
+    [InlineData(UnresolvableZone, "Your browser reports its time zone as 'Mars/Olympus_Mons', but this server cannot resolve that name, "
+        + "so a schedule cannot be set here, and reloading the page will not change that. An administrator must fix the server's "
+        + "time-zone data: .NET resolves these names through ICU, which must be present on the server and not switched off "
+        + "(invariant-globalization or NLS mode), with this zone in its data. Enable and Disable still work.")]
+    public void AZoneThatCannotBeRead_IsRefusedInTheSameWords_WhenThePagesLoggerThrows(string? answer, string said)
+    {
+        var page = new Page();
+        SetProperty(page, "JS", new Browser(answer));
+        SetProperty(page, "Logger", new ThrowingPageLogger());
+
+        var read = (Task)typeof(Page).GetMethod("ReadScheduleZoneAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, null)!;
+
+        Assert.True(read.IsCompletedSuccessfully, read.Exception?.ToString());
+        Assert.Equal(said, GetField<string?>(page, "scheduleZoneError"));
+        Assert.Null(GetField<TimeZoneInfo?>(page, "scheduleZone"));
+    }
+
+    private sealed class ThrowingPageLogger : ILogger<Page>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("The logging provider failed.");
     }
 }
