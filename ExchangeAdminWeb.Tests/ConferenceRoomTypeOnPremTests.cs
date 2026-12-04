@@ -1857,6 +1857,27 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, held, null, OnPremises: false), result.MailTip);
     }
 
+    // A blank mail tip setting is a choice the help offers, so it is optional: the settings page marks it with no asterisk
+    // and the module is configured with it left blank, never saved or saved blank alike.
+    [Theory]
+    [InlineData("RestrictedMailTip")]
+    [InlineData("ExecMailTip")]
+    public void AMailTipSetting_IsOptional_AndABlankOneLeavesTheModuleConfigured(string key)
+    {
+        var fields = new ExchangeAdminWeb.Modules.ModuleCatalog().GetById("ConferenceRooms")!.ConfigFields;
+        Assert.False(fields.Single(f => f.Key == key).Required);
+
+        var settings = fields.Where(f => f.Key != "RestrictedMailTip" && f.Key != "ExecMailTip")
+            .ToDictionary(f => _h.ModuleConfig.SecretIdKey(f.Key), f => f.Key.Contains("SecretId") ? "31" : "set@contoso.test");
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Null(_h.ModuleConfig.GetValue("ConferenceRooms", key));
+        Assert.True(_h.ModuleConfig.IsModuleConfigured("ConferenceRooms"));
+
+        settings[key] = "";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.True(_h.ModuleConfig.IsModuleConfigured("ConferenceRooms"));
+    }
+
     [Fact]
     public async Task AMailTipARoomTypeSets_KeptByExchangeInItsHtmlWrapper_IsTakenForARoomTypes_AndCleared()
     {
