@@ -1320,7 +1320,11 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   is compared in the syntax the schema gives the attribute: a Boolean or an integer by its value, whatever form the
   directory returns it in; a DN by DN, whatever its case and spacing; text as text. A value that differs is still a failed
   save, with no Undo and a failure notice; a failed undo's notice names the attributes the read-back did confirm put
-  back ("Reverted") and those it did not ("Not confirmed"). If no writable controller can be located - or the
+  back ("Reverted") and those it did not ("Not confirmed"). A write that ends in an error (a reply lost, a refusal) is
+  read back on the same controller and never sent again: every value as written - the save succeeded, and its result
+  says it was confirmed by reading it back; values unchanged - a failed save, with what was read; the read-back not
+  possible - "Whether the change ... was made is NOT CONFIRMED", recorded `Undetermined` with what it tried and mailed
+  NOT CONFIRMED. If no writable controller can be located - or the
   distinguished name names no domain, or the controller located reports itself read-only in its RootDSE, or its RootDSE
   names another host - the save (and an undo from the Event Log) is refused with "No writable domain controller of the
   account's domain could be located (...): the save stopped before its own read of the account on the controller for

@@ -942,11 +942,14 @@ public class ADAttributeEditorServiceTests : IDisposable
         var setAdUser = source.IndexOf("ps.Invoke();", start, StringComparison.Ordinal);
         Assert.True(setAdUser >= 0, "the Set-ADUser invoke not found in WritePrepared");
 
+        // The thrown failure is kept and handed to the read-back, which records the outcome - confirmed, failed or not
+        // known - on every path (the executed tests in ADAttributeEditorPinAndSyntaxTests hold each).
         var afterSetAdUser = source[setAdUser..];
         var catchIdx = afterSetAdUser.IndexOf("catch (Exception ex)", StringComparison.Ordinal);
         Assert.True(catchIdx >= 0, "Set-ADUser invoke is no longer wrapped in try/catch");
-        Assert.Contains("LogAudit(target, changes, performedBy, ip, ticket, false",
+        Assert.Contains("writeError = ",
             afterSetAdUser[catchIdx..afterSetAdUser.IndexOf("ps.Commands.Clear()", catchIdx, StringComparison.Ordinal)]);
+        Assert.Contains("ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote, writeError)", afterSetAdUser, StringComparison.Ordinal);
     }
 
     private static string ReadServiceSource(string fileName)

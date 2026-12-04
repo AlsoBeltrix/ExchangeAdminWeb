@@ -401,7 +401,8 @@ public class AuditService
         bool success,
         string ticketNumber,
         string? errorDetail = null,
-        Dictionary<string, object?>? extra = null)
+        Dictionary<string, object?>? extra = null,
+        AuditResult? filedAs = null)
     {
         var changedAttrs = changes.Select(c => c.Name).ToArray();
         var evt = new Dictionary<string, object?>
@@ -411,7 +412,7 @@ public class AuditService
             ["ip"] = ipAddress,
             ["action"] = "ADAttributeEditor_Update",
             ["category"] = "ADAttributeEditor",
-            ["result"] = success ? "Success" : "Failed",
+            ["result"] = ResultText(success, filedAs),
             ["ticket"] = RecordedTicket(ticketNumber),
             ["target"] = target,
             ["changedAttributes"] = changedAttrs,

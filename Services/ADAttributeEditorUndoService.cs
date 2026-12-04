@@ -364,7 +364,8 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 // save that was refused or ended before it wrote.
                 LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error,
                     saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal,
-                    refusedAt: saveResult.RecheckRefusal is null ? saveResult.RefusedAt : null);
+                    refusedAt: saveResult.RecheckRefusal is null ? saveResult.RefusedAt : null,
+                    filedAs: saveResult.OutcomeUnknown ? AuditResult.Undetermined : null);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
@@ -518,7 +519,9 @@ public class ADAttributeEditorUndoService : IUndoableModule
         // Set only for a refusal before the save (aud-a28d): nothing reached the directory.
         string? refusedAt = null,
         // Set only for a save refused at its authorization re-check: nothing reached the directory either.
-        WriteRefusal? recheckRefusal = null)
+        WriteRefusal? recheckRefusal = null,
+        // Set for a reversal that was sent and whose outcome is not known.
+        AuditResult? filedAs = null)
     {
         var extra = new Dictionary<string, object?>
         {
@@ -555,7 +558,8 @@ public class ADAttributeEditorUndoService : IUndoableModule
             success: success,
             ticketNumber: ticket,
             errorDetail: errorDetail,
-            extra: extra);
+            extra: extra,
+            filedAs: filedAs);
     }
     /// <summary>
     /// Audit finding A9. The audit event names its target by UPN, and a UPN can be reassigned

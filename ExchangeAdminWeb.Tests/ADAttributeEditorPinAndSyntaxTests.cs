@@ -202,6 +202,71 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         Assert.Equal("Success", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
     }
 
+    // ---- a write that ended in an error is read back --------------------------------------------------
+
+    [Fact]
+    public async Task AWriteWhoseReplyIsLost_ButReadsBackAsWritten_IsTheSuccessItIs_AndSaysHow()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SetAppliesThenFails = "The operation has timed out";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        var note = ADAttributeEditorService.ConfirmedAfterWriteError("The operation has timed out");
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(note, result.ConfirmedAfterError);
+        Assert.Single(_h.Ad.Sets);
+        Assert.Equal(["dc01.example.test", "dc01.example.test"], _h.Ad.Reads.Select(r => r.Server));
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Success", Text(record, "result"));
+        Assert.Equal("Lead Analyst", Text(record, "new_title"));
+        Assert.Equal(note, Text(record, "confirmedAfterError"));
+        var notice = Assert.Single(_h.Notices);
+        Assert.True(notice.Success);
+        Assert.Equal(note, notice.Details["Note"]);
+    }
+
+    [Fact]
+    public async Task AWriteThatReportsAnError_AndReadsBackUnchanged_IsFailed_WithWhatWasRead()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SetFailure = "Insufficient access rights to perform the operation";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.False(result.OutcomeUnknown);
+        Assert.StartsWith("Insufficient access rights to perform the operation", result.Error, StringComparison.Ordinal);
+        Assert.Contains("title (Job Title) is 'Analyst'", result.Error, StringComparison.Ordinal);
+        Assert.Equal("dc01.example.test", _h.Ad.Reads[^1].Server);
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditEvents()), "result"));
+        var notice = Assert.Single(_h.Notices);
+        Assert.False(notice.Success);
+        Assert.False(notice.OutcomeUnknown);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseReplyIsLost_AndCannotBeReadBack_IsNotConfirmed_FiledUndetermined_AndMailedSo()
+    {
+        var jordan = AddJordan();
+        _h.Ad.SetAppliesThenFails = "The operation has timed out";
+        _h.Ad.ReadBackFailure = "The server is not operational";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.True(result.OutcomeUnknown);
+        Assert.StartsWith("Whether the change to jordan.blake@example.test was made is NOT CONFIRMED", result.Error, StringComparison.Ordinal);
+        Assert.Contains("The server is not operational", result.Error, StringComparison.Ordinal);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("Undetermined", Text(record, "result"));
+        Assert.False(record.TryGetProperty("new_title", out _));
+        Assert.True(record.TryGetProperty("attempted_title", out _));
+        var notice = Assert.Single(_h.Notices);
+        Assert.False(notice.Success);
+        Assert.True(notice.OutcomeUnknown);
+    }
+
     [Fact]
     public async Task AnOrdinarySave_IsNotCheckedAgainstExpectedValues()
     {

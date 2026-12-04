@@ -79,7 +79,7 @@ internal sealed class AttributeEditorHarness : IDisposable
         Email = Substitute.For<EmailService>(Config, NullLogger<EmailService>.Instance);
         Email.SendAdminNotificationAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<string>(),
-                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>())
+                Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string?>(), Arg.Any<bool>())
             .Returns(call =>
             {
                 lock (_notices)
@@ -88,7 +88,7 @@ internal sealed class AttributeEditorHarness : IDisposable
                         call.ArgAt<string>(0), call.ArgAt<string>(1), call.ArgAt<string>(2), call.ArgAt<bool>(3),
                         call.ArgAt<string>(4),
                         new Dictionary<string, string>(call.ArgAt<IReadOnlyDictionary<string, string>>(5)),
-                        call.ArgAt<string?>(6)));
+                        call.ArgAt<string?>(6), call.ArgAt<bool>(7)));
                 }
 
                 return FailSends
@@ -152,7 +152,7 @@ internal sealed class AttributeEditorHarness : IDisposable
 
     public sealed record Notice(
         string PerformedBy, string Ip, string Action, bool Success, string Ticket,
-        IReadOnlyDictionary<string, string> Details, string? Error);
+        IReadOnlyDictionary<string, string> Details, string? Error, bool OutcomeUnknown = false);
 
     /// <summary>An authenticated operator holding <paramref name="groupSids"/> (default: the module's access group).</summary>
     public static ClaimsPrincipal Operator(params string[] groupSids)
@@ -594,6 +594,9 @@ internal sealed class LocalAd
 
     /// <summary>How many times a Get-ADUser by identity before any write emits the object it found (0: none, without an error).</summary>
     public int PreWriteReadCopies { get; set; } = 1;
+
+    /// <summary>When set, Set-ADUser applies the change and then fails with this message as a terminating error: a reply lost.</summary>
+    public string? SetAppliesThenFails { get; set; }
 
     /// <summary>When set, Set-ADUser fails with this message as a terminating error.</summary>
     public string? SetFailure { get; set; }
@@ -1038,6 +1041,11 @@ internal sealed class LocalAd
                 $PSCmdlet.ThrowTerminatingError($refusal)
             }
             $directory.RecordSet([string]$Identity, $Replace, $Clear, [string]$Server)
+            if ($directory.SetAppliesThenFails) {
+                $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                    [System.TimeoutException]::new($directory.SetAppliesThenFails),
+                    'ReplyLost', [System.Management.Automation.ErrorCategory]::OperationTimeout, $Identity))
+            }
             if ($directory.SetReportsErrorWithoutThrowing) {
                 Write-Error -Message $directory.SetReportsErrorWithoutThrowing -ErrorAction Continue
             }

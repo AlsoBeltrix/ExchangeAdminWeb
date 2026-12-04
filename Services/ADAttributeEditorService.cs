@@ -47,6 +47,12 @@ public sealed record AttributeLegendEntry(string Description, string? Note = nul
 /// The step a save was refused at on the directory side before anything was sent - no controller to pin, or no usable
 /// re-read on it - for a caller that records the refusal again (the undo); null otherwise.
 /// </param>
+/// <param name="OutcomeUnknown">
+/// The write was sent, reported an error, and could not be read back: whether it landed is not known.
+/// </param>
+/// <param name="ConfirmedAfterError">
+/// For a save that succeeded although its write reported an error: the sentence saying the read-back confirmed it.
+/// </param>
 public sealed record AttributeSaveResult(
     bool Success,
     string? Error,
@@ -54,7 +60,9 @@ public sealed record AttributeSaveResult(
     WriteRefusal? RecheckRefusal = null,
     string? ServicedNote = null,
     IReadOnlyList<string>? ConfirmedNames = null,
-    string? RefusedAt = null)
+    string? RefusedAt = null,
+    bool OutcomeUnknown = false,
+    string? ConfirmedAfterError = null)
 {
     /// <summary>The save was refused by the authorization re-check asked immediately before the write.</summary>
     public bool ReauthorizationRefused => RecheckRefusal is not null;
@@ -1761,15 +1769,16 @@ public class ADAttributeEditorService
         // command's or one written past the preference, and then a write the directory had taken was
         // reported and recorded as failed, with nothing to undo. So -ErrorAction Stop is load-bearing
         // here: a non-terminating refusal is caught only because it is thrown.
+        // A write that ended in an error may still have been applied - a reply lost after the change landed - so it is
+        // read back on the same controller, never sent again, before it is called failed.
+        string? writeError = null;
         try
         {
             ps.Invoke();
         }
         catch (Exception ex)
         {
-            var thrownMsg = ex.InnerException?.Message ?? ex.Message;
-            LogAudit(target, changes, performedBy, ip, ticket, false, thrownMsg);
-            return new(false, thrownMsg, null);
+            writeError = ex.InnerException?.Message ?? ex.Message;
         }
         finally
         {
@@ -1781,7 +1790,7 @@ public class ADAttributeEditorService
             ps.Streams.Error.Clear();
         }
 
-        return ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote);
+        return ConfirmedOrNot(prepared, target, allowlist, performedBy, ip, ticket, servicedNote, writeError);
     }
 
     /// <summary>
@@ -1827,7 +1836,8 @@ public class ADAttributeEditorService
         string performedBy,
         string ip,
         string ticket,
-        string? servicedNote)
+        string? servicedNote,
+        string? writeError)
     {
         var ps = prepared.Shell;
         var credential = prepared.Credential;
@@ -1840,7 +1850,31 @@ public class ADAttributeEditorService
         // save not confirmed is recorded failed with no old/new pair - the event log offers no Undo of a change its
         // record cannot vouch for - and a confirmed one is recorded with the values read: what the directory holds,
         // not what was proposed.
-        var (confirmError, asRead, confirmed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes);
+        var (confirmError, asRead, confirmed, readFailed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes);
+        if (writeError is not null && confirmError is not null)
+        {
+            // The write reported an error. Not read back at all, whether it landed is not known: filed Undetermined with
+            // what it tried, mailed NOT CONFIRMED, never Failed. Read back unlike what was sent, it failed, and is
+            // recorded as a failed write always was.
+            if (readFailed)
+            {
+                var notKnown = WriteOutcomeNotKnown(target.UserPrincipalName, writeError, confirmError);
+                LogAudit(target, [], performedBy, ip, ticket, false, notKnown, attempted: changes, filedAs: AuditResult.Undetermined);
+                return new(false, notKnown, null, ConfirmedNames: confirmed, OutcomeUnknown: true);
+            }
+
+            var failed = $"{writeError} {confirmError}";
+            LogAudit(target, changes, performedBy, ip, ticket, false, failed);
+            return new(false, failed, null, ConfirmedNames: confirmed);
+        }
+
+        if (writeError is not null)
+        {
+            var note = ConfirmedAfterWriteError(writeError);
+            LogAudit(target, asRead, performedBy, ip, ticket, true, null, servicedNote, confirmedAfterError: note);
+            return new(true, null, asRead, ConfirmedAfterError: note);
+        }
+
         if (confirmError != null)
         {
             // What it tried is recorded as attempted_<name>, old and proposed, not as old_/new_ pairs:
@@ -1860,7 +1894,7 @@ public class ADAttributeEditorService
     // failures name the object, what was sent and the domain controller asked, because the record they become has no
     // old/new pair to say it. The read is answered by the controller the write was sent to, so a value read that is
     // not the one written is not a replication delay.
-    private (string? Error, List<AttributeChange> AsRead, List<string> Confirmed) ConfirmWrite(
+    private (string? Error, List<AttributeChange> AsRead, List<string> Confirmed, bool ReadFailed) ConfirmWrite(
         PowerShell ps,
         ResolvedDirectoryPrincipal target,
         string? objectGuid,
@@ -1886,7 +1920,7 @@ public class ADAttributeEditorService
         {
             var failed = readError ?? "nothing was read";
             _logger.LogWarning("Set-ADUser on {Target} could not be confirmed by reading it back by objectGUID {ObjectGuid} from {Server}: {Error}", target.UserPrincipalName, objectGuid, asked, failed);
-            return ($"Set-ADUser on {target.UserPrincipalName} was sent but could not be confirmed: reading {string.Join(", ", written.Select(c => c.Name))} back by objectGUID {objectGuid ?? "(none)"} from {asked} failed: {failed}", written, []);
+            return ($"Set-ADUser on {target.UserPrincipalName} was sent but could not be confirmed: reading {string.Join(", ", written.Select(c => c.Name))} back by objectGUID {objectGuid ?? "(none)"} from {asked} failed: {failed}", written, [], true);
         }
 
         // Each row's Type, by name, the first row for a name as everywhere else the allowlist is searched.
@@ -1900,10 +1934,10 @@ public class ADAttributeEditorService
             var detail = string.Join("; ", unconfirmed);
             _logger.LogWarning("Set-ADUser on {Target} was not confirmed by reading it back by objectGUID {ObjectGuid} from {Server}: {Detail}", target.UserPrincipalName, objectGuid, asked, detail);
             var why = $"The read-back was answered by {server}, the domain controller the write was sent to.";
-            return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written, confirmed);
+            return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written, confirmed, false);
         }
 
-        return (null, asRead, confirmed);
+        return (null, asRead, confirmed, false);
     }
 
     // aud-a26j. The written attributes, read back by the objectGUID the re-read returned for the DN the
@@ -2194,6 +2228,15 @@ public class ADAttributeEditorService
     /// <summary>The refusal of a save for which no writable domain controller of the account's domain was located.</summary>
     internal static string NoWritableController(string? notLocated) =>
         $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the save stopped before its own read of the account on the controller for the write, and nothing was written.";
+
+    /// <summary>The account of a write that reported an error and could not then be read back.</summary>
+    internal static string WriteOutcomeNotKnown(string target, string writeError, string readBack) =>
+        $"Whether the change to {target} was made is NOT CONFIRMED: Set-ADUser reported an error ({writeError}) and the change "
+        + $"could not be read back. {readBack} Check the account before saving again.";
+
+    /// <summary>The sentence a save carries whose write reported an error and whose read-back shows every value written.</summary>
+    internal static string ConfirmedAfterWriteError(string writeError) =>
+        $"Set-ADUser reported an error ({writeError}); the change was confirmed by reading it back from the same domain controller.";
 
     /// <summary>The step a save is refused at when an attribute does not hold the value its caller expects: nothing was sent.</summary>
     internal const string ExpectedValueStep = "ConflictCheck";
@@ -2629,7 +2672,8 @@ public class ADAttributeEditorService
         }
     }
 
-    private void LogAudit(ResolvedDirectoryPrincipal target, List<AttributeChange> changes, string performedBy, string ip, string ticket, bool success, string? errorDetail, string? servicedNote = null, List<AttributeChange>? attempted = null)
+    private void LogAudit(ResolvedDirectoryPrincipal target, List<AttributeChange> changes, string performedBy, string ip, string ticket, bool success, string? errorDetail, string? servicedNote = null, List<AttributeChange>? attempted = null,
+        AuditResult? filedAs = null, string? confirmedAfterError = null)
     {
         var changedAttrs = changes.Select(c => c.Name).ToArray();
         var details = new Dictionary<string, object?>
@@ -2643,7 +2687,7 @@ public class ADAttributeEditorService
         if (attempted is not null)
             details["attemptedChanges"] = attempted.Select(c => new { c.Name, c.OldValue, ProposedValue = c.NewValue }).ToArray();
 
-        _operationTrace.Step("AttributeWriteCompleted", success ? "Success" : "Failed", details: details);
+        _operationTrace.Step("AttributeWriteCompleted", success ? "Success" : filedAs == AuditResult.Undetermined ? "Undetermined" : "Failed", details: details);
 
         // Audit finding A9. The UPN is a label and can be reassigned to a different person;
         // the GUID cannot. Undo resolves this record back to an object, so without the GUID
@@ -2657,8 +2701,10 @@ public class ADAttributeEditorService
         // one inside an object, so a clear's proposed value reads as null instead of vanishing.
         foreach (var change in attempted ?? [])
             extra[$"attempted_{change.Name}"] = new Dictionary<string, object?> { ["old"] = change.OldValue, ["proposed"] = change.NewValue };
+        if (confirmedAfterError is not null)
+            extra["confirmedAfterError"] = confirmedAfterError;
 
-        _audit.LogADAttributeEdit(performedBy, ip, target.UserPrincipalName, changes, success, ticket, errorDetail, extra: extra);
+        _audit.LogADAttributeEdit(performedBy, ip, target.UserPrincipalName, changes, success, ticket, errorDetail, extra: extra, filedAs: filedAs);
     }
 
     private const string NoChangeNeeded =
@@ -2719,7 +2765,8 @@ public class ADAttributeEditorService
                 await _email.SendAdminNotificationAsync(
                     performedBy, ip, AttributeEditReversal.NoticeAction, result.Success, ticket,
                     reversal.NoticeDetails(result.Success, error,
-                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : result.ConfirmedNames), error);
+                        result.Success ? (result.AppliedChanges ?? []).Select(change => change.Name).ToList() : result.ConfirmedNames), error,
+                    outcomeUnknown: result.OutcomeUnknown);
                 return;
             }
 
@@ -2735,8 +2782,12 @@ public class ADAttributeEditorService
                 details["Error"] = error ?? "Unknown";
             }
 
+            if (result.ConfirmedAfterError is { } confirmedAfterError)
+                details["Note"] = confirmedAfterError;
+
             await _email.SendAdminNotificationAsync(
-                performedBy, ip, "ADAttributeEditor_Update", result.Success, ticket, details, error);
+                performedBy, ip, "ADAttributeEditor_Update", result.Success, ticket, details, error,
+                outcomeUnknown: result.OutcomeUnknown);
         }
         catch (Exception ex)
         {
