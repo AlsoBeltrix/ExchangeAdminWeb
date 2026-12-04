@@ -30,33 +30,37 @@ public class GlobalProgressWiringTests
             new Regex(@"AddSingleton<[^>]*\bIActivityProgress\b[^>]*>", RegexOptions.Singleline),
             program);
 
-        // And no singleton-registered type may depend on it. Comments are stripped first: three
-        // guards in this repo have already failed by matching the prose that explained the
-        // antipattern instead of the code (.agents/state.md, 2026-09-30).
-        var singletonTypes = Regex.Matches(program, @"AddSingleton<\s*([A-Za-z0-9_.]+)\s*>")
-            .Select(m => m.Groups[1].Value.Split('.').Last())
-            .Distinct(StringComparer.Ordinal)
+        // And no singleton-registered type may depend on it. Every singleton registration in
+        // Program.cs, in whichever form it is written, is resolved to the type that implements it, and
+        // every file declaring that type - each part of a partial one - is read with its comments
+        // stripped, so the prose that explains the antipattern cannot trip the guard.
+        var inventory = SingletonImplementations(program);
+        Assert.True(inventory.Unresolved.Count == 0,
+            "These singleton registrations are in a form this scan cannot resolve to the type that implements them, "
+            + "so the type goes uninspected. Teach SingletonImplementations the form:\n" + string.Join("\n", inventory.Unresolved));
+
+        var declarations = DeclaringFiles(inventory.Implementations);
+        var undeclared = inventory.Implementations.Where(type => !declarations.ContainsKey(type)).ToList();
+        Assert.True(undeclared.Count == 0,
+            "These singleton implementations were not found declared in the application's source, so they went uninspected: "
+            + string.Join(", ", undeclared));
+
+        var offenders = declarations
+            .Where(type => type.Value.Any(file => Regex.IsMatch(StripComments(File.ReadAllText(file)), @"\bIActivityProgress\b")))
+            .Select(type => type.Key)
+            .Order(StringComparer.Ordinal)
             .ToList();
 
-        Assert.NotEmpty(singletonTypes);
-
-        var offenders = new List<string>();
-        var scanned = new List<string>();
-        foreach (var file in EnumerateSource())
+        // The scan resolves each registration form Program.cs uses; one that inspects none of these has checked nothing.
+        foreach (var sentinel in new[]
+                 {
+                     "ModuleEnablementService", "SectionAccessService", "TicketValidationService", "SqliteConfigStore",
+                     "DirectoryObjectVerifier", "BulkJobRepository", "BulkJobProcessorRegistry", "ModuleCatalog",
+                     "VaultSettings",
+                 })
         {
-            var typeName = Path.GetFileNameWithoutExtension(file);
-            if (!singletonTypes.Contains(typeName, StringComparer.Ordinal))
-                continue;
-
-            scanned.Add(typeName);
-            var source = StripComments(File.ReadAllText(file));
-            if (Regex.IsMatch(source, @"\bIActivityProgress\b"))
-                offenders.Add(typeName);
+            Assert.Contains(sentinel, (IEnumerable<string>)declarations.Keys);
         }
-
-        // The scan reads a singleton's own source file; one that finds none has checked nothing.
-        Assert.Contains("ModuleEnablementService", scanned);
-        Assert.Contains("SectionAccessService", scanned);
 
         Assert.True(offenders.Count == 0,
             "These types are registered AddSingleton and reference the per-circuit progress "
@@ -64,6 +68,142 @@ public class GlobalProgressWiringTests
             + "Take IProgress<ActivityUpdate> and a CancellationToken as method arguments "
             + "instead (docs/GlobalProgressSystem-Plan.md section 5.1):\n"
             + string.Join("\n", offenders));
+    }
+
+    [Fact]
+    public void TheSingletonInventory_ResolvesEveryRegistrationForm_AndNamesTheOnesItCannot()
+    {
+        const string program = """
+            builder.Services.AddSingleton<A>();
+            builder.Services.AddSingleton<IB,
+                Ns.B>();
+            builder.Services.AddSingleton(new Ns.C(1));
+            builder.Services.AddSingleton(_ => new D());
+            builder.Services.AddSingleton<IE>(sp =>
+                sp.GetRequiredService<E>());
+            var f = new F();
+            builder.Services.AddSingleton(f);
+            G g;
+            builder.Services.AddSingleton(g);
+            builder.Services.AddSingleton(typeof(IH), typeof(H));
+            builder.Services.AddHostedService<K>();
+            builder.Services.AddSingleton(sp => Make(sp));
+            builder.Services.AddSingleton<IJ>(sp => { return new J(); });
+            builder.Services.AddScoped<NotASingleton>();
+            """;
+
+        var inventory = SingletonImplementations(program);
+
+        Assert.Equal(new[] { "A", "B", "C", "D", "E", "F", "G", "H", "K" }, inventory.Implementations);
+        Assert.Equal(2, inventory.Unresolved.Count);
+        Assert.Contains(inventory.Unresolved, u => u.Contains("Make(sp)", StringComparison.Ordinal));
+        Assert.Contains(inventory.Unresolved, u => u.Contains("return new J()", StringComparison.Ordinal));
+    }
+
+    private sealed record SingletonInventory(List<string> Implementations, List<string> Unresolved);
+
+    // Each singleton registration (AddSingleton, TryAddSingleton, AddHostedService) resolved to the name of the type that
+    // implements it: the type argument of AddSingleton<T>(), the second of AddSingleton<TService, TImplementation>(), the
+    // second typeof of AddSingleton(typeof(TService), typeof(TImplementation)), or what its one argument is - a `new T(...)`,
+    // a lambda whose body is one, a forward to `GetRequiredService<T>()`, or a local declared as T or initialised with one.
+    // A registration in any other form is named as unresolved.
+    private static SingletonInventory SingletonImplementations(string program)
+    {
+        var root = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(program).GetRoot();
+        var implementations = new List<string>();
+        var unresolved = new List<string>();
+        foreach (var call in root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>())
+        {
+            if (call.Expression is not Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax { Name: var name }
+                || name.Identifier.Text is not ("AddSingleton" or "TryAddSingleton" or "AddHostedService"))
+                continue;
+
+            var typeArguments = name is Microsoft.CodeAnalysis.CSharp.Syntax.GenericNameSyntax generic
+                ? generic.TypeArgumentList.Arguments.ToList()
+                : [];
+            var arguments = call.ArgumentList.Arguments.Select(a => a.Expression).ToList();
+            var implementation = arguments.Count switch
+            {
+                0 when typeArguments.Count is 1 or 2 => TypeName(typeArguments[^1]),
+                1 => ImplementationOf(arguments[0], root),
+                2 when arguments[1] is Microsoft.CodeAnalysis.CSharp.Syntax.TypeOfExpressionSyntax implemented => TypeName(implemented.Type),
+                _ => null,
+            };
+
+            if (implementation is null)
+                unresolved.Add(string.Join(" ", call.ToString().Split(new[] { '\r', '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries)));
+            else
+                implementations.Add(implementation);
+        }
+
+        return new SingletonInventory(implementations.Distinct(StringComparer.Ordinal).ToList(), unresolved);
+    }
+
+    private static string? ImplementationOf(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax expression, Microsoft.CodeAnalysis.SyntaxNode root) =>
+        expression switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax created => TypeName(created.Type),
+            Microsoft.CodeAnalysis.CSharp.Syntax.TypeOfExpressionSyntax typed => TypeName(typed.Type),
+            Microsoft.CodeAnalysis.CSharp.Syntax.LambdaExpressionSyntax { ExpressionBody: { } body } => ImplementationOf(body, root),
+            Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax
+            {
+                Expression: Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
+                {
+                    Name: Microsoft.CodeAnalysis.CSharp.Syntax.GenericNameSyntax { Identifier.Text: "GetRequiredService" or "GetService" } forwarded,
+                },
+            } when forwarded.TypeArgumentList.Arguments.Count == 1 => TypeName(forwarded.TypeArgumentList.Arguments[0]),
+            Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax local => LocalImplementation(local.Identifier.Text, root),
+            _ => null,
+        };
+
+    // A local handed to a registration: its declared type, or what it is initialised with when it is declared `var`.
+    private static string? LocalImplementation(string local, Microsoft.CodeAnalysis.SyntaxNode root)
+    {
+        var declarator = root.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax>()
+            .FirstOrDefault(v => v.Identifier.Text == local);
+        if (declarator?.Parent is not Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclarationSyntax declaration)
+            return null;
+
+        return declaration.Type.IsVar
+            ? declarator.Initializer is { } initializer ? ImplementationOf(initializer.Value, root) : null
+            : TypeName(declaration.Type);
+    }
+
+    private static string? TypeName(Microsoft.CodeAnalysis.CSharp.Syntax.TypeSyntax type) =>
+        type switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.QualifiedNameSyntax qualified => TypeName(qualified.Right),
+            Microsoft.CodeAnalysis.CSharp.Syntax.AliasQualifiedNameSyntax aliased => TypeName(aliased.Name),
+            Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax simple => simple.Identifier.Text,
+            _ => null,
+        };
+
+    // The application's files declaring each type named - every part of a partial type - by type name. Tests and build
+    // output are not the application.
+    private static Dictionary<string, List<string>> DeclaringFiles(IReadOnlyCollection<string> types)
+    {
+        var root = RepoRoot();
+        var declared = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (relative.StartsWith("ExchangeAdminWeb.Tests/", StringComparison.OrdinalIgnoreCase)
+                || relative.Split('/').Any(part => part is "bin" or "obj"))
+                continue;
+
+            var source = StripComments(File.ReadAllText(file));
+            foreach (var type in types)
+            {
+                if (Regex.IsMatch(source, @"\b(?:class|record|struct|interface)\s+" + Regex.Escape(type) + @"\b"))
+                {
+                    if (!declared.TryGetValue(type, out var files))
+                        declared[type] = files = [];
+                    files.Add(file);
+                }
+            }
+        }
+
+        return declared;
     }
 
     [Fact]
@@ -491,20 +631,6 @@ public class GlobalProgressWiringTests
         var open = css.IndexOf('{', index);
         var close = css.IndexOf('}', open);
         return css[open..close];
-    }
-
-    private static IEnumerable<string> EnumerateSource()
-    {
-        var root = RepoRoot();
-        foreach (var dir in new[] { "Services", "Components", "Modules" })
-        {
-            var path = Path.Combine(root, dir);
-            if (!Directory.Exists(path))
-                continue;
-
-            foreach (var file in Directory.EnumerateFiles(path, "*.cs", SearchOption.AllDirectories))
-                yield return file;
-        }
     }
 
     [Fact]
