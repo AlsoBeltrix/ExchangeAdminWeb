@@ -20,9 +20,9 @@ at the tip.
 
 - Base app version 2.37.85 since `0e006fdf` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13942 passed, SUPERVISOR-RUN on `7a35d453` (package DD's review
-  repairs with master merged in; merged as `47b41588`, merged tree equal to that tip); Release build 17
-  warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13950 passed, AGENT-RUN on `7eaecf13` (package II with master
+  merged in; merged as `a5e80ff7`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
+  diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -471,6 +471,11 @@ Packages X, Z, V and V2:
 133. [same] an apply whose only write is one whose reply is lost and which then reads back in place, with the
      next write refused: the audit row has `partiallyWritten` false and the mail has the row "In place after a
      lost reply or error".
+134. [package II, `a5e80ff7`; only a domain with several controllers shows it] Room Finder on a room whose list
+     is synchronized from on-premises: the "Add to ... (on-prem)" outcome and any read-back sentence name ONE
+     controller host, not a domain; the log shows one writable-controller discovery for the group's domain and
+     then the add's read, write and read-back on that host. Best with a room account created moments earlier
+     on another controller.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -835,9 +840,12 @@ Shared pieces and the audit trail:
     the protection check). Repairing it means an optional controller on the shared protection service, carried
     into its membership and OU reads - a change to an authorization piece every module uses. NOT STARTED;
     it needs a plan of its own.
-  - Conference Rooms' on-premises room-list add sends the pre-read, the add and the read-back each to the
-    group's DOMAIN NAME, so each can reach a different controller. IN FLIGHT as package II (section 8): locate
-    one writable controller of the group's domain, use it for all three, refuse when none. Its own discovery differs from the shared one only in forced rediscovery and
+  - Conference Rooms' on-premises room-list add: REPAIRED in package II (`a5e80ff7`) - its membership read, the
+    add and the read-back go to one writable controller located for the group's domain, and the add is not
+    made (the room's metadata stays, the row is Partial) when none is located. Left by it: the room-list
+    PREFLIGHT's membership read before any write, and the group's look-up by name inside the shared resolver,
+    still go through the domain name (neither guards the write: the add reads the membership again on the
+    located controller, which checks the group's GUID again but not its mail address). Its own discovery differs from the shared one only in forced rediscovery and
     error wording; its private exception walk follows fewer children of an aggregate than the shared one, so
     moving it could reclassify an error - left.
   - Emergency Disable locates once per run and, when it cannot, goes on WITHOUT a controller: every later read
@@ -1126,12 +1134,12 @@ As of `ef66da3b`.
   controller is taken only when confirmed writable AND named; a wrapped flag is read; a refusal's cause is
   logged; the page's note says a writable controller is needed. UNVERIFIED by the agent, its own words: that
   the logged error text of the directory cmdlet never carries a credential.
-- IN FLIGHT (dispatched 2026-12-03 from `47b41588`, one fresh Opus agent): package II,
-  `fix/queue-ii-cr-roomlist-controller` (worktree `qii`, `brief-qii.md`) - Conference Rooms' on-premises
-  room-list add locates one writable controller of the group's domain and uses it for the pre-read, the add
-  and the read-back; refused with nothing sent when none is located. A new change: one blind review and the
-  write pass after it merges. It is the LAST queued repair; after it the queue holds only what needs a plan
-  or the owner (section 3 and the open findings of section 5).
+- MERGED 2026-12-03: package II as `a5e80ff7` (Conference Rooms 2.22.15; no base version change): the
+  on-premises room-list add locates one writable controller of the group's domain and uses it for its
+  membership read, the add and the read-back; not made, with nothing sent, when none is located. Its ONE
+  blind review (general `qii` and the write pass `qii-writes`, range `713af62d..a5e80ff7`) is running. It
+  was the LAST queued repair: after its review's repairs the queue holds only what needs a plan or the owner
+  (section 3 and the open findings of section 5).
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
@@ -1414,7 +1422,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `7a35d453` (merged as `47b41588`): 13942 xUnit passed (SUPERVISOR-RUN); Release build 0
+- Full suite as of `7eaecf13` (merged as `a5e80ff7`): 13950 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
