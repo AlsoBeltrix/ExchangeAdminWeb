@@ -126,19 +126,38 @@ public class OperationTraceService
 
         Write("operation.start", context, stage: "Standalone", result: "Started", details: new Dictionary<string, object?> { ["source"] = "BackendStep" });
         Write("operation.step", context, stage, result, backend, command, target, details, exception);
-        Complete(context, !string.Equals(result, "Failed", StringComparison.OrdinalIgnoreCase), exception is null ? null : "Backend operation failed", exception);
+        Complete(context, StandaloneCompletionResult(result), exception is null ? null : "Backend operation failed", exception);
     }
 
-    private void Complete(OperationContext context, bool success, string? message = null, Exception? exception = null)
+    private void Complete(OperationContext context, string result, string? message = null, Exception? exception = null)
     {
         Write(
             "operation.complete",
             context,
             stage: "Complete",
-            result: success ? "Success" : "Failed",
+            result: result,
             details: string.IsNullOrWhiteSpace(message) ? null : new Dictionary<string, object?> { ["message"] = message },
             exception: exception);
     }
+
+    /// <summary>The audit results a completion row repeats in the audit row's own words; any other text completes as Failed.</summary>
+    private static readonly string[] CompletionResults =
+        ["Success", "Failed", nameof(AuditResult.Undetermined), AuditService.CancelledResult, "Ineligible"];
+
+    /// <summary>
+    /// The completion result of an operation whose audit row was filed under <paramref name="auditResult"/>: the row's own word,
+    /// so a change whose outcome could not be confirmed completes Undetermined - neither Failed nor Success - and an ineligible
+    /// check or a cancel is not read as a failure. A result the app does not file completes Failed.
+    /// </summary>
+    internal static string CompletionResultFor(string? auditResult) =>
+        CompletionResults.FirstOrDefault(known => string.Equals(known, auditResult, StringComparison.OrdinalIgnoreCase)) ?? "Failed";
+
+    // A step written with no operation open is its own operation, completed as the step ended: Failed, not known, or done.
+    private static string StandaloneCompletionResult(string stepResult) =>
+        string.Equals(stepResult, "Failed", StringComparison.OrdinalIgnoreCase) ? "Failed"
+        : string.Equals(stepResult, nameof(AuditResult.Undetermined), StringComparison.OrdinalIgnoreCase)
+            || string.Equals(stepResult, "NotConfirmed", StringComparison.OrdinalIgnoreCase) ? nameof(AuditResult.Undetermined)
+        : "Success";
 
     private void End(OperationContext context)
     {
@@ -242,12 +261,26 @@ public class OperationTraceService
 
         public string OperationId => _context.OperationId;
 
-        public void Complete(bool success, string? message = null, Exception? exception = null)
+        public void Complete(bool success, string? message = null, Exception? exception = null) =>
+            CompleteAs(success ? "Success" : "Failed", message, exception);
+
+        /// <summary>
+        /// Completes the operation as its audit row was filed: <see cref="AuditResult.Undetermined"/> for one whose outcome
+        /// could not be confirmed, which the completion row then says instead of Failed.
+        /// </summary>
+        public void Complete(AuditResult outcome, string? message = null, Exception? exception = null) =>
+            CompleteAs(CompletionResultFor(outcome.ToString()), message, exception);
+
+        /// <summary>Completes the operation with the result of the audit row it wrote, in that row's words.</summary>
+        internal void CompleteAsAudited(string? auditResult, string? message = null) =>
+            CompleteAs(CompletionResultFor(auditResult), message, exception: null);
+
+        private void CompleteAs(string result, string? message, Exception? exception)
         {
             if (_completed)
                 return;
 
-            _owner.Complete(_context, success, message, exception);
+            _owner.Complete(_context, result, message, exception);
             _completed = true;
         }
 

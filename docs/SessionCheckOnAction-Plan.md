@@ -1,6 +1,6 @@
 # The session check is made when something needs the answer, not on a five-minute timer
 
-Status: Approved - by the owner 2026-12-02 ("yes" to the exec summary put to him whole, `.agents/decisions.md`), and amended by his answer of 2026-12-04 ("1", reload required - the paragraph of that date in the exec summary); slices 1 to 3 merged, each with the repairs of its review (17591c90 and 22d4b924; 68fa4902 and 193f0501; 4555a33f and 82ed5c05), not deployed; slice 3b follows, on the answer of 2026-12-04; slice 3c waits for the owner's yes to the one question in the exec summary; slice 4 waits for the dev gate of section 14
+Status: Approved - by the owner 2026-12-02 ("yes" to the exec summary put to him whole, `.agents/decisions.md`), and amended by his answer of 2026-12-04 ("1", reload required - the paragraph of that date in the exec summary); slices 1 to 3 merged, each with the repairs of its review (17591c90 and 22d4b924; 68fa4902 and 193f0501; 4555a33f and 82ed5c05), not deployed; slice 3b follows, on the answer of 2026-12-04; slice 3c follows, on his answer "A" of 2026-12-04 to the one question in the exec summary (Migration's three exports left out); slice 4 waits for the dev gate of section 14
 Owner: Michael
 Revision: 2 (2026-12-01), rewritten after the plan's one review - Codex, not ready, 1 critical, 8 high, 5 medium
 (`.agents/review/session-check-on-action-plan-codex-2026-12-01.md`). Section 13 answers each finding.
@@ -67,7 +67,9 @@ change. **Biggest risk:** the notice must reach a screen that may have stopped u
 separate route, and dev shows what the browser does with it before prod takes it. **Your "1" authorises**
 slice 3b and its tests, no more.
 
-**Not decided - one question for you (2026-12-04): the record of a download.** Twelve exports on nine
+**Decided 2026-12-04 - your answer "A": the record of a download is written when the file is sent
+(slice 3c).** Migration is closed by your order, so its three exports are left as they are; the slice
+changes the other nine exports on eight pages. What was put to you: Twelve exports on nine
 pages write their audit line only after the browser confirms the download. When that confirmation is
 lost - to a failed check, or on a blocked tab - the file may have arrived while its audit line is missing
 (nine of them) or says the export failed (three). Slice 3b does not change that. The choice is which
@@ -81,7 +83,7 @@ field or value is added. On the three pages that record a failed export today, a
 itself reports as failed would leave two lines: sent, then failed. It changes those nine pages and adds
 one shared piece of code they all call; the app version and those modules' versions go up, and README
 changes. The alternative that needs nothing from you: leave the pages as they are and keep this as a
-known limit. Slice 3c is not built without your yes.
+known limit. **Your "A" authorises** slice 3c and its tests, no more.
 
 **What you get.** No directory reads for a tab that is neither used nor being sent updates. No sign-out
 because a controller was down. **What is removed.** The timer; "two failed reads in a row end the
@@ -1241,9 +1243,14 @@ Versions: the base app version, at merge. No module version. README: the bullet 
 of "Session Revalidation" is rewritten for the latch (section 11). In-app help: the notice's words. No
 write control is added, so `ClickGateRegistry` is not touched.
 
-### Slice 3c - an export's audit line is written when the file is sent (NOT APPROVED)
+### Slice 3c - an export's audit line is written when the file is sent (approved by the owner 2026-12-04)
 
-It waits for the owner's yes to the question in the exec summary, and is not started without it.
+Approved by the owner's answer "A" of 2026-12-04 to the question in the exec summary (`.agents/decisions.md`).
+SCOPE AS BUILT: the nine audited exports on the eight pages other than Migration. Migration's three exports
+(`Migration.razor`, the three sites of 5.12's first row) are NOT touched: the module is closed by owner order
+(2026-09-29) and he was not asked to open it for this; they keep today's behaviour and are a known limit.
+Where the text below says twelve exports and nine pages, read nine exports and eight pages; the tripwire
+names Migration's three as its one exception, with this reason.
 
 Build (5.12): one hand-over helper in shared code. It issues the call, writes the page's audit line once
 the call is issued, then waits for the browser's answer and tells the page whether one came. A fault

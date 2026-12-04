@@ -18,10 +18,15 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.86 since `4c664ed0` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.88 since `bc7403e7` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `a5d0e165` (package JJ with master merged in; merged as `dd52d289`, the merged tree
-  equal to that tip outside `.agents`): xUnit 13965 passed, 0 failed; Release build 17 warnings, 0 errors;
+- Last gates: AGENT-RUN on `967a629b` (package JJ's repairs with master merged in; merged as `edf2d2df`, the
+  merged tree equal to that tip outside `.agents` and one plan document): xUnit 13988 passed, 0 failed;
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before
+  it: AGENT-RUN on `008811d6` (package KK with master merged in; merged as `0929b21d`): xUnit 13979 passed,
+  0 failed; Release build 17 warnings, 0 errors;
+  format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on `a5d0e165` (package
+  JJ with master merged in; merged as `dd52d289`): xUnit 13965 passed, 0 failed; Release build 17 warnings, 0 errors;
   format, diff-check and ASCII clean; no PowerShell file changed. Before it, SUPERVISOR-RUN ON MASTER ITSELF
   at `e541181d` (2026-12-04 00:01, the tip after the last queued
   repair): xUnit 13956 passed, 0 failed; Pester 752 passed, 0 failed (from a fresh shell); Release build 17
@@ -491,7 +496,21 @@ Packages X, Z, V and V2:
      `CloudPasswordReset_Revealed` row, one SUCCESS alert. The new ends need a fault and cannot be provoked on
      dev (tests hold them): "changed but could not be shown / delivered ... discarded ... Run the reset again"
      with a FAILED alert, and "changed, but whether it was delivered could not be confirmed" with a NOT
-     CONFIRMED alert.
+     CONFIRMED alert (its Result row: "The password was changed and handed to the mail; whether the mail
+     server accepted it could not be confirmed."). [package JJ's repairs, `edf2d2df`] Optional, only if dev's
+     mail can safely point at a relay that refuses the test recipient: "...could not be delivered. It has been
+     discarded. Run the reset again", one `DeliveryFailed` / `SendFailed` row, one FAILED alert. A relay that
+     takes the message and drops the connection before answering gives the "could not be confirmed" end; it
+     cannot be produced on dev without a faulty relay. `unverified`: how a real relay that TIMES OUT at the
+     end of the data behaves (MailKit's documentation classes it as an I/O error, read as not known).
+137. [package KK, `0929b21d`] Event Log, Show diagnostics: for an operation filed Undetermined (an MFA reset
+     whose delete Graph answered 202; a Blocked Senders unblock that stalls) the TRACE "Complete" row shows a
+     yellow Undetermined badge, not a red Failed; Result = Failed does not return it, Result = Undetermined
+     returns both its AUDIT and its TRACE row. A cancelled operation's trace row reads Cancelled and an
+     ineligible migration check's reads Ineligible - neither reads Failed any more.
+138. [package KK] Event Log, Usage: a "Not confirmed" column between Failed and Sessions; that operation is
+     counted there and in Actions, not under Failed; rows recorded before this build keep their numbers. Each
+     instance has its own usage database, so prod's view is unaffected while it runs the older build.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -663,7 +682,31 @@ browser does not answer; the line then means "sent", not "received"; no audit na
 on the three pages that record a failed export today, an export the browser itself reports as failed leaves
 two lines (sent, then failed); it changes those nine pages and adds one shared piece of code; the app
 version and those modules' versions go up. The alternative: leave the pages as they are, a known limit.
-Not answered.
+ANSWERED 2026-12-04: "A" (`.agents/decisions.md`). Slice 3c is being built (section 8) - WITHOUT Migration's
+three exports: Migration is one of the nine pages and is closed by his order, so nine exports on eight pages
+change and Migration's stay as they are; he was TOLD that in the reply, not asked. ITEM 8 was put to him in
+the same message.
+
+ITEM 8, ADDED 2026-12-04 (from package LL's report; to be put to him after item 7, whole, in these words - a
+defect with a recommendation, not a choice about wording): Conference Rooms - an empty mail tip box that was
+never saved. The settings page shows the two mail tip boxes (Restricted, Executive) empty both when the
+setting was saved blank and when it was never saved; they look the same. Saved blank, rooms of that type get
+no mail tip. Never saved, they get a text written in the code that the page does not show: "Only exec admins
+may book this room." for Executive, "This is a restricted room. Email <contact address> for assistance with
+booking this room." for Restricted. And the page cannot store a blank in a never-saved box (it saves only
+what changed, and empty-to-empty is no change): an administrator can switch the hidden text off only by
+saving some text and then clearing it. Choices: (A) recommended - remove the hidden texts, so an empty box
+always means no mail tip, which is what the page shows and what the corrected help says; what changes is
+only where one of the two settings has never been saved - rooms of that type set up or re-applied from then
+on get no mail tip; where the boxes hold text nothing changes. (B) keep the hidden texts and show them: a
+never-saved box shows the text rooms will get, so the administrator sees it and can clear it - a change to
+the shared settings page. (C) leave it and say both cases in the help - an administrator still cannot tell
+which case a box is in. Where it lives: `Services/ConferenceRoomService.cs` (`RestrictedMailTip`,
+`ExecMailTip`), `Components/Pages/ModuleConfig.razor` (the save of changed keys), branch
+`fix/queue-ll-cr-mailtip-help`.
+ANSWERED 2026-12-04: "A" - the hidden texts are removed; an empty box always means no mail tip
+(`.agents/decisions.md`). Package LL's agent finishes the branch (section 8). NO OWNER QUESTION IS OPEN: items
+1 to 8 are all answered.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -842,7 +885,7 @@ Shared pieces and the audit trail:
   per packages V repairs and V2 ((fa), (ff)). `unverified` that every row on them goes through it.
 - App-wide (package AA's write review, 2026-12-03): an operation recorded Undetermined shows as Failed in the
   diagnostics trace's completion row (Event Log with Show diagnostics) and counts as failed in usage telemetry -
-  both take a yes/no from the audit result. IN FLIGHT as package KK (owner decision 3 answered "A", 2026-12-04; section 8).
+  both take a yes/no from the audit result. REPAIRED by package KK, merged `0929b21d` (2026-12-04; its review running).
 - `ExchangeServiceBase.RunAsync` logs a failed operation with an unguarded log call: a logger that throws there
   replaces the operation's own error, and the connection pool can then take the logger's exception for the
   pre-flight error and send a write again (seen for Out of Office after a lost answer; package EE's write
@@ -1007,6 +1050,13 @@ Out of Office:
 - No cloud read-back yet (needs a dev check of what Exchange Online returns for schedule times; slice 5).
 - The lost-answer-then-refused-retry branch has no executed test ((br)).
 
+Conference Rooms (package LL's report, 2026-12-04; not started):
+- A blank contact address setting (`RestrictedContactEmail`, `ExecContactEmail`, `ADGTContactEmail`) produces a
+  mail tip or a booking response with an empty address ("Email  for assistance with booking this room.");
+  nothing refuses the apply. A required GROUP that is not set fails the apply closed; these do not.
+- `docs/mockups/q1-tabbed.html` still shows the placeholder "built-in default" for the two mail tip settings (a
+  mockup, not shipped).
+
 Cloud Password Reset:
 - Its two known defects ("not attempted" after the password was changed; "not delivered" for a mail that was
   accepted) are IN FLIGHT as package JJ (owner decision 3 answered "A", 2026-12-04; section 8).
@@ -1125,6 +1175,68 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL, SECOND PART, IN FLIGHT (2026-12-04, on the owner's "A" to item 8):** the same Opus agent on
+  `fix/queue-ll-cr-mailtip-help` (worktree `qll`, `brief-qll-2.md`): the Restricted and Executive mail tip
+  settings no longer fall back to a text in the service - never saved is the same as saved blank, no mail
+  tip; the service keeps those texts only to RECOGNISE a tip it gave a room earlier, so a re-apply clears or
+  replaces it and says so; the two corrected helps stay. One blind review after the merge (a NEW change to
+  what is written to Exchange).
+- **PACKAGE JJ's REVIEW REPAIRS MERGED `edf2d2df` (2026-12-04; app 2.37.88 at `bc7403e7`; Cloud Password Reset
+  1.2.18; UNREVIEWED - gates and guard proofs only; the same Opus agent, 338K tokens over both rounds).** The
+  password mail answers accepted / not sent / not known (`PasswordMailOutcome`): not sent only when it is
+  certain the owner did not get it (notifications off, a failure before the hand-over, or the server's own
+  refusal - `SmtpCommandException` with a status of 400 or more); anything else during or after the
+  hand-over is not known and reaches the `Unconfirmed` end. The failure log and the mail client's disposal
+  after an accepted send are guarded (the disposal by reading and a source guard - no seam reaches it); a
+  test holds the once-only success row and alert on the mail route; the `Discarded` and `Unconfirmed` alerts
+  carry the outcome sentence in their Result row; the module's document names `Unconfirmed` as filed
+  Undetermined. The other callers of the shared send report as before. Agent-run gates on the merged tip
+  (section 1).
+- **PACKAGE KK's REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; one MEDIUM and six LOW**
+  (`.agents/review/queue-kk-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). The MEDIUM,
+  confirmed by the supervisor: Conference Rooms completes its own trace scope with a yes/no
+  (`ConferenceRooms.razor`, two `op.Complete(r.Success, ...)`; the bulk processor's row), so an apply filed
+  Undetermined still completes Failed in the trace although the package's README says that never happens.
+  REPAIRS with the package's agent, `fix/queue-kk-repairs` (worktree `qkk2`, `brief-qkk-repairs.md`):
+  Conference Rooms' scopes complete as their audit row is filed, and one more sweep of every self-completed
+  scope; a cancel completes Cancelled (Blocked Senders, the Conference Rooms bulk row, the standalone-step
+  path); Blocked Senders' not-confirmed step; one test that could not fail; README and the hover tip made
+  true of actions recorded before the build and of a Migration eligibility check that could not be made.
+  LEFT and recorded (older than the package): Emergency Disable's "Sign out again" that errors after its
+  revoke completes its own operation Failed and files its Undetermined row under a second operation. No
+  further pass (UNREVIEWED).
+- **SLICE 3c IS BEING BUILT (2026-12-04, on the owner's "A" to item 7):** one Opus agent,
+  `feat/session-check-3c-export-record` (worktree `sc3c`, `brief-sc3c.md`), beside slice 3b's agent: one
+  shared hand-over helper; the nine audited exports on the eight pages other than Migration write their
+  audit line when the file is sent; "sent, not confirmed" when the browser does not answer; no audit name,
+  field or value changes. `Migration.razor` is not edited - the module is closed by owner order - and its
+  three exports are a known limit (the plan's slice 3c carries the dated scope note). One blind review after
+  the merge.
+- **PACKAGE KK MERGED `0929b21d` (2026-12-04; app 2.37.87 at `72d87f31`; Event Log 1.5.16, Blocked Senders
+  1.5.17, Licensing Updates 1.1.24, AD Attribute Editor 1.7.31, Emergency Disable 1.9.5; one Opus agent, 341K
+  tokens).** The trace's completion record carries the audit row's own result word (Undetermined; also
+  Cancelled and Ineligible as themselves - both read Failed before); the standalone-step path, which completed
+  any step other than "Failed" as Success, completes a not-confirmed step Undetermined; four modules that
+  complete their own trace scope with a yes/no complete it Undetermined when the only unfinished outcome is
+  not confirmed (Blocked Senders' unblock, a Licensing Updates run, an AD Attribute Editor undo, Emergency
+  Disable's run and "Sign out again"); the Usage view counts a not-confirmed action in Actions and in a new
+  "Not confirmed" column, not in Failed. The usage database's shape did NOT change (the action is stored with
+  the nullable `success` NULL; an older build counts it as an action, not as failed, never as a success). No
+  audit action, field or value changed. TO BE TOLD TO THE OWNER (README says it): a search outside the app
+  for `result="Failed"` on the trace's `operation.complete` no longer matches not-confirmed, cancelled or
+  ineligible operations. Agent-run gates on the merged tip (section 1). ITS ONE BLIND REVIEW IS RUNNING on
+  the fallback (one Fable agent, `codex\qkk-prompt.txt`, report `qkk-last.txt`, range `088fc706..0929b21d`;
+  `same-family`).
+- **PACKAGE LL HANDED BACK (2026-12-04; branch `fix/queue-ll-cr-mailtip-help`, worktree `qll`, tip `0dfa50fa`
+  with master `4c664ed0` merged; agent-run gates pass, xUnit 13967 = 13965 + 2; Conference Rooms 2.22.17) -
+  NOT MERGED, HELD FOR OWNER ITEM 8.** It corrected the two helps ("... leave it blank and those rooms get no
+  mail tip") and REPORTED what makes them still untrue: a mail tip box that was NEVER SAVED looks exactly like
+  one saved blank (an empty box), yet rooms of that type get the text written in the service; and the settings
+  page cannot store a blank in a never-saved box (it saves only changed keys, and empty-to-empty is no
+  change) - a blank can only be stored by saving some text and clearing it again. That is behaviour an
+  administrator would not expect, so by the owner's rule of 2026-12-04 it goes to him as a defect with a
+  recommendation (section 3, item 8, after item 7). The branch is finished by the same agent when he answers.
+  Also reported, recorded in section 5: a blank contact address setting produces text with an empty address.
 - **THE RELOAD-REQUIRED PLAN IS MERGED `6bf2b748` (2026-12-04; its review's nine findings repaired by the planner
   at `d2ace908` - UNREVIEWED; planner 444K tokens for the repair round).** SLICE 3b IS BEING BUILT: one Opus
   agent, `feat/session-check-3b-reload-required` (worktree `sc3b`, `brief-sc3b.md`); its one blind review

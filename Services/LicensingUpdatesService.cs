@@ -268,7 +268,7 @@ public class LicensingUpdatesService
         var overallSuccess = checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0 && notConfirmed == 0;
         // Every account not done is one whose outcome is not known: an outcome not known, never a failure.
         var outcomeUnknown = !overallSuccess && notConfirmed > 0 && checkFailedCount == 0 && failed == 0 && refusedAtTheSend == 0;
-        scope.Complete(overallSuccess, !overallSuccess
+        scope.Complete(overallSuccess ? AuditResult.Success : outcomeUnknown ? AuditResult.Undetermined : AuditResult.Failed, !overallSuccess
             ? $"{checkFailedCount} check failures, {failed} errors, {notConfirmed} not confirmed, {refusedAtTheSend} refused before the write"
             : null);
 

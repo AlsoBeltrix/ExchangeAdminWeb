@@ -239,7 +239,116 @@ public sealed class EventLogDiagnosticsTests : IDisposable
         Assert.Equal(1, logger.Attempts);
     }
 
+    [Fact]
+    public async Task ANotConfirmedOperation_ShowsItsTraceCompletionRow_AsUndetermined_NotAsFailed()
+    {
+        // An MFA reset whose delete was answered 202: its audit row is filed Undetermined. With diagnostics on, the trace's
+        // completion row of the same operation says Undetermined in the warning badge the audit row has, never a red Failed,
+        // and the Result filter files it with the audit row under Undetermined, not under Failed.
+        var audit = new AuditService(_jsonl, new OperationTraceService(new ConfigurationBuilder().Build(), _jsonl));
+        audit.LogMfaResetAction("admin", "10.0.0.1", "MfaReset_DeleteMethod", "user@contoso.test", success: false, "INC001",
+            "The delete was accepted but not confirmed.", extra: new Dictionary<string, object?> { ["result"] = nameof(AuditResult.Undetermined) });
+
+        var page = PageWithDiagnostics(shown: true);
+        await LoadEvents(page);
+
+        var completion = Assert.Single(Rows(page), row => row.Texts.Contains("Complete"));
+        Assert.Contains("Undetermined", completion.Texts);
+        Assert.DoesNotContain("Failed", completion.Texts);
+        Assert.Contains("badge bg-warning text-dark", completion.Classes);
+        Assert.DoesNotContain("badge bg-danger", completion.Classes);
+
+        SetField(page, "selectedResult", "Failed");
+        await LoadEvents(page);
+        Assert.Empty(Filtered(page));
+
+        SetField(page, "selectedResult", nameof(AuditResult.Undetermined));
+        await LoadEvents(page);
+        Assert.Equal(new[] { "Audit", "Trace" }, Filtered(page).Select(e => e.Source).Order());
+        Assert.Contains(Filtered(page), e => e.Source == "Trace" && e.Action == "Complete");
+    }
+
+    [Fact]
+    public async Task TheUsageView_CountsANotConfirmedAction_UnderNotConfirmed_NotUnderFailed()
+    {
+        // One MFA reset not confirmed, recorded through the audit writer into a usage database on the temp root: the Usage
+        // view's row for the module shows it as an action, under "Not confirmed", with nothing under "Failed".
+        var usageRepository = new UsageEventRepository(new SqliteConnectionFactory(Path.Combine(_root, "usage.db")));
+        var catalog = new ModuleCatalog();
+        var env = Substitute.For<IWebHostEnvironment>();
+        env.ContentRootPath.Returns(Path.Combine(_root, "app"));
+        var moduleConfig = new ModuleConfigService(catalog, env,
+            TestConfigStore.CreateModuleConfig(Path.Combine(_root, "app")), NullLogger<ModuleConfigService>.Instance);
+        var usage = new StoringTelemetry(usageRepository, moduleConfig, catalog);
+        var audit = new AuditService(_jsonl, new OperationTraceService(new ConfigurationBuilder().Build(), _jsonl), usage);
+        audit.LogMfaResetAction("admin", "10.0.0.1", "MfaReset_DeleteMethod", "user@contoso.test", success: false, "INC001",
+            "The delete was accepted but not confirmed.", extra: new Dictionary<string, object?> { ["result"] = nameof(AuditResult.Undetermined) });
+
+        var page = PageWithDiagnostics(shown: false);
+        SetProperty(page, "UsageEvents", usageRepository);
+        SetProperty(page, "Catalog", catalog);
+        SetField(page, "showUsage", true);
+        await LoadUsage(page);
+
+        var rows = Rows(page);
+        Assert.Matches("<th[^>]*>Failed</th>\\s*<th[^>]*>Not confirmed</th>\\s*<th[^>]*>Sessions</th>", Rendered(page));
+        var mfa = Assert.Single(rows, row => row.Texts.FirstOrDefault() == catalog.GetById("MfaReset")!.DisplayName);
+        // Opens, Actions, Failed, Not confirmed, Sessions (none: the action came from no browser visit), Actions per open.
+        Assert.Equal(new[] { "0", "1", "0", "1", "0", "0.00" }, mfa.Texts.Skip(1));
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------
+
+    /// <summary>Writes each usage event on the caller's thread, so the view reads it at once.</summary>
+    private sealed class StoringTelemetry(UsageEventRepository repository, ModuleConfigService moduleConfig, ModuleCatalog catalog)
+        : UsageTelemetryService(repository, moduleConfig, catalog, NullLogger<UsageTelemetryService>.Instance)
+    {
+        internal override void Enqueue(UsageEvent e) => InsertQueued(e);
+    }
+
+    /// <summary>The events the page's filters kept, as (source, action, result).</summary>
+    private static List<(string Source, string Action, string Result)> Filtered(Page page)
+    {
+        var events = (System.Collections.IEnumerable)typeof(Page).GetField("filteredEvents", PrivateInstance)!.GetValue(page)!;
+        var shown = new List<(string, string, string)>();
+        foreach (var evt in events)
+        {
+            string Read(string name) => (string)evt.GetType().GetProperty(name)!.GetValue(evt)!;
+            shown.Add((Read("Source"), Read("Action"), Read("Result")));
+        }
+
+        return shown;
+    }
+
+    /// <summary>Each table row the page's render tree carries: its texts and the class of every element in it.</summary>
+    private static List<(List<string> Texts, List<string> Classes)> Rows(Page page)
+    {
+        using var builder = new RenderTreeBuilder();
+        typeof(Page).GetMethod("BuildRenderTree", PrivateInstance)!.Invoke(page, [builder]);
+        var frames = builder.GetFrames();
+        var rows = new List<(List<string>, List<string>)>();
+        for (var i = 0; i < frames.Count; i++)
+        {
+            var frame = frames.Array[i];
+            if (frame.FrameType != RenderTreeFrameType.Element || frame.ElementName != "tr")
+                continue;
+
+            var texts = new List<string>();
+            var classes = new List<string>();
+            for (var j = i + 1; j < i + frame.ElementSubtreeLength; j++)
+            {
+                var inner = frames.Array[j];
+                if (inner.FrameType == RenderTreeFrameType.Text && !string.IsNullOrWhiteSpace(inner.TextContent))
+                    texts.Add(inner.TextContent.Trim());
+                else if (inner.FrameType == RenderTreeFrameType.Attribute && inner.AttributeName == "class")
+                    classes.Add(inner.AttributeValue?.ToString()?.Trim() ?? "");
+            }
+
+            rows.Add((texts, classes));
+        }
+
+        return rows;
+    }
 
     private static Dictionary<string, object?> AuditRecord(string action) => new()
     {

@@ -5,6 +5,42 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: Conference Rooms - an empty mail tip setting always means no mail tip
+
+Put to the owner whole, in one message, as a defect with a recommendation (found by the agent correcting the
+two mail tip helps): on the Conference Rooms settings page the Restricted and Executive mail tip boxes look
+the same, empty, when the setting was saved blank and when it was never saved. Saved blank, rooms of that
+type get no mail tip. Never saved, they get a text written in the code that the page does not show ("Only
+exec admins may book this room."; "This is a restricted room. Email <contact address> for assistance with
+booking this room."), and the page cannot save a blank into a never-saved box, because it saves only what
+changed. Three choices: (A) recommended - remove the hidden texts, so an empty box always means no mail tip;
+where the boxes hold text nothing changes, and where a box was never saved, rooms of that type set up or
+re-applied from then on get no mail tip; (B) keep the hidden texts and show them in the box - a change to
+the shared settings page; (C) leave it and describe both cases in the help. He answered "A".
+
+So: the two settings no longer fall back to a text in the service. The service keeps its knowledge of those
+texts only to RECOGNISE a mail tip it gave a room earlier, so that a re-apply clears or replaces it and says
+so (the supervisor's reading of what "remove" must not break). This supersedes, for the never-saved case, his
+"we're not changing how that process works" of the same day, which was said of a setting saved blank.
+
+### 2026-12-04 - Owner: an export's audit line is written when the file is sent (session-check slice 3c)
+
+The one question the reload-required amendment raised was put to the owner whole, in one message (twice, the
+second time restated): twelve exports on nine pages write their audit line only after the browser confirms
+the download; when that confirmation is lost the file may have arrived while its line is missing (nine) or
+says the export failed (three). The choice was which mistake the record may make: written after the browser's
+answer, as today, it can miss an export that did arrive; written when the app sends the file, it can show an
+export that never arrived, because the operator's connection may have been down. (A) recommended - write the
+line when the file is sent; the line then means "sent", not "received"; no audit name, field or value is
+added; the page says "sent, not confirmed" when the browser does not answer; on the three pages that record a
+failed export today, an export the browser itself reports as failed leaves two lines (sent, then failed); it
+changes those nine pages and adds one shared piece of code. (B) leave the pages as they are. He answered "A".
+
+So: slice 3c of `docs/SessionCheckOnAction-Plan.md` is approved and built. The supervisor's limit on it, told
+to him in the reply and not asked: one of the nine pages is Migration (three of the twelve exports), which is
+closed by his order of 2026-09-29, so the slice leaves Migration's three exports as they are - nine exports
+on eight pages change - unless he says to include it.
+
 ### 2026-12-04 - Owner: help that disagrees with what a page does is corrected, not asked about
 
 Open decision 6 (Conference Rooms: the two mail tip settings' hover help says "blank uses the built-in

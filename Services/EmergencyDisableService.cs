@@ -1874,7 +1874,10 @@ public class EmergencyDisableService
         var targetNow = lockdownOutcome == LockdownOutcome.Moved && MovedDn(target.DistinguishedName, lockdownOuDn!) is { } movedTo
             ? target with { DistinguishedName = movedTo }
             : target;
-        opScope.Complete(overallSuccess, overallError);
+        // Completed as the closing row is filed: a run whose only open steps are not confirmed is Undetermined.
+        opScope.Complete(revokeUnconfirmedOnly || stepsUnconfirmedOnly ? AuditResult.Undetermined
+            : overallSuccess ? AuditResult.Success
+            : AuditResult.Failed, overallError);
         return new EmergencyDisableResult(overallSuccess, overallError, finalSnapshot, steps, notification, secondSignOut, revokeOutcome,
             lookup.Kind, lookup.Detail, incompleteInTheCloud, targetNow, cloud is null || isSynced,
             cloud?.ObjectId, cloud is null ? null : graphClient?.TenantId, disabledOnPremises,
@@ -4014,7 +4017,9 @@ public class EmergencyDisableService
             if (notification != SecurityNotificationOutcome.Sent)
                 TryLogNotificationGap(target, performedBy, ip, ticket, notification, NoticeActionFor(outcome), SecurityNotificationText.SignOutNotice);
 
-            opScope.Complete(revoked, revoked ? null : message);
+            opScope.Complete(revoked ? AuditResult.Success
+                : revoke == RevokeOutcome.Undetermined ? AuditResult.Undetermined
+                : AuditResult.Failed, revoked ? null : message);
             return settled;
         }
         catch (Exception ex)

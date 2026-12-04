@@ -366,7 +366,7 @@ public class ADAttributeEditorUndoService : IUndoableModule
                     saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal,
                     refusedAt: saveResult.RecheckRefusal is null ? saveResult.RefusedAt : null,
                     filedAs: saveResult.OutcomeUnknown ? AuditResult.Undetermined : null);
-                scope.Complete(false, saveResult.Error);
+                scope.Complete(saveResult.OutcomeUnknown ? AuditResult.Undetermined : AuditResult.Failed, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
 

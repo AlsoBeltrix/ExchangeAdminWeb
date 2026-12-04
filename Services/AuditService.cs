@@ -570,7 +570,7 @@ public class AuditService
             var result = GetString(evt, "result");
             var operationSucceeded = IsSuccessfulAuditResult(result);
             var operationMessage = operationSucceeded ? null : NotSucceededMessage(result);
-            implicitScope?.Complete(operationSucceeded, operationMessage);
+            implicitScope?.CompleteAsAudited(result, operationMessage);
         }
         finally
         {
@@ -590,8 +590,13 @@ public class AuditService
             _usage?.RecordAction(
                 GetString(evt, "category") ?? string.Empty,
                 GetString(evt, "action") ?? string.Empty,
-                IsSuccessfulAuditResult(GetString(evt, "result")));
+                UsageOutcome(GetString(evt, "result")));
     }
+
+    // What the usage count records of a row: true for Success, null for Undetermined - neither a success nor a failure, so
+    // the Usage view counts it "not confirmed" - and false for every other result.
+    private static bool? UsageOutcome(string? result) =>
+        string.Equals(result, nameof(AuditResult.Undetermined), StringComparison.OrdinalIgnoreCase) ? null : IsSuccessfulAuditResult(result);
 
     // The write for every audit method that does not ask what became of its row.
     private void WriteAuditEvent(Dictionary<string, object?> evt) => WriteAuditEvent(evt, out _);
@@ -642,12 +647,8 @@ public class AuditService
         }
     }
 
-    // aud-a70 (13). Whether a row's result is a success, for the two readers in WriteAuditEvent: the trace's implicit operation and
-    // the usage count. Only "Success" is. It was every result but "Failed", so a permission change filed Undetermined (aud-a73),
-    // an eligibility check filed Ineligible or Undetermined (aud-a28z part 5) and any other result a caller files completed the
-    // operation as succeeded and were counted as successful actions; docs/UsageTelemetry-Plan.md specified result == "Success".
-    // Every success the app files is spelled "Success" (aud-a70.md lists the results it files); the comparison stays
-    // case-insensitive, as it was.
+    // Whether a row's result is a success, for the trace's implicit operation and the usage count: only "Success" is, compared
+    // without regard to case. Every other result - Undetermined, Ineligible, Cancelled among them - is not.
     internal static bool IsSuccessfulAuditResult(string? result)
         => string.Equals(result, "Success", StringComparison.OrdinalIgnoreCase);
 
