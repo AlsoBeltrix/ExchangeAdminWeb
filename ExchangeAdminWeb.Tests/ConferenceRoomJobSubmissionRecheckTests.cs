@@ -139,6 +139,9 @@ public sealed class ConferenceRoomJobSubmissionRecheckTests : IDisposable
         Assert.Null(_stores.Authorization.Check(job));
         Assert.True(Banner().Success, Banner().Message);
         Assert.Empty(_r.AuditRows());
+        // The job is queued with the rooms it was submitted with, so a cancel before it starts counts them.
+        Assert.True(job.TotalRows > 0);
+        Assert.Equal(ConferenceRoomBulkProcessor.RoomsIn(System.Text.Json.JsonSerializer.Deserialize<ConferenceRoomJobPayload>(job.PayloadJson)!), job.TotalRows);
     }
 
     // The page was opened under another name and the submission refused at its first ask: the refusal row names the

@@ -424,6 +424,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
             Email = email,
             Success = false,
             Partial = true,
+            ConfirmedWrite = true,
             Message = Said,
             MailTip = new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true),
             MailTipOutcome = RoomMailTipOutcome.NotKnown,
@@ -852,14 +853,14 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
     {
         var f = CreateFixture();
         f.Rooms.Result = email => email == "room1@x"
-            ? new RoomOperationResult { Email = email, Success = false, Partial = true, Undetermined = true, Message = "Not known." }
-            : new RoomOperationResult { Email = email, Success = false, Partial = true, Message = "Part written." };
+            ? new RoomOperationResult { Email = email, Success = false, Partial = true, ConfirmedWrite = true, Undetermined = true, Message = "Not known." }
+            : new RoomOperationResult { Email = email, Success = false, Partial = true, ConfirmedWrite = true, Message = "Part written." };
         var job = TypeJob(Group, "room1@x", "room2@x");
 
         var unknown = await f.Processor.ProcessRowAsync(job, 0, CancellationToken.None);
         var partial = await f.Processor.ProcessRowAsync(job, 1, CancellationToken.None);
 
-        Assert.Equal((BulkJobRowStatus.Partial, "Outcome unknown (counted as partial). Not known."), (unknown.Status, unknown.Message));
+        Assert.Equal((BulkJobRowStatus.Partial, "Outcome unknown (counted as partial). In this room: written; not confirmed. Not known."), (unknown.Status, unknown.Message));
         Assert.Equal((BulkJobRowStatus.Partial, "Part written."), (partial.Status, partial.Message));
         // Each row's audit says whether it wrote part and did not complete, as a boolean of its own.
         foreach (var room in new[] { "room1@x", "room2@x" })
@@ -880,6 +881,124 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         await AssertStatedNotice(f, "ConferenceRooms_SetType_Bulk", ConferenceRoomService.PartialNotConfirmedNotice, Summary);
     }
 
+    // A room that wrote part, had a write refused and another not answered keeps each of those facts in its stored row,
+    // and the completion adds them up: as the page mails that room PARTIAL - NOT CONFIRMED, so does the job - and a second
+    // room refused whole beside it does not make the job FAILED. A successful room that found something already in place
+    // is said so in the mail too.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARoomPartWrittenWithAnUnknownOutcome_KeepsItsFacts_AndTheJobIsMailedPartialNotConfirmed(bool alsoARefusedRoom)
+    {
+        var f = CreateFixture();
+        f.Rooms.Result = email =>
+        {
+            if (email == "room2@x")
+                return new RoomOperationResult { Email = email, Success = false, Message = "Refused." };
+            if (email == "room3@x")
+            {
+                var done = new RoomOperationResult { Email = email, Success = true, ConfirmedWrite = true, Message = "Configured." };
+                done.AlreadyInPlaceKinds.Add(ConferenceRoomService.CalendarPermissionInPlace);
+                return done;
+            }
+            var tally = new RoomWriteTally();
+            tally.Written.Add("the booking policy");
+            tally.FailedOrRefused.Add("1 of the 6 calendar permissions");
+            tally.NotConfirmed.Add("the calendar permission of Default");
+            return new RoomOperationResult { Email = email, Success = false, Partial = true, Undetermined = true, Tally = tally, Message = "Stopped." };
+        };
+        var emails = alsoARefusedRoom ? new[] { "room1@x", "room2@x", "room3@x" } : ["room1@x", "room3@x"];
+        var job = TypeJob(Group, emails);
+        for (var i = 0; i < emails.Length; i++)
+            JobRows.Recorded.Add(Row(job, i, await f.Processor.ProcessRowAsync(job, i, CancellationToken.None)));
+
+        Assert.Equal("Outcome unknown (counted as partial). In this room: written; failed, refused or not attempted; not confirmed. Stopped.",
+            JobRows.Recorded[0].Message);
+        Assert.Equal("In this room: written; already in place. Configured.", JobRows.Recorded[^1].Message);
+        job.Status = BulkJobStatus.Completed;
+        (job.TotalRows, job.ProcessedRows, job.SuccessCount, job.PartialCount, job.FailedCount) =
+            (emails.Length, emails.Length, 1, 1, alsoARefusedRoom ? 1 : 0);
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        var details = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(Assert.Single(f.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)
+                && c.GetArguments()[4] is ModuleNoticeState state && state == ConferenceRoomService.PartialNotConfirmedNotice).GetArguments()[6]);
+        Assert.Equal("1", details[ConferenceRoomService.NotConfirmedNotificationRow]);
+        Assert.Equal("1 with something written, 1 with something failed, refused or not attempted",
+            details[ConferenceRoomBulkProcessor.NotConfirmedBesidesNotificationRow]);
+        Assert.Equal("1 room(s)", details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
+    }
+
+    // Ten rooms submitted and the job cancelled while queued: none was attempted, and the mail counts all ten - whether
+    // the job was queued with its count, or by an earlier build without one (the count is then the payload's).
+    [Theory]
+    [InlineData(10)]
+    [InlineData(0)]
+    public async Task AQueuedJobCancelledBeforeItStarts_CountsEveryRoomItWasSubmittedWith_AsNotAttempted(int storedTotal)
+    {
+        var f = CreateFixture();
+        var job = TypeJob(Group, [.. Enumerable.Range(1, 10).Select(i => $"room{i}@x")]);
+        (job.Status, job.TotalRows, job.StartedAtUtc) = (BulkJobStatus.Cancelled, storedTotal, null);
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        var call = Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+        var details = (IReadOnlyDictionary<string, string>)call.GetArguments()[5]!;
+        Assert.False((bool)call.GetArguments()[3]!);
+        Assert.Equal("10", details[ConferenceRoomService.NotAttemptedNotificationRow]);
+        Assert.Equal("0 succeeded, 0 partial, 0 failed, 10 not attempted of 10 (Cancelled).", details["Result"]);
+    }
+
+    // Of the unrecorded rooms of a started job that was interrupted, the first may have been changed: not confirmed; only
+    // those after it are not attempted. A job cancelled between rooms, or interrupted before it started, reached none.
+    [Theory]
+    [InlineData(BulkJobStatus.Interrupted, true, 1, 2)]
+    [InlineData(BulkJobStatus.Interrupted, false, 0, 3)]
+    [InlineData(BulkJobStatus.Cancelled, true, 0, 3)]
+    public void TheUnrecordedRoomsOfAJob_AreToldApart(BulkJobStatus status, bool started, int inProgress, int notAttempted)
+    {
+        var job = TypeJob(Group, "room1@x", "room2@x", "room3@x", "room4@x");
+        (job.Status, job.StartedAtUtc, job.TotalRows, job.SuccessCount) = (status, started ? DateTime.UtcNow : null, 4, 1);
+
+        Assert.Equal((inProgress, notAttempted), ConferenceRoomBulkProcessor.Unrecorded(job, 4));
+    }
+
+    // A job whose payload could not be read is ended Completed by the runner without starting, with no room processed: it
+    // is mailed FAILED with its reason, never SUCCESS.
+    [Fact]
+    public async Task AJobThatCouldNotStart_IsMailedFailed_WithItsReason()
+    {
+        var f = CreateFixture();
+        var job = new BulkJob
+        {
+            Id = "j1",
+            ModuleId = "ConferenceRooms",
+            JobType = ConferenceRoomJobPayload.TypeJobType,
+            Status = BulkJobStatus.Completed,
+            SubmittedBy = "jdoe",
+            SubmittedIp = "10.0.0.9",
+            Ticket = "INC1",
+            AuthSnapshotJson = "{}",
+            PayloadJson = "{not json",
+            SubmittedAtUtc = DateTime.UtcNow,
+            Message = "Job could not start: the payload is not JSON.",
+        };
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", false, "INC1",
+            Arg.Any<IReadOnlyDictionary<string, string>>(), "Job could not start: the payload is not JSON. 0 succeeded, 0 partial, 0 failed of 0 (Completed).", false);
+    }
+
+    // A row stored by an earlier build states no facts: its status says them.
+    [Theory]
+    [InlineData(BulkJobRowStatus.Success, "Done.", ConferenceRoomBulkProcessor.RoomFacts.Written)]
+    [InlineData(BulkJobRowStatus.Partial, "Part written.", ConferenceRoomBulkProcessor.RoomFacts.Written | ConferenceRoomBulkProcessor.RoomFacts.NotDone)]
+    [InlineData(BulkJobRowStatus.Partial, ConferenceRoomBulkProcessor.OutcomeUnknownRow + " Not known.", ConferenceRoomBulkProcessor.RoomFacts.NotConfirmed)]
+    [InlineData(BulkJobRowStatus.Failed, "Refused.", ConferenceRoomBulkProcessor.RoomFacts.NotDone)]
+    public void ARowWithNoFactsStated_IsReadByItsStatus(BulkJobRowStatus status, string message, ConferenceRoomBulkProcessor.RoomFacts facts) =>
+        Assert.Equal(facts, ConferenceRoomBulkProcessor.FactsOf(new BulkJobRow { JobId = "j1", RowIndex = 0, Target = "room1@x", Status = status, Message = message }));
+
     // A finished job whose only incomplete rows are outcomes not known is mailed NOT CONFIRMED; one with a row written in
     // part beside it is mailed PARTIAL - NOT CONFIRMED; one that wrote nothing known, with a failed row beside it, FAILED -
     // NOT CONFIRMED.
@@ -894,6 +1013,16 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         JobRows.Recorded.Add(Recorded(job, 0, "room1@x", $"{ConferenceRoomBulkProcessor.OutcomeUnknownRow} Not known."));
         if (rows == "also a partial")
             JobRows.Recorded.Add(Recorded(job, 1, "room2@x", "Part written."));
+        else
+            JobRows.Recorded.Add(new BulkJobRow
+            {
+                JobId = job.Id,
+                RowIndex = 1,
+                Target = "room2@x",
+                RecordedAtUtc = DateTime.UtcNow,
+                Status = rows == "only not known" ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed,
+                Message = "Second room.",
+            });
         job.Status = BulkJobStatus.Completed;
         (job.TotalRows, job.ProcessedRows, job.PartialCount, job.FailedCount, job.SuccessCount) = rows switch
         {
@@ -927,9 +1056,17 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         job.Status = status;
         (job.TotalRows, job.ProcessedRows, job.SuccessCount, job.PartialCount, job.FailedCount) =
             (2, 2 - notAttempted, succeeded, partial, failed);
+        RecordRows(job, succeeded, partial, failed);
 
         await f.Processor.OnJobCompletedAsync(job, null);
 
+        // FAILED is the plain notice, sent as not a success and not as an outcome not known; the others are stated notices.
+        if (mailed == "FAILED")
+        {
+            var plain = Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments();
+            Assert.Equal((false, false), ((bool)plain[3]!, (bool)plain[7]!));
+            Assert.DoesNotContain(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync));
+        }
         var details = mailed == "FAILED"
             ? Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync)).GetArguments()[5]
             : Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)
@@ -943,6 +1080,23 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         // The summary counts the rows not attempted, when there are any.
         Assert.Equal($"{succeeded} succeeded, {partial} partial, {failed} failed" + (notAttempted > 0 ? $", {notAttempted} not attempted" : "")
             + $" of 2 ({status}).", rows["Result"]);
+    }
+
+    // The rows a job's counts say it recorded, in the store: successes, then rows written in part, then failures.
+    private void RecordRows(BulkJob job, int succeeded, int partial, int failed)
+    {
+        var statuses = Enumerable.Repeat(BulkJobRowStatus.Success, succeeded)
+            .Concat(Enumerable.Repeat(BulkJobRowStatus.Partial, partial))
+            .Concat(Enumerable.Repeat(BulkJobRowStatus.Failed, failed));
+        JobRows.Recorded.AddRange(statuses.Select((status, i) => new BulkJobRow
+        {
+            JobId = job.Id,
+            RowIndex = i,
+            Target = $"room{i + 1}@x",
+            Status = status,
+            Message = $"{status}.",
+            RecordedAtUtc = DateTime.UtcNow,
+        }));
     }
 
     private static BulkJobRow Row(BulkJob job, int index, BulkJobRowOutcome outcome) =>
@@ -983,27 +1137,57 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var notice = await sent.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
 
         Assert.Equal(BulkJobStatus.Interrupted, store.Get(job.Id)!.Status);
-        // The row the restart left unrun is counted as not attempted.
-        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed, 1 not attempted of 3 (Interrupted).";
+        // The room after the last recorded one may have been in progress when the process stopped, its writes sent: it is
+        // not confirmed, never "not attempted".
+        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed, 1 not confirmed (in progress when the job was interrupted) of 3 (Interrupted).";
         Assert.Equal(Summary, notice.Details["Result"]);
+        Assert.Equal("2 (1 not confirmed (in progress when the job was interrupted))", notice.Details[ConferenceRoomService.NotConfirmedNotificationRow]);
+        Assert.Equal("0", notice.Details[ConferenceRoomService.NotAttemptedNotificationRow]);
         Assert.Equal(Summary, notice.Error);
         Assert.Empty(before.Rooms.TypeCalls);
     }
 
-    [Fact]
-    public async Task ACompletionNoticeWhoseRowsCannotBeRead_SaysTheUnknownCountCouldNotBeRead_AndIsStillSent()
+    // Rows that could not be read, or that do not add up to the job's counts (the job removed between the two reads), prove
+    // nothing: the breakdown is said as unavailable and the subject comes from the job's own counts alone. A partial room
+    // may have written part or may have an outcome not known, so it proves neither a write nor a refusal: two partial
+    // rooms are NOT CONFIRMED (nothing is known written or known not done); a room that succeeded beside one is NOT
+    // CONFIRMED as well (something is known written, nothing is known not done); a failed room beside one is FAILED - NOT
+    // CONFIRMED (nothing is known written, something is known not done).
+    [Theory]
+    [InlineData("locked", 0, 2, 0, "NOT CONFIRMED")]
+    [InlineData("locked", 1, 1, 0, "NOT CONFIRMED")]
+    [InlineData("locked", 0, 1, 1, "FAILED - NOT CONFIRMED")]
+    [InlineData("removed", 0, 2, 0, "NOT CONFIRMED")]
+    [InlineData("removed", 0, 1, 1, "FAILED - NOT CONFIRMED")]
+    public async Task ACompletionNoticeWhoseRowsCannotBeRead_MakesNoClaimFromThem_AndIsStillSent(string store, int succeeded, int partial, int failed, string mailed)
     {
         var f = CreateFixture();
-        JobRows.Fails = new InvalidOperationException("The jobs database is locked.");
         var job = TypeJob(Group, "room1@x", "room2@x");
+        if (store == "locked")
+            JobRows.Fails = new InvalidOperationException("The jobs database is locked.");
         job.Status = BulkJobStatus.Completed;
-        (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
+        (job.TotalRows, job.ProcessedRows, job.SuccessCount, job.PartialCount, job.FailedCount) = (2, 2, succeeded, partial, failed);
 
         await f.Processor.OnJobCompletedAsync(job, null);
 
-        const string Summary = "0 succeeded, 2 partial (how many with outcome unknown could not be read), 0 failed of 2 (Completed).";
-        // Rows that could not be read may be written in part or not known: PARTIAL - NOT CONFIRMED.
-        await AssertStatedNotice(f, "ConferenceRooms_SetType_Bulk", ConferenceRoomService.PartialNotConfirmedNotice, Summary);
+        var summary = $"{succeeded} succeeded, {partial} partial (how many with outcome unknown could not be read), {failed} failed of 2 (Completed).";
+        var call = Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name is nameof(EmailService.SendAdminNotificationAsync)
+            or nameof(EmailService.SendModuleNotificationAsync));
+        IReadOnlyDictionary<string, string> details;
+        if (mailed == "NOT CONFIRMED")
+        {
+            Assert.Equal(nameof(EmailService.SendAdminNotificationAsync), call.GetMethodInfo().Name);
+            Assert.Equal((false, summary, true), ((bool)call.GetArguments()[3]!, (string?)call.GetArguments()[6], (bool)call.GetArguments()[7]!));
+            details = (IReadOnlyDictionary<string, string>)call.GetArguments()[5]!;
+        }
+        else
+        {
+            Assert.Equal(ConferenceRoomService.FailedNotConfirmedNotice, Assert.IsType<ModuleNoticeState>(call.GetArguments()[4]));
+            Assert.Equal(summary, call.GetArguments()[7]);
+            details = (IReadOnlyDictionary<string, string>)call.GetArguments()[6]!;
+        }
+        Assert.Equal("could not be read", details[ConferenceRoomBulkProcessor.PartlyWrittenNotificationRow]);
+        Assert.Equal("could not be read", details[ConferenceRoomService.NotConfirmedNotificationRow]);
     }
 
     [Fact]
@@ -1050,7 +1234,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var outcome = await f.Processor.ProcessRowAsync(FinderJob(Group, "room1@x"), 0, CancellationToken.None);
 
         Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
-        Assert.StartsWith(Done, outcome.Message, StringComparison.Ordinal);
+        // A membership confirmed only by the read-back is stated as the room's fact, before the message.
+        Assert.StartsWith(confirmed ? $"In this room: in place after a lost reply or error. {Done}" : Done, outcome.Message, StringComparison.Ordinal);
         if (confirmed)
             Assert.Contains(Detail, outcome.Message, StringComparison.Ordinal);
         else
@@ -1080,7 +1265,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var outcome = await f.Processor.ProcessRowAsync(FinderJob(Group, "room1@x"), 0, CancellationToken.None);
 
         Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
-        Assert.Equal(alsoAMembership ? $"{Done} {Attributes} {Membership}" : $"{Done} {Attributes}", outcome.Message);
+        const string Facts = "In this room: in place after a lost reply or error.";
+        Assert.Equal(alsoAMembership ? $"{Facts} {Done} {Attributes} {Membership}" : $"{Facts} {Done} {Attributes}", outcome.Message);
     }
 
     [Fact]
@@ -1114,6 +1300,7 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var job = FinderJob(Group, "a", "b");
         job.Status = BulkJobStatus.Completed;
         job.TotalRows = 2; job.ProcessedRows = 2; job.SuccessCount = 0; job.PartialCount = 2; job.FailedCount = 0;
+        RecordRows(job, 0, 2, 0);
 
         await f.Processor.OnJobCompletedAsync(job, null);
 

@@ -808,6 +808,63 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Equal(said, Assert.Single(_r.AdminNotices()).Error);
     }
 
+    // A Set-Place whose reply was lost and that the read-back shows is done, and the apply goes on: partial when the next
+    // write is refused. But who set the values is not known, so the audit row does not say the apply wrote part, and the
+    // mail lists Set-Place on a row of its own.
+    [Fact]
+    public async Task ASetPlaceOnlyReadBackInPlace_ThenAWriteRefused_IsPartial_ButNotRecordedAsPartlyWritten()
+    {
+        RecheckBeforeWriteHarness.SetField(_page.Value, "city", "");
+        _h.Failures["Set-Place"] = new TaskCanceledException(LostReply);
+        _h.AtCall = command =>
+        {
+            if (command != "Set-Place")
+                return;
+            _h.ReadAnswers["Get-Place"] = new Hashtable { ["Building"] = null, ["Capacity"] = 8, ["Floor"] = 2 };
+            _r.Permitted = false;
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.False(banner.Success);
+        Assert.True(banner.Partial);
+        Assert.False(banner.KnownWritten);
+        Assert.Equal(["Building/Capacity/Floor (Set-Place)"], banner.InPlaceAfterLostReply);
+        var row = Assert.Single(FinderRows());
+        Assert.False(row.GetProperty(ConferenceRoomService.PartiallyWrittenAuditKey).GetBoolean());
+        Assert.Empty(row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray());
+        var details = (IReadOnlyDictionary<string, string>)Assert.Single(_r.Email.ReceivedCalls(),
+            c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)).GetArguments()[6]!;
+        Assert.Equal("Building/Capacity/Floor (Set-Place)", details[ConferenceRoomService.InPlaceAfterLostReplyNotificationRow]);
+    }
+
+    // The page's job result card says what the completion notice says, rooms not attempted included.
+    [Fact]
+    public void AJobsResultCard_SaysItsSummaryAsTheCompletionNoticeDoes()
+    {
+        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+        {
+            Id = "j1",
+            ModuleId = "ConferenceRooms",
+            JobType = ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload.FinderJobType,
+            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Cancelled,
+            SubmittedBy = "jdoe",
+            SubmittedIp = "10.0.0.9",
+            AuthSnapshotJson = "{}",
+            PayloadJson = "{}",
+            SubmittedAtUtc = DateTime.UtcNow,
+            StartedAtUtc = DateTime.UtcNow,
+            TotalRows = 3,
+            ProcessedRows = 1,
+            SuccessCount = 1,
+        };
+        RecheckBeforeWriteHarness.SetField(_page.Value, "finderJob", job);
+        RecheckBeforeWriteHarness.SetField(_page.Value, "finderRows", (IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow>)
+            [new ExchangeAdminWeb.Services.Jobs.BulkJobRow { JobId = "j1", RowIndex = 0, Target = Typed, Status = ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Success, Message = "Done." }]);
+
+        Assert.Contains("1 succeeded, 0 partial, 0 failed, 2 not attempted of 3 (Cancelled).", RenderedText());
+    }
+
     // ---- the actor of an operation ----
 
     // An apply held at its first write while the circuit, reconnected under another account, uses a job control: that

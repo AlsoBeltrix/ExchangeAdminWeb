@@ -41,6 +41,7 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     {
         Audit = new AuditService(_vault.Log, _vault.Trace);
         Email = Substitute.For<EmailService>(_vault.Config, NullLogger<EmailService>.Instance);
+        Email.AdminRecipients.Returns(Administrators);
         _protection = new ScriptedProtection(_vault, () =>
         {
             Asked.Add(ProtectionCheck);
@@ -314,9 +315,15 @@ internal sealed class RecheckBeforeWriteHarness : IDisposable
     public List<ModuleNoticeState> AdminNoticeStates() =>
         Email.ReceivedCalls().Where(IsStatedNotice).Select(call => (ModuleNoticeState)call.GetArguments()[4]!).ToList();
 
-    // A notice of a stated outcome: the module-notice overload that takes a ModuleNoticeState.
-    private static bool IsStatedNotice(NSubstitute.Core.ICall call) =>
-        call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync) && call.GetArguments() is [_, _, _, _, ModuleNoticeState, ..];
+    /// <summary>The administrators' addresses the harness's mail service reports (<see cref="EmailService.AdminRecipients"/>).</summary>
+    public static readonly IReadOnlyList<string> Administrators = ["administrators@contoso.test"];
+
+    // A notice of a stated outcome sent to the administrators: the module-notice overload that takes a ModuleNoticeState,
+    // addressed to exactly the configured administrator recipients. One sent to no one, or to anyone else, is not one.
+    private bool IsStatedNotice(NSubstitute.Core.ICall call) =>
+        call.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync)
+        && call.GetArguments() is [string recipients, _, _, _, ModuleNoticeState, ..]
+        && EmailService.SplitAddresses(recipients).SequenceEqual(Email.AdminRecipients, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The status row of a rendered administrator notification, as <see cref="AdminMails"/> gives it.</summary>
     public static string StatusRow(string status) => $"<tr><td>Status</td><td>{status}</td></tr>";

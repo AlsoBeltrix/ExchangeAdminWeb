@@ -339,13 +339,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     internal static string BuildOnPremRoomListNotWrittenMessage(string roomListName, bool confirmedAfterWrite)
         => confirmedAfterWrite
             ? $"In on-prem room list '{roomListName}', confirmed by reading its group back after this row's add was refused or reported an error: not recorded as written by this row."
-            : $"Already in on-prem room list '{roomListName}': nothing was written.";
+            : $"Already in on-prem room list '{roomListName}': no membership change was needed.";
 
     // aud-a2q. The cloud add's message when its membership read found the room already on the list and nothing was
     // written: the on-prem no-op's message above, for a cloud list. That no-op said "Added to room list". Pure + static
     // for unit testing.
     internal static string BuildRoomListAlreadyInMessage(string roomListName)
-        => $"Already in room list '{roomListName}': nothing was written.";
+        => $"Already in room list '{roomListName}': no membership change was needed.";
 
     // Step result for "Remove existing permissions": any captured error makes the
     // step fail so the failedSteps aggregation surfaces it. A CEO conversion must
@@ -764,6 +764,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             try
             {
                 Invoke(ps, tracker);
+                result.ConfirmedWrite = true;
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true });
             }
             catch (Exception ex)
@@ -776,6 +777,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 var readBack = PlaceReadBack(ps, tracker, room.Identity, building, capacity, floor, floorLabel, displayDevice, videoDevice);
                 if (readBack is null)
                 {
+                    result.InPlaceAfterLostReply.Add("Building/Capacity/Floor (Set-Place)");
                     result.Steps.Add(new RoomOperationStep { Stage = "Set-Place", Success = true, Error = $"Set-Place was sent, and {lost.NotKnownBecause} Read back, the room's place shows the values sent." });
                 }
                 else
@@ -839,6 +841,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // failing cannot hide it, and only from the write itself, so a row that wrote nothing in
         // Active Directory cannot claim it did.
         result.WrittenDirectoryObject = adWritten;
+        if (adWritten is not null)
+            result.ConfirmedWrite = true;
         // aud-a2q. And why, if Set-ADUser reported an error and the values read back in place, no
         // object is named for them: the audit records this in that place, and the step below shows it.
         result.DirectoryAttributesConfirmed = adConfirmed;
@@ -930,6 +934,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     CalendarPermissionService.Carry(zoneTracker, tracker);
                 }
                 zoneSet = true;
+                if (zoneReadBackShown is null)
+                    result.ConfirmedWrite = true;
+                else
+                    result.InPlaceAfterLostReply.Add("the time zone");
 
                 ps.AddCommand("Set-MailboxCalendarConfiguration")
                   .AddParameter("Identity", room.Identity)
@@ -960,6 +968,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     CalendarPermissionService.Carry(hoursTracker, tracker);
                 }
+                result.ConfirmedWrite = true;
                 result.Steps.Add(new RoomOperationStep { Stage = "Set-Timezone/WorkDays", Success = true, Error = zoneReadBackShown });
             }, beforeFirstCommand: recheck);
 
@@ -1010,11 +1019,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // metadata only). A room with no building is not added to any list. The list is the one
         // resolved and proven before the writes (aud-a2f), not looked up again.
         (string Sentence, List<string> Kinds)? listInPlace = null;
+        // The membership the list's read showed after an add that got no answer or an error, as its step says it.
+        string? listAfterLostReply = null;
         if (roomList is not null)
         {
             var listResult = await AddToRoomListAsync(room, roomInfo.Email, roomEmail, roomList, directory, recheck);
             if (listResult.AlreadyInPlace is { } listSaid)
                 listInPlace = (listSaid, listResult.AlreadyInPlaceKinds);
+            if (listResult.ConfirmedWrite)
+                result.ConfirmedWrite = true;
+            result.InPlaceAfterLostReply.AddRange(listResult.InPlaceAfterLostReply);
+            if (listResult is { Success: true, InPlaceAfterLostReply.Count: > 0 })
+                listAfterLostReply = listResult.Message;
             result.WrittenDirectoryObject ??= listResult.WrittenDirectoryObject; // the on-prem add's (aud-a2g)
             // aud-a2n. Why, if the list add confirmed a membership it is not known to have written, no
             // object is named for it: the audit records this in its place.
@@ -1088,6 +1104,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.AlreadyInPlaceKinds.AddRange(inPlace.Kinds);
             result.Message += $" {inPlace.Sentence}";
         }
+        if (listAfterLostReply is not null)
+            result.Message += $" {listAfterLostReply}";
         return result;
     }
 
@@ -1257,6 +1275,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // happened: the no-op said "Added to room list" as the add did - the claim aud-a2p took out of the on-prem
         // fallback's messages.
         var alreadyInList = false;
+        // The room was first seen on the list by the read after this row's add got no answer, or an error that does not
+        // say the room was there already: on the list, and who put it there is not known.
+        var inListAfterSend = false;
         // A list Exchange reported as synchronized from on-premises - the one whose on-prem add the preflight proved
         // before anything was written - is not asked to take the add in Exchange Online, which refuses a membership
         // write on a synced group: the membership is written on-premises. The add of such a list never rests on that
@@ -1318,6 +1339,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 {
                     CalendarPermissionService.Carry(createTracker, tracker);
                 }
+                result.ConfirmedWrite = true;
                 result.Steps.Add(new RoomOperationStep { Stage = $"Create room list '{roomListName}'", Success = true });
                 listGuid = created.Count == 1 ? ReadListGuid(created[0]) : null;
                 result.CreatedRoomListIdentity = listGuid;
@@ -1362,6 +1384,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 try
                 {
                     Invoke(ps, addTracker);
+                    result.ConfirmedWrite = true;
                     result.Steps.Add(new RoomOperationStep { Stage = $"Add to '{roomListName}'", Success = true });
                 }
                 catch (Exception addFailure)
@@ -1399,6 +1422,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     // that a refusal naming them is Exchange's answer; one naming anything else stays not known.
                     var answered = IsAnsweredError(addFailure, ["Add-DistributionGroupMember"],
                         [.. addTracker.Sent, .. new[] { roomPrimary, room.PrimarySmtpAddress, roomListName, list.PrimarySmtpAddress, list.Guid, listGuid }.OfType<string>()]);
+                    inListAfterSend = ReadFailure(addFailure, addTracker) == FailureReading.AnswerLost || !(answered && RefusedAsAlreadyThere(addFailure));
                     result.Steps.Add(new RoomOperationStep
                     {
                         Stage = $"Already in '{roomListName}'",
@@ -1494,6 +1518,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             {
                 result.Success = true;
                 result.WrittenDirectoryObject = adWritten; // null when it was already a member
+                result.ConfirmedWrite = adWritten is not null;
                 // Confirmed only by the read-back, after the write was refused or erred: no object written,
                 // and the detail, with the write's error, on the step and the row.
                 result.DirectoryMembershipConfirmed = adConfirmed;
@@ -1509,6 +1534,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 result.Message = adWritten is not null
                     ? BuildRoomListAddedMessage(roomListName, viaOnPrem: true)
                     : BuildOnPremRoomListNotWrittenMessage(roomListName, confirmedAfterWrite: adConfirmed is not null);
+                // A membership the group held before the add was sent - the cloud copy behind it - is already in place,
+                // and is recorded as that, as the cloud list's is.
+                if (alreadyMember)
+                {
+                    result.AlreadyInPlace = result.Message;
+                    result.AlreadyInPlaceKinds.Add(RoomListMembershipInPlace);
+                }
                 return result;
             }
 
@@ -1534,19 +1566,27 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         result.Success = true;
         // The caller shows a failure's message and replaces a success's, so neither is shown today; each is true if one
         // ever is.
-        result.Message = alreadyInList
-            ? BuildRoomListAlreadyInMessage(roomListName)
-            : BuildRoomListAddedMessage(roomListName, viaOnPrem: false);
-        // A room on the list that this row did not add - there before it, or found there after an add whose outcome is not
-        // known - is said as that, in the step's own words where it has them.
-        if (alreadyInList)
+        var inListSaid = result.Steps.LastOrDefault(s => s.Stage == $"Already in '{roomListName}'")?.Error;
+        result.Message = inListAfterSend && inListSaid is not null
+            ? inListSaid
+            : alreadyInList
+                ? BuildRoomListAlreadyInMessage(roomListName)
+                : BuildRoomListAddedMessage(roomListName, viaOnPrem: false);
+        // A room on the list that this row did not add is said as that, in the step's own words where it has them: there
+        // before the add, or answered by Exchange as there already, it is already in place; first seen by the read after
+        // an add that got no answer or another error, it is in place and who put it there is not known.
+        if (inListAfterSend)
+            result.InPlaceAfterLostReply.Add(RoomListMembershipOf(roomListName));
+        else if (alreadyInList)
         {
-            result.AlreadyInPlace = result.Steps.LastOrDefault(s => s.Stage == $"Already in '{roomListName}'")?.Error
-                ?? BuildRoomListAlreadyInMessage(roomListName);
+            result.AlreadyInPlace = inListSaid ?? BuildRoomListAlreadyInMessage(roomListName);
             result.AlreadyInPlaceKinds.Add(RoomListMembershipInPlace);
         }
         return result;
     }
+
+    // A room's membership of a room list, as a result lists it.
+    private static string RoomListMembershipOf(string roomListName) => $"the room's membership of room list '{roomListName}'";
 
     // A room-list step the operator's permission refused at its ask: it and every step after it were not sent, and the
     // result carries the refusal for the row to say.
@@ -2092,7 +2132,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 else if (tipPlan is { Action: RoomMailTipAction.Leave })
                     tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place: {MailTipNotRecognised}.";
                 else if (tipPlan is { Action: RoomMailTipAction.NotRead })
+                {
+                    // A mail tip Exchange Online did not report is not cleared: nothing is sent for it, and that is
+                    // recorded now, whatever the apply comes to after it.
                     result.Steps.Add(new RoomOperationStep { Stage = MailTipStage, Success = false, Error = MailTipNotReported("Exchange Online") });
+                    sent.NotSent(MailTipInExchangeOnline);
+                }
 
                 if (clearsMailTip)
                 {
@@ -2130,7 +2175,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             // Step 6: Calendar folder permissions
             sent.Begin(CalendarPermissions);
             _operationTrace?.Step("SetCalendarPermissions", backend: "EXO", command: "Set-MailboxFolderPermission", target: calFolderPath);
-            var (permissionsSet, permissionsTotal, unansweredPermission, permissionsAlready, withheldPermission, permissionsRefused) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
+            var (permissionsSet, permissionsTotal, unansweredPermission, permissionsAlready, permissionsAfterLost, withheldPermission, permissionsRefused) = SetCalendarPermissionsForType(ps, tracker, calFolderPath, roomType, site,
                 arbiterEmail, arbiterEchoedAs, result, recheck, sent);
 
             // Step 7: ExecConfCoordinators for all non-CEO rooms
@@ -2142,6 +2187,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     var coordinators = SetCalendarPermission(ps, tracker, calFolderPath, ExecCoordinatorsGroup, "Editor", result, recheck: recheck, ledger: sent);
                     if (coordinators.AlreadyInPlace is { } inPlace)
                         permissionsAlready.Add(inPlace);
+                    else if (coordinators.AfterLostReply)
+                        permissionsAfterLost.Add(PermissionOf(ExecCoordinatorsGroup));
                     else if (coordinators.Answer == WriteAnswer.Taken)
                         permissionsSet++;
                     else if (coordinators.Answer == WriteAnswer.Refused)
@@ -2156,12 +2203,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             {
                 // The operator's permission refused a calendar permission at its ask: the ones written before it stand
                 // and are said, and it and every one after it were not attempted.
-                var notAttempted = permissionsTotal - permissionsSet - permissionsAlready.Count - permissionsRefused;
+                var notAttempted = permissionsTotal - permissionsSet - permissionsAlready.Count - permissionsAfterLost.Count - permissionsRefused;
                 sent.Settle(CalendarPermissions,
                     permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
                     permissionsRefused > 0 ? $"{permissionsRefused} of the {permissionsTotal} calendar permissions" : null,
-                    withheld: permissionsSet > 0 || permissionsAlready.Count > 0 || permissionsRefused > 0 ? $"the other {notAttempted} calendar permission(s)" : CalendarPermissions,
-                    alreadyInPlace: permissionsAlready);
+                    withheld: permissionsSet > 0 || permissionsAlready.Count > 0 || permissionsAfterLost.Count > 0 || permissionsRefused > 0 ? $"the other {notAttempted} calendar permission(s)" : CalendarPermissions,
+                    alreadyInPlace: permissionsAlready, afterLostReply: permissionsAfterLost);
                 stopped = (CalendarPermissions, permissionWithheld, false);
                 return;
             }
@@ -2171,20 +2218,20 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             {
                 // A permission sent and not answered: the session is not asked for the ones after it. Those Exchange
                 // Online refused before it and those never sent are said apart.
-                var notSent = permissionsTotal - permissionsSet - permissionsAlready.Count - permissionsRefused - 1;
+                var notSent = permissionsTotal - permissionsSet - permissionsAlready.Count - permissionsAfterLost.Count - permissionsRefused - 1;
                 sent.Settle(CalendarPermissions,
                     permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
                     permissionsRefused > 0 ? $"{permissionsRefused} of the {permissionsTotal} calendar permissions" : null,
-                    $"the calendar permission of {notAnswered.User}", permissionsAlready,
-                    notAttempted: notSent > 0 ? $"the other {notSent} calendar permission(s)" : null);
+                    PermissionOf(notAnswered.User), permissionsAlready,
+                    notAttempted: notSent > 0 ? $"the other {notSent} calendar permission(s)" : null, afterLostReply: permissionsAfterLost);
                 stopped = (CalendarPermissions, notAnswered.Error, true);
                 return;
             }
-            var permissionsFailed = permissionsTotal - permissionsSet - permissionsAlready.Count;
+            var permissionsFailed = permissionsTotal - permissionsSet - permissionsAlready.Count - permissionsAfterLost.Count;
             sent.Settle(CalendarPermissions,
                 permissionsSet == permissionsTotal ? CalendarPermissions : permissionsSet > 0 ? $"{permissionsSet} of the {permissionsTotal} calendar permissions" : null,
-                permissionsFailed == 0 ? null : permissionsSet > 0 || permissionsAlready.Count > 0 ? $"the other {permissionsFailed} calendar permission(s)" : CalendarPermissions,
-                alreadyInPlace: permissionsAlready);
+                permissionsFailed == 0 ? null : permissionsSet > 0 || permissionsAlready.Count > 0 || permissionsAfterLost.Count > 0 ? $"the other {permissionsFailed} calendar permission(s)" : CalendarPermissions,
+                alreadyInPlace: permissionsAlready, afterLostReply: permissionsAfterLost);
 
             // Step 8: Timezone + WorkDays
             if (!string.IsNullOrWhiteSpace(timezone))
@@ -2258,8 +2305,6 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             _logger.LogWarning("Room Type apply for {Room} stopped at {Step}: {Error} (outcome not known: {Unknown})", roomEmail, stoppedAt, error,
                 sent.Unknown.Count > 0 ? WriteLedger.Listed(sent.Unknown) : "nothing");
 
-            // Stopped before Exchange Online took anything, and nothing sent is unanswered: a failure, in the error's own
-            // words - with what Exchange Online answered is already in place, when anything is.
             // Refused at the first write's ask, no write command having been sent: the refusal it is.
             if (withheldBy is not null && !sent.AnyIssued)
             {
@@ -2278,18 +2323,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     result.Tally.NotAttempted.Add(MailTipOnPremises);
                 result.Tally.NotAttempted.Add(RoomTypeOnPremises);
             }
-            if (withheldBy is null && sent.Written.Count == 0 && sent.Unknown.Count == 0)
-            {
-                result.Message = sent.AlreadyInPlaceSaid is { } alreadyThere
-                    ? $"{failure} {alreadyThere}{onPremises}"
-                    : synced ? $"{failure}{onPremises}" : error;
-                return result;
-            }
-
-            // Stopped after Exchange Online took earlier writes, or at a write that was sent and not answered: the result
-            // says what was written before the stop, what was sent with its outcome not known, and what was not written.
+            // Whatever it stopped at - a refusal of its very first write included - the result says what was written
+            // before the stop, what was sent with its outcome not known, what was not written and what was not attempted.
             // Partial for what is known written; filed Undetermined, never Failed, when an outcome is not known.
-            result.Partial = sent.Written.Count > 0;
+            result.Partial = sent.AnyInPlaceBySending;
             result.Undetermined = sent.Unknown.Count > 0;
             result.RecheckRefusal = withheldBy;
             // What Exchange Online refused is not written; what was never sent - the write the operator's permission
@@ -2301,6 +2338,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             result.Steps.Add(new RoomOperationStep { Stage = $"Stopped at {stoppedAt}", Success = false, NotConfirmed = stopped?.Unanswered == true, Error = stopError });
             result.Message = $"{(result.Partial ? "Partial: the" : "The")} Exchange Online changes stopped at {stoppedAt}: {failure}"
                 + (sent.Written.Count > 0 ? $" Written before that: {WriteLedger.Listed(sent.Written)}." : "")
+                + (sent.InPlaceAfterLostReplySaid is { } inPlaceAfterLost ? $" {inPlaceAfterLost}" : "")
                 + (sent.AlreadyInPlaceSaid is { } inPlaceAlready ? $" {inPlaceAlready}" : "")
                 + (sent.Unknown.Count > 0 ? $" Outcome not known: {WriteLedger.Listed(sent.Unknown)}." : "")
                 + notWritten
@@ -2318,13 +2356,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var exchangeOnline = failedSteps.Count > 0
             ? $"Partially configured as {typeName}. {failedSteps.Count} step(s) failed: {string.Join("; ", failedSteps.Select(s => s.Stage))}. "
                 + $"Written in Exchange Online: {WriteLedger.Listed(sent.Written)}."
+                + (sent.InPlaceAfterLostReplySaid is { } afterLost ? $" {afterLost}" : "")
             : null;
 
         result.Tally = sent.Tally(stoppedAtUnknown: false);
         sent.CarryAlreadyInPlace(result);
-        // A mail tip Exchange Online did not report was not cleared: nothing was sent for it.
-        if (!synced && tipPlan is { Action: RoomMailTipAction.NotRead })
-            result.Tally.NotAttempted.Add(MailTipInExchangeOnline);
 
         if (!synced)
         {
@@ -2387,7 +2423,13 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 RoomTypeOnPremState.Unknown => RoomMailTipOutcome.NotKnown,
                 _ => RoomMailTipOutcome.NotMade,
             };
-            result.Steps.Add(new RoomOperationStep { Stage = MailTipOnPremStage(cmdlet), Success = tipWrite.Error is null, Error = tipWrite.Error ?? tipWrite.Confirmed });
+            result.Steps.Add(new RoomOperationStep
+            {
+                Stage = MailTipOnPremStage(cmdlet),
+                Success = tipWrite.Error is null,
+                NotConfirmed = tip.State == RoomTypeOnPremState.Unknown,
+                Error = tipWrite.Error ?? tipWrite.Confirmed,
+            });
             var clearing = mailTip is null;
             // The text this write takes away, when the room held one the type's is not: named with what became of it.
             var previous = tipPlan is { Changes: true } ? SaidTip(tipPlan.Previous) : null;
@@ -2469,8 +2511,8 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var tipHolds = tip is null || InPlace(tip) || (tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null);
         var onPremisesInPlace = tipHolds && InPlace(tag);
         if (tip is not null && !(tip.State == RoomTypeOnPremState.NotManaged && MailTipText(mailTip) is null))
-            result.Tally.Add(MailTipOnPremises, tip.State);
-        result.Tally.Add(RoomTypeOnPremises, tag.State);
+            result.Tally.Add(MailTipOnPremises, tip);
+        result.Tally.Add(RoomTypeOnPremises, tag);
         result.Success = exchangeOnline is null && onPremisesInPlace;
         result.Partial = !result.Success;
         result.Undetermined = tip?.State == RoomTypeOnPremState.Unknown || tag.State == RoomTypeOnPremState.Unknown;
@@ -2528,6 +2570,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// </summary>
     internal const string AlreadyInPlaceLead = "Exchange answered that it is already in place:";
 
+    /// <summary>
+    /// How a result opens the list of what was sent, got no answer or an error, and was then read back in place - apart
+    /// from what this apply's own answer wrote and from what was already in place.
+    /// </summary>
+    internal const string InPlaceAfterLostReplyLead = "Read back in place after a lost reply or an error, not known to be written by this apply:";
+
     // The closed list of what an apply can find already in place (RoomOperationResult.AlreadyInPlaceKinds).
     public const string CalendarPermissionInPlace = "CalendarPermission";
     public const string PermissionRemovalInPlace = "PermissionRemoval";
@@ -2573,6 +2621,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         /// <summary>What is already in place, as a result says it; null when nothing is.</summary>
         public string? AlreadyInPlaceSaid => AlreadyInPlace.Count == 0 ? null : $"{AlreadyInPlaceLead} {Listed(AlreadyInPlace)}.";
 
+        /// <summary>
+        /// What was sent, got no answer or an error that does not say it was already so, and was then read back in place:
+        /// in place, and who made it so is not known. Neither written by this apply's own answer nor already in place.
+        /// </summary>
+        public List<string> InPlaceAfterLostReply { get; } = [];
+
+        /// <summary>What was read back in place after a lost reply, as a result says it; null when nothing was.</summary>
+        public string? InPlaceAfterLostReplySaid => InPlaceAfterLostReply.Count == 0 ? null : $"{InPlaceAfterLostReplyLead} {Listed(InPlaceAfterLostReply)}.";
+
+        /// <summary>Whether anything is in place by this apply's sending: written by its own answer, or read back after a lost reply.</summary>
+        public bool AnyInPlaceBySending => Written.Count > 0 || InPlaceAfterLostReply.Count > 0;
+
         /// <summary>The write under way, when one is.</summary>
         public string? UnderWay { get; private set; }
 
@@ -2589,9 +2649,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         public void Begin(string what) => UnderWay = what;
 
         public void Settle(string what, string? written, string? notWritten, string? unknown = null, IEnumerable<string>? alreadyInPlace = null,
-            string? withheld = null, string? notAttempted = null)
+            string? withheld = null, string? notAttempted = null, IEnumerable<string>? afterLostReply = null)
         {
             _pending.Remove(what);
+            if (afterLostReply is not null)
+                InPlaceAfterLostReply.AddRange(afterLostReply);
             if (notAttempted is not null)
                 _skipped.Add(notAttempted);
             if (written is not null)
@@ -2622,6 +2684,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         public void Wrote(string what) => Settle(what, what, null);
 
+        /// <summary>Something the apply set out to do and sends nothing for: not attempted, recorded when that is known.</summary>
+        public void NotSent(string what) => _skipped.Add(what);
+
         /// <summary>What is already in place, as the result says it and by kind, onto <paramref name="result"/>.</summary>
         public void CarryAlreadyInPlace(RoomOperationResult result)
         {
@@ -2635,6 +2700,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             var tally = new RoomWriteTally { StoppedAtUnknown = stoppedAtUnknown };
             tally.Written.AddRange(Written);
             tally.AlreadyInPlace.AddRange(AlreadyInPlace);
+            tally.InPlaceAfterLostReply.AddRange(InPlaceAfterLostReply);
             tally.NotConfirmed.AddRange(Unknown);
             tally.FailedOrRefused.AddRange(_refused);
             tally.NotAttempted.AddRange(NotAttempted);
@@ -3553,7 +3619,11 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// Set for a permission that is in place without this apply having written it - Exchange Online refused the Add, and
     /// the read after it shows the rights asked for: the permission as a result lists it, with Exchange Online's words.
     /// </param>
-    private readonly record struct PermissionAnswer(WriteAnswer Answer, string? Error, string? AlreadyInPlace = null);
+    /// <param name="AfterLostReply">
+    /// True for a permission whose command was sent and not answered, and that the read after it shows in place: done, and
+    /// not known to be written by this apply.
+    /// </param>
+    private readonly record struct PermissionAnswer(WriteAnswer Answer, string? Error, string? AlreadyInPlace = null, bool AfterLostReply = false);
 
     /// <summary>
     /// A type's calendar permissions as they went: how many this apply set, how many the type has, the one whose
@@ -3561,8 +3631,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// </summary>
     /// <param name="Withheld">Why the permission the operator's permission refused at its ask was not attempted, when one was.</param>
     /// <param name="Refused">How many were sent and refused before the run ended.</param>
+    /// <param name="AfterLostReply">Those sent, not answered, and read back in place, as a result lists them; not counted in <paramref name="Set"/>.</param>
     private readonly record struct PermissionRun(int Set, int Total, (string User, string Error)? Unanswered, List<string> AlreadyInPlace,
-        string? Withheld = null, int Refused = 0);
+        List<string> AfterLostReply, string? Withheld = null, int Refused = 0);
+
+    // A calendar permission as a result lists it.
+    private static string PermissionOf(string user) => $"the calendar permission of {user}";
 
     // The type's calendar permissions, each set in turn, stopping at a permission whose outcome is not known, or that the
     // operator's permission refused at its ask: the session is not asked for the ones after it. The arbiter group's
@@ -3577,22 +3651,25 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         var set = 0;
         var refused = 0;
         var alreadyInPlace = new List<string>();
+        var afterLostReply = new List<string>();
         foreach (var (user, accessRights) in permissions)
         {
             var permission = SetCalendarPermission(ps, tracker, calFolderPath, user, accessRights, result,
                 string.Equals(user, arbiterEmail, StringComparison.OrdinalIgnoreCase) ? arbiterEchoedAs : null, recheck, ledger);
             if (permission.AlreadyInPlace is { } inPlace)
                 alreadyInPlace.Add(inPlace);
+            else if (permission.AfterLostReply)
+                afterLostReply.Add(PermissionOf(user));
             else if (permission.Answer == WriteAnswer.Taken)
                 set++;
             else if (permission.Answer == WriteAnswer.Refused)
                 refused++;
             if (permission.Answer == WriteAnswer.Unanswered)
-                return new PermissionRun(set, permissions.Count, (user, permission.Error!), alreadyInPlace, Refused: refused);
+                return new PermissionRun(set, permissions.Count, (user, permission.Error!), alreadyInPlace, afterLostReply, Refused: refused);
             if (permission.Answer == WriteAnswer.Withheld)
-                return new PermissionRun(set, permissions.Count, null, alreadyInPlace, permission.Error, refused);
+                return new PermissionRun(set, permissions.Count, null, alreadyInPlace, afterLostReply, permission.Error, refused);
         }
-        return new PermissionRun(set, permissions.Count, null, alreadyInPlace, Refused: refused);
+        return new PermissionRun(set, permissions.Count, null, alreadyInPlace, afterLostReply, Refused: refused);
     }
 
     // One calendar permission: its step, and what became of it, said by the command that decided it. Set first, as
@@ -3653,7 +3730,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     NotConfirmed = true,
                     Error = $"Whether the permission was {asked} is not known: {sent.NotKnownBecause} {read}{after}",
                 });
-            return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null) : new PermissionAnswer(WriteAnswer.Unanswered, sent.StoppedOn);
+            return inPlace ? new PermissionAnswer(WriteAnswer.Taken, null, AfterLostReply: true) : new PermissionAnswer(WriteAnswer.Unanswered, sent.StoppedOn);
         }
 
         if (!set.Named)
@@ -5435,14 +5512,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     }
 
     /// <summary>
-    /// The <c>extra</c> key, on every audit row of a Room Finder or Room Type apply, saying whether the apply wrote at
-    /// least one change and did not complete: a JSON boolean, false on a success, a refusal and an apply that wrote nothing.
+    /// The <c>extra</c> key, on every audit row of a Room Finder or Room Type apply, saying whether the apply did not
+    /// complete and at least one of its writes was answered as done by its own command: a JSON boolean, false on a
+    /// success, a refusal, an apply that wrote nothing, and one whose only writes in place were read back after a lost
+    /// reply or an error.
     /// </summary>
     public const string PartiallyWrittenAuditKey = "partiallyWritten";
 
     /// <summary>
     /// The <c>extra</c> key, on every audit row of a Room Finder or Room Type apply, listing what the apply found already
-    /// in place rather than wrote: a JSON array drawn from <see cref="CalendarPermissionInPlace"/>,
+    /// in place before it sent anything for it, or was answered as already so - never what a read showed after a lost
+    /// reply: a JSON array drawn from <see cref="CalendarPermissionInPlace"/>,
     /// <see cref="PermissionRemovalInPlace"/> and <see cref="RoomListMembershipInPlace"/>, empty when nothing was.
     /// </summary>
     public const string AlreadyInPlaceAuditKey = "alreadyInPlace";
@@ -5455,7 +5535,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     public static Dictionary<string, object?> WithApplyFacts(Dictionary<string, object?>? extra, RoomOperationResult? applied)
     {
         extra ??= new Dictionary<string, object?>();
-        extra[PartiallyWrittenAuditKey] = applied is { Success: false, Partial: true };
+        extra[PartiallyWrittenAuditKey] = applied is { Success: false, KnownWritten: true };
         extra[AlreadyInPlaceAuditKey] = applied?.AlreadyInPlaceKinds.ToArray() ?? [];
         return extra;
     }
@@ -5698,14 +5778,21 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     /// </summary>
     public static Dictionary<string, string> WithTallyRows(Dictionary<string, string> details, RoomOperationResult? result)
     {
-        // A success that rests in part on what was already in place says so on its own row.
+        // A success that rests in part on what was already in place, or on what was read back in place after a lost reply,
+        // says so on its own row; so does a Room Finder apply that did not complete.
         if (result is { Success: true, AlreadyInPlace: { } inPlace })
             details[AlreadyInPlaceNotificationRow] = inPlace;
+        // The on-premises writes confirmed in place after an error have rows of their own (NotificationDetails), so a
+        // success does not list them twice.
+        var afterLostReply = result?.InPlaceAfterLostReplyItems.Where(what => what is not (MailTipOnPremises or RoomTypeOnPremises)).ToList() ?? [];
+        if (result is { Tally: null } or { Success: true } && afterLostReply.Count > 0)
+            details[InPlaceAfterLostReplyNotificationRow] = WriteLedger.Listed(afterLostReply);
         if (result is not { Success: false, Tally: { } tally })
             return details;
         static string Said(List<string> what) => what.Count == 0 ? "nothing" : WriteLedger.Listed(what);
         details[WrittenNotificationRow] = Said(tally.Written);
         details[AlreadyInPlaceNotificationRow] = Said(tally.AlreadyInPlace);
+        details[InPlaceAfterLostReplyNotificationRow] = Said(tally.InPlaceAfterLostReply);
         details[NotConfirmedNotificationRow] = Said(tally.NotConfirmed);
         details[FailedOrRefusedNotificationRow] = Said(tally.FailedOrRefused);
         details[NotAttemptedNotificationRow] = Said(tally.NotAttempted);
@@ -5714,6 +5801,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
     public const string WrittenNotificationRow = "Written";
     public const string AlreadyInPlaceNotificationRow = "Already in place";
+    public const string InPlaceAfterLostReplyNotificationRow = "In place after a lost reply or error";
     public const string NotConfirmedNotificationRow = "Not confirmed";
     public const string FailedOrRefusedNotificationRow = "Failed or refused";
     public const string NotAttemptedNotificationRow = "Not attempted";

@@ -1487,11 +1487,14 @@ Room mailbox metadata configuration and booking policy management.
     "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
     re-running." In a CSV job the row is labelled UNKNOWN and counted partial. *The administrators' mail* of an apply or
     a job says SUCCESS when everything was done; FAILED when nothing was written and something failed or was refused;
-    NOT CONFIRMED when the only parts not done are writes whose outcome is not known; PARTIAL when something was written
+    NOT CONFIRMED when the only parts not done are writes whose outcome is not known (for a Room Type apply, the steps a
+    stop at an unanswered write left unsent count as not attempted, so it is NOT CONFIRMED only when that write was the
+    one thing not done); PARTIAL when something was written
     and something failed, was refused or was not attempted; PARTIAL - NOT CONFIRMED when, beside that, a write's outcome
     is not known; and FAILED - NOT CONFIRMED when nothing was written, something failed and a write's outcome is not
-    known. A Room Type apply's mail that is not a success lists, on rows of their own, what was written, already in
-    place, not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
+    known. A Room Type apply's mail that is not a success lists, on rows of their own, what its own commands were
+    answered as having written, what was already in place, what was read back in place after a lost reply or an error,
+    what is not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
     in part, not confirmed, failed or refused, not attempted). Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
     present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
@@ -1577,7 +1580,9 @@ Room mailbox metadata configuration and booking policy management.
     <step>: <error> Written before that: ... Not written: ... Not attempted: ...". "Not written" is what Exchange
     Online refused; "Not attempted" is what was never sent - the rest of the step it stopped in (the calendar
     permissions after it, say) and every step after - and the step it stopped at names them too. One that stops before
-    anything was taken is Failed.
+    anything was taken is Failed, and says the same, without "Partial": "The Exchange Online changes stopped at the
+    booking policy: <error> Not written: the booking policy. Not attempted: ..." - in the banner, the job's row and the
+    audit row's error, as in the mail's rows.
   - *An Exchange Online write that was sent and whose failure is not Exchange Online's answer* - the request timed out,
     failed in transit or was cancelled, or the failure shows neither an answer nor a failed transport, read by the
     app's one rule for it (see "What makes a result `Undetermined`") - is listed apart, "Outcome not known: ...", never
@@ -1643,20 +1648,44 @@ Room mailbox metadata configuration and booking policy management.
     The on-premises tag is written last, and only when every Exchange Online step succeeded, so it never names a
     configuration that is not in place; otherwise the result says the tag was not written and why, and the apply is
     re-run. A mail tip that could not be written on-premises does not hold the tag back, and the mail tip is not held
-    back by a failed Exchange Online step.
+    back by a failed Exchange Online step. An on-premises write that was never sent - the write session could not
+    connect, or the last check of the room's AD object withheld `Set-ADUser` - is listed in the mail as not attempted,
+    with its reason ("the mail tip on-premises (not sent: <reason>)"), never as failed or refused.
   - *In a bulk job.* A job keeps three counts - succeeded, partial, failed. A row with an outcome that is not
     known, on either side, is counted with the partial rows, is labelled UNKNOWN, and its message opens "Outcome unknown (counted as
     partial)."; the job's summary and its completion notice say how many of the partial rows are such rows, both
     counted from the job's recorded rows - so the notice of a job interrupted by a restart says it too. A row whose
     mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
+    Where its status does not say it, a row's message then states what its room came to - "In this room: written;
+    failed, refused or not attempted; not confirmed; already in place; in place after a lost reply or error." (those
+    that apply) - and the completion notice adds those up from the recorded rows: a room part-written with an unknown
+    outcome is mailed PARTIAL - NOT CONFIRMED as on the page, its notice says what the rooms not confirmed hold besides,
+    and rooms that found something already in place (or read back in place after a lost reply or an error) are
+    counted on rows of their own, a successful room too. Each room is still counted once in the job's totals. A row
+    stored by an earlier build, which states nothing, is read by its status: a success as written, a partial row as
+    written in part, one labelled UNKNOWN as not confirmed only, a failed row as not done. Rows that cannot be read,
+    or that do not add up to the job's own counts, are not used: the notice says its breakdown "could not be read" and
+    takes its state from the job's counts alone - rooms that succeeded were written, failed rooms and rooms never
+    reached were not done, and a partial room proves neither, so it makes the state NOT CONFIRMED. A job is queued
+    with the number of rooms submitted, so one cancelled before it starts counts every one of them as not attempted (a
+    job queued by an earlier build, without that number, is counted from its payload). A job interrupted after it
+    started - the host stopped, or a room's row could not be recorded - counts its first unrecorded room "not
+    confirmed (in progress when the job was interrupted)", since its writes may have been sent, and only the rooms
+    after it as not attempted; a job cancelled between rooms counts every unrecorded room as not attempted. A job
+    that could not start (its stored rooms could not be read) processed no room and is mailed FAILED with its reason.
   - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
     and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
-    `true` when the apply wrote at least one change and did not complete - its `result` stays `Failed`, or
-    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise;
-    and `alreadyInPlace`, a JSON array of what the apply found in place rather than wrote (`CalendarPermission`,
-    `PermissionRemoval`, `RoomListMembership`; empty when nothing). A success that rests on such a finding stays a
-    success: its message (which a job's row keeps) says it, and the administrators' mail carries it on an "Already in
-    place" row.
+    `true` when the apply did not complete and at least one of its writes was answered as done by its own command;
+    `false` otherwise - a value only read back in place after a lost reply or an error does not make it true, since
+    who set it is not known. And `alreadyInPlace`, a JSON array of what was in place before the apply sent anything for
+    it, or was answered by Exchange as already so (`CalendarPermission`, `PermissionRemoval`, `RoomListMembership`;
+    empty when nothing) - never what a read showed after a lost reply. On the apply's own row, `result` is the apply's:
+    `Failed`, or `Undetermined` beside an unknown outcome, when `partiallyWritten` is `true`. On an on-premises side row,
+    `partiallyWritten` describes the whole apply and `result` that side's own write, so a side written in full can
+    carry `result` = `Success` beside `partiallyWritten` = `true`. A success that rests on what was already in place,
+    or was read back in place after a lost reply or an error, stays a success: its steps say it, its message says what
+    was already in place, and the administrators' mail carries it on an "Already in place" or an "In place after a lost reply or
+    error" row - the mail of a Room Type apply that did not complete has both rows always, beside the others.
     Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was
@@ -1698,6 +1727,10 @@ Room mailbox metadata configuration and booking policy management.
   does not show the room leaves the failure as it was. The on-premises add reads the group's membership back after
   a refused or failing write in the
   same way ("Membership confirmed present after Active Directory refused the add as a value already there").
+  A room the list already held before the add - in Exchange Online, or on-premises where the Exchange Online copy is
+  behind - or that Exchange answered as already there is recorded as already in place (`alreadyInPlace` holds
+  `RoomListMembership`) and said as "Already in room list '<list>': no membership change was needed."; one first seen by
+  the read after an add that got no answer or another error is in place after a lost reply or error, not already in place.
 - **Group settings** (the arbiter, coordinator, admin, VP, CEO, exception and ADGT groups) are Exchange group addresses.
   **Verify** on the Module Configuration pane (docs/history/DirectoryObjectVerify-Plan.md A8, slice V4) looks each up through this
   module's Exchange session (`Get-Recipient`): one recipient that is a group is **verified**, Exchange's not-found is

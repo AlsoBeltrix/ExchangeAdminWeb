@@ -23,6 +23,13 @@ namespace ExchangeAdminWeb.Tests;
 public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 {
     private const string Typed = "boardroom";
+
+    // How an apply whose booking policy Exchange Online refused, before anything was written, opens: the stop, with the
+    // settled ledger - what was not written and what was not attempted.
+    private const string StoppedAtTheBookingPolicy = "The Exchange Online changes stopped at the booking policy: The calendar settings could not be saved."
+        + " Not written: the booking policy. Not attempted: the calendar permissions, the time zone, the working hours.";
+
+    private const string ReRun = " Re-run after fixing the cause.";
     private static readonly Guid Checked = Guid.Parse("0f0f0f0f-1111-4222-8333-444444444444");
     private static readonly Guid Other = Guid.Parse("0f0f0f0f-5555-4666-8777-888888888888");
     private const string CheckedObject = "5a5a5a5a-0000-4000-8000-000000000001";
@@ -339,7 +346,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         var notRead = $"The mail tip was not attempted, because the Exchange Online changes did not complete, and was not read on-premises: {NoMailTipValue}";
         Assert.Equal(
-            $"The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete. {notRead}",
+            $"{StoppedAtTheBookingPolicy} The room type was not written on-premises, because the Exchange Online changes did not complete. {notRead}{ReRun}",
             result.Message);
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notRead, null), result.OnPremMailTip);
     }
@@ -775,7 +782,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         Assert.False(result.Success);
         var notRead = $"The mail tip was not attempted, because the Exchange Online changes did not complete, and was not read on-premises: {NotAnAddress}";
         Assert.Equal(
-            $"The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete. {notRead}",
+            $"{StoppedAtTheBookingPolicy} The room type was not written on-premises, because the Exchange Online changes did not complete. {notRead}{ReRun}",
             result.Message);
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotRead, Sent: false, notRead, null), result.OnPremMailTip);
         Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotChecked, null, null, OnPremises: true), result.MailTip);
@@ -928,7 +935,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
         var notManaged = type == RoomType.Standard ? NotManaged() : NotManagedForATypeWithATip();
         Assert.False(result.Success);
         Assert.Equal(
-            $"The calendar settings could not be saved. The room type was not written on-premises, because the Exchange Online changes did not complete. {notManaged}",
+            $"{StoppedAtTheBookingPolicy} The room type was not written on-premises, because the Exchange Online changes did not complete. {notManaged}{ReRun}",
             result.Message);
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotManaged, Sent: false, notManaged, null), result.OnPremMailTip);
         var (tip, _) = SideRows(result, room);
@@ -1042,7 +1049,7 @@ public sealed class ConferenceRoomMailTipOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal(
-            "The calendar settings could not be saved. Neither the mail tip nor the room type was written on-premises, because the Exchange Online changes did not complete.",
+            $"{StoppedAtTheBookingPolicy} Neither the mail tip nor the room type was written on-premises, because the Exchange Online changes did not complete.{ReRun}",
             result.Message);
         Assert.Empty(_h.CallsTo(SetRemote));
         Assert.Empty(_h.CallsTo("Set-ADUser"));

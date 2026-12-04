@@ -795,8 +795,16 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
 
         Assert.False(result.Success);
         Assert.False(result.Partial);
-        Assert.Equal("The calendar settings could not be saved.", result.Message);
-        Assert.DoesNotContain(result.Steps, s => !s.Success);
+        // Nothing was written, so it is a failure; and the result, the banner, the job row and the audit error say what was
+        // not written and what was never sent, as the mail's rows do.
+        Assert.Equal("The Exchange Online changes stopped at the booking policy: The calendar settings could not be saved."
+            + " Not written: the booking policy. Not attempted: the room type tag, the calendar permissions, the time zone, the working hours."
+            + " Re-run after fixing the cause.", result.Message);
+        var stop = Assert.Single(result.Steps, s => !s.Success);
+        Assert.Equal("Stopped at the booking policy", stop.Stage);
+        Assert.False(stop.NotConfirmed);
+        Assert.False(result.KnownWritten);
+        Assert.Equal(["the booking policy"], result.Tally!.FailedOrRefused);
     }
 
     // ---- an Exchange Online write that was sent and not answered is told as outcome unknown, never as not written ----
@@ -1460,6 +1468,45 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // The steps after the permissions ran, and a synced room's tag was written.
         Assert.Single(_h.CallsTo("Set-MailboxCalendarConfiguration"));
         Assert.Equal(synced ? 1 : 0, _h.CallsTo("Set-ADUser").Count);
+        // Who set the permissions is not known: the tally and the mail list them apart from what this apply wrote, and
+        // never as already in place.
+        Assert.Equal(6, result.Tally!.InPlaceAfterLostReply.Count);
+        Assert.DoesNotContain(result.Tally.Written, w => w.Contains("calendar permission", StringComparison.Ordinal));
+        Assert.Empty(result.Tally.AlreadyInPlace);
+        Assert.Empty(result.AlreadyInPlaceKinds);
+        var rows = ConferenceRoomService.WithTallyRows(new Dictionary<string, string>(), result);
+        Assert.StartsWith("the calendar permission of ", rows[ConferenceRoomService.InPlaceAfterLostReplyNotificationRow], StringComparison.Ordinal);
+    }
+
+    // An on-premises write that reported an error and read back in place is in place, not known to be this apply's: it is
+    // listed apart, and is neither written nor already in place.
+    [Fact]
+    public void AnOnPremisesWriteConfirmedInPlaceAfterAnError_IsTalliedApart()
+    {
+        var tally = new RoomWriteTally();
+
+        tally.Add("the room type on-premises", new RoomTypeOnPremOutcome(RoomTypeOnPremState.ConfirmedInPlace, Sent: true, "read back in place", "guid"));
+
+        Assert.Equal(["the room type on-premises"], tally.InPlaceAfterLostReply);
+        Assert.Empty(tally.Written);
+        Assert.Empty(tally.AlreadyInPlace);
+    }
+
+    // An on-premises write that was never sent - the write session could not connect, the final check of the AD object
+    // withheld Set-ADUser - is not attempted, with its reason; only one that was sent and failed is failed or refused.
+    [Theory]
+    [InlineData(false, "Not attempted")]
+    [InlineData(true, "Failed or refused")]
+    public void AnOnPremisesWriteThatFailed_IsFailedOrRefused_OnlyWhenItWasSent(bool sent, string row)
+    {
+        var tally = new RoomWriteTally();
+
+        tally.Add("the mail tip on-premises", new RoomTypeOnPremOutcome(RoomTypeOnPremState.Failed, sent, "The session could not be opened.", null));
+
+        var rows = ConferenceRoomService.WithTallyRows(new Dictionary<string, string>(),
+            new RoomOperationResult { Success = false, Tally = tally });
+        Assert.Equal(sent ? "the mail tip on-premises" : "the mail tip on-premises (not sent: The session could not be opened)", rows[row]);
+        Assert.Equal("nothing", rows[sent ? "Not attempted" : "Failed or refused"]);
     }
 
     [Fact]
@@ -1982,6 +2029,38 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, OnPremises: false), result.MailTip);
     }
 
+    // A mail tip that could not be checked is recorded as not attempted when that is known, so a later write whose reply
+    // is lost does not drop it from the record; and with it beside the unanswered write, the apply is PARTIAL - NOT
+    // CONFIRMED, not NOT CONFIRMED.
+    [Fact]
+    public async Task AMailTipNotChecked_ThenAWriteWhoseReplyIsLost_KeepsTheMailTipAsNotAttempted()
+    {
+        RoomMailbox.Remove("MailTip");
+        _h.Failures["Set-MailboxCalendarConfiguration"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains("the mail tip", result.Tally!.NotAttempted);
+        Assert.Equal(["the working hours"], result.Tally.NotConfirmed);
+        Assert.Equal(ConferenceRoomService.PartialNotConfirmedNotice, ConferenceRoomService.NoticeState(result));
+    }
+
+    // The subject comes from every recorded outcome: written, a write not answered and a write never sent is PARTIAL - NOT
+    // CONFIRMED; plain NOT CONFIRMED is only for an apply whose unanswered write is the one thing not done.
+    [Theory]
+    [InlineData("Set-MailboxRegionalConfiguration", "PARTIAL - NOT CONFIRMED")]
+    [InlineData("Set-MailboxCalendarConfiguration", null)]
+    public async Task AStopAtAnUnansweredWrite_IsNotConfirmedAlone_OnlyWhenNothingElseIsNotDone(string lost, string? stated)
+    {
+        _h.Failures[lost] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Equal(stated, ConferenceRoomService.NoticeState(result)?.Label);
+    }
+
     // ---- what the Type CSV preview says will happen to a room's mail tip: what the apply then does ----
 
     [Theory]
@@ -2431,7 +2510,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(result.Success);
         Assert.Empty(_h.CallsTo("Set-ADUser"));
         Assert.Contains("The calendar settings could not be saved.", result.Message, StringComparison.Ordinal);
-        Assert.EndsWith(" The room type was not written on-premises, because the Exchange Online changes did not complete.", result.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" The room type was not written on-premises, because the Exchange Online changes did not complete. Re-run after fixing the cause.", result.Message, StringComparison.Ordinal);
         Assert.Equal(new RoomTypeOnPremOutcome(RoomTypeOnPremState.NotAttempted, Sent: false, "the Exchange Online changes did not complete", null), result.OnPremRoomType);
         Assert.Null(result.WrittenDirectoryObject);
     }

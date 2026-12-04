@@ -418,6 +418,21 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
             }
             + "It is not recorded as added by this row.",
             step.Error);
+        // Answered by Exchange as already there, the membership is already in place; first seen by the read after any
+        // other failure, it is in place and who put it there is not known - listed apart, never as already in place.
+        var answeredAlreadyThere = failure is "refused as already there, quoting the room and the list" or "refused as already there";
+        if (answeredAlreadyThere)
+        {
+            Assert.Equal([ConferenceRoomService.RoomListMembershipInPlace], result.AlreadyInPlaceKinds);
+            Assert.Empty(result.InPlaceAfterLostReply);
+        }
+        else
+        {
+            Assert.Empty(result.AlreadyInPlaceKinds);
+            Assert.Null(result.AlreadyInPlace);
+            Assert.Equal([$"the room's membership of room list '{List}'"], result.InPlaceAfterLostReply);
+            Assert.EndsWith($" {step.Error}", result.Message, StringComparison.Ordinal);
+        }
         Assert.DoesNotContain(result.Steps, s => s.Stage == $"Add to '{List}'");
         // The add's own check, and the read after the add failed: each of the whole list.
         AssertEveryMembershipReadAskedForTheWholeList(reads: 2);
