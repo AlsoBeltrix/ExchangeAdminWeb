@@ -443,6 +443,8 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         Assert.DoesNotContain("directory sync", shown, StringComparison.Ordinal);
         Assert.False(Assert.Single(_h.AdminNotices()).Success);
         Assert.Contains(StatusRow("NOT CONFIRMED"), Assert.Single(_h.AdminMails()).Body, StringComparison.Ordinal);
+        // The run's trace operation completes as not confirmed, not as failed.
+        Assert.Equal("Undetermined", Text(RunCompletion(), "result"));
     }
 
     // A run with a failed account beside one not confirmed is a failure: the not-confirmed row stays Undetermined, the mail
@@ -463,6 +465,7 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
         var mail = Assert.Single(_h.AdminMails());
         Assert.DoesNotContain(StatusRow("NOT CONFIRMED"), mail.Body, StringComparison.Ordinal);
         Assert.Contains("1 row(s) failed and 1 could not be confirmed", RenderedText(page), StringComparison.Ordinal);
+        Assert.Equal("Failed", Text(RunCompletion(), "result"));
     }
 
     // An account that cannot be read back after its write says nothing of the value: not confirmed, never updated.
@@ -619,6 +622,14 @@ public sealed class LicensingUpdatesRecheckBeforeWriteTests : IDisposable
 
 #pragma warning disable BL0006 // the page's render tree read back as text, the Comms10kOwnedJobsPageTests pattern
     // The page's text, and the string attributes it hands its components (the result banner's message among them).
+    /// <summary>The completion row of the run's trace operation, which the service writes beside its own temp root.</summary>
+    private System.Text.Json.JsonElement RunCompletion() =>
+        Assert.Single(Directory.GetFiles(Path.Combine(_temp.Path, "ExchangeAdminWeb"), "exchangeadmin_*_trace.jsonl")
+            .SelectMany(File.ReadAllLines)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => System.Text.Json.JsonDocument.Parse(line).RootElement.Clone()),
+            e => Text(e, "eventType") == "operation.complete" && Text(e, "action") == "BulkApply");
+
     private static string RenderedText(Page page)
     {
         using var builder = new RenderTreeBuilder();

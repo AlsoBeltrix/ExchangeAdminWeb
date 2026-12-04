@@ -883,7 +883,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.1.23",
+            Version = "1.1.24",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
