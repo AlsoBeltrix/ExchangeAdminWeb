@@ -30,7 +30,7 @@
 
 <div class="container-fluid">
     <div class="alert alert-danger py-2 mb-3">
-        <small><strong>High Privilege Operation:</strong> Authorizing or deauthorizing DHCP servers modifies Active Directory at the forest level. All operations require Enterprise Admin credentials and are logged with admin notification.</small>
+        <small><strong>High Privilege Operation:</strong> Authorizing or deauthorizing a DHCP server changes Active Directory at the forest level, using Enterprise Admin credentials. A change is sent only through a writable domain controller; if none is found, nothing is sent. Every change is logged and administrators are notified.</small>
     </div>
     <h1 class="mb-4">DHCP Authorization<ModuleVersion /></h1>
 

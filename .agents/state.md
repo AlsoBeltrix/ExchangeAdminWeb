@@ -20,10 +20,9 @@ at the tip.
 
 - Base app version 2.37.85 since `0e006fdf` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13903 passed, AGENT-RUN on `7234fadc` (package HH's review repairs
-  and the DHCP change with master merged in; merged as `a9474507`, merged tree equal to that tip; the version
-  commit `0e006fdf` follows it); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same
-  tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13916 passed, AGENT-RUN on `e9394a1e` (the DHCP change's review
+  repairs with master merged in; merged as `6c029fc0`, merged tree equal to that tip); Release build 17
+  warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -459,6 +458,10 @@ Packages X, Z, V and V2:
      false).
 128. [same] a directory time-out during the session re-check leads it to a second controller (seen in the log)
      rather than counting a failed check.
+129. [the DHCP change's repairs, `6c029fc0`; only a real domain shows these] on dev a DHCP authorize and a
+     de-authorize log "Discovered domain controller: <name>" - the discovery, now asked without a credential,
+     answers and the list is not needed; the real rows' `IsReadOnly` and `HostName` are read to a writable
+     controller's full name; the page's new note renders.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1100,11 +1103,14 @@ As of `ef66da3b`.
   verdict. The repairs are UNREVIEWED. STOPPED, rightly: the protection check on the located controller
   (section 5 - it needs the shared protection service changed). The DHCP change is a NEW change: its one blind
   review (general `qhd` and the write pass `qhd-writes`, the one commit `86dd88f8`) returned NOT CLEAN
-  (`.agents/review/dhcp-writable-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): five repairs are
-  with the same agent on `fix/queue-hh-dhcp-repairs` (worktree `qhh3`) - above all, an OLDER defect the review
-  surfaced: the module's discovery call passes `-Discover` with `-Credential`, which the cmdlet does not take,
-  so on a real host the discovery has never worked and every change has gone through the list of controllers.
-  No further pass after them.
+  (`.agents/review/dhcp-writable-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): its five
+  repairs MERGED as `6c029fc0` (DHCP Authorization 1.9.15; UNREVIEWED): above all an OLDER defect the review
+  surfaced - the module's discovery call passed `-Discover` with `-Credential`, which the cmdlet does not take,
+  so on a real host the discovery never worked and every change went through the list of controllers; it is
+  now asked without the credential (the list keeps it), and the test stand-ins refuse the pair. Also: a
+  controller is taken only when confirmed writable AND named; a wrapped flag is read; a refusal's cause is
+  logged; the page's note says a writable controller is needed. UNVERIFIED by the agent, its own words: that
+  the logged error text of the directory cmdlet never carries a credential.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
@@ -1387,7 +1393,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `7234fadc` (merged as `a9474507`): 13903 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `e9394a1e` (merged as `6c029fc0`): 13916 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
