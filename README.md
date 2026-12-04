@@ -2242,7 +2242,8 @@ Authorize or deauthorize DHCP servers in Active Directory.
   recorded as "Authorization could not be re-checked", never as a denial. The audit record of
   a refusal says what refused (`refusedAt`), that nothing was attempted
   (`mutationAttempted: false`) and, when the last check found it, `foundAtRecheck: true`
-- Results can be downloaded as CSV (`DnsName,IpAddress`)
+- Results can be downloaded as CSV (`DnsName,IpAddress`); the download is audited (`ExportCsv`) when the file is
+  sent (see [Export audit lines](#export-audit-lines))
 - **Requires:** Module-specific Delinea secret (Enterprise Admin credentials)
 - Section access key: `DhcpAuthorization`
 
