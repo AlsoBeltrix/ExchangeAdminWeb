@@ -351,6 +351,30 @@ public class CloudPasswordResetUnexpectedFailureTests
         Assert.False(Field<bool>(run.Page, "isBusy"));
     }
 
+    [Fact]
+    public void A_failure_after_the_mailed_reset_was_recorded_and_alerted_writes_neither_again()
+    {
+        // The line logged once the success row and alert are made fails: the handler's catch answers by the success, and
+        // the row and the alert already made stay the only ones.
+        using var run = MailingRun();
+        run.Preflight();
+        FailToLog(run, line => line.Contains("mailed to its owner", StringComparison.Ordinal));
+
+        run.Confirm();
+
+        Assert.Single(run.OwnerMails);
+        Assert.True(run.ResultSuccess, run.ResultMessage);
+        Assert.Equal($"The password for {Upn} was reset and emailed to {Owner}.", run.ResultMessage);
+
+        var row = Assert.Single(run.AuditRows());
+        Assert.Equal("CloudPasswordReset_Execute", Text(row, "action"));
+        Assert.Equal("Success", Text(row, "result"));
+        Assert.Equal("Sent", Text(row, "passwordDelivery"));
+
+        Assert.True(Assert.Single(run.AdminAlerts(ResetAlert)).Success);
+        Assert.Equal(1, AllAdminAlerts(run));
+    }
+
     /// <summary>A logger that fails on the lines it is told to, as a logging provider that fails does.</summary>
     internal sealed class ThrowingLogger<T> : ILogger<T>
     {
