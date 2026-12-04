@@ -219,6 +219,24 @@ public class DhcpAuthorizationService
         }
     }
 
+    /// <summary>
+    /// The host name a controller row names, or null: a non-blank string, or the first non-blank string of a collection -
+    /// the module answers the name either way - trimmed. Anything else names no host.
+    /// </summary>
+    internal static string? HostNameOf(PSObject? row)
+    {
+        static object? Unwrapped(object? value) => value is PSObject wrapped ? wrapped.BaseObject : value;
+
+        var value = Unwrapped(row?.Properties["HostName"]?.Value);
+        var host = value switch
+        {
+            string single => single,
+            System.Collections.IEnumerable many => many.Cast<object?>().Select(Unwrapped).OfType<string>().FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)),
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(host) ? null : host.Trim();
+    }
+
     /// <summary>The step a change is refused at when no writable domain controller was found: nothing was sent.</summary>
     internal const string ControllerDiscoveryStep = "DomainControllerDiscovery";
 
@@ -251,7 +269,7 @@ public class DhcpAuthorizationService
             var clean = !ps.HadErrors;
             ps.Commands.Clear();
 
-            var dc = clean ? result.FirstOrDefault()?.Properties["HostName"]?.Value?.ToString() : null;
+            var dc = clean ? HostNameOf(result.FirstOrDefault()) : null;
             if (!string.IsNullOrEmpty(dc))
             {
                 _logger.LogInformation("Discovered domain controller: {DC}", dc);
@@ -281,8 +299,10 @@ public class DhcpAuthorizationService
             var clean = !ps.HadErrors;
             ps.Commands.Clear();
 
+            // The first row that both says it is writable and names a host: a writable row with no usable name is passed
+            // over for a later one that has both.
             var dc = clean
-                ? results.FirstOrDefault(r => r?.Properties["IsReadOnly"]?.Value is false)?.Properties["HostName"]?.Value?.ToString()
+                ? results.Where(r => r?.Properties["IsReadOnly"]?.Value is false).Select(HostNameOf).FirstOrDefault(host => host is not null)
                 : null;
             if (!string.IsNullOrEmpty(dc))
             {

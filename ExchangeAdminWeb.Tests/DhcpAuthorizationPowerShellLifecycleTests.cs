@@ -142,6 +142,88 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
         AssertRefusedWithNothingSent(result, session);
     }
 
+    // ---- a controller is taken only with a usable host name ------------------------------------------------
+
+    private static string[] ListedThen(string operation, string host) =>
+    [
+        "Import-Module|ActiveDirectory",
+        "Get-ADDomainController|Discover",
+        "Get-ADDomainController|Filter=*",
+        $"Invoke-Command|{host}|{Cmdlet(operation)}|{DnsName},{Ip}",
+    ];
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task AListOfReadOnly_ThenWritableWithoutAName_ThenTwoNamedWritable_UsesTheFirstNamedWritableOne_AndSendsOnce(string operation)
+    {
+        using var session = new Session(discover: "", filter: """
+            [pscustomobject]@{ HostName = 'rodc01.example.test'; IsReadOnly = $true }
+            [pscustomobject]@{ HostName = [System.Collections.ArrayList]::new(); IsReadOnly = $false }
+            [pscustomobject]@{ HostName = '   '; IsReadOnly = $false }
+            [pscustomobject]@{ HostName = 'dc03.example.test'; IsReadOnly = $false }
+            [pscustomobject]@{ HostName = 'dc04.example.test'; IsReadOnly = $false }
+            """);
+
+        var result = await session.Run(operation);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(ListedThen(operation, "dc03.example.test"), session.Calls);
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task AWritableRowWhoseNameIsACollectionHoldingOneName_IsUsedByThatName(string operation)
+    {
+        using var session = new Session(discover: "", filter: """
+            [pscustomobject]@{ HostName = [System.Collections.ArrayList]@('dc05.example.test'); IsReadOnly = $false }
+            """);
+
+        var result = await session.Run(operation);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(ListedThen(operation, "dc05.example.test"), session.Calls);
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task AWritableRowWhoseNameIsAnEmptyCollection_IsNotUsed_AndNothingIsSent(string operation)
+    {
+        using var session = new Session(discover: "", filter: """
+            [pscustomobject]@{ HostName = [System.Collections.ArrayList]::new(); IsReadOnly = $false }
+            """);
+
+        var result = await session.Run(operation);
+
+        AssertRefusedWithNothingSent(result, session);
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task ADiscoveryWhoseNameIsACollection_IsUsedByTheNameItHolds_AndAnEmptyOneFallsToTheList(string operation)
+    {
+        using (var named = new Session(discover: "[pscustomobject]@{ HostName = [System.Collections.ArrayList]@('dc06.example.test') }"))
+        {
+            var result = await named.Run(operation);
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal([
+                "Import-Module|ActiveDirectory",
+                "Get-ADDomainController|Discover",
+                $"Invoke-Command|dc06.example.test|{Cmdlet(operation)}|{DnsName},{Ip}",
+            ], named.Calls);
+        }
+
+        using var empty = new Session(discover: "[pscustomobject]@{ HostName = [System.Collections.ArrayList]::new() }");
+        var fellBack = await empty.Run(operation);
+
+        Assert.True(fellBack.Success, fellBack.Message);
+        Assert.Equal(ListedThen(operation, Dc), empty.Calls);
+    }
+
     private static void AssertRefusedWithNothingSent(DhcpOperationResult result, Session session)
     {
         Assert.False(result.Success);
