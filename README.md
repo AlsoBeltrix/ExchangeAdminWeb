@@ -2418,7 +2418,8 @@ permission that could. Disabled by default and fail-closed.
   get-machine-by-id, which Microsoft documents only under `Machine.ReadWrite.All`
 - Results can be downloaded as CSV (27 columns: device identity and DNS name, OS, health,
   IP and MAC addresses, first/last seen in UTC, risk and exposure, machine tags and group, Entra
-  join state, and the five discovery columns), audited with the row count
+  join state, and the five discovery columns), audited with the row count when the file is sent (see
+  [Export audit lines](#export-audit-lines)); a download the browser reports as failed also gets its failure line
 - **Requires:** a module-specific Delinea secret holding `Tenant ID`, `Application ID` and
   `Client Secret` for an app registration with `Machine.Read.All` on **WindowsDefenderATP** and,
   for discovery sources, `ThreatHunting.Read.All` on **Microsoft Graph**. Both need admin consent,

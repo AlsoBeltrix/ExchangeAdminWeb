@@ -78,7 +78,8 @@ public sealed class DefenderOperationConcurrencyTests
                 Assert.Empty(fixture.Js.Delivered);
                 Assert.Same(original, fixture.Loaded());
                 Assert.Same(originalAudit, Field<object>(fixture.Page, "appliedFilterAudit"));
-                Assert.Single(fixture.Audits());
+                // A download's line is written once the file is sent, before the browser has answered.
+                Assert.Equal(owner == "Download" ? 2 : 1, fixture.Audits().Length);
                 var handle = Assert.Single(fixture.Handles);
                 Assert.DoesNotContain(handle.ReceivedCalls(), call => call.GetMethodInfo().Name is "Complete" or "Dispose");
             });
@@ -94,12 +95,22 @@ public sealed class DefenderOperationConcurrencyTests
         Assert.False(Field<bool>(fixture.Page, "isLoading"));
         Assert.False(Field<bool>(fixture.Page, "isDownloadingCsv"));
         Assert.False(await fixture.ButtonDisabledAsync("Search"));
+        // A download the browser answered as failed leaves its sent line and then its failure line.
+        var ownerLines = owner == "Download" && failOwner ? 2 : 1;
         var ownerAudit = fixture.Audits()[1];
-        Assert.Equal(2, fixture.Audits().Length);
+        Assert.Equal(1 + ownerLines, fixture.Audits().Length);
         Assert.Equal(owner == "Load" ? "DefenderEndpointDevices_List" : "ExportCsv", ownerAudit.GetProperty("action").GetString());
-        Assert.Equal(failOwner ? "Failed" : "Success", ownerAudit.GetProperty("result").GetString());
+        Assert.Equal(failOwner && owner == "Load" ? "Failed" : "Success", ownerAudit.GetProperty("result").GetString());
         Assert.Contains("computerDnsName^=" + (owner == "Load" ? "owner" : "seed"), ownerAudit.GetProperty("RequestedFilters").GetString());
         Assert.DoesNotContain("edited while busy", ownerAudit.GetRawText());
+        if (ownerLines == 2)
+        {
+            var failedAudit = fixture.Audits()[2];
+            Assert.Equal("ExportCsv", failedAudit.GetProperty("action").GetString());
+            Assert.Equal("Failed", failedAudit.GetProperty("result").GetString());
+            Assert.Contains("computerDnsName^=seed", failedAudit.GetProperty("RequestedFilters").GetString());
+            Assert.DoesNotContain("edited while busy", failedAudit.GetRawText());
+        }
         var ownerHandle = Assert.Single(fixture.Handles);
         Assert.Single(ownerHandle.ReceivedCalls(), call => call.GetMethodInfo().Name == "Dispose");
         Assert.Equal(failOwner ? 0 : 1, ownerHandle.ReceivedCalls().Count(call => call.GetMethodInfo().Name == "Complete"));
@@ -137,8 +148,8 @@ public sealed class DefenderOperationConcurrencyTests
         Assert.False(Field<bool>(fixture.Page, "isDownloadingCsv"));
         Assert.False(await fixture.ButtonDisabledAsync("Search"));
         Assert.False(await fixture.ButtonDisabledAsync("Download CSV"));
-        var retryAudit = fixture.Audits()[2];
-        Assert.Equal(3, fixture.Audits().Length);
+        var retryAudit = fixture.Audits()[1 + ownerLines];
+        Assert.Equal(2 + ownerLines, fixture.Audits().Length);
         Assert.Equal("Success", retryAudit.GetProperty("result").GetString());
         Assert.Contains("computerDnsName^=" + (owner == "Load" ? "retry" : "seed"), retryAudit.GetProperty("RequestedFilters").GetString());
         Assert.Null(Field<string?>(fixture.Page, "loadError"));
