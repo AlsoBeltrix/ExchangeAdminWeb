@@ -1466,11 +1466,11 @@ Room mailbox metadata configuration and booking policy management.
   - *The mail tip a room already holds.* One rule on both sides, decided from the tip read where it is written -
     Exchange Online for a room that is not synced, on-premises Exchange for a synced one. A type that has a mail tip
     sets it over whatever is there, and a different text it replaces is named: "The room's mail tip '<old>' was replaced
-    with '<new>'." A type with no mail tip (Standard, Exception, CEO - and one whose mail tip setting is stored empty) clears the
+    with '<new>'." A type with no mail tip (Standard, Exception, CEO - and Restricted outside the ADGT site or Executive while its mail tip setting is empty - the module supplies no text for those two) clears the
     room's only when it is a room type's. Its text - without Exchange's html wrapper, white space collapsed - is
     recognised as one when it is a tip the settings produce now for some type at some site, one of the module's
-    built-in texts ("This is a video conference room.", "Only exec admins may book this room."), or one of its built-in
-    templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
+    own texts ("This is a video conference room.", and "Only exec admins may book this room.", which it gave Executive
+    rooms before that type's tip became its setting's alone), or one of its own templates with any contact address in it ("This is a restricted room. Email <address> for assistance with booking
     this room.", and the ADGT one, "... if you need assistance with booking this room."): a tip set under an earlier
     contact address is still recognised. "The room's mail tip '<old>', one a room type sets, was cleared." Any other
     stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
