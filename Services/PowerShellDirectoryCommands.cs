@@ -90,8 +90,9 @@ public sealed class PowerShellDirectoryCommands : ICancellableDirectoryCommands
 
         // Read the error stream BEFORE clearing anything: rows and an error are independent, and
         // the caller needs both to tell a partial failure from an empty answer.
+        var record = ps.HadErrors ? ps.Streams.Error.FirstOrDefault() : null;
         var error = ps.HadErrors
-            ? ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the directory reported an error"
+            ? record?.Exception?.Message ?? "the directory reported an error"
             : null;
 
         ps.Streams.Error.Clear();
@@ -101,8 +102,17 @@ public sealed class PowerShellDirectoryCommands : ICancellableDirectoryCommands
         // (docs/MessageTraceNullRow-Plan.md) and the caller owns that guard.
         var rows = results.Select(ToDirectoryObject).ToList();
 
-        return new DirectoryCommandOutcome(rows, error);
+        return new DirectoryCommandOutcome(rows, error) { Cause = CauseOf(record) };
     }
+
+    /// <summary>
+    /// The failure an error record reports, carrying the record itself - its exception and its category - so the shape of
+    /// a failure reported on the error stream reads as the same failure thrown would. Null for no record.
+    /// </summary>
+    internal static Exception? CauseOf(ErrorRecord? record) =>
+        record is null
+            ? null
+            : new RuntimeException(record.Exception?.Message ?? "the directory reported an error", record.Exception, record);
 
     public void RequestStop()
     {
