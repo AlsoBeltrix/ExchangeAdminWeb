@@ -952,6 +952,12 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         JobRows.Recorded.Add(Recorded(job, 0, "room1@x", $"{ConferenceRoomBulkProcessor.OutcomeUnknownRow} Not known."));
         if (rows == "also a partial")
             JobRows.Recorded.Add(Recorded(job, 1, "room2@x", "Part written."));
+        else
+            JobRows.Recorded.Add(new BulkJobRow
+            {
+                JobId = job.Id, RowIndex = 1, Target = "room2@x", RecordedAtUtc = DateTime.UtcNow,
+                Status = rows == "only not known" ? BulkJobRowStatus.Success : BulkJobRowStatus.Failed, Message = "Second room.",
+            });
         job.Status = BulkJobStatus.Completed;
         (job.TotalRows, job.ProcessedRows, job.PartialCount, job.FailedCount, job.SuccessCount) = rows switch
         {
@@ -1061,20 +1067,47 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Empty(before.Rooms.TypeCalls);
     }
 
-    [Fact]
-    public async Task ACompletionNoticeWhoseRowsCannotBeRead_SaysTheUnknownCountCouldNotBeRead_AndIsStillSent()
+    // Rows that could not be read, or that do not add up to the job's counts (the job removed between the two reads), prove
+    // nothing: the breakdown is said as unavailable and the subject comes from the job's own counts alone. A partial room
+    // may have written part or may have an outcome not known, so it proves neither a write nor a refusal: two partial
+    // rooms are NOT CONFIRMED (nothing is known written or known not done); a room that succeeded beside one is NOT
+    // CONFIRMED as well (something is known written, nothing is known not done); a failed room beside one is FAILED - NOT
+    // CONFIRMED (nothing is known written, something is known not done).
+    [Theory]
+    [InlineData("locked", 0, 2, 0, "NOT CONFIRMED")]
+    [InlineData("locked", 1, 1, 0, "NOT CONFIRMED")]
+    [InlineData("locked", 0, 1, 1, "FAILED - NOT CONFIRMED")]
+    [InlineData("removed", 0, 2, 0, "NOT CONFIRMED")]
+    [InlineData("removed", 0, 1, 1, "FAILED - NOT CONFIRMED")]
+    public async Task ACompletionNoticeWhoseRowsCannotBeRead_MakesNoClaimFromThem_AndIsStillSent(string store, int succeeded, int partial, int failed, string mailed)
     {
         var f = CreateFixture();
-        JobRows.Fails = new InvalidOperationException("The jobs database is locked.");
         var job = TypeJob(Group, "room1@x", "room2@x");
+        if (store == "locked")
+            JobRows.Fails = new InvalidOperationException("The jobs database is locked.");
         job.Status = BulkJobStatus.Completed;
-        (job.TotalRows, job.ProcessedRows, job.PartialCount) = (2, 2, 2);
+        (job.TotalRows, job.ProcessedRows, job.SuccessCount, job.PartialCount, job.FailedCount) = (2, 2, succeeded, partial, failed);
 
         await f.Processor.OnJobCompletedAsync(job, null);
 
-        const string Summary = "0 succeeded, 2 partial (how many with outcome unknown could not be read), 0 failed of 2 (Completed).";
-        // Rows that could not be read may be written in part or not known: PARTIAL - NOT CONFIRMED.
-        await AssertStatedNotice(f, "ConferenceRooms_SetType_Bulk", ConferenceRoomService.PartialNotConfirmedNotice, Summary);
+        var summary = $"{succeeded} succeeded, {partial} partial (how many with outcome unknown could not be read), {failed} failed of 2 (Completed).";
+        var call = Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name is nameof(EmailService.SendAdminNotificationAsync)
+            or nameof(EmailService.SendModuleNotificationAsync));
+        IReadOnlyDictionary<string, string> details;
+        if (mailed == "NOT CONFIRMED")
+        {
+            Assert.Equal(nameof(EmailService.SendAdminNotificationAsync), call.GetMethodInfo().Name);
+            Assert.Equal((false, summary, true), ((bool)call.GetArguments()[3]!, (string?)call.GetArguments()[6], (bool)call.GetArguments()[7]!));
+            details = (IReadOnlyDictionary<string, string>)call.GetArguments()[5]!;
+        }
+        else
+        {
+            Assert.Equal(ConferenceRoomService.FailedNotConfirmedNotice, Assert.IsType<ModuleNoticeState>(call.GetArguments()[4]));
+            Assert.Equal(summary, call.GetArguments()[7]);
+            details = (IReadOnlyDictionary<string, string>)call.GetArguments()[6]!;
+        }
+        Assert.Equal("could not be read", details[ConferenceRoomBulkProcessor.PartlyWrittenNotificationRow]);
+        Assert.Equal("could not be read", details[ConferenceRoomService.NotConfirmedNotificationRow]);
     }
 
     [Fact]

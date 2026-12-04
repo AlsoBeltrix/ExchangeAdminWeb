@@ -343,29 +343,41 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         try
         {
             var rows = _jobRows.GetRows(job.Id);
-            unknown = OutcomeUnknownNote(rows);
-            rooms = rows.Select(row => (row, FactsOf(row))).ToList();
+            // Rows that do not add up to the job's own counts - a job removed between the two reads, say - prove nothing.
+            if (rows.Count(row => row.Status == BulkJobRowStatus.Success) != job.SuccessCount
+                || rows.Count(row => row.Status == BulkJobRowStatus.Partial) != job.PartialCount
+                || rows.Count(row => row.Status == BulkJobRowStatus.Failed) != job.FailedCount)
+            {
+                _logger.LogError("The rows of bulk job {Job} do not add up to its counts; its completion notice says no breakdown", job.Id);
+                unknown = job.PartialCount > 0 ? OutcomeUnknownNotCounted : "";
+                rooms = null;
+            }
+            else
+            {
+                unknown = OutcomeUnknownNote(rows);
+                rooms = rows.Select(row => (row, FactsOf(row))).ToList();
+            }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "The rows of bulk job {Job} could not be read for its completion notice", job.Id);
-            unknown = OutcomeUnknownNotCounted;
+            unknown = job.PartialCount > 0 ? OutcomeUnknownNotCounted : "";
             rooms = null;
         }
         int Rooms(Func<BulkJobRow, RoomFacts, bool> which) => rooms?.Count(room => which(room.Row, room.Facts)) ?? 0;
         // How many recorded rooms have a write whose outcome is not known; null when the rows could not be read.
         int? unknownRows = rooms is null ? null : Rooms((_, facts) => facts.HasFlag(RoomFacts.NotConfirmed));
-        // A partial room whose outcome is known wrote something; rows that could not be read are taken as partial rows
-        // whose outcome may not be known.
-        var knownPartial = rooms is null ? job.PartialCount
-            : Rooms((row, facts) => row.Status == BulkJobRowStatus.Partial && !facts.HasFlag(RoomFacts.NotConfirmed));
+        // A partial room whose outcome is known wrote something.
+        var knownPartial = Rooms((row, facts) => row.Status == BulkJobRowStatus.Partial && !facts.HasFlag(RoomFacts.NotConfirmed));
+        // Without the rows, a partial room may be one whose outcome is not known.
         var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
         var notAttempted = Math.Max(0, job.TotalRows - job.SuccessCount - job.PartialCount - job.FailedCount);
-        // Each room's facts added up: what was written, and what is known not done, in any room.
-        var written = job.SuccessCount > 0 || (rooms is null ? knownPartial > 0
-            : Rooms((_, facts) => (facts & (RoomFacts.Written | RoomFacts.InPlaceAfterLostReply)) != 0) > 0);
-        var knownNotDone = job.FailedCount > 0 || notAttempted > 0 || (rooms is null ? knownPartial > 0
-            : Rooms((_, facts) => facts.HasFlag(RoomFacts.NotDone)) > 0);
+        // Each room's facts added up: what was written, and what is known not done, in any room. Without the rows, only
+        // what the job's own counts hold: its rooms that succeeded wrote, its failed rooms and the rooms it never reached
+        // were not done - a partial room proves neither.
+        var written = job.SuccessCount > 0
+            || Rooms((_, facts) => (facts & (RoomFacts.Written | RoomFacts.InPlaceAfterLostReply)) != 0) > 0;
+        var knownNotDone = job.FailedCount > 0 || notAttempted > 0 || Rooms((_, facts) => facts.HasFlag(RoomFacts.NotDone)) > 0;
         // A job whose only parts not done are writes whose outcome is not known is mailed NOT CONFIRMED, not FAILED.
         var onlyNotKnown = !success && notKnown && !knownNotDone;
         var summary =
@@ -382,7 +394,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         {
             // Each kind of row apart: written in full, written in part, not confirmed, failed or refused, not attempted.
             details[ConferenceRoomService.WrittenNotificationRow] = $"{job.SuccessCount}";
-            details[PartlyWrittenNotificationRow] = unknownRows is null ? $"{job.PartialCount} or fewer" : $"{knownPartial}";
+            details[PartlyWrittenNotificationRow] = unknownRows is null ? "could not be read" : $"{knownPartial}";
             details[ConferenceRoomService.NotConfirmedNotificationRow] = unknownRows is null ? "could not be read" : $"{unknownRows}";
             details[ConferenceRoomService.FailedOrRefusedNotificationRow] = $"{job.FailedCount}";
             details[ConferenceRoomService.NotAttemptedNotificationRow] = $"{notAttempted}";
