@@ -21,6 +21,31 @@ public class RefusalAuditTests
     private static string Source(string file) =>
         File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", file));
 
+    // The service's file, and every other file under Services that declares a part of a partial type the file declares:
+    // a declaration of the scanned method in another part is the method's too.
+    private static IReadOnlyList<string> PartsOfTheClass(string file)
+    {
+        var path = AuditCategoryFilingTests.FindRepoFile("Services", file);
+        var source = File.ReadAllText(path);
+        var parts = new List<string> { source };
+        var partialTypes = System.Text.RegularExpressions.Regex.Matches(source, @"\bpartial\s+(?:class|record|struct)\s+(\w+)")
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        if (partialTypes.Count == 0)
+            return parts;
+
+        var services = Path.GetDirectoryName(path)!;
+        foreach (var other in Directory.EnumerateFiles(services, "*.cs", SearchOption.AllDirectories)
+                     .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
+        {
+            var text = File.ReadAllText(other);
+            if (partialTypes.Any(type => System.Text.RegularExpressions.Regex.IsMatch(text, @"\bpartial\s+(?:class|record|struct)\s+" + type + @"\b")))
+                parts.Add(text);
+        }
+
+        return parts;
+    }
+
     private static string Body(string source, string signature, string endMarker)
     {
         var start = source.IndexOf(signature, StringComparison.Ordinal);
@@ -75,7 +100,7 @@ public class RefusalAuditTests
         // laid out - must have a refusal log call as the statement directly before it in the same block.
         // The named exceptions below are the returns whose row is written elsewhere on some path; each
         // must still be found, once, or the list is stale.
-        var scan = ScanRefusalReturns(Source(file), method, resultType);
+        var scan = ScanRefusalReturns(PartsOfTheClass(file), method, resultType);
 
         Assert.True(scan.Refusals >= atLeast,
             $"{file}: expected at least {atLeast} refusal returns in {method}; found {scan.Refusals} - this guard is stale.");
@@ -99,10 +124,10 @@ public class RefusalAuditTests
     /// </summary>
     private static readonly (string File, string Method, string Fragment, string Reason)[] LoggedElsewhere =
     [
-        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "return new(false, notMade.Message,",
+        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "new(false, notMade.Message,",
             "a servicer entry that cannot be read: a forward save logs its refusal row; a reversal's row is the undo's "
             + "refused row, which ExecuteUndoAsync writes from this result"),
-        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "return new(false, refusal.Message,",
+        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "new(false, refusal.Message,",
             "a refusal at the ask before the write: a forward save, and a reversal the save itself refuses, log it; a "
             + "reversal its caller's permission refuses is recorded once, by the undo's refused row"),
     ];
@@ -280,7 +305,7 @@ public class RefusalAuditTests
                     return ended ?? throw new Exception("new R(false, a string)");
                 }
 
-                R Run() { return new R(false, "another method's", null); }
+                R Other() { return new R(false, "another method's", null); }
             }
             """;
 
@@ -296,67 +321,206 @@ public class RefusalAuditTests
             scan.Unlogged.Select(u => u[(u.IndexOf('"') + 1)..u.IndexOf('"', u.IndexOf('"') + 1)]));
     }
 
+    [Fact]
+    public void TheRefusalReturnScan_ReadsEveryDeclaration_ItsLocalFunctions_AndEachSwitchArm()
+    {
+        const string first = """
+            partial class S
+            {
+                R Run(int reason)
+                {
+                    if (reason == 0)
+                    {
+                        LogRefusal(1);
+                        return reason switch
+                        {
+                            1 => new R(false, "an arm, logged", null),
+                            _ => new R(true, "an arm that succeeds", null),
+                        };
+                    }
+                    if (reason == 2)
+                    {
+                        return reason switch
+                        {
+                            2 => new R(false, "an arm, not logged", null),
+                            _ => new R(false, "another arm, not logged", null),
+                        };
+                    }
+                    return Local();
+
+                    R Local()
+                    {
+                        return new R(false, "a local function's, not logged", null);
+                    }
+
+                    R Arrow() => new R(false, "an expression-bodied local function's", null);
+
+                    string Text() { return new(false, "a local function of another type"); }
+                }
+
+                R Run(string overload)
+                {
+                    LogRefusal(2);
+                    return new R(false, "an overload's, logged", null);
+                }
+
+                R Run(bool built) => MakeRefusal();
+            }
+            """;
+        const string second = """
+            partial class S
+            {
+                async Task<R> Run(long otherPart)
+                {
+                    return new R(false, "another partial declaration's, not logged", null);
+                }
+            }
+            """;
+
+        var scan = ScanRefusalReturns([first, second], "Run", "R");
+
+        Assert.Equal(7, scan.Refusals);
+        Assert.Equal(
+            new[]
+            {
+                "an arm, not logged", "another arm, not logged", "a local function's, not logged",
+                "an expression-bodied local function's", "another partial declaration's, not logged",
+            },
+            scan.Unlogged.Select(u => u[(u.IndexOf('"') + 1)..u.IndexOf('"', u.IndexOf('"') + 1)]));
+    }
+
+    [Fact]
+    public void TheRefusalReturnScan_FailsOnASourceThatDoesNotParse()
+    {
+        const string broken = """
+            class S
+            {
+                R Run(bool a)
+                {
+                    LogRefusal(1);
+                    return new R(false, "unbalanced", null;
+                }
+            }
+            """;
+
+        var thrown = Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => ScanRefusalReturns(broken, "Run", "R"));
+        Assert.Contains("does not parse cleanly", thrown.Message, StringComparison.Ordinal);
+    }
+
     private sealed record RefusalScan(int Refusals, List<string> Unlogged);
 
-    // The method is found by name (the first one with a body whose return type names the result type), its own
-    // return statements - not a lambda's or a local function's - are read from the syntax tree, and a return is a
-    // refusal when its value, through await, parentheses, casts, a ternary or Task.FromResult, is the result type
-    // built with false for its first argument. The statement directly before it in its block must log a refusal.
-    private static RefusalScan ScanRefusalReturns(string source, string method, string resultType)
+    private static RefusalScan ScanRefusalReturns(string source, string method, string resultType) =>
+        ScanRefusalReturns([source], method, resultType);
+
+    // Every declaration of the method - each overload and each partial declaration, in every source handed in, whose
+    // return type names the result type - is read from its syntax tree, with the local functions inside it that return
+    // the result type; a lambda's returns are not the method's. A return is a refusal when its value, through await,
+    // parentheses, casts, a ternary, a switch expression's arms or Task.FromResult, is the result type built with false
+    // for its first argument; each refusing leaf counts as a refusal of its return, and an expression body is a return
+    // with nothing above it. The statement directly before the return in its block must log a refusal. A refusal built
+    // by a helper method that the method returns the call of is not seen: the scan reads the method's own returns.
+    private static RefusalScan ScanRefusalReturns(IReadOnlyList<string> sources, string method, string resultType)
     {
-        var root = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source).GetRoot();
-        var declaration = root.DescendantNodes()
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
-            .FirstOrDefault(m => m.Identifier.Text == method && m.Body is not null
-                && m.ReturnType.DescendantNodesAndSelf().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax>()
-                    .Any(n => n.Identifier.Text == resultType));
-        Assert.True(declaration is not null, $"{method} returning {resultType} not found - this guard is stale.");
+        var declarations = new List<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>();
+        foreach (var source in sources)
+        {
+            var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source,
+                new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(Microsoft.CodeAnalysis.CSharp.LanguageVersion.Latest));
+            var errors = tree.GetDiagnostics()
+                .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)
+                .ToList();
+            Assert.True(errors.Count == 0,
+                "a scanned source does not parse cleanly, so its scan cannot be trusted: " + string.Join("; ", errors.Take(5)));
+
+            declarations.AddRange(tree.GetRoot().DescendantNodes()
+                .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
+                .Where(m => m.Identifier.Text == method && NamesTheResult(m.ReturnType, resultType)));
+        }
+
+        Assert.True(declarations.Count > 0, $"{method} returning {resultType} not found - this guard is stale.");
 
         var refusals = 0;
         var unlogged = new List<string>();
-        foreach (var ret in declaration!.Body!.DescendantNodes(n => n is not Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax
-                     and not Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax)
-                 .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax>())
+        foreach (var node in declarations.SelectMany(d =>
+                     d.DescendantNodes(n => n is not Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax)))
         {
-            if (ret.Expression is null || !IsRefusal(ret.Expression, resultType))
-                continue;
-
-            refusals++;
-            if (!LoggedDirectlyAbove(ret))
+            Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? value;
+            bool logged;
+            switch (node)
             {
-                var line = ret.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                unlogged.Add($"line {line} of the method's file: {string.Join(" ", ret.ToString().Split(new[] { '\r', '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries))}");
+                case Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax ret when ret.Expression is not null && ReturnsTheResult(ret, resultType):
+                    value = ret.Expression;
+                    logged = LoggedDirectlyAbove(ret);
+                    break;
+                case Microsoft.CodeAnalysis.CSharp.Syntax.ArrowExpressionClauseSyntax arrow
+                    when arrow.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax or Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax
+                         && ReturnsTheResult(arrow, resultType):
+                    value = arrow.Expression;
+                    logged = false;
+                    break;
+                default:
+                    continue;
+            }
+
+            foreach (var leaf in RefusalLeaves(value, resultType))
+            {
+                refusals++;
+                if (!logged)
+                {
+                    var line = leaf.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                    unlogged.Add($"line {line} of its file: {string.Join(" ", leaf.ToString().Split(new[] { '\r', '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries))}");
+                }
             }
         }
 
         return new RefusalScan(refusals, unlogged);
     }
 
-    private static bool IsRefusal(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax expression, string resultType)
+    private static bool NamesTheResult(Microsoft.CodeAnalysis.CSharp.Syntax.TypeSyntax type, string resultType) =>
+        type.DescendantNodesAndSelf().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax>()
+            .Any(n => n.Identifier.Text == resultType);
+
+    // Whether the innermost method or local function the node returns from returns the result type: a lambda's return
+    // never reaches here, and a local function of another type is not the method's.
+    private static bool ReturnsTheResult(Microsoft.CodeAnalysis.SyntaxNode node, string resultType) =>
+        node.Ancestors().FirstOrDefault(a => a is Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax
+                or Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax local => NamesTheResult(local.ReturnType, resultType),
+            Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax => true,
+            _ => false,
+        };
+
+    // The refusals a returned value can be: each result built with false first, through the shapes that pass a value on.
+    private static IEnumerable<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> RefusalLeaves(
+        Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax expression, string resultType)
     {
         switch (expression)
         {
             case Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax awaited:
-                return IsRefusal(awaited.Expression, resultType);
+                return RefusalLeaves(awaited.Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax inner:
-                return IsRefusal(inner.Expression, resultType);
+                return RefusalLeaves(inner.Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.CastExpressionSyntax cast:
-                return IsRefusal(cast.Expression, resultType);
+                return RefusalLeaves(cast.Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax bang:
-                return IsRefusal(bang.Operand, resultType);
+                return RefusalLeaves(bang.Operand, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax either:
-                return IsRefusal(either.WhenTrue, resultType) || IsRefusal(either.WhenFalse, resultType);
+                return RefusalLeaves(either.WhenTrue, resultType).Concat(RefusalLeaves(either.WhenFalse, resultType));
+            case Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switched:
+                return switched.Arms.SelectMany(arm => RefusalLeaves(arm.Expression, resultType));
             case Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call
                 when call.Expression.ToString().Split('.')[^1].StartsWith("FromResult", StringComparison.Ordinal)
                     && call.ArgumentList.Arguments.Count == 1:
-                return IsRefusal(call.ArgumentList.Arguments[0].Expression, resultType);
+                return RefusalLeaves(call.ArgumentList.Arguments[0].Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax created
-                when created.Type.ToString().Split('.')[^1] == resultType:
-                return FirstArgumentIsFalse(created.ArgumentList);
-            case Microsoft.CodeAnalysis.CSharp.Syntax.ImplicitObjectCreationExpressionSyntax implicitly:
-                return FirstArgumentIsFalse(implicitly.ArgumentList);
+                when created.Type.ToString().Split('.')[^1] == resultType && FirstArgumentIsFalse(created.ArgumentList):
+                return [created];
+            case Microsoft.CodeAnalysis.CSharp.Syntax.ImplicitObjectCreationExpressionSyntax implicitly
+                when FirstArgumentIsFalse(implicitly.ArgumentList):
+                return [implicitly];
             default:
-                return false;
+                return [];
         }
     }
 
