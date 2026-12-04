@@ -251,9 +251,10 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         Assert.False(row.TryGetProperty(ConferenceRoomService.MembershipConfirmedAuditKey, out _), row.ToString());
     }
 
-    // A queued job's room goes through the same on-premises add: with a writable controller of the group's domain located,
-    // the add's membership read, its write and its read-back all go to it; with none, the add is not made, nothing is sent
-    // for it, and the job's row and its audit say the room was not added and why, with no object recorded as written.
+    // A queued job's room goes through the same room-list preflight and on-premises add: with a writable controller of the
+    // group's domain located before the writes, the preflight's membership read and the add's membership read, write and
+    // read-back all go to it; with none, the row is refused in its preflight, nothing is written, and the job's row and its
+    // audit say why, with nothing recorded as written or in place.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -273,27 +274,35 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         var calls = _h.Calls.Cast<Hashtable>().ToList();
         var locate = Assert.Single(Enumerable.Range(0, calls.Count), i => (string)calls[i]["__Command"]! == "Get-ADDomainController");
         var add = calls.Skip(locate + 1).Where(c => ((string)c["__Command"]!).Contains("-AD", StringComparison.Ordinal)).ToList();
+        var setPlace = calls.FindIndex(c => (string)c["__Command"]! == "Set-Place");
         if (located)
         {
+            Assert.True(locate < setPlace, $"located at {locate}, Set-Place at {setPlace}");
             Assert.Equal("Success", row.GetProperty("result").GetString());
             Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
-            Assert.Equal(["Get-ADGroup", "Set-ADGroup", "Get-ADGroup"], add.Select(c => (string)c["__Command"]!));
-            Assert.All(add, c => Assert.Equal(Controller, ExchangeWriteHarness.Bound(c, "Server")));
+            // The preflight's membership read, then the add's membership read, its write and its read-back: all on it.
+            var membershipCalls = add.Where(c => (string)c["__Command"]! == "Set-ADGroup"
+                || (ExchangeWriteHarness.Bound(c, "Properties") is IEnumerable properties && properties.Cast<object>().Any(p => p?.ToString() == "member"))).ToList();
+            Assert.Equal(["Get-ADGroup", "Get-ADGroup", "Set-ADGroup", "Get-ADGroup"], membershipCalls.Select(c => (string)c["__Command"]!));
+            Assert.All(membershipCalls, c => Assert.Equal(Controller, ExchangeWriteHarness.Bound(c, "Server")));
             Assert.Equal(CheckedObject, row.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
             return;
         }
-        Assert.Empty(add);
+        Assert.Equal(-1, setPlace);
+        Assert.Empty(_h.Writes);
         Assert.Empty(_h.CallsTo("Set-ADGroup"));
         Assert.Equal("Failed", row.GetProperty("result").GetString());
-        Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
-        var said = $"the room was not added to room list '{ConferenceRoomService.BuildRoomListName(Building)}': no writable domain controller of the domain of its on-premises group "
+        Assert.Equal(BulkJobRowStatus.Failed, outcome.Status);
+        var said = $"Room list '{ConferenceRoomService.BuildRoomListName(Building)}' is synchronized from on-premises, and no writable domain controller of the domain of its on-premises group "
             + $"{ExchangeWriteHarness.DirectoryGroupDn(ExchangeWriteHarness.DefaultDirectoryGroupGuid)} could be located (The locator is unavailable), "
-            + "so nothing was sent to add the room.";
+            + "so the room cannot be added to it. Nothing was written.";
         Assert.Contains(said, outcome.Message, StringComparison.Ordinal);
-        Assert.Contains(said, row.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.Equal(said, row.GetProperty("error").GetString());
         Assert.False(outcome.Message!.StartsWith(ConferenceRoomBulkProcessor.OutcomeUnknownRow, StringComparison.Ordinal));
         Assert.False(row.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _), row.ToString());
         Assert.False(row.TryGetProperty(ConferenceRoomService.MembershipConfirmedAuditKey, out _), row.ToString());
+        Assert.False(row.GetProperty(ConferenceRoomService.PartiallyWrittenAuditKey).GetBoolean());
+        Assert.Empty(row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray());
     }
 
     [Theory]

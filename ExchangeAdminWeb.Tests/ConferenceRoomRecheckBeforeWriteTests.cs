@@ -304,13 +304,17 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains(add, Sent());
     }
 
-    // No writable controller of the synced list's group's domain is located for the on-premises add: the add is refused
-    // there, before its ask - a permission withdrawn while the add looks up the list's group is not what the administrator
-    // is told - and what was written before stands and is said.
+    // No writable controller of the synced list's group's domain is located for an on-premises add the row's preflight did
+    // not locate one for: the add is refused there, before its ask - a permission withdrawn while the add looks up the
+    // list's group is not what the administrator is told - and what was written before stands and is said.
     [Fact]
     public async Task NoControllerLocatedForTheOnPremAdd_RefusesItBeforeItsAsk_AndSaysWhy()
     {
+        // The room is on the list in Exchange when the preflight looks, so the preflight asks nothing on-premises, and off it
+        // by the time of the add, which locates a controller itself.
         WithTheRoomList("synced list");
+        _h.ListMembers.Add(Typed);
+        _h.AtSetPlace = () => _h.ListMembers.Clear();
         _h.FailuresAfterSetPlace["Get-ADDomainController"] = "The locator is unavailable.";
         _h.AtCall = command => { if (command == "Get-ADGroup" && Sent().Contains("Set-Place")) _r.Permitted = false; };
 
@@ -322,6 +326,47 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         AssertThePartial(banner, $"Partial: room metadata was set, but the room was not added to room list '{List}': no writable domain controller of the domain "
             + $"of its on-premises group {ExchangeWriteHarness.DirectoryGroupDn(ExchangeWriteHarness.DefaultDirectoryGroupGuid)} could be located "
             + "(The locator is unavailable), so nothing was sent to add the room.");
+        // The metadata this row wrote stands, so the row is partly written; nothing was in place before it.
+        var row = Assert.Single(FinderRows());
+        Assert.True(row.GetProperty(ConferenceRoomService.PartiallyWrittenAuditKey).GetBoolean());
+        Assert.Empty(row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray());
+    }
+
+    // No writable controller of the synced list's group's domain is located by the room-list preflight: the row is refused
+    // there, before any write and before the first ask - a permission withdrawn as the list's group is looked up is not what
+    // the administrator is told - and the row records nothing written and nothing in place.
+    [Fact]
+    public async Task NoControllerLocatedByTheRoomListPreflight_RefusesTheRowBeforeAnyWriteOrAsk_AndSaysWhy()
+    {
+        // The City/State/Country preflight locates a controller of the room's domain first; the room-list preflight's
+        // locate, the second, names none.
+        WithTheRoomList("synced list");
+        var locates = 0;
+        _h.AtCall = command =>
+        {
+            if (command == "Get-ADGroup")
+                _r.Permitted = false;
+            if (command == "Get-ADDomainController" && ++locates == 2)
+                _h.DomainControllers["contoso.test"] = null;
+        };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Empty(Writes());
+        Assert.DoesNotContain("Set-ADGroup", Sent());
+        Assert.False(banner.Success);
+        Assert.False(banner.Partial);
+        Assert.Null(banner.RecheckRefusal);
+        var said = $"Room list '{List}' is synchronized from on-premises, and no writable domain controller of the domain of its on-premises group "
+            + $"{ExchangeWriteHarness.DirectoryGroupDn(ExchangeWriteHarness.DefaultDirectoryGroupGuid)} could be located (the locator named no domain controller), "
+            + "so the room cannot be added to it. Nothing was written.";
+        Assert.Equal(2, locates);
+        Assert.Equal(said, banner.Message);
+        var row = Assert.Single(FinderRows());
+        Assert.Equal(said, RecheckBeforeWriteHarness.Text(row, "error"));
+        Assert.False(row.GetProperty(ConferenceRoomService.PartiallyWrittenAuditKey).GetBoolean());
+        Assert.Empty(row.GetProperty(ConferenceRoomService.AlreadyInPlaceAuditKey).EnumerateArray());
+        Assert.Contains(said, RenderedText());
     }
 
     private void WithTheRoomList(string list)

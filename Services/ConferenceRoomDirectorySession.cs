@@ -95,6 +95,13 @@ internal sealed class ConferenceRoomDirectorySession : IDisposable
     /// </summary>
     public string? RoomListGroupGuid { get; set; }
 
+    /// <summary>
+    /// The writable domain controller the row's room-list preflight located for that group's domain and read its
+    /// membership on, and the domain it was located for: the add after the writes reads, writes and reads back on it and
+    /// locates none of its own. Null when no preflight located one.
+    /// </summary>
+    public (string Controller, string Domain)? RoomListController { get; set; }
+
     private void DisposeRunspace()
     {
         _ps?.Dispose();

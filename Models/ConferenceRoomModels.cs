@@ -305,8 +305,10 @@ public class RoomOperationResult
     // operation that sent nothing.
     public bool WriteSent { get; set; }
 
-    // The on-premises room-list add was not made: the group the list's address leads to at the add is not the group
-    // checked before the writes, or it can no longer be found and read as itself. The row says the room was not added.
+    // The on-premises room-list add was not made, nothing sent for it: the group the list's address leads to at the add is
+    // not the group checked before the writes, or it can no longer be found and read as itself; the group is no longer in
+    // the domain whose writable controller was located before the writes; or no writable controller of its domain could
+    // be located for an add no preflight located one for. The row says the room was not added.
     public bool RoomListAddNotMade { get; set; }
 
     // What to check before re-running a step whose outcome is not known, when it is not the room in Exchange Online.

@@ -1074,7 +1074,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // membership failed, so the room is half-configured.
                 result.Success = false;
                 result.Partial = true;
-                // The add was not made: the list's group is not the one checked before the writes.
+                // The add was not made and nothing was sent for it (RoomOperationResult.RoomListAddNotMade says when).
                 if (listResult.RoomListAddNotMade)
                 {
                     result.Message = $"Partial: room metadata was set, but the room was not added to room list '{roomList.Name}': {Sentence(listResult.Message)}";
@@ -4427,15 +4427,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         });
     }
 
-    // aud-a2f. Whether the room can be added to its room list, settled before any write. A list
+    // Whether the room can be added to its room list, settled before any write. A list
     // that does not exist yet is created cloud-side and a cloud list takes the cloud add, so neither
     // needs anything further. A list synchronized from on-premises takes the room only on-prem
     // (AddToRoomListViaAdAsync below), so everything that add needs and can be checked without
     // writing - a proven AD object, the AD credential, that object readable by its objectGUID,
-    // exactly one on-prem group in the whole forest (aud-a2j) carrying the list's address (aud-a2k),
-    // and whether the room is already in it (aud-a2i) - is checked here, and its absence refuses the
-    // row while nothing has been written. A list whose sync state Exchange did not report is refused
-    // too: whether the row can complete is then unknown, and the old order found out by writing.
+    // exactly one on-prem group in the whole forest carrying the list's address, a writable domain
+    // controller of that group's domain, and whether the room is already in it, read on that controller -
+    // is checked here, and its absence refuses the row while nothing has been written. A list whose sync
+    // state Exchange did not report is refused too: whether the row can complete is then unknown.
     // Returns the refusal, or null. (A genuine failure of the membership write after a passing
     // preflight - missing write-members delegation, say - remains the inherent two-system residual.)
     // roomPrimary is the address Exchange returned for the validated room: the membership test's key.
@@ -4444,16 +4444,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         if (!list.Exists)
             return null;
 
-        // aud-a2m. Every call on an existing list after this read names it by its Guid, cloud list or synced,
+        // Every call on an existing list after this read names it by its Guid, cloud list or synced,
         // so a list Exchange reported without one cannot be added to. Refused here, while nothing has been
-        // written, rather than at the add; and never by the name instead - "we do not guess".
+        // written, rather than at the add; and never by the name instead.
         if (list.Guid is null)
         {
             var refusal = $"Exchange reported no GUID for room list '{list.Name}', so the list cannot be named by an immutable identity, and the room is not added to it by its name. Check the list in Exchange Online.";
-            // aud-a2u. Logged where it is decided, as every refusal on these paths. In the room-list preflight's words, not
-            // the on-prem one's: this and the next refuse an existing list of either kind, before its sync state is known.
-            // Each is built without its " Nothing was written.", so the line carries the refusal as the others do and the
-            // message is unchanged.
+            // Logged where it is decided, as every refusal on these paths. In the room-list preflight's words, not the
+            // on-prem one's: this and the next refuse an existing list of either kind, before its sync state is known.
+            // Each is built without its " Nothing was written.", so the line carries the refusal as the others do.
             _logger.LogWarning("Room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, refusal);
             return $"{refusal} Nothing was written.";
         }
@@ -4472,7 +4471,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
         // same test - so nothing on-prem is needed or asked for. Without this, a synced room re-run on
         // its synced list was refused whenever Active Directory could not be proven: a row that, before
         // this preflight existed, completed without touching the list at all.
-        if (await IsOnRoomListAsync(list.Guid, roomPrimary, cancellationToken)) // kd-58 A8: before Set-Place, so it takes the cancel
+        if (await IsOnRoomListAsync(list.Guid, roomPrimary, cancellationToken)) // before Set-Place, so it takes the cancel
             return null;
 
         if (room.DirectoryObjectGuid is not { } roomGuid)
@@ -4482,17 +4481,17 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             return $"{refusal} Nothing was written.";
         }
 
-        // aud-a2v. As the City/State/Country preflight's: the line names the room, the list and the purpose asked with. The
-        // refusal is built without its " Nothing was written.", as the three above, and the message is unchanged - but for
-        // its opening clause, which since aud-a2x says why the lookup returned none, as the City/State/Country preflight's.
+        // As the City/State/Country preflight's: the line names the room, the list and the purpose asked with. The refusal
+        // is built without its " Nothing was written.", as the three above, and its opening clause says why the lookup
+        // returned none, as the City/State/Country preflight's.
         var purpose = $"on-prem room-list membership preflight for {roomEmail}";
         // A lookup that throws is refused as the City/State/Country preflight refuses it: a credential that could not be read.
         ModuleCredentialLookup lookup;
         try
         {
-            lookup = await directory.LookupAsync(() => LookupDirectoryCredentialAsync(purpose, cancellationToken)); // sweep item 28: the row's one lookup
+            lookup = await directory.LookupAsync(() => LookupDirectoryCredentialAsync(purpose, cancellationToken)); // the row's one lookup
         }
-        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // kd-59: before Set-Place, as the City/State/Country preflight's
+        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // before Set-Place, as the City/State/Country preflight's
         {
             var refusal = $"{DirectoryCredentialLookupFailed}, and room list '{list.Name}' is synchronized from on-premises, so the room cannot be added to it.";
             _logger.LogWarning(ex, "On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: the AD credential lookup for {Purpose} failed: {Refusal}", roomEmail, list.Name, purpose, refusal);
@@ -4508,21 +4507,18 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         return await Task.Run(() =>
         {
-            // aud-a2s. The step under way, for the catch at the end, as the City/State/Country paths keep it (aud-a2q,
-            // aud-a2r). A throw from any step here was told as "Failed to validate the on-prem room list ... before
-            // writing: <error>" with no step named but the import, which a catch of its own named (aud-a2r): the
-            // runspace, the credential, the room's object read, the group search, the group's re-read and the membership
-            // read all read alike. The resolver names its own three steps (ResolveAdGroupGuid). Every step here runs
-            // before Set-Place, so the catch says nothing was written.
+            // The step under way, for the catch at the end, as the City/State/Country paths keep it, so a throw names the
+            // step it came from. The resolver names its own three steps (ResolveAdGroupGuid). Every step here runs before
+            // Set-Place, so the catch says nothing was written.
             var step = "opening the directory runspace";
             try
             {
-                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
-                var ps = directory.Pipeline(OpenDirectoryRunspace); // sweep item 28: the row's one runspace, cleared for this step
+                cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
+                var ps = directory.Pipeline(OpenDirectoryRunspace); // the row's one runspace, cleared for this step
 
                 step = "importing the ActiveDirectory module";
-                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
-                directory.EnsureImported(ActiveDirectoryModuleImport.Import); // sweep item 28: once per row
+                cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
+                directory.EnsureImported(ActiveDirectoryModuleImport.Import); // once per row
 
                 step = "preparing the module's AD credential";
                 var credential = directory.Credential(() => VaultCredential.ToPSCredential(creds.Value.username, creds.Value.password, creds.Value.domain));
@@ -4530,10 +4526,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // The two objects the on-prem add names - the room's proven object and the list's
                 // group - each read here exactly as the add will read them, without writing.
                 step = "reading the room's AD object";
-                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
+                cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
                 var roomError = FindDirectoryObject(ps, roomGuid, roomEmail, credential, out var roomDn, out _);
-                // Before any write: the refusal says so, as the resolver's and the membership read's below do (aud-a2r),
-                // and is logged, as theirs are (aud-a2t, aud-a2u).
+                // Before any write: the refusal says so, as the resolver's and the membership read's below do, and is
+                // logged, as theirs are.
                 if (roomError != null)
                 {
                     _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, roomError);
@@ -4542,41 +4538,50 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
                 // The resolver's refusals are shared with the add, which meets them after the writes,
                 // so here, as for the membership read below, the preflight says nothing was written.
-                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
+                cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
                 var (groupError, groupGuid, groupDn) = ResolveAdGroupGuid(ps, list.Name, list.PrimarySmtpAddress, credential, ref step);
                 if (groupError != null)
                 {
-                    // aud-a2t. A refusal the resolver returns is logged here, where it refuses the row, once, at Warning. It
-                    // used to reach only the row's result and audit - only a throw was logged, by the catch below - so the
-                    // application log held no trace of why the row was refused. Here rather than in the resolver: a static
-                    // reader shared with the add, it says why, and only this path knows that nothing was written yet, as
-                    // its catch's line says. Not again by the row, which puts the refusal on its result. One line for every
-                    // refusal the resolver returns, the error-record ones too, which no stand-in reaches.
+                    // A refusal the resolver returns is logged here, where it refuses the row, once, at Warning: the
+                    // resolver is a static reader shared with the add, and only this path knows that nothing was written
+                    // yet. Not again by the row, which puts the refusal on its result.
                     _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, groupError);
                     return $"{groupError} Nothing was written.";
                 }
 
-                // aud-a2i. And whether the add will write at all: the room's membership of that group,
-                // read as the add reads it. A membership that cannot be read refuses the row here, while
-                // nothing has been written. It used to be read only at the add, by Get-ADGroupMember -
-                // which fails on a group past the ADWS cap or with a member in another domain - after
-                // Set-Place and the timezone had committed, so such a list made every row partial.
-                step = "reading the membership of the list's group";
-                cancellationToken.ThrowIfCancellationRequested(); // kd-58 A8 (E7): a look before each directory step
-                var (memberError, _) = ReadOnPremListMembership(ps, groupGuid, groupDn, roomDn, list.Name, credential);
+                // The one writable controller of the group's domain the add will read, write and read back on, located
+                // here while nothing is written: a domain's name lets each call reach a different controller, which may not
+                // yet hold the room's account or the add. None located refuses the row now rather than after the writes.
+                step = "locating a writable domain controller of the list's group's domain";
+                cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
+                var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, groupDn);
+                if (controller is null)
+                {
+                    var none = $"Room list '{list.Name}' is synchronized from on-premises, and {NoRoomListController(groupDn, notLocated)}, so the room cannot be added to it.";
+                    _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, none);
+                    return $"{none} Nothing was written.";
+                }
+
+                // And whether the add will write at all: the room's membership of that group, read on that controller as
+                // the add reads it. A membership that cannot be read refuses the row here, while nothing has been written.
+                step = $"reading the membership of the list's group on domain controller {controller}";
+                cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
+                var (memberError, _) = ReadOnPremListMembership(ps, groupGuid, groupDn, roomDn, list.Name, credential, controller);
                 if (memberError is null)
                 {
-                    // The group checked here is the group the add writes to after the writes, or the add is not made.
+                    // The group checked here is the group the add writes to after the writes, through this controller, or
+                    // the add is not made.
                     directory.RoomListGroupGuid = groupGuid;
+                    directory.RoomListController = (controller, GroupManagementService.ServerFromDn(groupDn)!);
                     return null;
                 }
-                // aud-a2t. Logged as the resolver's refusal above. Not inside the membership read: it is also the add's
-                // read-back, whose outcome the add logs with what the write reported (aud-a2n), so a line there would log
-                // that outcome twice.
-                _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, memberError);
-                return $"{memberError} Nothing was written.";
+                // Logged as the resolver's refusal above. Not inside the membership read: it is also the add's read-back,
+                // whose outcome the add logs with what the write reported, so a line there would log that outcome twice.
+                var unread = ReadOnController(memberError, controller);
+                _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, unread);
+                return $"{unread} Nothing was written.";
             }
-            catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // kd-58 A8: the operator's cancel is no failed step
+            catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // the operator's cancel is no failed step
             {
                 _logger.LogError(ex, "On-prem room-list preflight for {Room} on {List}: {Step} failed; nothing was written", roomEmail, list.Name, step);
                 return $"Failed to validate the on-prem room list '{list.Name}' before writing: {step} failed: {Sentence(ex.Message)} Nothing was written.";
@@ -4598,11 +4603,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // The member added is the AD object the room binder bound the room mailbox to, by objectGUID - not a
     // userPrincipalName match of the typed string. The group is found by listAddress, the primary SMTP address
     // Exchange reported for the list before any write - the address the preflight found it by. The membership read
-    // before the write, the write and its read-back all go to one writable domain controller of the group's domain,
-    // located for this add.
+    // before the write, the write and its read-back all go to one writable domain controller of the group's domain:
+    // the one the row's preflight located, or one located here when no preflight did.
     // How an on-premises room-list add ended beyond its error: as the error says; not made, because the group the list's
-    // address leads to is not the group the row's preflight checked, or no writable controller of its domain could be
-    // located; or sent, with an outcome that is not known.
+    // address leads to is not the group the row's preflight checked, the group is no longer in the domain whose
+    // controller the preflight located, or no writable controller of its domain could be located; or sent, with an
+    // outcome that is not known.
     private enum OnPremListAddEnd { AsSaid, NotMade, NotKnown }
 
     private async Task<(string? error, string? written, string? confirmed, OnPremListAddEnd end)> AddToRoomListViaAdAsync(ValidatedMailbox room, string roomEmail, string roomListName, string? listAddress, ConferenceRoomDirectorySession directory,
@@ -4682,15 +4688,35 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
                 // One writable controller of the group's domain takes the membership read below, the write and its
                 // read-back, so each is answered by the controller that took the others: a domain's name lets every call
-                // reach a different one, which may not yet hold the room's account or the add. None located: the add is
-                // not made, before anything is read on a controller or the operator's permission is asked for the write.
-                var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, groupDn);
-                if (controller is null)
+                // reach a different one, which may not yet hold the room's account or the add. It is the controller the
+                // row's preflight located and read the membership on before the writes; the add locates one itself only
+                // when no preflight did - the room shown on the list in Exchange then, and not by the time of the add, or
+                // the add called outside a row. A group no longer in the domain that controller was located for, or none
+                // located: the add is not made, before anything is read on a controller or the operator's permission is
+                // asked for the write.
+                string controller;
+                if (directory.RoomListController is { } handed)
                 {
-                    var none = $"no writable domain controller of the domain of its on-premises group {groupDn} could be located ({notLocated?.Trim().TrimEnd('.')}), so nothing was sent to add the room.";
-                    _logger.LogWarning("On-prem room-list add for {Room} on {List} not made: {Refusal}", roomEmail, roomListName, none);
-                    return (none, null, null, OnPremListAddEnd.NotMade);
+                    if (!string.Equals(handed.Domain, GroupManagementService.ServerFromDn(groupDn), StringComparison.OrdinalIgnoreCase))
+                    {
+                        var moved = $"its on-premises group {groupDn} is no longer in {handed.Domain}, the domain whose writable domain controller {handed.Controller} was located before the writes, so nothing was sent to add the room.";
+                        _logger.LogWarning("On-prem room-list add for {Room} on {List} not made: {Refusal}", roomEmail, roomListName, moved);
+                        return (moved, null, null, OnPremListAddEnd.NotMade);
+                    }
+                    controller = handed.Controller;
                 }
+                else
+                {
+                    var (located, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, groupDn);
+                    if (located is null)
+                    {
+                        var none = $"{NoRoomListController(groupDn, notLocated)}, so nothing was sent to add the room.";
+                        _logger.LogWarning("On-prem room-list add for {Room} on {List} not made: {Refusal}", roomEmail, roomListName, none);
+                        return (none, null, null, OnPremListAddEnd.NotMade);
+                    }
+                    controller = located;
+                }
+                _logger.LogInformation("On-prem room-list add for {Room} on {List}: through domain controller {Controller} to {Group}", roomEmail, roomListName, controller, groupDn);
 
                 // Idempotency: skip the add if the room is already a member (matches the cloud
                 // path's already-member no-op so a re-run is safe). Read from the group's member
@@ -4698,14 +4724,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // Get-ADGroupMember. Read again here rather than carried across the writes: a stale
                 // "already a member" would report success, silently, for a room taken off the group in
                 // between; a fresh read adds it, or fails loudly.
-                step = "reading the membership of the list's group";
+                step = $"reading the membership of the list's group on domain controller {controller}";
                 var (memberError, alreadyMember) = ReadOnPremListMembership(ps, groupGuid, groupDn, roomDn, roomListName, credential, controller);
                 if (memberError != null)
                 {
                     // As the resolver's refusal above. The same read as the read-back below, whose outcome is logged
                     // there, with the write's.
-                    _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, memberError);
-                    return (memberError, null, null, OnPremListAddEnd.AsSaid);
+                    var unread = ReadOnController(memberError, controller);
+                    _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, unread);
+                    return (unread, null, null, OnPremListAddEnd.AsSaid);
                 }
                 if (alreadyMember)
                     return (null, null, null, OnPremListAddEnd.AsSaid);
@@ -5298,24 +5325,32 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     internal static string? GlobalCatalogEndpoint(string? host) =>
         string.IsNullOrWhiteSpace(host) ? null : $"{host.Trim()}:3268";
 
+    // Why the room-list add has no controller to go to, as a clause: no writable controller of the domain of the list's
+    // group was located, and the locator's reason.
+    private static string NoRoomListController(string? groupDn, string? notLocated) =>
+        $"no writable domain controller of the domain of its on-premises group {groupDn} could be located ({notLocated?.Trim().TrimEnd('.')})";
+
+    // A membership read before the write that could not be answered, naming the domain controller it is read on.
+    private static string ReadOnController(string error, string controller) =>
+        $"{Sentence(error)} The membership is read on domain controller {controller}.";
+
     // Whether the room is a member of its room list's on-prem group, from the group's own
     // linked member attribute - Get-ADGroup -Properties member, the repo's membership read
     // (Comms10kService.ReadMemberDns, GroupManagementService.GetMembersAsync). Not Get-ADGroupMember:
     // it resolves every member server-side, so Active Directory Web Services refuses a group past
     // MaxGroupOrMemberEntries (5,000 by default) and the read faults on a member in another domain
     // that cannot be chased; the attribute resolves nothing and comes back whole by range retrieval.
-    // The group is read by its DN, on controller when one is given - the add's check before its write
-    // and its read-back, both on the controller the write goes to - and otherwise on the domain that DN
-    // names (routed as GetMembersAsync routes it), the preflight's read; it must answer as the objectGUID
-    // ResolveAdGroupGuid resolved. The room is the object proven by objectGUID, compared by that object's
-    // DN - never by a name - so without its DN there is no answer. Shared by the room-list preflight and
-    // the add, so all three read it the same way.
+    // The group is read by its DN on controller, the writable domain controller of its domain located for the row's
+    // room-list work - the preflight's check, the add's check before its write and its read-back all on the controller
+    // the write goes to - and must answer as the objectGUID ResolveAdGroupGuid resolved. The room is the object proven by
+    // objectGUID, compared by that object's DN - never by a name - so without its DN there is no answer. Shared by the
+    // room-list preflight and the add, so all three read it the same way.
     // Returns (the error, false) when the question cannot be answered, never "not a member".
     // Assumes the ActiveDirectory module is already imported. It logs nothing - the two checks log a
     // refusal where it refuses the row, and the read-back's outcome is logged with the write's.
     private static (string? error, bool isMember) ReadOnPremListMembership(
         PowerShell ps, string? groupGuid, string? groupDn, string? roomDn, string roomListName, PSCredential credential,
-        string? controller = null)
+        string controller)
     {
         if (string.IsNullOrWhiteSpace(roomDn))
             return ($"The room's AD object was read without a distinguished name, so whether it is already a member of on-prem room list '{roomListName}' cannot be determined.", false);
@@ -5325,9 +5360,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
           .AddParameter("Properties", new[] { "member" })
           .AddParameter("Credential", credential)
           .AddParameter("ErrorAction", "Stop");
-        var server = controller ?? GroupManagementService.ServerFromDn(groupDn);
-        if (server is not null)
-            ps.AddParameter("Server", server);
+        ps.AddParameter("Server", controller);
         var found = ps.Invoke();
         if (ps.HadErrors)
             return (FirstError(ps) ?? $"Failed to read the membership of on-prem room list '{roomListName}'.", false);
