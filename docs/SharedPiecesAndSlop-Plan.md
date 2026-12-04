@@ -150,6 +150,10 @@ owner's choosing, plus one bulk job.
 
 ## 6. Phase 4 and 5 - the sources of the slop
 
+**Phase 4 was WITHDRAWN by the owner on 2026-12-04** (`.agents/decisions.md`): the uniform order, the one
+record for a check that fails before a write, the one trace shape and the runner are not built; the defects
+the planning found are fixed as separate repairs. What follows on phase 4, and row 3.6 above, is history.
+
 **Phase 4 - the work moves out of the pages.** Handlers of 250 to 360 lines in `.razor` files authorise, check
 protection, audit, trace and mail. Nothing can execute a page, which is why about 850 tests match source text.
 

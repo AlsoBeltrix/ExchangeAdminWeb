@@ -5,6 +5,30 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: phase 4 is withdrawn; the defects its planning found are fixed as separate repairs
+
+Open decision 3 was put to the owner whole, in one message: whether to carry on with phase 4 (his go of
+2026-11-13, item 1: every module runs its checks in one order, records a failed check under one audit name,
+traces in one shape, then moves onto one shared runner; `docs/SharedPiecesAndSlop-Plan.md` section 6). He was
+told that the plan was written three times and stopped by its independent review three times (fourteen,
+thirteen and eleven serious findings, different each round, almost all in one module's particulars); that each
+"one rule everywhere" is a different, delicate change in about forty places and the runner would serve three
+or four look-alike actions; that the gain is uniformity and nothing an administrator can do today is wrong
+because modules differ; and that most of the real defects the planning found were already fixed. Two choices:
+(A) withdraw phase 4, recommended, and fix the defects still open as separate, reviewed repairs - Cloud
+Password Reset reporting "not attempted" after the password was changed or "not delivered" for a mail that
+was accepted, WHICH ADDS NEW VALUES TO THE AUDIT FIELD LIST CLOSED BY HIS DECISION OF 2026-09-10 ("choosing A
+approves that addition"), and an operation whose outcome is "not confirmed" showing as Failed in the Event
+Log diagnostics row and in the usage counts; (B) a fourth revision and ten slices across nearly every module.
+He answered "A".
+
+So: the three uniform changes and the runner are not built. The plan stays unmerged and its branch is removed
+once the Cloud Password Reset repair, which reads it, has merged. The two repairs go ahead; the new audit
+values the first one adds are approved, are the fewest that make the record true, and are named in README.
+Not put to him in that message, the supervisor's reading: the administrators' NOT CONFIRMED mail for a changed
+password whose delivery could not be confirmed is new for that module and follows the form the other modules
+already use for a lost reply - it is told to him with the result.
+
 ### 2026-12-04 - Owner: the deploy script's automatic rollback is withdrawn (go-item 15 of 2026-11-13)
 
 Open decision 2 was put to the owner whole, in one message: whether `deploy.ps1` backs the binaries up before

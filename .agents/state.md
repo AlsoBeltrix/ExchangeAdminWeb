@@ -587,8 +587,12 @@ Amendments from later entries, folded in:
 - Item 2 is ANSWERED (2026-12-04): put to him whole, with the stopped-pool note; he answered "A" - the item is
   WITHDRAWN. `deploy.ps1` gets no backup and no rollback of the binaries; a failed dev copy is repaired by
   running the deploy again; the three scripts that leave a stopped pool after a failed copy stay as they are
-  (`.agents/decisions.md` 2026-12-04). The two branches kept for it were removed (section 8). THE NEXT TO PUT
-  IS ITEM 3 - put to him 2026-12-04 in the message that confirmed item 2; not answered.
+  (`.agents/decisions.md` 2026-12-04). The two branches kept for it were removed (section 8).
+- Item 3 is ANSWERED (2026-12-04): put to him whole; he answered "A" - PHASE 4 IS WITHDRAWN (the three uniform
+  changes and the runner). The defects still open are fixed as separate, reviewed repairs, and by choosing A
+  he approved the new audit values Cloud Password Reset's repair needs (`.agents/decisions.md` 2026-12-04).
+  Both repairs are in flight (section 8, packages JJ and KK). THE NEXT TO PUT IS ITEM 4 - put to him
+  2026-12-04 in the message that confirmed item 3; not answered.
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -794,7 +798,7 @@ Shared pieces and the audit trail:
   per packages V repairs and V2 ((fa), (ff)). `unverified` that every row on them goes through it.
 - App-wide (package AA's write review, 2026-12-03): an operation recorded Undetermined shows as Failed in the
   diagnostics trace's completion row (Event Log with Show diagnostics) and counts as failed in usage telemetry -
-  both take a yes/no from the audit result. Left; belongs with the uniform changes of owner decision 3.
+  both take a yes/no from the audit result. IN FLIGHT as package KK (owner decision 3 answered "A", 2026-12-04; section 8).
 - `ExchangeServiceBase.RunAsync` logs a failed operation with an unguarded log call: a logger that throws there
   replaces the operation's own error, and the connection pool can then take the logger's exception for the
   pre-flight error and send a write again (seen for Out of Office after a lost answer; package EE's write
@@ -961,7 +965,7 @@ Out of Office:
 
 Cloud Password Reset:
 - Its two known defects ("not attempted" after the password was changed; "not delivered" for a mail that was
-  accepted) wait on owner decision 3 ((ee), (ej)).
+  accepted) are IN FLIGHT as package JJ (owner decision 3 answered "A", 2026-12-04; section 8).
 
 Comms-10k:
 - Its Download CSV failure still replaces the result banner (two tests pin it; (et)).
@@ -993,7 +997,7 @@ Documents, tests and tooling:
   new-module checklist; F7 `tools/validate-module-package.ps1` rule gaps (`unverified`); F8 the guide's advisory
   row-status names match no type; F9 the guide's "run before submitting" block omits CI's other gates; F10 the
   Constitution's verification baseline names the csproj where guidance and CI use the `.slnx`. (F1, the order of
-  the re-check before the protection check, belongs to owner decision 3.)
+  the re-check before the protection check, belonged to owner decision 3 - answered "A" 2026-12-04, the uniform order withdrawn; F1 is left.)
 - Spec and guide headers still say 2.37.4 (verified-against value; slice notes) - see also `## Blockers`, doc
   drift. `docs/AdminModuleSpec.md` and the developer guide are not updated for the Delinea Platform field
   (`unverified` after row 5.4).
@@ -1076,7 +1080,19 @@ As of `e541181d` (2026-12-04).
   until it is reloaded; it settles findings 4, 5, 6 and 8 of slice 3's review. AFTER IT: one blind review of
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
-  put to the owner (a new audit value, a setting) goes back to him. Nothing else is in flight.
+  put to the owner (a new audit value, a setting) goes back to him.
+- **IN FLIGHT since 2026-12-04, on owner decision 3 answered "A" (phase 4 withdrawn):** two Opus repairs, each
+  a NEW change with its one blind review after the merge (the same-family fallback while the harness is down;
+  package JJ also the narrow write pass). PACKAGE JJ, `fix/queue-jj-cpr-outcome` (worktree `qjj`,
+  `brief-qjj.md`): Cloud Password Reset's catch answers by how far the reset got - a password that was
+  changed is never reported "not attempted", an accepted mail never "not delivered"; a changed password whose
+  delivery cannot be told is recorded not confirmed and mailed NOT CONFIRMED (that mail is new for the module
+  and is to be told to the owner with the result); new audit values approved with decision 3. PACKAGE KK,
+  `fix/queue-kk-undetermined-shown-failed` (worktree `qkk`, `brief-qkk.md`): an operation recorded "not
+  confirmed" no longer shows as Failed in the diagnostics trace's completion row and is no longer counted as
+  a failure in the usage counts (the counts only if the usage database can take it additively - else handed
+  back with options). The phase 4 plan branch `plan/operation-runner` (worktree `p4`) is kept ONLY until
+  package JJ has merged (JJ reads its section 7.2), then removed.
 - **As of `e541181d`: THE REPAIR QUEUE IS EMPTY.** Every package dispatched on 2026-12-03 (AA to II)
   and every round of review repairs is merged; no agent is running; the only worktrees and branches left are
   the kept ones listed below. Master's own full gate passed at `e541181d` (section 1). WHAT IS NEXT IS THE
@@ -1253,15 +1269,16 @@ As of `e541181d` (2026-12-04).
 - WAITS ON THE OWNER'S DEV DEPLOYMENT: session-check slice 4 (the timer deleted) - its gate is check 36; Delinea
   slice 3, after dev is proven and prod is switched (section 6); every check of section 2. The ONE reminder in
   `## Next` is owed in the hand-over before the deployment that includes Delegate Settings.
-- WAITS ON AN OWNER DECISION (section 3, one at a time; items 1 and 2 were ANSWERED 2026-12-04):
-  item 3 (phase 4; Cloud Password Reset's two defects); item 4 (mutation testing); item 5 (forest-wide
+- WAITS ON AN OWNER DECISION (section 3, one at a time; items 1, 2 and 3 were ANSWERED 2026-12-04):
+  item 4 (mutation testing); item 5 (forest-wide
   searches, go-item 20). Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
   - REMOVED 2026-12-04, on decision 2 answered "A" (withdrawn): `fix/queue-w-deploy-backup` (worktree `qw`,
     tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and
     `plan/deploy-binaries-backup` (worktree `pw`; one unmerged commit, the blocked draft plan
     `docs/DeployBinariesBackup-Plan.md`, tip `576daa4e` - recoverable by that id until git prunes it).
-  - `plan/operation-runner` (worktree `p4`, `82fcbc4f`): the phase 4 plan, revision 3 - waits on decision 3.
+  - `plan/operation-runner` (worktree `p4`, `82fcbc4f`): the phase 4 plan, revision 3 - decision 3 answered "A"
+    (withdrawn) 2026-12-04; kept ONLY until package JJ has merged, then removed.
   - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): waits on decision 4.
   - `plan/delegate-settings-2` (worktree `plan-ds2`, `88de24c8`): the Delegate Settings plan revision 6, parked.
   - `feat/promotion-swap` (`722a9c41`, no worktree): dropped by the owner, shelved unmerged.
