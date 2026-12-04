@@ -2321,7 +2321,8 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   refusal stays visible; a module configuration that could not be read is told apart from a
   Secret ID that is not set, from one read of the configuration
 - Full pagination support for large tenants
-- Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`)
+- Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`);
+  the download is audited (`ExportCsv`) when the file is sent (see [Export audit lines](#export-audit-lines))
 - **Requires:** Graph app registration with `Policy.ReadWrite.ConditionalAccess` permission
 - Section access key: `NamedLocations`
 
