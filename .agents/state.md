@@ -1067,8 +1067,15 @@ As of `ef66da3b`.
   and the save is refused with nothing written when none is located or the account's name carries no domain;
   an errored RootDSE read no longer maps a domain server. Stopped by its agent, rightly: DHCP Authorization
   (section 5). Its ONE blind review (general `qhh` and the write pass `qhh-writes`, range
-  `6398470c..d828177d`) is running. FOLLOW-UP IN FLIGHT with the same agent, `fix/queue-hh-dhcp-writable`
-  (worktree `qhh2`): DHCP Authorization never picks a read-only controller for a change.
+  `6398470c..d828177d`) returned NOT CLEAN; both passes found the pin itself sound
+  (`.agents/review/queue-hh-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE HH"). IN FLIGHT
+  with the same agent, `fix/queue-hh-dhcp-writable` (worktree `qhh2`): nine repairs - FIRST the one the range
+  introduced (the session re-check takes a timeout reported beside a partial row for an answer and does not
+  try a second controller); then older Attribute Editor defects the review surfaced (an undo recorded as done
+  without a write; an errored re-read trusted; a lost reply filed Failed; a controller that names itself
+  differently; the undo row's refusal fields; a log call that can undo the read-only verdict); LAST, and
+  possibly a stop, the protection check made on the located controller - plus the follow-up that DHCP
+  Authorization never picks a read-only controller for a change. No further pass after them.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
