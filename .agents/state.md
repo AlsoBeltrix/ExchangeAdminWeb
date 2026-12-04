@@ -920,10 +920,17 @@ Documents, tests and tooling:
   scans in Migration's tests (`MigrationReportInvalidationTests.ThePageNeverDiscardsEveryOperatorsReports`, a
   bare does-not-contain; `MigrationStatusPageTests` near line 1978) - seen by package FF, not touched (closed
   module). The `GlobalProgressWiringTests` scans were repaired there.
-- Load-sensitive tests, seen once or twice, not investigated: `ExtendedLogServiceTests` (two different tests,
-  among them `ALogFolderThatCannotBeCreatedAtStartUp...`), `MessageTraceSubmittedValueTests.AKeystrokeLanding
-  WhileADetailLoads...`, `SettingsModuleMoveTests.ASaveWaitingForABusyStoreWhenTheRouteChangeGivesUp_IsTheBusy
-  Refusal(tab: "Section Access")` ((cc)); `MigrationStubExchange.CallList()` races (CR round 5).
+- Load-sensitive tests, investigated 2026-12-03 (package FF's last item, merged `c75e2c5f`, test code only,
+  not reviewed): `ExtendedLogServiceTests` REPAIRED - two timing assumptions in the tests (an assertion made
+  before the consumer's error report; Dispose's five-second floor taken for "the consumer has finished");
+  20 of 20 class runs passed. `SettingsModuleMoveTests.ASaveWaitingForABusyStore...` - the race is PROVEN and
+  left: a one-second delay stands in for "the save is inside the busy wait", and a save held up before its
+  second cancellation check is recorded as page-moved, not store-busy; a test cannot see that point without a
+  seam in `SqliteConfigStore` (not added; the same delay shape is in `SqliteConfigStoreCancellationTests` and
+  `AdminBulkJobsCancelAuditTests`). `MessageTraceSubmittedValueTests.AKeystrokeLandingWhileADetailLoads...` -
+  no timing assumption found in the test; the likely cause is a settings read from the test's store failing
+  under load so the handler ends before the held connection (an inference - the original failure text was
+  never recorded). `MigrationStubExchange.CallList()` races (CR round 5) - not looked at (closed module).
   `MessageTraceDetailJobProcessorTests.Runner_AJobThatNeverRanARow...` was fixed at `5339f889`.
 - The test temp fix does not cover the Pester suite's folders directly under `%TEMP%` (`cdt*_`, `tfacl_`,
   `sqbk_`, `mcds_`, `jsw_`, `a40_`, `eaw-mv-*`, `eaw-builtapp-*`, `Pester_*`) or `tools/make-favicon*.ps1`'s
@@ -1045,8 +1052,9 @@ As of `ef66da3b`.
   (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): nine
   repairs, all in test code, are with a fresh agent on `fix/queue-ff-repairs` (worktree `qffr`,
   `brief-qff-repairs.md`); five findings about spellings the text-matching tripwires still miss are left.
-- IN FLIGHT (dispatched 2026-12-03 from `e68e1da6`, one Opus agent): package FF's unfinished item, the four
-  load-sensitive tests, `fix/queue-ff-load-tests` (worktree `qff6`, item 6 of `brief-qff.md`), test code only.
+- MERGED 2026-12-03: package FF's last item as `c75e2c5f`, test code only (one file, no test added): the
+  extended-log tests wait for the consumer's own signal. Two other load-sensitive tests were examined and left
+  (section 5). Not reviewed (one test file).
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
