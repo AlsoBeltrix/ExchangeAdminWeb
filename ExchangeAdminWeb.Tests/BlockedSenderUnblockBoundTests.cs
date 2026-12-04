@@ -370,6 +370,10 @@ public sealed class BlockedSenderUnblockBoundTests : IDisposable
 
         var row = Assert.Single(_exchange.AuditEvents(), r => r.GetProperty("action").GetString() == "UnblockSender");
         Assert.Equal("Cancelled", row.GetProperty("result").GetString());
+        // The unblock's own trace operation completes as its row is filed: Cancelled, not Failed.
+        var operationId = row.GetProperty("operationId").GetString();
+        Assert.Equal("Cancelled", Assert.Single(_exchange.TraceEvents(), e => e.GetProperty("eventType").GetString() == "operation.complete"
+            && e.GetProperty("operationId").GetString() == operationId).GetProperty("result").GetString());
         var error = row.GetProperty("error").GetString();
         Assert.StartsWith($"Cancelled by the operator before the unblock of {Sender} was sent", error, StringComparison.Ordinal);
         Assert.Contains("nothing was changed", error, StringComparison.Ordinal);

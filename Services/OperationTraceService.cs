@@ -152,11 +152,13 @@ public class OperationTraceService
     internal static string CompletionResultFor(string? auditResult) =>
         CompletionResults.FirstOrDefault(known => string.Equals(known, auditResult, StringComparison.OrdinalIgnoreCase)) ?? "Failed";
 
-    // A step written with no operation open is its own operation, completed as the step ended: Failed, not known, or done.
+    // A step written with no operation open is its own operation, completed as the step ended: Failed, not known, cancelled,
+    // or done.
     private static string StandaloneCompletionResult(string stepResult) =>
         string.Equals(stepResult, "Failed", StringComparison.OrdinalIgnoreCase) ? "Failed"
         : string.Equals(stepResult, nameof(AuditResult.Undetermined), StringComparison.OrdinalIgnoreCase)
             || string.Equals(stepResult, "NotConfirmed", StringComparison.OrdinalIgnoreCase) ? nameof(AuditResult.Undetermined)
+        : string.Equals(stepResult, AuditService.CancelledResult, StringComparison.OrdinalIgnoreCase) ? AuditService.CancelledResult
         : "Success";
 
     private void End(OperationContext context)
@@ -270,6 +272,10 @@ public class OperationTraceService
         /// </summary>
         public void Complete(AuditResult outcome, string? message = null, Exception? exception = null) =>
             CompleteAs(CompletionResultFor(outcome.ToString()), message, exception);
+
+        /// <summary>Completes the operation as the operator's cancel: Cancelled, as its audit row is filed, never Failed.</summary>
+        public void CompleteCancelled(string? message = null, Exception? exception = null) =>
+            CompleteAs(AuditService.CancelledResult, message, exception);
 
         /// <summary>Completes the operation with the result of the audit row it wrote, in that row's words.</summary>
         internal void CompleteAsAudited(string? auditResult, string? message = null) =>

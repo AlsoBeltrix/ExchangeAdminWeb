@@ -3407,8 +3407,9 @@ that failed - are not refusals and carry none of these; their `error` says why.
   itself (a Blocked Senders unblock; a Licensing Updates run whose only unfinished rows are not confirmed; an AD Attribute Editor undo not confirmed; an Emergency Disable or Sign out again whose only open steps are not
   confirmed; a Conference Rooms Room Finder or Room Type apply, on the page or as a bulk job row, filed `Undetermined`)
   - and a SIEM search for failed operations does not count a change that may
-  have landed. A standalone backend step completes `Failed`,
-  `Undetermined` (a step that ended not confirmed) or `Success`.
+  have landed. An operator's cancel filed `Cancelled` completes `Cancelled`, a module's own operation included (a
+  Blocked Senders unblock, a Conference Rooms Room Finder apply or bulk job row). A standalone backend step completes
+  `Failed`, `Undetermined` (a step that ended not confirmed), `Cancelled` or `Success`.
 
 Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`, `module`, `action`, `stage`, `backend`, `command`, `target`, `ticket`, `result`, `durationMs`, `details`, and `errorType`. Raw exception messages are not written to trace records. Secret-like detail keys (`password`, `secret`, `token`, `apiKey`, `clientSecret`) are masked as `***`. Shared backend services also emit standalone operation trace records when no operation scope is active, so vault and EXO connection failures are still visible in the trace stream. Disable trace records with `OperationTrace:Enabled = false` if needed; audit records remain active.
 

@@ -342,7 +342,11 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
                     // recording the row - as it does for a row the cancel stopped before it started.
                     var byTheOperator = _cancelRequests.IsCancelRequested(job.Id);
                     var said = byTheOperator ? CancelledRow : HostStoppedRow;
-                    op.Complete(false, said, ex);
+                    // Completed as the row is filed: Cancelled for the operator's cancel, Failed for the host stopping.
+                    if (byTheOperator)
+                        op.CompleteCancelled(said, ex);
+                    else
+                        op.Complete(false, said, ex);
                     Audit(job, actionAudit, target, success: false, ticket, said, room: room, cancelled: byTheOperator);
                     throw;
                 }

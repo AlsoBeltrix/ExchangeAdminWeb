@@ -1409,19 +1409,24 @@ internal sealed class ExchangeWriteHarness : IDisposable
     public JsonElement CompletionOf(JsonElement auditRow)
     {
         var operationId = auditRow.GetProperty("operationId").GetString();
+        return Assert.Single(Completions(), e => e.GetProperty("operationId").GetString() == operationId);
+    }
+
+    /// <summary>Every <c>operation.complete</c> record of the trace, oldest first.</summary>
+    public List<JsonElement> Completions()
+    {
         var completions = new List<JsonElement>();
         foreach (var path in Jsonl.GetTraceLogPaths(DateTime.Now).Where(File.Exists))
         {
             foreach (var line in File.ReadAllLines(path).Where(line => !string.IsNullOrWhiteSpace(line)))
             {
                 using var document = JsonDocument.Parse(line);
-                var root = document.RootElement;
-                if (root.GetProperty("eventType").GetString() == "operation.complete" && root.GetProperty("operationId").GetString() == operationId)
-                    completions.Add(root.Clone());
+                if (document.RootElement.GetProperty("eventType").GetString() == "operation.complete")
+                    completions.Add(document.RootElement.Clone());
             }
         }
 
-        return Assert.Single(completions);
+        return completions;
     }
 
     public List<JsonElement> AuditRows()
