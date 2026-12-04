@@ -147,7 +147,29 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         var refused = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEdit_Refused");
         Assert.Equal("DomainControllerLocation", Text(refused, "refusedAt"));
         Assert.False(refused.GetProperty("mutationAttempted").GetBoolean());
-        Assert.Equal("Failed", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
+        var undo = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal("Failed", Text(undo, "result"));
+        Assert.Equal("DomainControllerLocation", Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
+        Assert.DoesNotContain("not read again", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUndoWhoseReReadOnTheControllerIsUnusable_RecordsTheRefusalStepOnTheUndosOwnRow()
+    {
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.PreWriteReadCopies = 2;
+
+        var result = await _h.CreateUndoService().ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(jordan, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0100", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+        Assert.False(result.Success);
+        Assert.Empty(_h.Ad.Sets);
+        var undo = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo");
+        Assert.Equal(ADAttributeEditorService.ReReadStep, Text(undo, "refusedAt"));
+        Assert.False(undo.GetProperty("mutationAttempted").GetBoolean());
     }
 
     // ---- the re-read before the write -------------------------------------------------------------

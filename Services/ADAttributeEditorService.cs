@@ -43,13 +43,18 @@ public sealed record AttributeLegendEntry(string Description, string? Note = nul
 /// ask that let its write go - whatever became of the write - or, where it found nothing to change, of its first
 /// check. Null for an account that is not protected, and for a save that was refused or ended before it wrote.
 /// </param>
+/// <param name="RefusedAt">
+/// The step a save was refused at on the directory side before anything was sent - no controller to pin, or no usable
+/// re-read on it - for a caller that records the refusal again (the undo); null otherwise.
+/// </param>
 public sealed record AttributeSaveResult(
     bool Success,
     string? Error,
     List<AttributeChange>? AppliedChanges,
     WriteRefusal? RecheckRefusal = null,
     string? ServicedNote = null,
-    IReadOnlyList<string>? ConfirmedNames = null)
+    IReadOnlyList<string>? ConfirmedNames = null,
+    string? RefusedAt = null)
 {
     /// <summary>The save was refused by the authorization re-check asked immediately before the write.</summary>
     public bool ReauthorizationRefused => RecheckRefusal is not null;
@@ -1647,7 +1652,7 @@ public class ADAttributeEditorService
         {
             var refused = notPinned ?? NoWritableController(null);
             LogRefusal(target, performedBy, ip, ticket, ControllerLocationStep, refused);
-            return Ended(new(false, refused, null));
+            return Ended(new(false, refused, null, RefusedAt: ControllerLocationStep));
         }
 
         // Exactly one object, read without an error, decides what the write changes; anything else ends the save here.
@@ -1658,7 +1663,7 @@ public class ADAttributeEditorService
         {
             var notRead = ReReadUnusable(server, unusable);
             LogRefusal(target, performedBy, ip, ticket, ReReadStep, notRead);
-            return Ended(new(false, notRead, null));
+            return Ended(new(false, notRead, null, RefusedAt: ReReadStep));
         }
 
         var reReadUser = reReadResult[0];
@@ -2174,7 +2179,7 @@ public class ADAttributeEditorService
 
     /// <summary>The refusal of a save for which no writable domain controller of the account's domain was located.</summary>
     internal static string NoWritableController(string? notLocated) =>
-        $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the account was not read again and nothing was written.";
+        $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the save stopped before its own read of the account on the controller for the write, and nothing was written.";
 
     /// <summary>The step a save is refused at when its re-read before the write gave no one usable object: nothing was sent.</summary>
     internal const string ReReadStep = "ReReadBeforeWrite";
@@ -2205,7 +2210,7 @@ public class ADAttributeEditorService
 
     /// <summary>The refusal of a save whose located domain controller reports itself read-only.</summary>
     internal static string ReadOnlyController(string controller) =>
-        $"The domain controller {controller} located for the account's domain reports itself read-only: the account was not read again and nothing was written.";
+        $"The domain controller {controller} located for the account's domain reports itself read-only: the save stopped before its own read of the account on it, and nothing was written.";
 
     /// <summary>
     /// rev-d1. LDAP_CAP_ACTIVE_DIRECTORY_PARTIAL_SECRETS_OID: a RootDSE whose <c>supportedCapabilities</c> carries it is a

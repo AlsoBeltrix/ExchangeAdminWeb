@@ -1321,11 +1321,14 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   directory returns it in; a DN by DN, whatever its case and spacing; text as text. A value that differs is still a failed
   save, with no Undo and a failure notice; a failed undo's notice names the attributes the read-back did confirm put
   back ("Reverted") and those it did not ("Not confirmed"). If no writable controller can be located - or the
-  distinguished name names no domain, or the controller located reports itself read-only in its RootDSE - the save (and
-  an undo from the Event Log) is refused with "No writable domain controller of the account's domain could be located
-  (...): the account was not read again and nothing was written." (or the read-only sentence), recorded as refused at
-  `DomainControllerLocation` with nothing attempted. If the controller's RootDSE or the schema cannot be read, the save
-  stays on that controller and judges by the values' own types (a warning is logged)
+  distinguished name names no domain, or the controller located reports itself read-only in its RootDSE, or its RootDSE
+  names another host - the save (and an undo from the Event Log) is refused with "No writable domain controller of the
+  account's domain could be located (...): the save stopped before its own read of the account on the controller for
+  the write, and nothing was written." (or the read-only or other-host sentence), recorded as refused at
+  `DomainControllerLocation` with nothing attempted - on the undo's own record as well. A re-read on that controller
+  that reports an error, or does not answer with exactly one object, is refused the same way at `ReReadBeforeWrite`. If
+  the controller's RootDSE or the schema cannot be read, the save stays on that controller and judges by the values'
+  own types (a warning is logged)
 - A save that wrote and read back ends its result with "This change was made in on-premises Active Directory only. If
   your directory sync covers it, the cloud shows it after the next sync." The app does not know whether an account or
   an attribute is synced, so the sentence promises neither. A failed, refused or no-change save

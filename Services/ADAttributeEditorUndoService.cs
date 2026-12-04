@@ -359,7 +359,8 @@ public class ADAttributeEditorUndoService : IUndoableModule
                 // The servicer note is the save's: of the ask that let a write go that then failed, and none for a
                 // save that was refused or ended before it wrote.
                 LogUndoAudit(performedBy, ip, target, changedAttributes, auditEvent, originalOperationId, ticket, false, saveResult.Error,
-                    saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal);
+                    saveResult.ServicedNote, recheckRefusal: saveResult.RecheckRefusal,
+                    refusedAt: saveResult.RecheckRefusal is null ? saveResult.RefusedAt : null);
                 scope.Complete(false, saveResult.Error);
                 return new UndoResult(false, saveResult.Error, null);
             }
