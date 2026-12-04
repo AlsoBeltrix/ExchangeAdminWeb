@@ -1649,7 +1649,9 @@ Room mailbox metadata configuration and booking policy management.
     written in part, one labelled UNKNOWN as not confirmed only, a failed row as not done. Rows that cannot be read,
     or that do not add up to the job's own counts, are not used: the notice says its breakdown "could not be read" and
     takes its state from the job's counts alone - rooms that succeeded were written, failed rooms and rooms never
-    reached were not done, and a partial room proves neither, so it makes the state NOT CONFIRMED.
+    reached were not done, and a partial room proves neither, so it makes the state NOT CONFIRMED. A job is queued
+    with the number of rooms submitted, so one cancelled before it starts counts every one of them as not attempted (a
+    job queued by an earlier build, without that number, is counted from its payload).
   - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
     and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
     `true` when the apply did not complete and at least one of its writes was answered as done by its own command;

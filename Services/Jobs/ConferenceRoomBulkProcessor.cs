@@ -188,13 +188,32 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         _jobRows = jobRows;
     }
 
-    public int CountRows(BulkJob job)
+    public int CountRows(BulkJob job) => RoomsIn(Deserialize(job));
+
+    /// <summary>
+    /// How many rooms a job was submitted with: its stored total, which is set when it starts and, by this module, when it
+    /// is queued; for a job that never started and holds none - one queued by an earlier build - the rooms its payload
+    /// holds, or none when the payload cannot be read.
+    /// </summary>
+    public static int RoomsSubmitted(BulkJob job)
     {
-        var payload = Deserialize(job);
-        return payload.Kind == ConferenceRoomJobPayload.FinderJobType
+        if (job.TotalRows > 0 || job.StartedAtUtc is not null)
+            return job.TotalRows;
+        try
+        {
+            return RoomsIn(Deserialize(job));
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>How many rooms a job's payload holds.</summary>
+    public static int RoomsIn(ConferenceRoomJobPayload payload) =>
+        payload.Kind == ConferenceRoomJobPayload.FinderJobType
             ? payload.FinderRows?.Count ?? 0
             : payload.TypeRows?.Count ?? 0;
-    }
 
     public async Task<BulkJobRowOutcome> ProcessRowAsync(BulkJob job, int rowIndex, CancellationToken cancellationToken)
     {
@@ -371,7 +390,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         var knownPartial = Rooms((row, facts) => row.Status == BulkJobRowStatus.Partial && !facts.HasFlag(RoomFacts.NotConfirmed));
         // Without the rows, a partial room may be one whose outcome is not known.
         var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
-        var notAttempted = Math.Max(0, job.TotalRows - job.SuccessCount - job.PartialCount - job.FailedCount);
+        var total = RoomsSubmitted(job);
+        var notAttempted = Math.Max(0, total - job.SuccessCount - job.PartialCount - job.FailedCount);
         // Each room's facts added up: what was written, and what is known not done, in any room. Without the rows, only
         // what the job's own counts hold: its rooms that succeeded wrote, its failed rooms and the rooms it never reached
         // were not done - a partial room proves neither.
@@ -383,10 +403,10 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         var summary =
             $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed" +
             (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
-            $" of {job.TotalRows} ({job.Status}).";
+            $" of {total} ({job.Status}).";
         var details = new Dictionary<string, string>
         {
-            ["Rows"] = $"{job.TotalRows}",
+            ["Rows"] = $"{total}",
             ["Result"] = summary,
             ["JobId"] = job.Id,
         };

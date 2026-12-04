@@ -929,6 +929,26 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Equal("1 room(s)", details[ConferenceRoomService.AlreadyInPlaceNotificationRow]);
     }
 
+    // Ten rooms submitted and the job cancelled while queued: none was attempted, and the mail counts all ten - whether
+    // the job was queued with its count, or by an earlier build without one (the count is then the payload's).
+    [Theory]
+    [InlineData(10)]
+    [InlineData(0)]
+    public async Task AQueuedJobCancelledBeforeItStarts_CountsEveryRoomItWasSubmittedWith_AsNotAttempted(int storedTotal)
+    {
+        var f = CreateFixture();
+        var job = TypeJob(Group, [.. Enumerable.Range(1, 10).Select(i => $"room{i}@x")]);
+        (job.Status, job.TotalRows, job.StartedAtUtc) = (BulkJobStatus.Cancelled, storedTotal, null);
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        var call = Assert.Single(f.Email.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendAdminNotificationAsync));
+        var details = (IReadOnlyDictionary<string, string>)call.GetArguments()[5]!;
+        Assert.False((bool)call.GetArguments()[3]!);
+        Assert.Equal("10", details[ConferenceRoomService.NotAttemptedNotificationRow]);
+        Assert.Equal("0 succeeded, 0 partial, 0 failed, 10 not attempted of 10 (Cancelled).", details["Result"]);
+    }
+
     // A row stored by an earlier build states no facts: its status says them.
     [Theory]
     [InlineData(BulkJobRowStatus.Success, "Done.", ConferenceRoomBulkProcessor.RoomFacts.Written)]

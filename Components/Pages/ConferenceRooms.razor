@@ -1908,6 +1908,7 @@
     {
         var jobId = Guid.NewGuid().ToString("N");
         var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload);
+        var submittedRooms = ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.RoomsIn(payload);
         var submittedAt = DateTime.UtcNow;
         var submittedIp = openedFromAddress;
         ExchangeAdminWeb.Services.Jobs.BulkJob? job = null;
@@ -1936,6 +1937,9 @@
                     Ticket = ticket,
                     AuthSnapshotJson = snapshot.ToJson(),
                     PayloadJson = payloadJson,
+                    // The rooms submitted, so that a job cancelled before it starts counts them as not attempted; the
+                    // runner sets the count again when the job starts.
+                    TotalRows = submittedRooms,
                     SubmittedAtUtc = submittedAt,
                 };
                 return Task.FromResult<WriteRefusal?>(null);
