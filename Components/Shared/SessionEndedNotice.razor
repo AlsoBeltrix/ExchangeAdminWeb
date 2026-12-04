@@ -1,8 +1,6 @@
 @rendermode InteractiveServer
 @using ExchangeAdminWeb.Authorization
-@implements IDisposable
 @inject CircuitRevocation Revocation
-@inject CircuitAccessNotice AccessNotice
 @inject NavigationManager Navigation
 
 @*
@@ -15,8 +13,8 @@
     circuit, where an enhanced navigation would try to reuse this one. The fragment is dropped
     because a link to the current URL with a fragment only scrolls.
 
-    Below it, not modal, the notice that the check made for something this tab sent could not be
-    made: the session is still open, and the next confirmed check takes it down (CircuitAccessNotice).
+    The notice for a tab whose access could not be verified is not drawn here: it is part of the
+    layout as the server first draws it, and the server shows it by a script call (MainLayout, App).
 *@
 @if (Revocation.Reason is { } reason)
 {
@@ -30,10 +28,6 @@
         </div>
     </div>
 }
-else if (AccessNotice.IsRaised)
-{
-    <div class="access-unverified alert alert-warning" role="status">@CircuitAccessNotice.Message</div>
-}
 
 @code {
     // Not read in the markup, on purpose: subscribing to the cascading state is what re-renders this
@@ -42,10 +36,4 @@ else if (AccessNotice.IsRaised)
     private Task<AuthenticationState>? AuthenticationState { get; set; }
 
     private string ReloadTarget => Navigation.Uri.Split('#')[0];
-
-    protected override void OnInitialized() => AccessNotice.Changed += OnNoticeChanged;
-
-    private void OnNoticeChanged() => _ = InvokeAsync(StateHasChanged);
-
-    public void Dispose() => AccessNotice.Changed -= OnNoticeChanged;
 }

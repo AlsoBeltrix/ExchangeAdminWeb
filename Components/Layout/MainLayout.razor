@@ -1,4 +1,5 @@
 @inherits LayoutComponentBase
+@using ExchangeAdminWeb.Authorization
 
 @*
     THE SHELL. The window is a column: the application area on top, the status frame along the
@@ -61,6 +62,21 @@
     must not depend on it. An interactive island like the others in this layout.
 *@
 <SessionEndedNotice />
+
+@*
+    Shown when the server could not verify this tab's access for something its browser sent: from
+    then on the tab takes nothing more until it is reloaded (CircuitAccessNotice). Static, outside
+    every interactive part, and hidden until the server calls the script in App.razor that shows it
+    and blocks the page's content - so it needs no repaint to appear, and its Reload is a plain link
+    the browser follows as a full load, needing nothing from the server.
+*@
+<div id="access-unverified" class="access-unverified" role="alertdialog" aria-modal="true"
+     aria-labelledby="access-unverified-text" hidden>
+    <div class="access-unverified-card">
+        <p id="access-unverified-text">@CircuitAccessNotice.Message</p>
+        <a class="btn btn-primary" href="" data-enhance-nav="false">Reload</a>
+    </div>
+</div>
 
 <div id="blazor-error-ui">
     An unhandled error has occurred.
