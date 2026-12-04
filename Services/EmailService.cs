@@ -1585,17 +1585,41 @@ public class EmailService
             builder.Attachments.Add(attachmentFileName, attachmentBytes);
         message.Body = builder.ToMessageBody();
 
-        using var client = new SmtpClient();
-        var secureOptions = _smtpUseSsl
-            ? SecureSocketOptions.SslOnConnect
-            : SecureSocketOptions.None;
-        await client.ConnectAsync(_smtpHost, _smtpPort, secureOptions);
+        var client = new SmtpClient();
+        var accepted = false;
+        try
+        {
+            var secureOptions = _smtpUseSsl
+                ? SecureSocketOptions.SslOnConnect
+                : SecureSocketOptions.None;
+            await client.ConnectAsync(_smtpHost, _smtpPort, secureOptions);
 
-        if (!string.IsNullOrWhiteSpace(_smtpUser))
-            await client.AuthenticateAsync(_smtpUser, _smtpPass);
+            if (!string.IsNullOrWhiteSpace(_smtpUser))
+                await client.AuthenticateAsync(_smtpUser, _smtpPass);
 
-        transmitting?.Invoke();
-        await client.SendAsync(message);
+            transmitting?.Invoke();
+            await client.SendAsync(message);
+            accepted = true;
+            await AfterTheAcceptanceAsync(client, to, subject);
+        }
+        finally
+        {
+            // Once the mail was accepted, a client that fails to dispose changes nothing about the send.
+            try
+            {
+                client.Dispose();
+            }
+            catch (Exception ex) when (accepted)
+            {
+                AuthorizationRecheck.Report(() =>
+                    _logger.LogWarning("Disposing the SMTP client after a successful send to {To} failed: {Message}", to, ex.Message));
+            }
+        }
+    }
+
+    // What follows the mail server's acceptance of a message: cleanup only, none of which may report the send as failed.
+    private async Task AfterTheAcceptanceAsync(SmtpClient client, string to, string subject)
+    {
 
         // THE HANDOFF IS COMPLETE HERE. Everything below is cleanup, and a failure in cleanup
         // must not be reported as a failure to send.
