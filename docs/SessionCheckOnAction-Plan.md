@@ -8,7 +8,7 @@ Amended 2026-12-04 for the owner's decision of that date (`.agents/decisions.md`
 and slices 3b and 3c are new; the exec summary, 3, 5.1, 5.6 to 5.9, 7 to 12 and 14 to 16 are changed where
 they said, or rested on, a tab that carries on at the next click. Each changed passage carries the date.
 The amendment had its one review the same day (same-family: no critical or high, nine findings, all
-admitted); the text is as repaired after it.
+admitted; `.agents/review/session-check-reload-plan-samefamily-2026-12-04.md`); the text is as repaired after it.
 Last verified against code: branch `plan/session-check-on-action` with master `936258a9` merged (app 2.37.42) / 2026-12-01;
 the amendment against branch `plan/session-check-reload` at master `46504a2d` (app 2.37.85) / 2026-12-04
 Evidence: `Authorization/GroupAuthorizationHandler.cs`, `Authorization/MembershipRevalidatingAuthenticationStateProvider.cs`,

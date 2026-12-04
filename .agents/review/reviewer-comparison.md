@@ -3089,3 +3089,37 @@ Supervisor's triage:
   The supervisor keeps the planner's three-sentence notice, which says a run may still be going and that
   reloading can stop it; the consequence is told to the owner. Question 2 belongs to owner item 7.
 Repairs by the planner in one further commit on the branch; no further pass (UNREVIEWED).
+
+OUTCOME of the reload-required plan's repairs (2026-12-04): the planner, one commit (`d2ace908`), all nine
+findings and the reviewer's first dangerous assumption written into the plan in place; it re-read the
+reviewer's framework quotations and found none wrong, and added what the reviewer could not check (an upload
+stream's time-out does end the circuit). Its own first hand-back's claim that an unanswered interop call tears
+the circuit down was the error F1 found. Merged `6bf2b748`. No further pass (UNREVIEWED).
+
+## Package JJ (Cloud Password Reset answers by how far the reset got), merge dd52d289 - same-family (two Fable agents; the author Opus), general and write pass, 2026-12-04
+
+Verbatim: `.agents/review/queue-jj-samefamily-2026-12-04.md`. The Codex harness could not run. No CRITICAL or
+HIGH from either pass; both found the handler sound (stage placement, rows and alerts once on every path, no
+new route for the password).
+
+Supervisor's triage:
+- MEDIUM, both passes (a password mail whose answer was lost is reported "could not be delivered ...
+  discarded", `SendFailed`, FAILED, though the owner may hold the password; README and the module's document,
+  as the package wrote them, call that case `Unconfirmed`; the test that pins `Unconfirmed` gets there with a
+  throwing substitute): CONFIRMED in `Services/EmailService.cs` - the catch of `SendCloudPasswordResetAsync`
+  turns every exception of the send, `client.SendAsync` included, into false. Older than the range; the range's
+  own text makes it its defect. REPAIR: three answers from the password mail (accepted / not sent / not
+  known), "discarded" only when it is certain the owner did not get it.
+- LOW, both (the failure log in that catch is unguarded - a throwing logger turns a refused mail into
+  `Unconfirmed`): CONFIRMED by reading. REPAIR.
+- LOW, general (the mail client's disposal runs after the acceptance outside every guard; not verified against
+  MailKit): PLAUSIBLE. REPAIR (guard it).
+- LOW, general (the once-only flags and the catch's Delivered arm on the mail route are held by no test - the
+  named test passes on the alert sender's own guard): ADMITTED. REPAIR.
+- LOW, both (the two new alerts do not say the password was changed; the NOT CONFIRMED subject is the same as
+  the one for a password write whose reply was lost): ADMITTED. REPAIR through the alert's existing result
+  text.
+- LOW, general (the document's "What is audited" names only `Indeterminate` as filed Undetermined): REPAIR.
+- Process, both reviewers: each wrote one scratch file outside its permitted report (one into the user temp
+  folder, one into the session scratchpad) and deleted it; the repository was not touched. Recorded.
+Repairs by the package's agent on `fix/queue-jj-repairs`; gates and guard proofs; no further pass (UNREVIEWED).

@@ -653,8 +653,17 @@ show a hand-over the browser did not confirm as "sent, not confirmed" instead of
 name, field or value; it changes those nine pages and nothing else; (B) leave the pages as they are and keep
 it as a known limit; (C) a new audit value "sent, arrival not confirmed" on those twelve actions - a change
 to the published audit list. Where the text lives: `docs/SessionCheckOnAction-Plan.md` on branch
-`plan/session-check-reload`, section 5.12 and slice 3c. NOT to be put before the amendment's review has
-returned: a finding there may change the choices.
+`plan/session-check-reload`, section 5.12 and slice 3c. (The plan is on master since `6bf2b748`.)
+REWORDED after the amendment's review and PUT TO HIM 2026-12-04 in these words (the plan's exec summary
+carries the same): the choice is which mistake the record may make. Written after the browser's answer, as
+today, the line can miss an export that did arrive. Written when the app sends the file, it can record an
+export that never arrived, because the operator's connection may have been down at that moment. Recommended
+(slice 3c): write the line when the file is sent, and have the page say "sent, not confirmed" when the
+browser does not answer; the line then means "sent", not "received"; no audit name, field or value is added;
+on the three pages that record a failed export today, an export the browser itself reports as failed leaves
+two lines (sent, then failed); it changes those nine pages and adds one shared piece of code; the app
+version and those modules' versions go up. The alternative: leave the pages as they are, a known limit.
+Not answered.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -1116,6 +1125,25 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **THE RELOAD-REQUIRED PLAN IS MERGED `6bf2b748` (2026-12-04; its review's nine findings repaired by the planner
+  at `d2ace908` - UNREVIEWED; planner 444K tokens for the repair round).** SLICE 3b IS BEING BUILT: one Opus
+  agent, `feat/session-check-3b-reload-required` (worktree `sc3b`, `brief-sc3b.md`); its one blind review
+  follows the merge. Slice 3c waits for the owner's answer to item 7 (section 3; put to him 2026-12-04).
+  The exec summary now says, and the owner was told on 2026-12-04: a run on a blocked tab goes on but may
+  stop showing; the reload stops what is left of it; what a finished run showed is lost with the reload; a
+  queued job is not affected. NOTED BY THE PLANNER, not in the plan and not started: upload pieces held at
+  the gate for a check that takes close to its 60 seconds can meet the framework's one-minute stream
+  time-out, which would end the tab even if the check then confirms (an existing slice 3 edge).
+- **PACKAGE JJ's REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; one MEDIUM (both passes) and five LOW, all
+  admitted** (`.agents/review/queue-jj-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). The
+  MEDIUM, confirmed by the supervisor in `Services/EmailService.cs`: every exception from the send becomes
+  "not sent", so a password mail whose answer was lost is still reported "could not be delivered ...
+  discarded" with a FAILED alert although the owner may hold the password - older than the package, but its
+  README says that case is `Unconfirmed`. REPAIRS with the package's agent, `fix/queue-jj-repairs` (worktree
+  `qjj2`, `brief-qjj-repairs.md`): the password mail answers accepted / not sent / not known, and "not
+  known" reaches the `Unconfirmed` end; the failure log and the mail client's disposal guarded; a test that
+  holds the once-only flags on the mail route; the two new alerts say the password was changed; the doc's
+  audit paragraph. No further pass after them (UNREVIEWED).
 - **PACKAGE JJ MERGED `dd52d289` (2026-12-04; app 2.37.86 at `4c664ed0`; Cloud Password Reset 1.2.17).** The
   reset handler tracks how far it got and its catch answers by it: before any write, as before; after the
   write and before the password was shown or handed to the mail - "changed but could not be shown /
