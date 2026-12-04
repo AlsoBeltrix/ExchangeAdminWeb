@@ -18,9 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.91 since `8959cf2a` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.92 since `f394b39a` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `140ba37c` (session-check slice 3c with master merged in; merged as `2250f6e4`, the
+- Last gates: SUPERVISOR-RUN on `3ac850b3` (slice 3b's repairs with master merged in; merged as `32b9973e`, the
+  merged tree equal to that tip outside `.agents`; 2026-12-04 13:48 to 14:01): xUnit 14065 passed, 0 failed;
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean. Before it: AGENT-RUN on `140ba37c`
+  (session-check slice 3c with master merged in; merged as `2250f6e4`, the
   merged tree equal to that tip outside `.agents`): xUnit 14064 passed, 0 failed; Release build 17 warnings,
   0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on
   `acccbdfe` (package LL's repairs with master merged in; merged as `2c9d7391`, the
@@ -545,8 +548,14 @@ Packages X, Z, V and V2:
      browser's developer console and run `showAccessUnverifiedNotice()`. The card appears with the words
      "Access could not be verified with Active Directory just now. Reload the page to continue. Work already
      started on this page may still be running, and reloading can stop it - check what it changed before
-     repeating it."; the page is dimmed; clicking and typing do nothing; the Tab key reaches only Reload; the
-     page still scrolls. Press Reload: the page loads again and works, and the typed value and the tick are
+     repeating it."; the page is dimmed; clicking and typing do nothing (the sidebar and the top row do not
+     respond either); the Tab key reaches only Reload (and, in some browsers, the page's scroll area, which
+     then scrolls with the arrow keys and does nothing else). [slice 3b's repairs, `32b9973e`] Use a page
+     TALLER than the window: the mouse wheel and the scrollbar still scroll it and its lower part can be
+     read - at full width and again with the window narrowed below 641 pixels; IF THE WHEEL DOES NOT SCROLL
+     THE PAGE AT FULL WIDTH, IT GOES BACK. The page's text cannot be selected or copied and the browser's find
+     does not find it (by the HTML standard's rule for blocked content; README says so). After Back or
+     Forward in the blocked tab the notice and the block are still there. Press Reload: the page loads again and works, and the typed value and the tick are
      GONE - in each browser the administrators use, and also after the browser's own reload button (if any
      browser puts a value back, slice 3b is not done).
 142. [slice 3b] With a job running and the status bar moving, run the function: the notice appears and stays
@@ -1116,6 +1125,11 @@ The operation trace (package KK's review, 2026-12-04; older than the package, le
 - A standalone not-confirmed step that carried an exception would complete Undetermined with the message
   "Backend operation failed"; no caller passes one today.
 
+The root document (slice 3b's repairs, 2026-12-04; not started):
+- `Components/App.razor`'s theme script registers `document.addEventListener('blazor:enhancedload', ...)`, which
+  the framework never raises (the documented way is `Blazor.addEventListener('enhancedload', ...)`); what the
+  theme then does after an enhanced navigation is `unverified`.
+
 Tests (2026-12-04; not started):
 - `CircuitRevalidationTests.OneDeadlineCoversTheWholeWait_AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft`
   measures real elapsed time (`Stopwatch`, a real `Task.Delay` of 2.4 s against a 3 s limit, asserts under
@@ -1259,6 +1273,19 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **SLICE 3b's REVIEW REPAIRS MERGED `32b9973e` (2026-12-04; app 2.37.92 at `f394b39a`; shared code only;
+  UNREVIEWED - the supervisor's full gate on the tip with master merged in, and guard proofs; the same Opus
+  agent, 400K tokens over both rounds).** The block is on the content, not on the scroll area: every element
+  inside `article.content` and every sibling on the way up to `.app-shell` is made inert, the scroll area and
+  its ancestors are not (with no `article.content`, the whole `.app-shell` as before); so the blocked page
+  scrolls and can be read, but - by the HTML standard's rule for inert content - its text cannot be selected,
+  copied or found with the browser's find (README, the stylesheet's comment and the plan's section 14 item 8
+  say so). The re-apply registers `Blazor.addEventListener('enhancedload', ...)` the documented way; a test
+  over the rendered root document and layout holds the TEXT of each of the function's steps and the style
+  rule (said to be text, not behaviour); the freshness assertion bites; README covers a blocked tab the
+  framework resumes on a new connection after a long disconnect. NOT seen in a browser: dev check 141.
+  NOTED, not touched (section 5): the theme script in `App.razor` has the same dead `blazor:enhancedload`
+  listener.
 - **SLICE 3c MERGED `2250f6e4` (2026-12-04; app 2.37.91 at `8959cf2a`; BitLocker Recovery 1.3.9, Blocked Senders
   1.5.19, DHCP Authorization 1.9.16, Named Locations 1.6.17, Defender 1.6.26, Comms-10k 1.4.38, Message
   Analysis 1.9.11; one Opus agent, 390K tokens).** One shared helper, `Services/FileHandOver.cs`

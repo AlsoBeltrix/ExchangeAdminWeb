@@ -3217,3 +3217,10 @@ Supervisor's triage:
 - LOW 4 (`document.addEventListener('blazor:enhancedload', ...)` never fires; the observer covers it): ADMITTED.
   REPAIR - the documented registration or removal.
 Repairs by the slice's agent on `fix/session-check-3b-repairs`; no further pass (UNREVIEWED).
+
+OUTCOME of SLICE 3b's repairs (2026-12-04): the slice's agent, five commits (`eda8de46` the blocked page can
+still be scrolled; `38a0e7ef` the documented `enhancedload` registration; `18f676fa` a test that holds the text
+of the script's steps and its style rule; `f8d16720` the freshness assertion bites; `b49d8f19` README). All
+four findings addressed; finding 1 by README's clause, not by a change of behaviour. The supervisor's full gate
+on the tip with master merged in (14065 xUnit), merged `32b9973e`, app 2.37.92. No further pass (UNREVIEWED);
+what the browser does is the owner's dev check.
