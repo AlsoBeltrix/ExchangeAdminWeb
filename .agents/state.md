@@ -1002,8 +1002,10 @@ As of `ef66da3b`.
   services are untouched (a false alarm from editing audit-row code). Its ONE blind review (general `qdd` and
   the write pass `qdd-writes`, range `8bd82179..53ffa245`) returned NOT CLEAN, the two passes agreeing and
   neither finding a change to what is written (`.agents/review/queue-dd-codex-2026-12-03.md`; triage in
-  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs are with the same agent on `fix/queue-dd-repairs`
-  (worktree `qdd2`) - above all, the two new audit fields and the mail's rows must say only what is known (a
+  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs on `fix/queue-dd-repairs`
+  (worktree `qdd2`): the first agent did one (the shared test harness, `69e563ac`) and handed back with its
+  context full; a FRESH Opus agent continues the other twelve on the same branch (`brief-qdd-repairs.md`,
+  dispatched from tip `e609f2bc`) - above all, the two new audit fields and the mail's rows must say only what is known (a
   step satisfied by a read-back after a lost reply is neither "written" nor "already in place"), a job keeps
   each room's facts apart, and rows that were not read prove nothing. No further pass after them. NOTED: the
   Conference Rooms audit record already has a fourth `result` value, `Cancelled` (older; the supervisor's
