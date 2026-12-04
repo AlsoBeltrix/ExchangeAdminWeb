@@ -852,8 +852,8 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
     {
         var f = CreateFixture();
         f.Rooms.Result = email => email == "room1@x"
-            ? new RoomOperationResult { Email = email, Success = false, Partial = true, Undetermined = true, Message = "Not known." }
-            : new RoomOperationResult { Email = email, Success = false, Partial = true, Message = "Part written." };
+            ? new RoomOperationResult { Email = email, Success = false, Partial = true, ConfirmedWrite = true, Undetermined = true, Message = "Not known." }
+            : new RoomOperationResult { Email = email, Success = false, Partial = true, ConfirmedWrite = true, Message = "Part written." };
         var job = TypeJob(Group, "room1@x", "room2@x");
 
         var unknown = await f.Processor.ProcessRowAsync(job, 0, CancellationToken.None);

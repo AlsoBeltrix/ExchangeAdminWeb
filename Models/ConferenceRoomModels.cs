@@ -390,24 +390,42 @@ public class RoomOperationResult
     // failed before any write, and for a Room Finder apply, whose message says it.
     public RoomWriteTally? Tally { get; set; }
 
-    // What the apply found already in place rather than wrote, as the result says it: a calendar permission Exchange
-    // answered was there, a removal it answered was not needed, a room already on its room list - or found on it after
-    // an add whose outcome is not known. Null when nothing was. It never makes a success anything else.
+    // What the apply found already in place rather than wrote, as the result says it: seen in place before the apply sent
+    // anything for it, or answered by Exchange or the directory as already so - a calendar permission Exchange answered
+    // was there, a removal it answered was not needed, a room already on its room list. Null when nothing was. It never
+    // makes a success anything else.
     public string? AlreadyInPlace { get; set; }
 
     // The kinds of what AlreadyInPlace says, from a closed list: CalendarPermission, PermissionRemoval, RoomListMembership.
     public List<string> AlreadyInPlaceKinds { get; } = [];
+
+    // At least one write of a Room Finder apply was answered as done by its own command. A write whose reply was lost, or
+    // that reported an error, and that a read then showed in place is not one of them. A Room Type apply says the same in
+    // its Tally.
+    public bool ConfirmedWrite { get; set; }
+
+    // What a Room Finder apply sent, got no answer or an error for, and then read back in place: in place, and who made it
+    // so is not known. A Room Type apply says the same in its Tally.
+    public List<string> InPlaceAfterLostReply { get; } = [];
+
+    // At least one write of the apply was answered as done by its own command.
+    public bool KnownWritten => ConfirmedWrite || Tally is { Written.Count: > 0 };
+
+    // What the apply read back in place after a write that got no answer or an error, whichever kind of apply it was.
+    public IReadOnlyList<string> InPlaceAfterLostReplyItems => Tally?.InPlaceAfterLostReply ?? InPlaceAfterLostReply;
 }
 
 /// <summary>
-/// What one apply came to, each kind of outcome apart, in the words its result uses: what it wrote; what was in place
-/// without it having written it; what was sent with its outcome not known; what was refused or failed; and what was not
-/// attempted.
+/// What one apply came to, each kind of outcome apart, in the words its result uses: what its own command was answered
+/// as having written; what was in place before it sent anything for it, or was answered as already so; what it sent,
+/// got no answer or an error for, and then read back in place; what was sent with its outcome not known; what was
+/// refused or failed; and what was not attempted.
 /// </summary>
 public sealed class RoomWriteTally
 {
     public List<string> Written { get; } = [];
     public List<string> AlreadyInPlace { get; } = [];
+    public List<string> InPlaceAfterLostReply { get; } = [];
     public List<string> NotConfirmed { get; } = [];
     public List<string> FailedOrRefused { get; } = [];
     public List<string> NotAttempted { get; } = [];
@@ -426,7 +444,7 @@ public sealed class RoomWriteTally
         var kind = state switch
         {
             RoomTypeOnPremState.Written => Written,
-            RoomTypeOnPremState.ConfirmedInPlace => AlreadyInPlace,
+            RoomTypeOnPremState.ConfirmedInPlace => InPlaceAfterLostReply,
             RoomTypeOnPremState.Unknown => NotConfirmed,
             RoomTypeOnPremState.Failed => FailedOrRefused,
             _ => NotAttempted,

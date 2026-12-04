@@ -1479,8 +1479,9 @@ Room mailbox metadata configuration and booking policy management.
     NOT CONFIRMED when the only parts not done are writes whose outcome is not known; PARTIAL when something was written
     and something failed, was refused or was not attempted; PARTIAL - NOT CONFIRMED when, beside that, a write's outcome
     is not known; and FAILED - NOT CONFIRMED when nothing was written, something failed and a write's outcome is not
-    known. A Room Type apply's mail that is not a success lists, on rows of their own, what was written, already in
-    place, not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
+    known. A Room Type apply's mail that is not a success lists, on rows of their own, what its own commands were
+    answered as having written, what was already in place, what was read back in place after a lost reply or an error,
+    what is not confirmed, failed or refused, and not attempted; a job's counts its rows the same way (written, written
     in part, not confirmed, failed or refused, not attempted). Set-Place and the time zone are read back once on the same connection (Get-Place,
     Get-MailboxRegionalConfiguration), and a read-back that shows the values sent makes the step done - each value sent
     present on the answer and compared as its type (Capacity and Floor as numbers, so "02" is floor 2; a cleared text
@@ -1640,12 +1641,17 @@ Room mailbox metadata configuration and booking policy management.
     mail tip was not checked is a partial row like any other, and is not labelled UNKNOWN: nothing was sent for it.
   - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
     and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
-    `true` when the apply wrote at least one change and did not complete - its `result` stays `Failed`, or
-    `Undetermined` beside an unknown outcome, and its `error` says what was and was not written - `false` otherwise;
-    and `alreadyInPlace`, a JSON array of what the apply found in place rather than wrote (`CalendarPermission`,
-    `PermissionRemoval`, `RoomListMembership`; empty when nothing). A success that rests on such a finding stays a
-    success: its message (which a job's row keeps) says it, and the administrators' mail carries it on an "Already in
-    place" row.
+    `true` when the apply did not complete and at least one of its writes was answered as done by its own command;
+    `false` otherwise - a value only read back in place after a lost reply or an error does not make it true, since
+    who set it is not known. And `alreadyInPlace`, a JSON array of what was in place before the apply sent anything for
+    it, or was answered by Exchange as already so (`CalendarPermission`, `PermissionRemoval`, `RoomListMembership`;
+    empty when nothing) - never what a read showed after a lost reply. On the apply's own row, `result` is the apply's:
+    `Failed`, or `Undetermined` beside an unknown outcome, when `partiallyWritten` is `true`. On an on-premises side row,
+    `partiallyWritten` describes the whole apply and `result` that side's own write, so a side written in full can
+    carry `result` = `Success` beside `partiallyWritten` = `true`. A success that rests on what was already in place,
+    or was read back in place after a lost reply or an error, stays a success: its steps say it, its message says what
+    was already in place, and the administrators' mail carries it on an "Already in place" or an "In place after a lost reply or
+    error" row - the mail of a Room Type apply that did not complete has both rows always, beside the others.
     Each on-premises write of a synced room has a row of its own under the same action (`side` = `OnPremises`,
     `sideWrite` = `MailTip` or `RoomType`, `sideState`), with `writtenDirectoryObject` only when the read-back showed the
     write, `attemptedDirectoryObject` when it was sent and not confirmed, and `mutationAttempted` false when nothing was

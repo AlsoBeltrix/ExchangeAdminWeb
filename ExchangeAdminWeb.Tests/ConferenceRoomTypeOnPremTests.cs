@@ -1460,6 +1460,28 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         // The steps after the permissions ran, and a synced room's tag was written.
         Assert.Single(_h.CallsTo("Set-MailboxCalendarConfiguration"));
         Assert.Equal(synced ? 1 : 0, _h.CallsTo("Set-ADUser").Count);
+        // Who set the permissions is not known: the tally and the mail list them apart from what this apply wrote, and
+        // never as already in place.
+        Assert.Equal(6, result.Tally!.InPlaceAfterLostReply.Count);
+        Assert.DoesNotContain(result.Tally.Written, w => w.Contains("calendar permission", StringComparison.Ordinal));
+        Assert.Empty(result.Tally.AlreadyInPlace);
+        Assert.Empty(result.AlreadyInPlaceKinds);
+        var rows = ConferenceRoomService.WithTallyRows(new Dictionary<string, string>(), result);
+        Assert.StartsWith("the calendar permission of ", rows[ConferenceRoomService.InPlaceAfterLostReplyNotificationRow], StringComparison.Ordinal);
+    }
+
+    // An on-premises write that reported an error and read back in place is in place, not known to be this apply's: it is
+    // listed apart, and is neither written nor already in place.
+    [Fact]
+    public void AnOnPremisesWriteConfirmedInPlaceAfterAnError_IsTalliedApart()
+    {
+        var tally = new RoomWriteTally();
+
+        tally.Add("the room type on-premises", RoomTypeOnPremState.ConfirmedInPlace);
+
+        Assert.Equal(["the room type on-premises"], tally.InPlaceAfterLostReply);
+        Assert.Empty(tally.Written);
+        Assert.Empty(tally.AlreadyInPlace);
     }
 
     [Fact]
