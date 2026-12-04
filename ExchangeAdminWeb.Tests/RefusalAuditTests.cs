@@ -46,47 +46,32 @@ public class RefusalAuditTests
         return parts;
     }
 
-    private static string Body(string source, string signature, string endMarker)
-    {
-        var start = source.IndexOf(signature, StringComparison.Ordinal);
-        Assert.True(start > 0, signature + " not found - this guard is stale.");
-        var end = source.IndexOf(endMarker, start + 1, StringComparison.Ordinal);
-        return source[start..(end > start ? end : source.Length)];
-    }
-
     [Fact]
     public void EveryEmergencyDisableRefusal_WritesAnAuditRecord()
     {
-        // Six early returns, all of them before the success-path LogAudit. A missing Graph credential and a cloud
-        // state that cannot be read are no longer refusals: the on-premises steps run for them.
-        var body = Body(Source("EmergencyDisableService.cs"),
-            "public async Task<EmergencyDisableResult> DisableAsync", "\n    private ");
-
-        var refusals = System.Text.RegularExpressions.Regex.Matches(
-            body, @"return new EmergencyDisableResult\(false,");
-        Assert.True(refusals.Count >= 6, $"Expected the refusal returns; found {refusals.Count}.");
+        // The refusal returns, all of them before the success-path LogAudit, counted from the same parsed inventory the
+        // pairing scan below reads, so a refusal laid out over several lines is counted as one. A missing Graph
+        // credential and a cloud state that cannot be read are not refusals: the on-premises steps run for them.
+        var scan = ScanRefusalReturns(PartsOfTheClass("EmergencyDisableService.cs"), "DisableAsync", "EmergencyDisableResult");
+        Assert.True(scan.Refusals >= 6, $"Expected the refusal returns; found {scan.Refusals}.");
 
         // A run whose first write's ask refused has written its begun row: it is closed by its own closing row, which
         // records that nothing was attempted, and not by a refusal row beside it.
-        var audited = System.Text.RegularExpressions.Regex.Matches(body, @"LogRefusal\(target,");
-        var closedWithNothingAttempted = System.Text.RegularExpressions.Regex.Matches(body, @"LogClosedWithNothingWritten\(target,");
-        Assert.Single(closedWithNothingAttempted);
-        Assert.Equal(refusals.Count, audited.Count + closedWithNothingAttempted.Count);
+        var audited = scan.LogCalls.GetValueOrDefault("LogRefusal");
+        var closedWithNothingAttempted = scan.LogCalls.GetValueOrDefault("LogClosedWithNothingWritten");
+        Assert.Equal(1, closedWithNothingAttempted);
+        Assert.Equal(scan.Refusals, audited + closedWithNothingAttempted);
     }
 
-    // aud-a26b moved SaveAsync's body, refusals included, into SaveAndAuditAsync; public SaveAsync
-    // now only awaits it and announces the result. These guards follow the refusals there.
     [Fact]
     public void EveryAttributeSaveRefusal_WritesAnAuditRecord()
     {
-        var source = Source("ADAttributeEditorService.cs");
-        var body = Body(source, "private async Task<AttributeSaveResult> SaveAndAuditAsync", "\n    private ");
+        // The save's refusals are in SaveAndAuditAsync; SaveAsync only awaits it and announces the result. Counted from
+        // the parsed inventory: one refusal log call in the method for each refusal it returns.
+        var scan = ScanRefusalReturns(PartsOfTheClass("ADAttributeEditorService.cs"), "SaveAndAuditAsync", "AttributeSaveResult");
+        Assert.True(scan.Refusals >= 7, $"Expected the refusal returns; found {scan.Refusals}.");
 
-        var refusals = System.Text.RegularExpressions.Regex.Matches(body, @"return new\(false, ");
-        Assert.True(refusals.Count >= 7, $"Expected the refusal returns; found {refusals.Count}.");
-
-        var audited = System.Text.RegularExpressions.Regex.Matches(body, @"LogRefusal\(target,");
-        Assert.Equal(refusals.Count, audited.Count);
+        Assert.Equal(scan.Refusals, scan.LogCalls.GetValueOrDefault("LogRefusal"));
     }
 
     [Theory]
@@ -296,6 +281,15 @@ public class RefusalAuditTests
                     }
                     if (a)
                         return new R(false, "brace-less, not logged", null);
+                    switch (a)
+                    {
+                        case true:
+                            LogRefusal(8);
+                            return new R(false, "in a case, logged", null);
+                        default:
+                            Other();
+                            return new R(false, "in a case, not logged", null);
+                    }
                     Func<R> f = () => { return new R(false, "a lambda's, not the method's", null); };
                     if (a)
                     {
@@ -311,12 +305,13 @@ public class RefusalAuditTests
 
         var scan = ScanRefusalReturns(source, "Run", "R");
 
-        Assert.Equal(10, scan.Refusals);
+        Assert.Equal(12, scan.Refusals);
+        Assert.Equal(8, scan.LogCalls["LogRefusal"]);
         Assert.Equal(
             new[]
             {
                 "logged only in a condition above", "logged only in a lambda above", "wrapped, not logged",
-                "awaited, not logged", "log not directly above", "brace-less, not logged",
+                "awaited, not logged", "log not directly above", "brace-less, not logged", "in a case, not logged",
             },
             scan.Unlogged.Select(u => u[(u.IndexOf('"') + 1)..u.IndexOf('"', u.IndexOf('"') + 1)]));
     }
@@ -407,7 +402,11 @@ public class RefusalAuditTests
         Assert.Contains("does not parse cleanly", thrown.Message, StringComparison.Ordinal);
     }
 
-    private sealed record RefusalScan(int Refusals, List<string> Unlogged);
+    /// <summary>
+    /// What the scan found: the refusals, those with no log call directly above, and how many calls of each refusal log
+    /// the method's declarations make.
+    /// </summary>
+    private sealed record RefusalScan(int Refusals, List<string> Unlogged, Dictionary<string, int> LogCalls);
 
     private static RefusalScan ScanRefusalReturns(string source, string method, string resultType) =>
         ScanRefusalReturns([source], method, resultType);
@@ -473,8 +472,23 @@ public class RefusalAuditTests
             }
         }
 
-        return new RefusalScan(refusals, unlogged);
+        var logCalls = declarations
+            .SelectMany(d => d.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>())
+            .Select(CalledName)
+            .Where(name => name is "LogRefusal" or "LogClosedWithNothingWritten")
+            .GroupBy(name => name!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
+        return new RefusalScan(refusals, unlogged, logCalls);
     }
+
+    private static string? CalledName(Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call) =>
+        call.Expression switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
+            Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax simple => simple.Identifier.Text,
+            _ => null,
+        };
 
     private static bool NamesTheResult(Microsoft.CodeAnalysis.CSharp.Syntax.TypeSyntax type, string resultType) =>
         type.DescendantNodesAndSelf().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax>()
@@ -536,11 +550,18 @@ public class RefusalAuditTests
 
     private static bool LoggedDirectlyAbove(Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax ret)
     {
-        if (ret.Parent is not Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax block)
+        // A block's statements, or a switch section's: both are statement lists.
+        var statements = ret.Parent switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax block => block.Statements,
+            Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax section => section.Statements,
+            _ => default(Microsoft.CodeAnalysis.SyntaxList<Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax>?),
+        };
+        if (statements is not { } list)
             return false;
 
-        var index = block.Statements.IndexOf(ret);
-        return index > 0 && IsRefusalLog(block.Statements[index - 1]);
+        var index = list.IndexOf(ret);
+        return index > 0 && IsRefusalLog(list[index - 1]);
     }
 
     // The statement IS the log call, awaited or not, so it runs whenever the return after it does: a log nested in a
@@ -554,15 +575,8 @@ public class RefusalAuditTests
         if (expression is Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax awaited)
             expression = awaited.Expression;
 
-        var name = expression is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call
-            ? call.Expression switch
-            {
-                Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
-                Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax simple => simple.Identifier.Text,
-                _ => null,
-            }
-            : null;
-        return name is "LogRefusal" or "LogClosedWithNothingWritten";
+        return expression is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call
+            && CalledName(call) is "LogRefusal" or "LogClosedWithNothingWritten";
     }
 
     [Theory]
