@@ -1946,6 +1946,36 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
     }
 
+    // The settings page's help for a type's mail tip setting says what a blank one does, and it is what the apply does:
+    // a setting saved blank gives rooms of the type no mail tip; only a setting never saved falls back to the module's text.
+    [Theory]
+    [InlineData("RestrictedMailTip", RoomType.Restricted)]
+    [InlineData("ExecMailTip", RoomType.Executive)]
+    public async Task AMailTipSettingsHelp_SaysABlankOneGivesNoMailTip_AsTheApplyDoes(string key, RoomType type)
+    {
+        var help = new ExchangeAdminWeb.Modules.ModuleCatalog().GetById("ConferenceRooms")!.ConfigFields.Single(f => f.Key == key).Description;
+        Assert.Contains("leave it blank and", help, StringComparison.Ordinal);
+        Assert.EndsWith("get no mail tip.", help, StringComparison.Ordinal);
+        Assert.DoesNotContain("default", help, StringComparison.OrdinalIgnoreCase);
+
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Null(_h.ModuleConfig.GetValue("ConferenceRooms", key));
+        Assert.True((await Apply(new Service(_h), CloudOnly(), type)).Success);
+        Assert.Contains(_h.CallsTo("Set-Mailbox"), call => call.ContainsKey("MailTip") && !string.IsNullOrWhiteSpace(Text(call["MailTip"])));
+
+        settings[key] = "";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        RoomMailbox["MailTip"] = null;
+        var before = _h.CallsTo("Set-Mailbox").Count;
+
+        var result = await Apply(new Service(_h), CloudOnly(), type);
+
+        Assert.True(result.Success, result.Message);
+        Assert.DoesNotContain(_h.CallsTo("Set-Mailbox").Skip(before), call => call.ContainsKey("MailTip"));
+        Assert.Null(RoomMailbox["MailTip"]);
+    }
+
     [Fact]
     public async Task ATypeWithAMailTip_SetOverADifferentOne_NamesTheReplacement()
     {
