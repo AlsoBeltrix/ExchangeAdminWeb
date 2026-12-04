@@ -3061,3 +3061,5 @@ Supervisor's triage against the code:
   directory module is still an open dev check.
 Repairs by the package's agent on `fix/queue-ii-repairs`; verified by gates and guard proofs; no further pass
 (UNREVIEWED).
+
+OUTCOME of PACKAGE II's repairs (2026-12-04): the package's agent, three commits (`1efddc4f` the controller located in the room-list preflight before any write and handed to the add, with a refusal when the group changed domain in between; `dfa4cb3d` failures before the write name the controller, the located controller is logged, the missing test, Conference Rooms 2.22.16; `f5c7ab7a` the two stale comments). A forced rediscovery is not offered on this path without changing shared code - reported, not done. The supervisor checked that the stored controller lives for one room's apply only. Agent-run gates on `29b37991` (master merged in; no code moved after): build 17 warnings, xUnit 13956 (13950 + 6), format, diff-check, ASCII clean. Merged `e541181d`. No further pass: UNREVIEWED. Then the supervisor's full gate on master itself at `e541181d`: xUnit 13956, Pester 752, build 17 warnings, format, diff-check and ASCII clean.

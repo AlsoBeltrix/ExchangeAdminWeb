@@ -20,9 +20,10 @@ at the tip.
 
 - Base app version 2.37.85 since `0e006fdf` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13950 passed, AGENT-RUN on `7eaecf13` (package II with master
-  merged in; merged as `a5e80ff7`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
-  diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, SUPERVISOR-RUN ON MASTER ITSELF at `e541181d` (2026-12-04 00:01, the tip after the last queued
+  repair): xUnit 13956 passed, 0 failed; Pester 752 passed, 0 failed (from a fresh shell); Release build 17
+  warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after.
+  Earlier: Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -476,6 +477,10 @@ Packages X, Z, V and V2:
      controller host, not a domain; the log shows one writable-controller discovery for the group's domain and
      then the add's read, write and read-back on that host. Best with a room account created moments earlier
      on another controller.
+135. [package II's repairs, `e541181d`] the log shows that discovery BEFORE the room's metadata is written
+     (before `Set-Place`), and the add logs "through domain controller <host>". A row whose located controller
+     fails its first read is refused with nothing written and names that host; a re-run gets the same host for
+     as long as Windows remembers it (the app does not force a rediscovery on this path).
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1053,7 +1058,19 @@ started in the same second damaged that file and stopped the harness (see `## Bl
 
 ### 8. In progress and queued
 
-As of `ef66da3b`.
+As of `e541181d` (2026-12-04).
+
+- **NOTHING IS IN FLIGHT AND THE REPAIR QUEUE IS EMPTY.** Every package dispatched on 2026-12-03 (AA to II)
+  and every round of review repairs is merged; no agent is running; the only worktrees and branches left are
+  the kept ones listed below. Master's own full gate passed at `e541181d` (section 1). WHAT IS NEXT IS THE
+  OWNER'S: his ONE dev deployment (`tools/deploy-pipeline.ps1 -Dev`, elevated) and then the checks of section
+  2 (numbered to 135). After it, by the approved plans: session-check slice 4 and Delinea slice 3. NOT
+  STARTED and not queued, because each needs a plan of its own or the owner: the open decisions of section 3
+  (seven; the first asked once and unanswered), and the open findings of section 5 - above all the protection
+  check that is not made on the located controller, Emergency Disable going on without a controller, the
+  diagnostics trace and usage counts showing "not confirmed" as Failed, the nine hand-drawn result banners,
+  and the room added to its list by name. BLOCKER for any further cross-family review: the harness's settings
+  file (`## Blockers`). The entries below are the day's record, newest first within their groups.
 
 - MERGED 2026-12-03: package BB as `84a8c7e2` (Conference Rooms 2.22.11; no base version change - module code
   only): the Add answered "already exists" is read back; rights read as Calendar Permissions reads them; the
@@ -1149,10 +1166,13 @@ As of `ef66da3b`.
   on the recorded fallback: two fresh Claude agents on Fable (the author was Opus), read-only and blind, on
   the same range `713af62d..a5e80ff7` and the same two prompts (general and write pass); `same-family`
   (`.agents/review/queue-ii-samefamily-2026-12-03.md`; triage in `reviewer-comparison.md`). Result: no
-  CRITICAL, HIGH or MEDIUM; the write pass found nothing. IN FLIGHT with the package's agent,
-  `fix/queue-ii-repairs` (worktree `qii2`): the controller is located in the room-list PREFLIGHT, before the
-  row writes anything, and handed to the add; failures before the write name the controller; one vacuous
-  assertion and a missing test. No further pass after them. It
+  CRITICAL, HIGH or MEDIUM; the write pass found nothing. Its repairs MERGED as `e541181d`
+  (Conference Rooms 2.22.16; UNREVIEWED): the controller is located in the room-list PREFLIGHT, before the
+  row writes anything (none located - the row is refused there with nothing written), and handed to the add;
+  the add still locates one itself on the one path that reaches it without (Exchange showed the room on the
+  list at the preflight and no longer does at the add); a group that changed domain between the two is not
+  added to; failures before the write name the controller. Not offered on this path without changing shared
+  code: replacing a located controller that does not answer. It
   was the LAST queued repair: after its review's repairs the queue holds only what needs a plan or the owner
   (section 3 and the open findings of section 5).
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
@@ -1450,9 +1470,9 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `7eaecf13` (merged as `a5e80ff7`): 13950 xUnit passed (AGENT-RUN); Release build 0
+- Full suite on master itself at `e541181d` (2026-12-04): 13956 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
-- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
+- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on master at `e541181d`.
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
