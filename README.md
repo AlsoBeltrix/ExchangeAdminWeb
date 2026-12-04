@@ -1476,7 +1476,9 @@ Room mailbox metadata configuration and booking policy management.
     "whether <it> was set is not known", is filed `Undetermined`, and ends "Check the room in Exchange Online before
     re-running." In a CSV job the row is labelled UNKNOWN and counted partial. *The administrators' mail* of an apply or
     a job says SUCCESS when everything was done; FAILED when nothing was written and something failed or was refused;
-    NOT CONFIRMED when the only parts not done are writes whose outcome is not known; PARTIAL when something was written
+    NOT CONFIRMED when the only parts not done are writes whose outcome is not known (for a Room Type apply, the steps a
+    stop at an unanswered write left unsent count as not attempted, so it is NOT CONFIRMED only when that write was the
+    one thing not done); PARTIAL when something was written
     and something failed, was refused or was not attempted; PARTIAL - NOT CONFIRMED when, beside that, a write's outcome
     is not known; and FAILED - NOT CONFIRMED when nothing was written, something failed and a write's outcome is not
     known. A Room Type apply's mail that is not a success lists, on rows of their own, what its own commands were

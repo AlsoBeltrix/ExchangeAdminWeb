@@ -126,10 +126,15 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         Assert.Equal("Failed", Field(side.Value, "result"));
         Assert.Equal("NotAttempted", Field(side.Value, ConferenceRoomService.SideStateAuditKey));
         Assert.Equal("False", Field(side.Value, "mutationAttempted"));
-        var (success, _, error) = Notification();
-        Assert.False(success);
-        Assert.Equal(banner.Message, error);
+        // The booking policy and the rest were written, the working hours are not known, and the on-premises side was never
+        // sent: the unanswered write is not the one thing not done, so the mail says PARTIAL - NOT CONFIRMED.
+        var call = Assert.Single(_email!.ReceivedCalls(), c => c.GetMethodInfo().Name == nameof(EmailService.SendModuleNotificationAsync));
+        Assert.Equal(ConferenceRoomService.PartialNotConfirmedNotice, call.GetArguments()[4]);
+        Assert.Equal(banner.Message, call.GetArguments()[7]);
+        Assert.Contains(RoomTypeOnPremisesWords, ((IReadOnlyDictionary<string, string>)call.GetArguments()[6]!)[ConferenceRoomService.NotAttemptedNotificationRow], StringComparison.Ordinal);
     }
+
+    private const string RoomTypeOnPremisesWords = "the room type on-premises";
 
     [Theory]
     [InlineData("sync state not read", ConferenceRoomService.SyncStateRefusalStep)]

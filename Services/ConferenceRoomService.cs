@@ -2125,7 +2125,12 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 else if (tipPlan is { Action: RoomMailTipAction.Leave })
                     tipNote = $"The room's mail tip {SaidTip(tipPlan.Previous)} was left in place: {MailTipNotRecognised}.";
                 else if (tipPlan is { Action: RoomMailTipAction.NotRead })
+                {
+                    // A mail tip Exchange Online did not report is not cleared: nothing is sent for it, and that is
+                    // recorded now, whatever the apply comes to after it.
                     result.Steps.Add(new RoomOperationStep { Stage = MailTipStage, Success = false, Error = MailTipNotReported("Exchange Online") });
+                    sent.NotSent(MailTipInExchangeOnline);
+                }
 
                 if (clearsMailTip)
                 {
@@ -2359,9 +2364,6 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
         result.Tally = sent.Tally(stoppedAtUnknown: false);
         sent.CarryAlreadyInPlace(result);
-        // A mail tip Exchange Online did not report was not cleared: nothing was sent for it.
-        if (!synced && tipPlan is { Action: RoomMailTipAction.NotRead })
-            result.Tally.NotAttempted.Add(MailTipInExchangeOnline);
 
         if (!synced)
         {
@@ -2678,6 +2680,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
             withheld: answer == WriteAnswer.Withheld ? what : null);
 
         public void Wrote(string what) => Settle(what, what, null);
+
+        /// <summary>Something the apply set out to do and sends nothing for: not attempted, recorded when that is known.</summary>
+        public void NotSent(string what) => _skipped.Add(what);
 
         /// <summary>What is already in place, as the result says it and by kind, onto <paramref name="result"/>.</summary>
         public void CarryAlreadyInPlace(RoomOperationResult result)

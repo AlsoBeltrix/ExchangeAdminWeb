@@ -430,13 +430,13 @@ public sealed class RoomWriteTally
     public List<string> FailedOrRefused { get; } = [];
     public List<string> NotAttempted { get; } = [];
 
-    // The apply stopped at a write whose outcome is not known: what it did not attempt after that follows from the
-    // unknown outcome, not from a refusal or a failure.
+    // The apply stopped at a write whose outcome is not known.
     public bool StoppedAtUnknown { get; set; }
 
-    // Something the apply set out to do is known not done: refused, failed, or not attempted for a reason other than a
-    // stop at a write whose outcome is not known.
-    public bool AnythingKnownNotDone => FailedOrRefused.Count > 0 || (NotAttempted.Count > 0 && !StoppedAtUnknown);
+    // Something the apply set out to do is known not done: refused, failed, or not attempted - whatever it was not
+    // attempted for, a stop at a write whose outcome is not known included. Only an apply whose unanswered write is the
+    // one thing not done has nothing known not done.
+    public bool AnythingKnownNotDone => FailedOrRefused.Count > 0 || NotAttempted.Count > 0;
 
     /// <summary>An on-premises write, <paramref name="what"/>, counted by what became of it.</summary>
     public void Add(string what, RoomTypeOnPremState state)

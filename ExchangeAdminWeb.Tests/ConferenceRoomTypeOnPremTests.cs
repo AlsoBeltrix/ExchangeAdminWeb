@@ -2004,6 +2004,38 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(new RoomMailTipChange(RoomMailTipAction.NotRead, null, null, OnPremises: false), result.MailTip);
     }
 
+    // A mail tip that could not be checked is recorded as not attempted when that is known, so a later write whose reply
+    // is lost does not drop it from the record; and with it beside the unanswered write, the apply is PARTIAL - NOT
+    // CONFIRMED, not NOT CONFIRMED.
+    [Fact]
+    public async Task AMailTipNotChecked_ThenAWriteWhoseReplyIsLost_KeepsTheMailTipAsNotAttempted()
+    {
+        RoomMailbox.Remove("MailTip");
+        _h.Failures["Set-MailboxCalendarConfiguration"] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Contains("the mail tip", result.Tally!.NotAttempted);
+        Assert.Equal(["the working hours"], result.Tally.NotConfirmed);
+        Assert.Equal(ConferenceRoomService.PartialNotConfirmedNotice, ConferenceRoomService.NoticeState(result));
+    }
+
+    // The subject comes from every recorded outcome: written, a write not answered and a write never sent is PARTIAL - NOT
+    // CONFIRMED; plain NOT CONFIRMED is only for an apply whose unanswered write is the one thing not done.
+    [Theory]
+    [InlineData("Set-MailboxRegionalConfiguration", "PARTIAL - NOT CONFIRMED")]
+    [InlineData("Set-MailboxCalendarConfiguration", null)]
+    public async Task AStopAtAnUnansweredWrite_IsNotConfirmedAlone_OnlyWhenNothingElseIsNotDone(string lost, string? stated)
+    {
+        _h.Failures[lost] = AnswerLost();
+
+        var result = await Apply(new Service(_h), CloudOnly());
+
+        Assert.True(result.Undetermined);
+        Assert.Equal(stated, ConferenceRoomService.NoticeState(result)?.Label);
+    }
+
     // ---- what the Type CSV preview says will happen to a room's mail tip: what the apply then does ----
 
     [Theory]
