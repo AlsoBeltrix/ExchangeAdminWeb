@@ -18,11 +18,11 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.83 since `8115edeb` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.84 since `e5f90044` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13850 passed, AGENT-RUN on `012a6421` (package EE's review repairs
-  with master merged in; merged as `7045efee`, merged tree equal to that tip; the version commit `8115edeb`
-  follows it); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13856 passed, AGENT-RUN on `4d55bca3` (package HH with master
+  merged in; merged as `d828177d`, merged tree equal to that tip; the version commit `e5f90044` follows it);
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -439,6 +439,14 @@ Packages X, Z, V and V2:
      list" sentence and the audit row has `alreadyInPlace` holding `RoomListMembership`.
 121. [same] a CSV job cancelled part-way: its mail says PARTIAL and its summary says how many rows were not
      attempted.
+122. [package HH, `d828177d`; only a domain with several controllers shows it] an AD Attribute Editor save and
+     an undo from the Event Log land and read back as confirmed, and the log says which controller the save was
+     pinned to. If instead every save is refused "No writable domain controller ... could be located", the
+     app's own account cannot discover one (`Get-ADDomainController -Discover -Writable -Service ADWS
+     -DomainName <the account's domain>`) - before this change such a save fell back to the domain name and
+     went through.
+123. [same] an account in a child or other domain of the forest: the save locates a controller of THAT domain.
+124. [same] section-access group look-ups and the session re-check still map domain names to their servers.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -786,10 +794,24 @@ Shared pieces and the audit trail:
   is gone (an overlapped recycle); with `Authentication:RevalidationEnabled` false nothing ends a removed
   servicer's session ((am), planner).
 - A module administrator can change which vault record a module reads ((ag), planner).
-- One shared domain-controller locator is the end state: private copies remain in Emergency Disable (not
-  behaviour-identical), Conference Rooms (its own rediscovery and exception walk) and
-  `DhcpAuthorizationService`; `ADAttributeEditorService.PinDomainController` falls back to the domain name;
-  `ResolveDomainServer` never checks its RootDSE result's error ((cc), (cq), (cz), (dd), dc rounds).
+- One located writable controller per directory change. REPAIRED in package HH (`d828177d`): the AD Attribute
+  Editor (it fell back to the bare domain name in four cases; a save is now refused when no writable controller
+  is located) and the section-access directory's RootDSE read (an errored read mapped a server). What remains,
+  from that package's read of the code:
+  - DHCP Authorization keeps its own discovery (under the module's credential, with a fall-back to the first
+    controller listed). Moving it to the shared locator would change behaviour - not done. One defect in it IS
+    being repaired (in flight, `fix/queue-hh-dhcp-writable`): it can pick a read-only controller for a change.
+  - Conference Rooms' on-premises room-list add sends the pre-read, the add and the read-back each to the
+    group's DOMAIN NAME, so each can reach a different controller. The repair is designed (locate one writable
+    controller of the group's domain, use it for all three, refuse when none) and waits for package DD's
+    repairs to leave that file. Its own discovery differs from the shared one only in forced rediscovery and
+    error wording; its private exception walk follows fewer children of an aggregate than the shared one, so
+    moving it could reclassify an error - left.
+  - Emergency Disable locates once per run and, when it cannot, goes on WITHOUT a controller: every later read
+    and write goes to whichever controller answers (the pre-write re-read, the disable, the OU move, the stamp,
+    the password reset). Only a trace step records it; a write that raised no error says nothing about it; a
+    write that ended in an error is reported not confirmed with the reason. Left as it is (an emergency disable
+    that writes somewhere is better than one that refuses); recorded for the owner, not asked.
 - Debt from 0.3b to 0.5: `ResolveGroupForWrite` builds the same by-name LDAP filter inline (a second copy); the
   transport-server lookup uses `-ErrorAction SilentlyContinue`; the BitLocker escaper call site has no executed
   test (`unverified` after package X touched `ResolveGroupForWrite`).
@@ -1040,11 +1062,13 @@ As of `ef66da3b`.
   best-effort - five Migration create tests model "a throw once a write may have been sent" through that very
   line, and Migration is closed; so a logger that throws there can still cause a lost-answer Out of Office
   write to be sent a second time (the outcome is then still said as not known). Section 5 keeps it.
-- IN FLIGHT (dispatched 2026-12-03 from `8115edeb`, one Opus agent): package HH, `fix/queue-hh-dc-locator`
-  (worktree `qhh`, `brief-qhh.md`) - a directory change and its read-back go to ONE located writable domain
-  controller: the Attribute Editor (it falls back to the domain name today), an unchecked RootDSE answer, DHCP
-  Authorization's private discovery; Conference Rooms and Emergency Disable are report only. A new change: one
-  blind review and the write pass after it merges.
+- MERGED 2026-12-03: package HH as `d828177d`, app 2.37.84 (`e5f90044`; AD Attribute Editor 1.7.29): every read
+  and write of one Attribute Editor save, and of an undo, goes to the one writable controller located for it,
+  and the save is refused with nothing written when none is located or the account's name carries no domain;
+  an errored RootDSE read no longer maps a domain server. Stopped by its agent, rightly: DHCP Authorization
+  (section 5). Its ONE blind review (general `qhh` and the write pass `qhh-writes`, range
+  `6398470c..d828177d`) is running. FOLLOW-UP IN FLIGHT with the same agent, `fix/queue-hh-dhcp-writable`
+  (worktree `qhh2`): DHCP Authorization never picks a read-only controller for a change.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
@@ -1321,7 +1345,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `012a6421` (merged as `7045efee`): 13850 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `4d55bca3` (merged as `d828177d`): 13856 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
