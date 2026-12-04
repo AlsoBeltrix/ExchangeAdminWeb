@@ -727,7 +727,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.8",
+            Version = "1.3.9",
             // Fail-closed: a recovery key decrypts an entire disk.
             MainPermission = new(
                 "Access",

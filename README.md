@@ -2274,7 +2274,8 @@ Disabled by default and fail-closed, because a recovery key decrypts a whole dis
 - Results can be downloaded as CSV (`Computer,RecoveryKey,Created,KeyId,Source,LastSeenInAd,Ticket`),
   with the recovery keys included in the file -- the export's whole purpose is bulk key
   retrieval. The download is itself an audited disclosure event (`ExportRecoveryKeysCsv`,
-  recording the search ticket and row count), and as with every other BitLocker audit
+  recording the search ticket and row count), written when the file is sent (see
+  [Export audit lines](#export-audit-lines)), and as with every other BitLocker audit
   event the key material itself never enters the audit log
 - **Requires:** `ArchiveDatabasePath` pointing at a **local** path (SQLite WAL
   needs shared memory that SMB does not provide, so UNC paths are refused). Live
@@ -3279,6 +3280,19 @@ it or, after a click, the one that click's check read - with that account's addr
 - DhcpAuthorization: `target`, `operation`
 
 Null fields are omitted. `error` appears on every result but `Success`.
+
+#### Export audit lines
+
+An audited export's line (BitLocker Recovery, Blocked Senders, Comms-10k's two, DHCP Authorization, Named
+Locations, Defender for Endpoint Devices, Message Analysis's detail download, Downloadable Reports) is written when
+the app sends the file to the browser on the tab's connection, not after the browser answers. It records that the
+file was sent; it does not record that the browser received it, so it can stand for a file that never arrived
+(the tab's connection was down when it was sent). When the browser does not answer, the line stands, no failure
+line is written, and the page says "The file was sent to the browser, but its arrival was not confirmed."
+A call that faults as it is made records nothing. When the browser answers that its script failed, the sent line
+stands and the page reports the error as before; Defender for Endpoint Devices, the detail download and
+Downloadable Reports then also write their failure line, so that export has two lines - sent, then failed.
+Migration's three exports are not covered: their line is still written only after the browser answers.
 
 **`result` - the closed list of values (for Splunk searches).** Every audit record's `result` is one of:
 
