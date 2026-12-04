@@ -1074,7 +1074,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // membership failed, so the room is half-configured.
                 result.Success = false;
                 result.Partial = true;
-                // The add was not made: the list's group is not the one checked before the writes.
+                // The add was not made and nothing was sent for it (RoomOperationResult.RoomListAddNotMade says when).
                 if (listResult.RoomListAddNotMade)
                 {
                     result.Message = $"Partial: room metadata was set, but the room was not added to room list '{roomList.Name}': {Sentence(listResult.Message)}";
