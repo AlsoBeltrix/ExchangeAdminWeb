@@ -992,7 +992,9 @@ tactical account; resetting a Global Administrator is the module's normal operat
   so forcing a change makes it a one-time handover. Clearable per reset for an account whose
   sign-in path cannot service a change prompt.
 - A send failure after the write discards the password rather than showing it, logs at Critical
-  and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one.
+  and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one. A mail
+  the mail server accepted is reported sent whatever fails after the acceptance (a closing
+  connection, a log line).
 - A reset that fails unexpectedly is answered by how far it got. Before the password was changed:
   "The reset failed", audited `CloudPasswordReset_Execute` with `passwordDelivery: NotAttempted`,
   no alert. Changed but neither shown nor handed to the mail: the password "was changed but could

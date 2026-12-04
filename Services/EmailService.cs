@@ -898,9 +898,9 @@ public class EmailService
         {
             // SendEmailOrThrowAsync, not the swallowing SendEmailAsync: a caller that must report
             // whether a credential reached its owner cannot be handed a true it did not earn.
+            // Nothing else is in this try: whatever fails once the mail server has accepted the
+            // mail, the answer is that it was sent.
             await SendEmailOrThrowAsync(ownerEmail, subject, body);
-            _logger.LogInformation("Cloud password reset mail accepted by the mail server for {TargetUpn}", targetUpn);
-            return true;
         }
         catch (Exception ex)
         {
@@ -909,6 +909,10 @@ public class EmailService
             _logger.LogError("Failed to send the cloud password reset mail for {TargetUpn}: {Message}", targetUpn, ex.Message);
             return false;
         }
+
+        AuthorizationRecheck.Report(() =>
+            _logger.LogInformation("Cloud password reset mail accepted by the mail server for {TargetUpn}", targetUpn));
+        return true;
     }
 
     /// <summary>
@@ -1551,20 +1555,22 @@ public class EmailService
         // connection AFTER the message has been accepted. This method's contract is "throws if
         // the mail was not handed over", and callers act on that: the cloud password reset
         // discards a live credential and audits a delivery failure when this throws. A failed
-        // QUIT would have made it discard a password the owner had already received (review
-        // finding cpr-5, HIGH).
+        // QUIT, or a log line that fails, would make it discard a password the owner had
+        // already received.
         //
         // Absorbed rather than rethrown for every caller, not just that one: no caller of this
-        // method wants a successful send reported as a failure because the socket closed badly.
+        // method wants a successful send reported as a failure because the socket closed badly
+        // or a logging provider failed.
         try
         {
             await client.DisconnectAsync(true);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning("SMTP disconnect after a successful send to {To} failed: {Message}", to, ex.Message);
+            AuthorizationRecheck.Report(() =>
+                _logger.LogWarning("SMTP disconnect after a successful send to {To} failed: {Message}", to, ex.Message));
         }
 
-        _logger.LogInformation("Email sent to {To}: {Subject}", to, subject);
+        AuthorizationRecheck.Report(() => _logger.LogInformation("Email sent to {To}: {Subject}", to, subject));
     }
 }
