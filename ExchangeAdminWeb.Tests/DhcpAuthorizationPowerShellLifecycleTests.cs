@@ -91,6 +91,23 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
         var result = await session.Run(operation);
 
         AssertRefusedWithNothingSent(result, session);
+        // Why: the list's answer was not used because of its error, said in the log, not only "no writable controller".
+        Assert.Contains(session.Log.Warnings, w => w.Contains("Get-ADDomainController -Filter *", StringComparison.Ordinal)
+            && w.Contains("filter soft", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task ADiscoveryAnswerDiscardedForItsError_IsLoggedWithTheError(string operation)
+    {
+        using var session = new Session(
+            discover: "Write-Error 'discover soft' -ErrorAction Continue; [pscustomobject]@{ HostName = 'stale.example.test' }");
+
+        await session.Run(operation);
+
+        Assert.Contains(session.Log.Warnings, w => w.Contains("Get-ADDomainController -Discover", StringComparison.Ordinal)
+            && w.Contains("discover soft", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -449,11 +466,29 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
         }
     }
 
+    /// <summary>The service's warnings, as written.</summary>
+    private sealed class WarningLog : Microsoft.Extensions.Logging.ILogger<DhcpAuthorizationService>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
+    }
+
     private sealed class Session : IDisposable
     {
         private readonly Runspace _runspace = RunspaceFactory.CreateRunspace();
-        private readonly DhcpAuthorizationService _service =
-            new(NullLogger<DhcpAuthorizationService>.Instance, null!, null!);
+        private readonly DhcpAuthorizationService _service;
+
+        public WarningLog Log { get; } = new();
 
         public PowerShell Ps { get; } = PowerShell.Create();
         public List<string> Calls { get; } = new();
@@ -462,6 +497,7 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
         // injected throw stays terminating at the SDK boundary, as in the psl-1 stand-ins.
         public Session(string importModule = "", string discover = FoundDc, string filter = FoundDc, string invokeCommand = "")
         {
+            _service = new(Log, null!, null!);
             _runspace.Open();
             _runspace.SessionStateProxy.SetVariable("calls", Calls);
             using (var init = PowerShell.Create())

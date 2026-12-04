@@ -249,6 +249,16 @@ public class DhcpAuthorizationService
             _ => false,
         };
 
+    // Why an answer was not used, before its error stream is cleared, so a refusal from a read that failed is told apart in
+    // the log from a list of read-only controllers. The text is the directory command's own (a domain or controller name
+    // at most; the credential is never part of it). Best-effort: a log line cannot change what was found.
+    private void ReportDiscarded(PowerShell ps, string stage)
+    {
+        var error = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "the command reported an error";
+        AuthorizationRecheck.Report(() => _logger.LogWarning(
+            "DHCP authorization: the answer of {Stage} was not used because the command reported an error: {Error}", stage, error));
+    }
+
     /// <summary>The step a change is refused at when no writable domain controller was found: nothing was sent.</summary>
     internal const string ControllerDiscoveryStep = "DomainControllerDiscovery";
 
@@ -279,6 +289,8 @@ public class DhcpAuthorizationService
               .AddParameter("ErrorAction", "Stop");
             var result = ps.Invoke();
             var clean = !ps.HadErrors;
+            if (!clean)
+                ReportDiscarded(ps, "the writable discovery (Get-ADDomainController -Discover)");
             ps.Commands.Clear();
 
             var dc = clean ? HostNameOf(result.FirstOrDefault()) : null;
@@ -309,6 +321,8 @@ public class DhcpAuthorizationService
               .AddParameter("ErrorAction", "Stop");
             var results = ps.Invoke();
             var clean = !ps.HadErrors;
+            if (!clean)
+                ReportDiscarded(ps, "the domain's list of controllers (Get-ADDomainController -Filter *)");
             ps.Commands.Clear();
 
             // The first row that both says it is writable and names a host: a writable row with no usable name is passed
