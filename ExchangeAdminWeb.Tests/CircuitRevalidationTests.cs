@@ -1701,8 +1701,14 @@ public class CircuitRevalidationTests
         h.Clock.Advance(TimeSpan.FromSeconds(1));
         h.AccessCheck.Record(OperatorSid, Membership(enabled: true, SectionGroupSid), h.Clock.GetTimestamp());
         Assert.NotNull(h.AccessCheck.UsableAnswerFor(OperatorSid));
-
         Assert.False(provider.IsFreshForActivity());
+
+        // Even a confirmation of the tab's own principal on that answer, as a check already under way when the tab was marked
+        // would bring, leaves it not fresh: only the mark says so, since the confirmation is on the account's current answer.
+        var confirmation = await provider.CheckForActivityAsync(CancellationToken.None);
+        Assert.Equal(ActivityCheckOutcome.Confirmed, confirmation.Outcome);
+        Assert.False(provider.IsFreshForActivity());
+
         await Send(handler, "after the new answer").WaitAsync(TimeSpan.FromSeconds(15), Ct);
         Assert.Equal(["first"], ran.ToArray());
         Assert.Equal(2, gate.ChecksStarted);
