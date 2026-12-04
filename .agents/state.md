@@ -627,6 +627,19 @@ saved blank use the built-in text, as the hover help says, and correct README - 
 tip for those two types. Where the text lives: `Modules/ModuleCatalog.cs` (the two field helps), README's
 Conference Rooms section.
 
+ITEM 7, ADDED 2026-12-04 (from the reload-required plan amendment; to be put to him after item 6, whole, in
+these words): The record of a download. Twelve exports on nine pages write their audit line only after the
+browser confirms the download. If that confirmation is lost because Active Directory could not be asked at
+that moment, the file may have arrived while its audit line is missing (nine of them) or says the export
+failed (three: Defender, Message Trace detail, Message Trace Reports). The reload-required change does not
+alter that. Choices: (A) recommended - those pages write the line when the file is handed to the browser, and
+show a hand-over the browser did not confirm as "sent, not confirmed" instead of as a failure; no new audit
+name, field or value; it changes those nine pages and nothing else; (B) leave the pages as they are and keep
+it as a known limit; (C) a new audit value "sent, arrival not confirmed" on those twelve actions - a change
+to the published audit list. Where the text lives: `docs/SessionCheckOnAction-Plan.md` on branch
+`plan/session-check-reload`, section 5.12 and slice 3c. NOT to be put before the amendment's review has
+returned: a finding there may change the choices.
+
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
 - Prod left stopped after a promotion whose rollback cannot be confirmed (asked 2026-11-16, P0). ANSWERED by
@@ -1087,6 +1100,21 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **THE PLAN AMENDMENT CAME BACK (2026-12-04): `cc8cccd5` on `plan/session-check-reload`, one file, NOT merged,
+  NOT yet reviewed** (planner 449K tokens). Its ONE blind review is running on the fallback (an Opus agent,
+  the author being Fable; prompt `codex\prl-plan-review-prompt.txt`, report to `codex\prl-plan-review-last.txt`
+  in the session scratchpad; `same-family`). THE DESIGN: a one-way mark per tab, set when the gate's check for
+  an opened tab could not be made (every cause) and by the gate's own catch; once set, every browser message
+  is dropped with no check, lookup, log or audit line, also after Active Directory answers; nothing clears it
+  but a reload; a write's own ask that could not be made does NOT mark the tab; the notice is sent by a
+  server-to-browser script call (a repaint may never arrive), the page is made inert and dimmed, the reload
+  is a plain link; the retained timer no longer takes the notice down (this reverses that repair of
+  `82ed5c05`); work already running is not stopped. SLICE 3b is what the owner's "1" covers (shared code
+  only). SLICE 3c is NOT approved and is A NEW QUESTION FOR THE OWNER, TO BE PUT AFTER ITEM 6 (section 3,
+  item 7 below). Found by the planner outside the amendment and NOT started: four exports of operator data
+  write no audit line at all (Event Log, Calendar Permissions, Mailbox Permissions, Message Trace);
+  `UnsavedChangesGuard.razor` awaits `confirm` with no catch; an unanswered interop call in a handler with no
+  catch tears the circuit down.
 - **IN FLIGHT since 2026-12-04, on owner decision 3 answered "A" (phase 4 withdrawn):** two Opus repairs, each
   a NEW change with its one blind review after the merge (the same-family fallback while the harness is down;
   package JJ also the narrow write pass). PACKAGE JJ, `fix/queue-jj-cpr-outcome` (worktree `qjj`,
