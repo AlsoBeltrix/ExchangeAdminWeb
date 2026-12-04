@@ -18,10 +18,13 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.87 since `72d87f31` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.88 since `bc7403e7` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `008811d6` (package KK with master merged in; merged as `0929b21d`, the merged tree
-  equal to that tip outside `.agents`): xUnit 13979 passed, 0 failed; Release build 17 warnings, 0 errors;
+- Last gates: AGENT-RUN on `967a629b` (package JJ's repairs with master merged in; merged as `edf2d2df`, the
+  merged tree equal to that tip outside `.agents` and one plan document): xUnit 13988 passed, 0 failed;
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before
+  it: AGENT-RUN on `008811d6` (package KK with master merged in; merged as `0929b21d`): xUnit 13979 passed,
+  0 failed; Release build 17 warnings, 0 errors;
   format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on `a5d0e165` (package
   JJ with master merged in; merged as `dd52d289`): xUnit 13965 passed, 0 failed; Release build 17 warnings, 0 errors;
   format, diff-check and ASCII clean; no PowerShell file changed. Before it, SUPERVISOR-RUN ON MASTER ITSELF
@@ -493,7 +496,13 @@ Packages X, Z, V and V2:
      `CloudPasswordReset_Revealed` row, one SUCCESS alert. The new ends need a fault and cannot be provoked on
      dev (tests hold them): "changed but could not be shown / delivered ... discarded ... Run the reset again"
      with a FAILED alert, and "changed, but whether it was delivered could not be confirmed" with a NOT
-     CONFIRMED alert.
+     CONFIRMED alert (its Result row: "The password was changed and handed to the mail; whether the mail
+     server accepted it could not be confirmed."). [package JJ's repairs, `edf2d2df`] Optional, only if dev's
+     mail can safely point at a relay that refuses the test recipient: "...could not be delivered. It has been
+     discarded. Run the reset again", one `DeliveryFailed` / `SendFailed` row, one FAILED alert. A relay that
+     takes the message and drops the connection before answering gives the "could not be confirmed" end; it
+     cannot be produced on dev without a faulty relay. `unverified`: how a real relay that TIMES OUT at the
+     end of the data behaves (MailKit's documentation classes it as an I/O error, read as not known).
 137. [package KK, `0929b21d`] Event Log, Show diagnostics: for an operation filed Undetermined (an MFA reset
      whose delete Graph answered 202; a Blocked Senders unblock that stalls) the TRACE "Complete" row shows a
      yellow Undetermined badge, not a red Failed; Result = Failed does not return it, Result = Undetermined
@@ -1163,6 +1172,30 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE JJ's REVIEW REPAIRS MERGED `edf2d2df` (2026-12-04; app 2.37.88 at `bc7403e7`; Cloud Password Reset
+  1.2.18; UNREVIEWED - gates and guard proofs only; the same Opus agent, 338K tokens over both rounds).** The
+  password mail answers accepted / not sent / not known (`PasswordMailOutcome`): not sent only when it is
+  certain the owner did not get it (notifications off, a failure before the hand-over, or the server's own
+  refusal - `SmtpCommandException` with a status of 400 or more); anything else during or after the
+  hand-over is not known and reaches the `Unconfirmed` end. The failure log and the mail client's disposal
+  after an accepted send are guarded (the disposal by reading and a source guard - no seam reaches it); a
+  test holds the once-only success row and alert on the mail route; the `Discarded` and `Unconfirmed` alerts
+  carry the outcome sentence in their Result row; the module's document names `Unconfirmed` as filed
+  Undetermined. The other callers of the shared send report as before. Agent-run gates on the merged tip
+  (section 1).
+- **PACKAGE KK's REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; one MEDIUM and six LOW**
+  (`.agents/review/queue-kk-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). The MEDIUM,
+  confirmed by the supervisor: Conference Rooms completes its own trace scope with a yes/no
+  (`ConferenceRooms.razor`, two `op.Complete(r.Success, ...)`; the bulk processor's row), so an apply filed
+  Undetermined still completes Failed in the trace although the package's README says that never happens.
+  REPAIRS with the package's agent, `fix/queue-kk-repairs` (worktree `qkk2`, `brief-qkk-repairs.md`):
+  Conference Rooms' scopes complete as their audit row is filed, and one more sweep of every self-completed
+  scope; a cancel completes Cancelled (Blocked Senders, the Conference Rooms bulk row, the standalone-step
+  path); Blocked Senders' not-confirmed step; one test that could not fail; README and the hover tip made
+  true of actions recorded before the build and of a Migration eligibility check that could not be made.
+  LEFT and recorded (older than the package): Emergency Disable's "Sign out again" that errors after its
+  revoke completes its own operation Failed and files its Undetermined row under a second operation. No
+  further pass (UNREVIEWED).
 - **SLICE 3c IS BEING BUILT (2026-12-04, on the owner's "A" to item 7):** one Opus agent,
   `feat/session-check-3c-export-record` (worktree `sc3c`, `brief-sc3c.md`), beside slice 3b's agent: one
   shared hand-over helper; the nine audited exports on the eight pages other than Migration write their

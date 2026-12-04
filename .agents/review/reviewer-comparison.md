@@ -3123,3 +3123,39 @@ Supervisor's triage:
 - Process, both reviewers: each wrote one scratch file outside its permitted report (one into the user temp
   folder, one into the session scratchpad) and deleted it; the repository was not touched. Recorded.
 Repairs by the package's agent on `fix/queue-jj-repairs`; gates and guard proofs; no further pass (UNREVIEWED).
+
+OUTCOME of PACKAGE JJ's repairs (2026-12-04): the package's agent, six commits (`64388110` the three answers
+of the password mail; `d1cbb014` the failure log guarded; `cab98607` the client's disposal after an accepted
+send absorbed; `5c7b34fa` the once-only test on the mail route; `23f5e09a` the alerts' Result row; `20559a3d`
+the documents; Cloud Password Reset 1.2.18), nothing admitted left. Classification read from MailKit 4.16.0's
+own XML documentation in the local package cache. Agent-run gates on the merged tip (13988 xUnit), merged
+`edf2d2df`, app 2.37.88. No further pass (UNREVIEWED).
+
+## Package KK (a not-confirmed operation is not shown or counted as Failed), merge 0929b21d - same-family (one Fable agent; the author Opus), one general pass, 2026-12-04
+
+Verbatim: `.agents/review/queue-kk-samefamily-2026-12-04.md`. The Codex harness could not run. No CRITICAL or
+HIGH. Found sound: no failure in the four modules now reads not confirmed or succeeded; no scope completes
+twice or never; the usage counts add up and are safe across versions; filters, badges, the export, the undo
+and reversed checks are unaffected.
+
+Supervisor's triage:
+- MEDIUM (Conference Rooms opens its own trace scope and completes it with a yes/no, so an apply filed
+  Undetermined completes Failed; README, as the package wrote it, says that never happens): CONFIRMED -
+  `ConferenceRooms.razor`, `op.Complete(r.Success, r.Message)` twice; the bulk processor's row. REPAIR, from
+  the same determination the audit row uses; one more sweep of every self-completed scope.
+- A cancel filed Cancelled completes Failed (Blocked Senders' unblock; the Conference Rooms bulk row); the new
+  completion cannot say Cancelled: CONFIRMED for Blocked Senders by reading. REPAIR; with it the older
+  standalone step traced Cancelled that completes Success.
+- LOW (Blocked Senders' not-confirmed unblock writes its `BackendWrite` step as Failed one line above the
+  fix): CONFIRMED by reading. REPAIR.
+- LOW (actions recorded before the build stay under Failed until they age out; README says "never"): ADMITTED.
+  REPAIR the text.
+- LOW (a Migration eligibility check that could not be made is filed Undetermined, so it now counts as Not
+  confirmed though nothing was sent; the tip and README say "a change"): ADMITTED. REPAIR the wording only -
+  no Migration code.
+- LOW (one usage repository test would pass without the fix): ADMITTED. REPAIR.
+- LOW, older (Emergency Disable's "Sign out again" that errors after its revoke completes its own operation
+  Failed and files the Undetermined row under a second operation): LEFT and recorded.
+- Process: one loosely scoped search of the reviewer listed matching lines from files it was told not to
+  read; it opened none. Recorded.
+Repairs by the package's agent on `fix/queue-kk-repairs`; no further pass (UNREVIEWED).
