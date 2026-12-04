@@ -3405,7 +3405,8 @@ that failed - are not refusals and carry none of these; their `error` says why.
   is that row's: `Success`, `Failed`, `Undetermined`, `Cancelled` or `Ineligible` (any other value reads `Failed`). An
   operation whose audit row is `Undetermined` completes `Undetermined`, never `Failed` - so does one a module opens
   itself (a Blocked Senders unblock; a Licensing Updates run whose only unfinished rows are not confirmed; an AD Attribute Editor undo not confirmed; an Emergency Disable or Sign out again whose only open steps are not
-  confirmed) - and a SIEM search for failed operations does not count a change that may
+  confirmed; a Conference Rooms Room Finder or Room Type apply, on the page or as a bulk job row, filed `Undetermined`)
+  - and a SIEM search for failed operations does not count a change that may
   have landed. A standalone backend step completes `Failed`,
   `Undetermined` (a step that ended not confirmed) or `Success`.
 

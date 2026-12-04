@@ -1190,7 +1190,8 @@
                         floorName, floorText, display, video,
                         country, stateName, tz, activity.CancellationToken, authority); // kd-59, kd-73, kd-75, kd-58 A8: the token the navigation guard cancels, to every step before Set-Place - the room read, the room list's resolution, the preflights and Set-Place's wait for a connection
 
-                    op.Complete(r.Success, r.Message);
+                    // Completed as the row below is filed: an apply whose outcome is not known is Undetermined, not Failed.
+                    op.Complete(ConferenceRoomService.FiledAs(r.Success, r.Undetermined), r.Message);
 
                     // The operator's permission refused the first write at its ask: nothing was sent, and the row is the
                     // refusal it is, mailed to no one. One refused after a write is the partial the row records below.
@@ -1612,7 +1613,8 @@
                         typeName == "Restricted" ? site : "none",
                         string.IsNullOrWhiteSpace(arbiter) ? null : arbiter,
                         removePerms, authority);
-                    op.Complete(r.Success, r.Message);
+                    // Completed as the row below is filed: an apply whose outcome is not known is Undetermined, not Failed.
+                    op.Complete(ConferenceRoomService.FiledAs(r.Success, r.Undetermined), r.Message);
 
                     // The operator's permission refused the first write at its ask: nothing was sent, and the row is the
                     // refusal it is, mailed to no one. One refused after a command was sent - whatever it came to - is
