@@ -594,8 +594,11 @@ Amendments from later entries, folded in:
   Both repairs are in flight (section 8, packages JJ and KK).
 - Item 4 is ANSWERED (2026-12-04): put to him whole; he answered "actually B." - ONE MORE TRIAL of the mutation
   tool, with its newer (preview) test runner; nothing committed; the set-up slice still not started; what the
-  trial finds goes back to him (`.agents/decisions.md` 2026-12-04). The trial is in flight (section 8). THE
-  NEXT TO PUT IS ITEM 5 - put to him 2026-12-04 in the message that confirmed item 4; not answered.
+  trial finds goes back to him (`.agents/decisions.md` 2026-12-04). The trial is in flight (section 8).
+- Item 5 is ANSWERED (2026-12-04): put to him whole; he answered "A" - the forest-wide searches are WITHDRAWN
+  (go-item 20 is no longer owed); the four services search as they always have; no plan is written; his to
+  raise again (`.agents/decisions.md` 2026-12-04). THE NEXT TO PUT IS ITEM 6, the last - put to him 2026-12-04
+  in the message that confirmed item 5; not answered.
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -1280,9 +1283,8 @@ As of `e541181d` (2026-12-04).
 - WAITS ON THE OWNER'S DEV DEPLOYMENT: session-check slice 4 (the timer deleted) - its gate is check 36; Delinea
   slice 3, after dev is proven and prod is switched (section 6); every check of section 2. The ONE reminder in
   `## Next` is owed in the hand-over before the deployment that includes Delegate Settings.
-- WAITS ON AN OWNER DECISION (section 3, one at a time; items 1 to 4 were ANSWERED 2026-12-04):
-  item 5 (forest-wide
-  searches, go-item 20). Also the Delegate Settings plan (parked at revision 6).
+- WAITS ON AN OWNER DECISION (section 3): item 6 only (Conference Rooms' blank mail tip, put to him
+  2026-12-04); items 1 to 5 were ANSWERED 2026-12-04. Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
   - REMOVED 2026-12-04, on decision 2 answered "A" (withdrawn): `fix/queue-w-deploy-backup` (worktree `qw`,
     tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and

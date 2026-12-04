@@ -5,6 +5,23 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: the forest-wide directory searches are withdrawn (go-item 20 of 2026-11-13)
+
+Open decision 5 was put to the owner whole, in one message: his go-item 20 made the directory searches behind
+the pickers cover the whole forest, other domain trees included; it merged with package X and was taken back
+out the same day (`53755d24`) because the code that uses what a search finds went wrong for objects in
+another tree - an excluded mailbox judged eligible for migration, a nesting loop across trees passing, a
+`DOMAIN\name` protected-user entry storing a namesake from another tree, a room added to an unrelated group
+carrying the list's address, two same-named groups showing identical rows. He was told it needs a plan that
+first hardens Migration's exclusion check, the group nesting check, the protected-user entry check and the
+room-list binding; that Migration is closed by his order, so that plan would need his word to touch it; and
+that nothing is needed to keep it out. Two choices: (A) leave the searches as they are - the item withdrawn,
+to be raised again whenever he wants it (the supervisor's recommendation "for now", added in that message);
+(B) have the plan written. He answered "A".
+
+So: the item is withdrawn; the four services search as they always have; no plan is written. It is his to
+raise again.
+
 ### 2026-12-04 - Owner: mutation testing gets one more trial, with the tool's newer test runner
 
 Open decision 4 was put to the owner whole, in one message: the Stryker trial he approved on 2026-11-13 ("and,
