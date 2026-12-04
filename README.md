@@ -1313,15 +1313,19 @@ View and edit allowlisted Active Directory attributes for on-premises user accou
   attribute table, that choices are missing; an attribute's own configured choices are still offered
 - **A save is done when it reads back as written.** The write and the read-back name the account by the objectGUID the
   re-read verified, never by its DN, so an account renamed and another given its old name meanwhile is not the one
-  written; an account that answers with no objectGUID is not written. The re-read before the write, the write and the read-back all go to one
-  writable domain controller of the object's domain, located at the time of the save and confirmed by its RootDSE
-  (logged) - never a read-only one, whose writes would all be refused. Each value
+  written; an account that answers with no objectGUID is not written. The re-read before the write, the schema read,
+  the write and the read-back all go to one writable domain controller of the object's domain, located at the time of
+  the save by the shared domain controller locator (logged) - never the domain's name, which lets each call reach a
+  different controller. Each value
   is compared in the syntax the schema gives the attribute: a Boolean or an integer by its value, whatever form the
   directory returns it in; a DN by DN, whatever its case and spacing; text as text. A value that differs is still a failed
   save, with no Undo and a failure notice; a failed undo's notice names the attributes the read-back did confirm put
-  back ("Reverted") and those it did not ("Not confirmed"). If no writable DC can be confirmed, or the RootDSE or the schema cannot be read,
-  the save goes to the domain name
-  and judges by the values' own types, as before (a warning is logged)
+  back ("Reverted") and those it did not ("Not confirmed"). If no writable controller can be located - or the
+  distinguished name names no domain, or the controller located reports itself read-only in its RootDSE - the save (and
+  an undo from the Event Log) is refused with "No writable domain controller of the account's domain could be located
+  (...): the account was not read again and nothing was written." (or the read-only sentence), recorded as refused at
+  `DomainControllerLocation` with nothing attempted. If the controller's RootDSE or the schema cannot be read, the save
+  stays on that controller and judges by the values' own types (a warning is logged)
 - A save that wrote and read back ends its result with "This change was made in on-premises Active Directory only. If
   your directory sync covers it, the cloud shows it after the next sync." The app does not know whether an account or
   an attribute is synced, so the sentence promises neither. A failed, refused or no-change save

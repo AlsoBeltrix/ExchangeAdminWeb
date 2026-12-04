@@ -18,11 +18,11 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.83 since `8115edeb` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.84 since `e5f90044` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13850 passed, AGENT-RUN on `012a6421` (package EE's review repairs
-  with master merged in; merged as `7045efee`, merged tree equal to that tip; the version commit `8115edeb`
-  follows it); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13866 passed, SUPERVISOR-RUN on `36ad918b` (package FF's review
+  repairs, test code only, with master merged in; merged as `fed70def`, merged tree equal to that tip);
+  Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -439,6 +439,14 @@ Packages X, Z, V and V2:
      list" sentence and the audit row has `alreadyInPlace` holding `RoomListMembership`.
 121. [same] a CSV job cancelled part-way: its mail says PARTIAL and its summary says how many rows were not
      attempted.
+122. [package HH, `d828177d`; only a domain with several controllers shows it] an AD Attribute Editor save and
+     an undo from the Event Log land and read back as confirmed, and the log says which controller the save was
+     pinned to. If instead every save is refused "No writable domain controller ... could be located", the
+     app's own account cannot discover one (`Get-ADDomainController -Discover -Writable -Service ADWS
+     -DomainName <the account's domain>`) - before this change such a save fell back to the domain name and
+     went through.
+123. [same] an account in a child or other domain of the forest: the save locates a controller of THAT domain.
+124. [same] section-access group look-ups and the session re-check still map domain names to their servers.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -786,10 +794,24 @@ Shared pieces and the audit trail:
   is gone (an overlapped recycle); with `Authentication:RevalidationEnabled` false nothing ends a removed
   servicer's session ((am), planner).
 - A module administrator can change which vault record a module reads ((ag), planner).
-- One shared domain-controller locator is the end state: private copies remain in Emergency Disable (not
-  behaviour-identical), Conference Rooms (its own rediscovery and exception walk) and
-  `DhcpAuthorizationService`; `ADAttributeEditorService.PinDomainController` falls back to the domain name;
-  `ResolveDomainServer` never checks its RootDSE result's error ((cc), (cq), (cz), (dd), dc rounds).
+- One located writable controller per directory change. REPAIRED in package HH (`d828177d`): the AD Attribute
+  Editor (it fell back to the bare domain name in four cases; a save is now refused when no writable controller
+  is located) and the section-access directory's RootDSE read (an errored read mapped a server). What remains,
+  from that package's read of the code:
+  - DHCP Authorization keeps its own discovery (under the module's credential, with a fall-back to the first
+    controller listed). Moving it to the shared locator would change behaviour - not done. One defect in it IS
+    being repaired (in flight, `fix/queue-hh-dhcp-writable`): it can pick a read-only controller for a change.
+  - Conference Rooms' on-premises room-list add sends the pre-read, the add and the read-back each to the
+    group's DOMAIN NAME, so each can reach a different controller. The repair is designed (locate one writable
+    controller of the group's domain, use it for all three, refuse when none) and waits for package DD's
+    repairs to leave that file. Its own discovery differs from the shared one only in forced rediscovery and
+    error wording; its private exception walk follows fewer children of an aggregate than the shared one, so
+    moving it could reclassify an error - left.
+  - Emergency Disable locates once per run and, when it cannot, goes on WITHOUT a controller: every later read
+    and write goes to whichever controller answers (the pre-write re-read, the disable, the OU move, the stamp,
+    the password reset). Only a trace step records it; a write that raised no error says nothing about it; a
+    write that ended in an error is reported not confirmed with the reason. Left as it is (an emergency disable
+    that writes somewhere is better than one that refuses); recorded for the owner, not asked.
 - Debt from 0.3b to 0.5: `ResolveGroupForWrite` builds the same by-name LDAP filter inline (a second copy); the
   transport-server lookup uses `-ErrorAction SilentlyContinue`; the BitLocker escaper call site has no executed
   test (`unverified` after package X touched `ResolveGroupForWrite`).
@@ -920,10 +942,17 @@ Documents, tests and tooling:
   scans in Migration's tests (`MigrationReportInvalidationTests.ThePageNeverDiscardsEveryOperatorsReports`, a
   bare does-not-contain; `MigrationStatusPageTests` near line 1978) - seen by package FF, not touched (closed
   module). The `GlobalProgressWiringTests` scans were repaired there.
-- Load-sensitive tests, seen once or twice, not investigated: `ExtendedLogServiceTests` (two different tests,
-  among them `ALogFolderThatCannotBeCreatedAtStartUp...`), `MessageTraceSubmittedValueTests.AKeystrokeLanding
-  WhileADetailLoads...`, `SettingsModuleMoveTests.ASaveWaitingForABusyStoreWhenTheRouteChangeGivesUp_IsTheBusy
-  Refusal(tab: "Section Access")` ((cc)); `MigrationStubExchange.CallList()` races (CR round 5).
+- Load-sensitive tests, investigated 2026-12-03 (package FF's last item, merged `c75e2c5f`, test code only,
+  not reviewed): `ExtendedLogServiceTests` REPAIRED - two timing assumptions in the tests (an assertion made
+  before the consumer's error report; Dispose's five-second floor taken for "the consumer has finished");
+  20 of 20 class runs passed. `SettingsModuleMoveTests.ASaveWaitingForABusyStore...` - the race is PROVEN and
+  left: a one-second delay stands in for "the save is inside the busy wait", and a save held up before its
+  second cancellation check is recorded as page-moved, not store-busy; a test cannot see that point without a
+  seam in `SqliteConfigStore` (not added; the same delay shape is in `SqliteConfigStoreCancellationTests` and
+  `AdminBulkJobsCancelAuditTests`). `MessageTraceSubmittedValueTests.AKeystrokeLandingWhileADetailLoads...` -
+  no timing assumption found in the test; the likely cause is a settings read from the test's store failing
+  under load so the handler ends before the held connection (an inference - the original failure text was
+  never recorded). `MigrationStubExchange.CallList()` races (CR round 5) - not looked at (closed module).
   `MessageTraceDetailJobProcessorTests.Runner_AJobThatNeverRanARow...` was fixed at `5339f889`.
 - The test temp fix does not cover the Pester suite's folders directly under `%TEMP%` (`cdt*_`, `tfacl_`,
   `sqbk_`, `mcds_`, `jsw_`, `a40_`, `eaw-mv-*`, `eaw-builtapp-*`, `Pester_*`) or `tools/make-favicon*.ps1`'s
@@ -995,8 +1024,10 @@ As of `ef66da3b`.
   services are untouched (a false alarm from editing audit-row code). Its ONE blind review (general `qdd` and
   the write pass `qdd-writes`, range `8bd82179..53ffa245`) returned NOT CLEAN, the two passes agreeing and
   neither finding a change to what is written (`.agents/review/queue-dd-codex-2026-12-03.md`; triage in
-  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs are with the same agent on `fix/queue-dd-repairs`
-  (worktree `qdd2`) - above all, the two new audit fields and the mail's rows must say only what is known (a
+  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs on `fix/queue-dd-repairs`
+  (worktree `qdd2`): the first agent did one (the shared test harness, `69e563ac`) and handed back with its
+  context full; a FRESH Opus agent continues the other twelve on the same branch (`brief-qdd-repairs.md`,
+  dispatched from tip `e609f2bc`) - above all, the two new audit fields and the mail's rows must say only what is known (a
   step satisfied by a read-back after a lost reply is neither "written" nor "already in place"), a job keeps
   each room's facts apart, and rows that were not read prove nothing. No further pass after them. NOTED: the
   Conference Rooms audit record already has a fourth `result` value, `Cancelled` (older; the supervisor's
@@ -1031,22 +1062,38 @@ As of `ef66da3b`.
   best-effort - five Migration create tests model "a throw once a write may have been sent" through that very
   line, and Migration is closed; so a logger that throws there can still cause a lost-answer Out of Office
   write to be sent a second time (the outcome is then still said as not known). Section 5 keeps it.
-- IN FLIGHT (dispatched 2026-12-03 from `8115edeb`, one Opus agent): package HH, `fix/queue-hh-dc-locator`
-  (worktree `qhh`, `brief-qhh.md`) - a directory change and its read-back go to ONE located writable domain
-  controller: the Attribute Editor (it falls back to the domain name today), an unchecked RootDSE answer, DHCP
-  Authorization's private discovery; Conference Rooms and Emergency Disable are report only. A new change: one
-  blind review and the write pass after it merges.
+- MERGED 2026-12-03: package HH as `d828177d`, app 2.37.84 (`e5f90044`; AD Attribute Editor 1.7.29): every read
+  and write of one Attribute Editor save, and of an undo, goes to the one writable controller located for it,
+  and the save is refused with nothing written when none is located or the account's name carries no domain;
+  an errored RootDSE read no longer maps a domain server. Stopped by its agent, rightly: DHCP Authorization
+  (section 5). Its ONE blind review (general `qhh` and the write pass `qhh-writes`, range
+  `6398470c..d828177d`) returned NOT CLEAN; both passes found the pin itself sound
+  (`.agents/review/queue-hh-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE HH"). IN FLIGHT
+  with the same agent, `fix/queue-hh-dhcp-writable` (worktree `qhh2`): nine repairs - FIRST the one the range
+  introduced (the session re-check takes a timeout reported beside a partial row for an answer and does not
+  try a second controller); then older Attribute Editor defects the review surfaced (an undo recorded as done
+  without a write; an errored re-read trusted; a lost reply filed Failed; a controller that names itself
+  differently; the undo row's refusal fields; a log call that can undo the read-only verdict); LAST, and
+  possibly a stop, the protection check made on the located controller - plus the follow-up that DHCP
+  Authorization never picks a read-only controller for a change. No further pass after them.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
   progress-wiring scans prove they found what they scan; the account-switch fixture reaches the on-premises
   prompt. No strengthened test failed against today's code. Reported, not repaired: nine pages draw the result
   banner by hand (section 5). Its ONE blind review (general `qff`, range `421f177d..e68e1da6`) returned NOT CLEAN
-  (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): nine
-  repairs, all in test code, are with a fresh agent on `fix/queue-ff-repairs` (worktree `qffr`,
-  `brief-qff-repairs.md`); five findings about spellings the text-matching tripwires still miss are left.
-- IN FLIGHT (dispatched 2026-12-03 from `e68e1da6`, one Opus agent): package FF's unfinished item, the four
-  load-sensitive tests, `fix/queue-ff-load-tests` (worktree `qff6`, item 6 of `brief-qff.md`), test code only.
+  (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): its nine
+  repairs, all in test code, MERGED as `fed70def` (UNREVIEWED; +10 tests; the branch changed no product file -
+  checked by the supervisor): the refusal-log scan needs the log to BE the statement before the return, reads
+  every declaration, local function and switch arm, and names two Attribute Editor returns whose row the undo
+  writes as tested exceptions; two tests can no longer hang; a faulted click no longer passes as a refusal; the
+  progress scans see every singleton registration form and every `Progress.Begin`. No stricter scan found a
+  product defect. Five findings about spellings the text-matching tripwires still miss are left. A safety check
+  flagged that agent twice for audit tampering: it was the proof step its brief requires (a log line deleted
+  to show the scan fails, then restored); nothing of it was committed.
+- MERGED 2026-12-03: package FF's last item as `c75e2c5f`, test code only (one file, no test added): the
+  extended-log tests wait for the consumer's own signal. Two other load-sensitive tests were examined and left
+  (section 5). Not reviewed (one test file).
 - IN FLIGHT (dispatched 2026-12-03 from `ea7330fd`, three Opus agents on disjoint files; briefs in the session
   scratchpad): package AA, `fix/queue-aa-read-actor` (worktree `qaa`, `brief-qaa.md`) - Delegation Report's
   and Message Trace Reports' read refusals name the account that was checked, Admin Event Log's rows before its
@@ -1311,7 +1358,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `012a6421` (merged as `7045efee`): 13850 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `36ad918b` (merged as `fed70def`): 13866 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).

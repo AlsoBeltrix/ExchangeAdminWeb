@@ -806,8 +806,8 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
     public async Task AReadBackSentWhereTheWriteWent_IsConfirmed_ThoughAnotherReplicaLags()
     {
         // The folded-in finding: a read sent anywhere but where the write went is answered by a replica that
-        // has not seen it. One -Server for the re-read, the write and the read-back - since sweep-f item 27 the DC that
-        // answered the object's own domain's RootDSE.
+        // has not seen it. One -Server for the re-read, the write and the read-back: the writable DC located for the
+        // object's own domain.
         var alex = _h.Ad.AddAlex(title: "Analyst");
         _h.Ad.ReplicaLag = true;
 
@@ -815,50 +815,52 @@ public sealed class ADAttributeEditorSaveTests : IDisposable
 
         Assert.True(result.Success, result.Error);
         Assert.Equal("Lead Analyst", alex.Attributes["title"]);
-        Assert.Equal(["dc01.example.test"], _h.Ad.RootDseServers); // rev-d1: the writable DC located, then its RootDSE
+        Assert.Equal(["dc01.example.test"], _h.Ad.RootDseServers); // the writable DC located, then its RootDSE
         Assert.Equal(["dc01.example.test", "dc01.example.test"], _h.Ad.Reads.Select(r => r.Server));
         Assert.Equal("dc01.example.test", Assert.Single(_h.Ad.Sets).Server);
         Assert.Equal("Lead Analyst", Text(Assert.Single(_h.AuditEvents()), "new_title"));
     }
 
     [Fact]
-    public async Task ADnThatNamesNoDomain_IsPinnedToTheDefaultDomainControllerThatAnswered_AndSaysSo()
+    public async Task ADnThatNamesNoDomain_IsRefused_WithNothingReadAgainOrWritten_AndSaysSo()
     {
-        // Sweep-f item 27: no DC components, so no domain to route to - the RootDSE is asked unrouted, and the DC that
-        // answers it takes the re-read, the write and the read-back, so a lagging replica cannot fail the save.
+        // No DC components, so no domain whose writable controller could be located: the save is refused before the
+        // re-read, and no controller is asked for in the session's own domain in its place.
         var robin = _h.Ad.Add("robin.hart@example.test", "CN=Robin Hart,OU=Staff,O=Example", "Robin Hart", ("title", "Analyst"));
-        _h.Ad.ReplicaLag = true;
 
         var result = await Save(robin, new() { ["title"] = "Lead Analyst" });
 
-        Assert.True(result.Success, result.Error);
-        Assert.Equal([null], _h.Ad.Discoveries); // rev-d1: the session's own domain, located as writable
-        Assert.Equal(["dc01.default.test"], _h.Ad.RootDseServers);
-        Assert.All(_h.Ad.Reads, read => Assert.Equal("dc01.default.test", read.Server));
-        Assert.Equal("dc01.default.test", Assert.Single(_h.Ad.Sets).Server);
+        var refusal = ADAttributeEditorService.NoWritableController("its distinguished name names no domain");
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Error);
+        Assert.Empty(_h.Ad.Discoveries);
+        Assert.Empty(_h.Ad.RootDseServers);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("Analyst", robin.Attributes["title"]);
         Assert.Contains(_h.Logger.Warnings, w => w.Contains(robin.Upn, StringComparison.Ordinal)
-            && w.Contains("default domain controller", StringComparison.Ordinal));
+            && w.Contains("no writable domain controller", StringComparison.Ordinal));
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
+        Assert.Equal("DomainControllerLocation", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(refusal, Text(record, "error"));
     }
 
     [Fact]
-    public async Task ADnThatNamesNoDomain_WithNoRootDse_GoesToTheDefaultDomainController_AndSaysSo()
+    public async Task ADnThatNamesNoDomain_WithNoRootDse_IsStillRefused_WithNothingWritten()
     {
-        // The explicit fallback: no DC components and no RootDSE answer, so no server to route to - all three calls
-        // unrouted, a warning, and an unconfirmed read names the default domain controller as the server asked.
+        // A RootDSE that would not answer changes nothing: no controller was located, so none is asked.
         var robin = _h.Ad.Add("robin.hart@example.test", "CN=Robin Hart,OU=Staff,O=Example", "Robin Hart", ("title", "Analyst"));
-        _h.Ad.ReplicaLag = true;
         _h.Ad.RootDseFailure = "The server is not operational";
 
         var result = await Save(robin, new() { ["title"] = "Lead Analyst" });
 
         Assert.False(result.Success);
-        Assert.Equal(2, _h.Ad.Reads.Count);
-        Assert.All(_h.Ad.Reads, read => Assert.Null(read.Server));
-        Assert.Null(Assert.Single(_h.Ad.Sets).Server);
-        Assert.Contains("the default domain controller", result.Error, StringComparison.Ordinal);
-        Assert.Contains(_h.Logger.Warnings, w => w.Contains(robin.Upn, StringComparison.Ordinal)
-            && w.Contains("default domain controller", StringComparison.Ordinal));
-        AssertUnconfirmedRecord(Assert.Single(_h.AuditEvents()), result.Error!, robin);
+        Assert.Equal(ADAttributeEditorService.NoWritableController("its distinguished name names no domain"), result.Error);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("DomainControllerLocation", Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
     }
 
     [Theory]
