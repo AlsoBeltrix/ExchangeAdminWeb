@@ -591,8 +591,14 @@ Amendments from later entries, folded in:
 - Item 3 is ANSWERED (2026-12-04): put to him whole; he answered "A" - PHASE 4 IS WITHDRAWN (the three uniform
   changes and the runner). The defects still open are fixed as separate, reviewed repairs, and by choosing A
   he approved the new audit values Cloud Password Reset's repair needs (`.agents/decisions.md` 2026-12-04).
-  Both repairs are in flight (section 8, packages JJ and KK). THE NEXT TO PUT IS ITEM 4 - put to him
-  2026-12-04 in the message that confirmed item 3; not answered.
+  Both repairs are in flight (section 8, packages JJ and KK).
+- Item 4 is ANSWERED (2026-12-04): put to him whole; he answered "actually B." - ONE MORE TRIAL of the mutation
+  tool, with its newer (preview) test runner; nothing committed; the set-up slice still not started; what the
+  trial finds goes back to him (`.agents/decisions.md` 2026-12-04). The trial is in flight (section 8).
+- Item 5 is ANSWERED (2026-12-04): put to him whole; he answered "A" - the forest-wide searches are WITHDRAWN
+  (go-item 20 is no longer owed); the four services search as they always have; no plan is written; his to
+  raise again (`.agents/decisions.md` 2026-12-04). THE NEXT TO PUT IS ITEM 6, the last - put to him 2026-12-04
+  in the message that confirmed item 5; not answered.
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -620,6 +626,19 @@ one. Choices: (A) keep what the page does and correct the hover help to say a bl
 saved blank use the built-in text, as the hover help says, and correct README - then there is no way to have no
 tip for those two types. Where the text lives: `Modules/ModuleCatalog.cs` (the two field helps), README's
 Conference Rooms section.
+
+ITEM 7, ADDED 2026-12-04 (from the reload-required plan amendment; to be put to him after item 6, whole, in
+these words): The record of a download. Twelve exports on nine pages write their audit line only after the
+browser confirms the download. If that confirmation is lost because Active Directory could not be asked at
+that moment, the file may have arrived while its audit line is missing (nine of them) or says the export
+failed (three: Defender, Message Trace detail, Message Trace Reports). The reload-required change does not
+alter that. Choices: (A) recommended - those pages write the line when the file is handed to the browser, and
+show a hand-over the browser did not confirm as "sent, not confirmed" instead of as a failure; no new audit
+name, field or value; it changes those nine pages and nothing else; (B) leave the pages as they are and keep
+it as a known limit; (C) a new audit value "sent, arrival not confirmed" on those twelve actions - a change
+to the published audit list. Where the text lives: `docs/SessionCheckOnAction-Plan.md` on branch
+`plan/session-check-reload`, section 5.12 and slice 3c. NOT to be put before the amendment's review has
+returned: a finding there may change the choices.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -1081,6 +1100,21 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **THE PLAN AMENDMENT CAME BACK (2026-12-04): `cc8cccd5` on `plan/session-check-reload`, one file, NOT merged,
+  NOT yet reviewed** (planner 449K tokens). Its ONE blind review is running on the fallback (an Opus agent,
+  the author being Fable; prompt `codex\prl-plan-review-prompt.txt`, report to `codex\prl-plan-review-last.txt`
+  in the session scratchpad; `same-family`). THE DESIGN: a one-way mark per tab, set when the gate's check for
+  an opened tab could not be made (every cause) and by the gate's own catch; once set, every browser message
+  is dropped with no check, lookup, log or audit line, also after Active Directory answers; nothing clears it
+  but a reload; a write's own ask that could not be made does NOT mark the tab; the notice is sent by a
+  server-to-browser script call (a repaint may never arrive), the page is made inert and dimmed, the reload
+  is a plain link; the retained timer no longer takes the notice down (this reverses that repair of
+  `82ed5c05`); work already running is not stopped. SLICE 3b is what the owner's "1" covers (shared code
+  only). SLICE 3c is NOT approved and is A NEW QUESTION FOR THE OWNER, TO BE PUT AFTER ITEM 6 (section 3,
+  item 7 below). Found by the planner outside the amendment and NOT started: four exports of operator data
+  write no audit line at all (Event Log, Calendar Permissions, Mailbox Permissions, Message Trace);
+  `UnsavedChangesGuard.razor` awaits `confirm` with no catch; an unanswered interop call in a handler with no
+  catch tears the circuit down.
 - **IN FLIGHT since 2026-12-04, on owner decision 3 answered "A" (phase 4 withdrawn):** two Opus repairs, each
   a NEW change with its one blind review after the merge (the same-family fallback while the harness is down;
   package JJ also the narrow write pass). PACKAGE JJ, `fix/queue-jj-cpr-outcome` (worktree `qjj`,
@@ -1093,6 +1127,14 @@ As of `e541181d` (2026-12-04).
   a failure in the usage counts (the counts only if the usage database can take it additively - else handed
   back with options). The phase 4 plan branch `plan/operation-runner` (worktree `p4`) is kept ONLY until
   package JJ has merged (JJ reads its section 7.2), then removed.
+- **IN FLIGHT since 2026-12-04, on owner decision 4 answered "B": the SECOND mutation-testing trial.** One
+  Opus agent in the scratch worktree `stryker` (`brief-stryker2.md`): Stryker's newer Microsoft.Testing.Platform
+  runner; nothing committed; one worker, through the slot script, at most three runs of 40 minutes. ITS SAFETY
+  CONDITION (the supervisor's, from the standing rule against probing Active Directory): that runner does not
+  read the run-settings filter that keeps the two live-directory test classes out of every ordinary run, so
+  the agent takes every class of the `LiveDirectory` collection out of its scratch copy's compilation and
+  proves from the built assembly that none is left BEFORE any test runs; only mutants in pure-logic files may
+  be active. Its result goes back to the owner; the set-up slice is not started.
 - **As of `e541181d`: THE REPAIR QUEUE IS EMPTY.** Every package dispatched on 2026-12-03 (AA to II)
   and every round of review repairs is merged; no agent is running; the only worktrees and branches left are
   the kept ones listed below. Master's own full gate passed at `e541181d` (section 1). WHAT IS NEXT IS THE
@@ -1269,9 +1311,8 @@ As of `e541181d` (2026-12-04).
 - WAITS ON THE OWNER'S DEV DEPLOYMENT: session-check slice 4 (the timer deleted) - its gate is check 36; Delinea
   slice 3, after dev is proven and prod is switched (section 6); every check of section 2. The ONE reminder in
   `## Next` is owed in the hand-over before the deployment that includes Delegate Settings.
-- WAITS ON AN OWNER DECISION (section 3, one at a time; items 1, 2 and 3 were ANSWERED 2026-12-04):
-  item 4 (mutation testing); item 5 (forest-wide
-  searches, go-item 20). Also the Delegate Settings plan (parked at revision 6).
+- WAITS ON AN OWNER DECISION (section 3): item 6 only (Conference Rooms' blank mail tip, put to him
+  2026-12-04); items 1 to 5 were ANSWERED 2026-12-04. Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
   - REMOVED 2026-12-04, on decision 2 answered "A" (withdrawn): `fix/queue-w-deploy-backup` (worktree `qw`,
     tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and
@@ -1279,7 +1320,8 @@ As of `e541181d` (2026-12-04).
     `docs/DeployBinariesBackup-Plan.md`, tip `576daa4e` - recoverable by that id until git prunes it).
   - `plan/operation-runner` (worktree `p4`, `82fcbc4f`): the phase 4 plan, revision 3 - decision 3 answered "A"
     (withdrawn) 2026-12-04; kept ONLY until package JJ has merged, then removed.
-  - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): waits on decision 4.
+  - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): decision 4 answered "B"
+    2026-12-04 - the second trial runs in it; kept until its result has been put to the owner.
   - `plan/delegate-settings-2` (worktree `plan-ds2`, `88de24c8`): the Delegate Settings plan revision 6, parked.
   - `feat/promotion-swap` (`722a9c41`, no worktree): dropped by the owner, shelved unmerged.
   - `fix/deploy-premirror-backup` (worktree `dep`, `bcabd651`) and `fix/deploy-premirror-backup-c` (worktree

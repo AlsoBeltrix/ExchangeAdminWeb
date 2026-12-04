@@ -5,6 +5,39 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: the forest-wide directory searches are withdrawn (go-item 20 of 2026-11-13)
+
+Open decision 5 was put to the owner whole, in one message: his go-item 20 made the directory searches behind
+the pickers cover the whole forest, other domain trees included; it merged with package X and was taken back
+out the same day (`53755d24`) because the code that uses what a search finds went wrong for objects in
+another tree - an excluded mailbox judged eligible for migration, a nesting loop across trees passing, a
+`DOMAIN\name` protected-user entry storing a namesake from another tree, a room added to an unrelated group
+carrying the list's address, two same-named groups showing identical rows. He was told it needs a plan that
+first hardens Migration's exclusion check, the group nesting check, the protected-user entry check and the
+room-list binding; that Migration is closed by his order, so that plan would need his word to touch it; and
+that nothing is needed to keep it out. Two choices: (A) leave the searches as they are - the item withdrawn,
+to be raised again whenever he wants it (the supervisor's recommendation "for now", added in that message);
+(B) have the plan written. He answered "A".
+
+So: the item is withdrawn; the four services search as they always have; no plan is written. It is his to
+raise again.
+
+### 2026-12-04 - Owner: mutation testing gets one more trial, with the tool's newer test runner
+
+Open decision 4 was put to the owner whole, in one message: the Stryker trial he approved on 2026-11-13 ("and,
+if it runs, the set-up") ran, and the tool does not work with this project's tests as they are - its first
+pass over the suite did not finish in forty minutes, a known unfixed fault stops it telling which tests cover
+which change, and one large service would take between half a day and several days. Three choices: (A) stop,
+recommended; (B) one more trial with the tool's newer, preview test runner, which may get past the fault; (C)
+a small script that makes the hand-made "break it and watch the test fail" proofs repeatable for one file. He
+answered "actually B."
+
+So: ONE more trial, nothing committed, in the scratch worktree. The set-up slice is still not started; what
+the second trial finds goes back to him. The supervisor's condition on the trial, not put to him because the
+standing rule "do not probe Active Directory without a direct go" already decides it: the newer runner does
+not read the run-settings filter that keeps the live-directory test classes out of every ordinary run, so the
+trial removes those classes from its scratch copy and proves they are gone before any test is run.
+
 ### 2026-12-04 - Owner: phase 4 is withdrawn; the defects its planning found are fixed as separate repairs
 
 Open decision 3 was put to the owner whole, in one message: whether to carry on with phase 4 (his go of
