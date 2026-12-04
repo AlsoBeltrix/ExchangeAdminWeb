@@ -1878,6 +1878,23 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.True(_h.ModuleConfig.IsModuleConfigured("ConferenceRooms"));
     }
 
+    // A Restricted room at the ADGT site gets the site's own mail tip, never the Restricted setting's: with the setting
+    // blank and with it holding a text of its own.
+    [Theory]
+    [InlineData("")]
+    [InlineData("Restricted: book through the coordinators.")]
+    public async Task ARestrictedRoomAtTheAdgtSite_GetsTheSitesOwnMailTip_WhateverTheRestrictedSettingHolds(string restricted)
+    {
+        SaveSettings(("ADGTContactEmail", "adgt-admins@contoso.test"), ("RestrictedMailTip", restricted));
+        RoomMailbox["MailTip"] = null;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Restricted, "ADGT");
+
+        Assert.True(result.Success, result.Message);
+        var tips = _h.CallsTo("Set-Mailbox").Where(call => call.ContainsKey("MailTip")).Select(call => Text(call["MailTip"])).ToList();
+        Assert.Equal(new[] { "This is a restricted room. Email adgt-admins@contoso.test if you need assistance with booking this room." }, tips);
+    }
+
     [Fact]
     public async Task AMailTipARoomTypeSets_KeptByExchangeInItsHtmlWrapper_IsTakenForARoomTypes_AndCleared()
     {
