@@ -1476,8 +1476,10 @@ Room mailbox metadata configuration and booking policy management.
     this room.", and the ADGT one, "... if you need assistance with booking this room."): a tip set under an earlier
     contact address is still recognised. "The room's mail tip '<old>', one a room type sets, was cleared." Any other
     stays - one written by hand, or a text that was wholly a setting's (**Restricted Room MailTip**, **Executive Room
-    MailTip**) and was changed since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
-    was left in place: it does not match a mail tip the current room-type settings produce." A room whose mail tip Exchange did not report has none
+    MailTip**) and was changed or blanked since the room was given it, which cannot be recognised: "The room's mail tip '<old>'
+    was left in place: it does not match a mail tip the current room-type settings produce." So blanking one of those
+    two settings stops new rooms getting a tip, but a room already given the setting's earlier text keeps it on a
+    re-apply, and that tip must be cleared by hand. A room whose mail tip Exchange did not report has none
     cleared, and the apply is Partial and says so. The module writes and clears the mail tip itself (`-MailTip`), which
     Exchange keeps as the `default` entry of the recipient's `MailTipTranslations`; translations for other languages
     are not ones a room type sets, so they are neither read nor cleared and can outlive a clear (Exchange's documented

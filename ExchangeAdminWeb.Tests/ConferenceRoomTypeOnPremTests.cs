@@ -1857,6 +1857,44 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.Equal(new RoomMailTipChange(RoomMailTipAction.Clear, held, null, OnPremises: false), result.MailTip);
     }
 
+    // A blank mail tip setting is a choice the help offers, so it is optional: the settings page marks it with no asterisk
+    // and the module is configured with it left blank, never saved or saved blank alike.
+    [Theory]
+    [InlineData("RestrictedMailTip")]
+    [InlineData("ExecMailTip")]
+    public void AMailTipSetting_IsOptional_AndABlankOneLeavesTheModuleConfigured(string key)
+    {
+        var fields = new ExchangeAdminWeb.Modules.ModuleCatalog().GetById("ConferenceRooms")!.ConfigFields;
+        Assert.False(fields.Single(f => f.Key == key).Required);
+
+        var settings = fields.Where(f => f.Key != "RestrictedMailTip" && f.Key != "ExecMailTip")
+            .ToDictionary(f => _h.ModuleConfig.SecretIdKey(f.Key), f => f.Key.Contains("SecretId") ? "31" : "set@contoso.test");
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Null(_h.ModuleConfig.GetValue("ConferenceRooms", key));
+        Assert.True(_h.ModuleConfig.IsModuleConfigured("ConferenceRooms"));
+
+        settings[key] = "";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.True(_h.ModuleConfig.IsModuleConfigured("ConferenceRooms"));
+    }
+
+    // A Restricted room at the ADGT site gets the site's own mail tip, never the Restricted setting's: with the setting
+    // blank and with it holding a text of its own.
+    [Theory]
+    [InlineData("")]
+    [InlineData("Restricted: book through the coordinators.")]
+    public async Task ARestrictedRoomAtTheAdgtSite_GetsTheSitesOwnMailTip_WhateverTheRestrictedSettingHolds(string restricted)
+    {
+        SaveSettings(("ADGTContactEmail", "adgt-admins@contoso.test"), ("RestrictedMailTip", restricted));
+        RoomMailbox["MailTip"] = null;
+
+        var result = await Apply(new Service(_h), CloudOnly(), RoomType.Restricted, "ADGT");
+
+        Assert.True(result.Success, result.Message);
+        var tips = _h.CallsTo("Set-Mailbox").Where(call => call.ContainsKey("MailTip")).Select(call => Text(call["MailTip"])).ToList();
+        Assert.Equal(new[] { "This is a restricted room. Email adgt-admins@contoso.test if you need assistance with booking this room." }, tips);
+    }
+
     [Fact]
     public async Task AMailTipARoomTypeSets_KeptByExchangeInItsHtmlWrapper_IsTakenForARoomTypes_AndCleared()
     {
