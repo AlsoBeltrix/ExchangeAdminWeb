@@ -374,7 +374,8 @@
             {
                 Audit.LogModuleAction(actor, actorAddress, "DHCP_Authorize",
                     "DhcpAuthorization", $"{dns} ({ip})", result.Success, ticket,
-                    result.Success ? null : result.Message);
+                    result.Success ? null : result.Message,
+                    result.RefusedAt is { } refusedAt ? SelfGrantRefusalRecord.RefusalExtra(refusedAt) : null);
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP authorize"); }
 
@@ -515,7 +516,8 @@
             {
                 Audit.LogModuleAction(actor, actorAddress, "DHCP_Deauthorize",
                     "DhcpAuthorization", $"{server.DnsName} ({server.IpAddress})", result.Success, ticket,
-                    result.Success ? null : result.Message);
+                    result.Success ? null : result.Message,
+                    result.RefusedAt is { } refusedAt ? SelfGrantRefusalRecord.RefusalExtra(refusedAt) : null);
             }
             catch (Exception auditEx) { Logger.LogError(auditEx, "Audit failed for DHCP deauthorize"); }
 

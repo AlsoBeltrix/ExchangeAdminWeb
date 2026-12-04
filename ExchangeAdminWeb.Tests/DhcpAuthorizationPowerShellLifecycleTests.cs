@@ -23,7 +23,7 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     private static readonly (string username, string password, string domain) Creds =
         ("svc-dhcp", "not-a-secret", "EXAMPLE");
 
-    private const string FoundDc = "[pscustomobject]@{ HostName = 'dc01.example.test' }";
+    private const string FoundDc = "[pscustomobject]@{ HostName = 'dc01.example.test'; IsReadOnly = $false }";
     private const string FailsAfterARecord =
         "Write-Error 'discover context' -ErrorAction Continue; throw 'discover failed'";
 
@@ -64,9 +64,10 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public async Task DiscoveryThatSucceedsWithARecord_ThenCleanChange_Succeeds(string operation)
+    public async Task ADiscoveryThatReportedAnError_IsNotUsed_EvenWithARow_AndTheListIsAsked(string operation)
     {
-        using var session = new Session(discover: "Write-Error 'discover soft' -ErrorAction Continue; " + FoundDc);
+        using var session = new Session(
+            discover: "Write-Error 'discover soft' -ErrorAction Continue; [pscustomobject]@{ HostName = 'stale.example.test' }");
 
         var result = await session.Run(operation);
 
@@ -74,6 +75,7 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
         Assert.Equal([
             "Import-Module|ActiveDirectory",
             "Get-ADDomainController|Discover",
+            "Get-ADDomainController|Filter=*",
             $"Invoke-Command|{Dc}|{Cmdlet(operation)}|{DnsName},{Ip}"
         ], session.Calls);
     }
@@ -81,14 +83,72 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
     [Theory]
     [InlineData("authorize")]
     [InlineData("deauthorize")]
-    public async Task EmptyDiscovery_FallbackThatSucceedsWithARecord_ThenCleanChange_Succeeds(string operation)
+    public async Task EmptyDiscovery_AndAListThatReportedAnError_IsRefused_AndNothingIsSent(string operation)
     {
         using var session = new Session(discover: "",
             filter: "Write-Error 'filter soft' -ErrorAction Continue; " + FoundDc);
 
         var result = await session.Run(operation);
 
+        AssertRefusedWithNothingSent(result, session);
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task TheDiscovery_AsksForAWritableController_AndItsAnswerIsUsed(string operation)
+    {
+        using var session = new Session(discover: "[pscustomobject]@{ HostName = 'dc07.example.test' }");
+
+        var result = await session.Run(operation);
+
         Assert.True(result.Success, result.Message);
+        Assert.Equal([
+            "Import-Module|ActiveDirectory",
+            "Get-ADDomainController|Discover",
+            $"Invoke-Command|dc07.example.test|{Cmdlet(operation)}|{DnsName},{Ip}"
+        ], session.Calls);
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task EmptyDiscovery_TheListsFirstWritableController_IsUsed_NotAReadOnlyOneBeforeIt(string operation)
+    {
+        using var session = new Session(discover: "", filter: """
+            [pscustomobject]@{ HostName = 'rodc01.example.test'; IsReadOnly = $true }
+            [pscustomobject]@{ HostName = 'unsaid.example.test' }
+            [pscustomobject]@{ HostName = 'dc02.example.test'; IsReadOnly = $false }
+            """);
+
+        var result = await session.Run(operation);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Invoke-Command|dc02.example.test|{Cmdlet(operation)}|{DnsName},{Ip}", session.Calls[^1]);
+    }
+
+    [Theory]
+    [InlineData("authorize")]
+    [InlineData("deauthorize")]
+    public async Task EmptyDiscovery_AndOnlyReadOnlyOrUnsaidControllers_IsRefused_AndNothingIsSent(string operation)
+    {
+        using var session = new Session(discover: "", filter: """
+            [pscustomobject]@{ HostName = 'rodc01.example.test'; IsReadOnly = $true }
+            [pscustomobject]@{ HostName = 'unsaid.example.test' }
+            """);
+
+        var result = await session.Run(operation);
+
+        AssertRefusedWithNothingSent(result, session);
+    }
+
+    private static void AssertRefusedWithNothingSent(DhcpOperationResult result, Session session)
+    {
+        Assert.False(result.Success);
+        Assert.Equal(DhcpAuthorizationService.NoWritableControllerMessage, result.Message);
+        Assert.Equal(DhcpAuthorizationService.ControllerDiscoveryStep, result.RefusedAt);
+        Assert.Null(result.RecheckRefusal);
+        Assert.DoesNotContain(session.Calls, call => call.StartsWith("Invoke-Command", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -294,9 +354,9 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
                         {{importModule}}
                     }
                     function global:Get-ADDomainController {
-                        param($Discover, $Service, $Filter, $Credential, $ErrorAction)
+                        param($Discover, $Writable, $Service, $Filter, $Credential, $ErrorAction)
                         if ($Discover) {
-                            $global:calls.Add('Get-ADDomainController|Discover')
+                            $global:calls.Add('Get-ADDomainController|Discover' + $(if ($Writable) { '' } else { '|not writable' }))
                             {{discover}}
                         } else {
                             $global:calls.Add("Get-ADDomainController|Filter=$Filter")
