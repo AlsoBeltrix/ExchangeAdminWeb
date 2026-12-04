@@ -65,16 +65,25 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         var page = M365PageFor(groups);
 
         var first = Invoke(page, "SelectGroup", Alpha);
-        await groups.DetailsGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
-        Assert.False(first.IsCompleted, "the first group's load finished before the second view could land beside it");
+        Task? second = null;
+        try
+        {
+            await groups.DetailsGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+            Assert.False(first.IsCompleted, "the first group's load finished before the second view could land beside it");
 
-        await Invoke(page, "SelectGroup", Beta);
+            second = Invoke(page, "SelectGroup", Beta);
+            AssertRefusedAtOnce(second, "the second view");
+            await second;
 
-        Assert.DoesNotContain(groups.Calls, call => call.EndsWith(Beta.Id, StringComparison.Ordinal));
-        Assert.Same(Alpha, Field<M365Group>(page, "selectedGroup"));
+            Assert.DoesNotContain(groups.Calls, call => call.EndsWith(Beta.Id, StringComparison.Ordinal));
+            Assert.Same(Alpha, Field<M365Group>(page, "selectedGroup"));
+        }
+        finally
+        {
+            groups.DetailsGate.Open();
+            await DrainAsync(first, second);
+        }
 
-        groups.DetailsGate.Open();
-        await first;
         Assert.Equal(Alpha.Id, Field<M365Group>(page, "selectedGroup")!.Id);
         Assert.NotNull(Field<List<M365GroupMember>>(page, "members"));
     }
@@ -166,17 +175,41 @@ public sealed class GroupPagesSelectionTokenTests : IDisposable
         SetField(page, "selectedGroup", Finance);
 
         var load = Invoke(page, "LoadMembers");
-        await groups.MembersGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
-        Assert.False(load.IsCompleted, "the member load finished before the click could land beside it");
+        Task? click = null;
+        try
+        {
+            await groups.MembersGate.Entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+            Assert.False(load.IsCompleted, "the member load finished before the click could land beside it");
 
-        await Invoke(page, "SelectGroup", Payroll);
+            click = Invoke(page, "SelectGroup", Payroll);
+            AssertRefusedAtOnce(click, "the Manage click");
+            await click;
 
-        Assert.DoesNotContain(groups.Calls, call => call.EndsWith(Payroll.Identity, StringComparison.Ordinal));
-        Assert.Same(Finance, Field<GroupInfo>(page, "selectedGroup"));
+            Assert.DoesNotContain(groups.Calls, call => call.EndsWith(Payroll.Identity, StringComparison.Ordinal));
+            Assert.Same(Finance, Field<GroupInfo>(page, "selectedGroup"));
+        }
+        finally
+        {
+            groups.MembersGate.Open();
+            await DrainAsync(load, click);
+        }
 
-        groups.MembersGate.Open();
-        await load;
         Assert.NotNull(Field<GroupMemberList>(page, "memberList"));
+    }
+
+    // A second action while the first is held is refused at once: its handler has finished, without a fault, while the
+    // first one's gate is still closed - not queued behind it, which would wait for a gate only the test can open.
+    private static void AssertRefusedAtOnce(Task second, string what) =>
+        Assert.True(second.IsCompletedSuccessfully,
+            $"{what} did not finish successfully while the first operation was held (status {second.Status}): it waited behind it or failed.");
+
+    // Every handler the test started finishes within the bound once its gate is open, or the test fails.
+    private static async Task DrainAsync(params Task?[] started)
+    {
+        var all = Task.WhenAll(started.Where(task => task is not null).Cast<Task>());
+        Assert.True(await Task.WhenAny(all, Task.Delay(Wait)) == all,
+            $"a started handler did not finish within {Wait.TotalSeconds} s of its gate opening.");
+        await all;
     }
 
     // The site the sweep names at :516 - and the A -> B -> A case the reference check alone let

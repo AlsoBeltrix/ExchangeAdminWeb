@@ -243,14 +243,24 @@ public sealed class SharedPieceTripwireTests
     private static readonly Regex MissingTicketWording =
         new(@"""[^""\r\n]*ticket( number)? is required[^""\r\n]*""|>\s*(?:an?\s+)?ticket( number)? is required\s*[.!]?\s*<", RegexOptions.IgnoreCase);
 
+    // The ticket boxes in a file's code, by where each begins: the one finder the repository scan below and the scratch
+    // cases here both use, so neither can drift from what the other proves.
+    private static IEnumerable<int> TicketBoxes(string code) =>
+        TicketInput.Matches(code)
+            .Where(tag => tag.Value.Contains("ticket", StringComparison.OrdinalIgnoreCase))
+            .Select(tag => tag.Index);
+
     [Theory]
     [InlineData("<InputText class=\"form-control\"\n    @bind-Value=\"ticketNumber\" />")]
     [InlineData("<input @bind=\"ticket\"\n       class=\"form-control\" placeholder=\"INC...\" />")]
-    public void TheTicketBoxScan_SeesABoxHoweverItIsWritten(string markup)
-    {
-        var tag = TicketInput.Match(markup);
-        Assert.True(tag.Success && tag.Value.Contains("ticket", StringComparison.OrdinalIgnoreCase));
-    }
+    public void TheTicketBoxScan_SeesABoxHoweverItIsWritten(string markup) =>
+        Assert.Single(TicketBoxes(markup));
+
+    [Theory]
+    [InlineData("<InputText class=\"form-control\" @bind-Value=\"displayName\" />")]
+    [InlineData("<input @bind=\"searchTerm\" class=\"form-control\" />")]
+    public void TheTicketBoxScan_DoesNotSeeAnotherBox(string markup) =>
+        Assert.Empty(TicketBoxes(markup));
 
     [Theory]
     [InlineData("<div class=\"text-danger\">A ticket number is required.</div>")]
@@ -269,7 +279,7 @@ public sealed class SharedPieceTripwireTests
     public void NoPage_WritesItsOwnTicketBox()
     {
         AssertNoCopy(
-            TicketInput,
+            TicketBoxes,
             "an <input> for a ticket written on the page",
             "<TicketBox @bind-Value=\"...\" /> (Components/Shared/TicketBox.razor), which binds on input and hands the page the ticket sanitized",
             homes: ["Components/Shared/TicketBox.razor"],
@@ -279,8 +289,7 @@ public sealed class SharedPieceTripwireTests
                     $"bound to a property that locks while a confirmation stands; the handler writes the cleaned ticket back into it ({TicketSurvey}; {Plan} ledger B1)"),
             ],
             homeHoldsIt: false,
-            scope: InComponents,
-            counts: tag => tag.Value.Contains("ticket", StringComparison.OrdinalIgnoreCase));
+            scope: InComponents);
     }
 
     [Fact]
