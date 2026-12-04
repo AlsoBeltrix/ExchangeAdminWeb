@@ -70,7 +70,7 @@ public abstract class HandOverPageTests<TPage> : IDisposable where TPage : IComp
 
         Assert.True(handler.IsCompletedSuccessfully, "the export handler did not end normally");
         Assert.True(js.HeldAtAnswer, "the line was not written before the browser answered");
-        Assert.Equal(FileHandOver.ScriptFunction, Assert.Single(js.Calls).Identifier);
+        Assert.Equal("downloadFile", Assert.Single(js.Calls).Identifier);
         AssertTheSentLine(Assert.Single(Rows()));
         var shown = Shown(page);
         if (answer == HandOverAnswer.Answers)
