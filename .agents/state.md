@@ -20,8 +20,8 @@ at the tip.
 
 - Base app version 2.37.84 since `e5f90044` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13856 passed, AGENT-RUN on `4d55bca3` (package HH with master
-  merged in; merged as `d828177d`, merged tree equal to that tip; the version commit `e5f90044` follows it);
+- Last gates, as of the commits named: xUnit 13866 passed, SUPERVISOR-RUN on `36ad918b` (package FF's review
+  repairs, test code only, with master merged in; merged as `fed70def`, merged tree equal to that tip);
   Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
@@ -1082,9 +1082,15 @@ As of `ef66da3b`.
   progress-wiring scans prove they found what they scan; the account-switch fixture reaches the on-premises
   prompt. No strengthened test failed against today's code. Reported, not repaired: nine pages draw the result
   banner by hand (section 5). Its ONE blind review (general `qff`, range `421f177d..e68e1da6`) returned NOT CLEAN
-  (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): nine
-  repairs, all in test code, are with a fresh agent on `fix/queue-ff-repairs` (worktree `qffr`,
-  `brief-qff-repairs.md`); five findings about spellings the text-matching tripwires still miss are left.
+  (`.agents/review/queue-ff-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE FF"): its nine
+  repairs, all in test code, MERGED as `fed70def` (UNREVIEWED; +10 tests; the branch changed no product file -
+  checked by the supervisor): the refusal-log scan needs the log to BE the statement before the return, reads
+  every declaration, local function and switch arm, and names two Attribute Editor returns whose row the undo
+  writes as tested exceptions; two tests can no longer hang; a faulted click no longer passes as a refusal; the
+  progress scans see every singleton registration form and every `Progress.Begin`. No stricter scan found a
+  product defect. Five findings about spellings the text-matching tripwires still miss are left. A safety check
+  flagged that agent twice for audit tampering: it was the proof step its brief requires (a log line deleted
+  to show the scan fails, then restored); nothing of it was committed.
 - MERGED 2026-12-03: package FF's last item as `c75e2c5f`, test code only (one file, no test added): the
   extended-log tests wait for the consumer's own signal. Two other load-sensitive tests were examined and left
   (section 5). Not reviewed (one test file).
@@ -1352,7 +1358,7 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `4d55bca3` (merged as `d828177d`): 13856 xUnit passed (AGENT-RUN); Release build 0
+- Full suite as of `36ad918b` (merged as `fed70def`): 13866 xUnit passed (SUPERVISOR-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).

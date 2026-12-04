@@ -3004,3 +3004,5 @@ Supervisor's triage against the code:
   the reviewer saw ended before it.
 Repairs by the same agent on `fix/queue-hh-dhcp-writable` (with its DHCP follow-up); verified by gates and
 guard proofs; no further pass (UNREVIEWED).
+
+OUTCOME of PACKAGE FF's repairs (2026-12-03): a fresh agent, nine commits, test code only (`e5120071` the log must be the statement before the return, two named exceptions each with its own test; `d5f1934e` every declaration, local function and switch arm, and a parse failure fails the test; `916a1b86` the older counts from the parsed inventory; `c92deaf5`, `af765f19`, `170e586f` the three gate tests; `8ccf73e4` one ticket-box finder; `9af1516d` every singleton registration form; `0bfe4282` every Progress.Begin). No stricter scan found a product defect. The supervisor checked the branch holds no product change, merged master in and gated `36ad918b`: build 17 warnings, xUnit 13866 (13856 + 10), format, diff-check, ASCII clean. Merged `fed70def`. No further pass: UNREVIEWED.
