@@ -17,6 +17,15 @@ public static class HandOverRows
             return -1;
         }
     }
+
+    /// <summary>Waits, up to a bound, until at least <paramref name="rows"/> audit rows have been written.</summary>
+    public static async Task WaitFor(string logRoot, int rows)
+    {
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (Count(logRoot) < rows && DateTime.UtcNow < until)
+            await Task.Delay(5);
+        Assert.True(Count(logRoot) >= rows, $"fewer than {rows} audit row(s) were written");
+    }
 }
 
 /// <summary>How a stand-in browser answers a file hand-over.</summary>

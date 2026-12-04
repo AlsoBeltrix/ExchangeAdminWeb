@@ -86,4 +86,61 @@ public abstract class HandOverPageTests<TPage> : IDisposable where TPage : IComp
 
         return (page, shown);
     }
+
+    /// <summary>The page's method that loads its list again, as its Refresh button names it.</summary>
+    protected virtual string ReloadMethod => throw new NotSupportedException("this page's tests do not reload its list");
+
+    /// <summary>Clicks the button whose click runs <paramref name="method"/>, through the rendered tree.</summary>
+    internal static Task ClickTheButtonThatRuns(RenderedPage rendered, string method) =>
+        rendered.Dispatch((name, attributes, _) => name == "button"
+                && attributes.TryGetValue("onclick", out var handler) && HandlerName(handler) == method,
+            "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+    private static string? HandlerName(object? handler) => handler switch
+    {
+        Delegate d => d.Method.Name,
+        Microsoft.AspNetCore.Components.EventCallback callback => (typeof(Microsoft.AspNetCore.Components.EventCallback)
+            .GetField("Delegate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+            ?.GetValue(callback) as Delegate)?.Method.Name,
+        _ => null,
+    };
+
+    private protected Task Refresh(RenderedPage rendered) => ClickTheButtonThatRuns(rendered, ReloadMethod);
+
+    /// <summary>
+    /// An export the browser does not answer says "sent, not confirmed"; a reload of the list it was about takes the
+    /// notice away. The reload here fails in its own service stand-in (nothing is read), which replaces what the page
+    /// shows as any reload does.
+    /// </summary>
+    protected async Task TheNoticeGoesWithAReloadOfTheList()
+    {
+        var page = PageFor(new HandOverScript(HandOverAnswer.NeverAnswers));
+        using var rendered = new RenderedPage(page, Route);
+        await Export(page);
+        Assert.Contains(FileHandOver.NotConfirmed, rendered.Text(), StringComparison.Ordinal);
+
+        await Refresh(rendered);
+
+        Assert.DoesNotContain(FileHandOver.NotConfirmed, rendered.Text(), StringComparison.Ordinal);
+    }
+
+    /// <summary>An export's answer that is lost only after the list has been reloaded says nothing over the new list.</summary>
+    protected async Task AnAnswerLostAfterAReload_IsNotSaidOverTheNewList()
+    {
+        var js = new HandOverScript(HandOverAnswer.NeverAnswers);
+        var page = PageFor(js);
+        var reloaded = false;
+        js.AnswerWhen = () => Volatile.Read(ref reloaded);
+        using var rendered = new RenderedPage(page, Route);
+        rendered.Text();
+
+        var export = Export(page);
+        await HandOverRows.WaitFor(Temp.Path, 1);
+        await Refresh(rendered);
+        Volatile.Write(ref reloaded, true);
+        await export;
+
+        Assert.True(js.HeldAtAnswer);
+        Assert.DoesNotContain(FileHandOver.NotConfirmed, rendered.Text(), StringComparison.Ordinal);
+    }
 }

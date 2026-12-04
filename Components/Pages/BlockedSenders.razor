@@ -149,6 +149,8 @@
     private List<BlockedSenderInfo> blockedSenders = new();
     private string? loadError;
     private bool exportNotConfirmed;
+    // Moves on with every load of the list: an export whose answer is lost says so only while its list is still shown.
+    private int shownList;
     private PermissionResult? result;
 
     private string? confirmAddress;
@@ -196,6 +198,8 @@
         refreshForTheClick = null;
         isLoading = true;
         loadError = null;
+        exportNotConfirmed = false;
+        shownList++;
         await Task.Yield();
 
         try
@@ -275,6 +279,7 @@
         // and the only other await is the transfer after all of them, so without a flush point
         // here the first paint would not arrive until the expensive part was over.
         exportNotConfirmed = false;
+        var exportedList = shownList;
         await Task.Yield();
 
         var csv = BuildCsv(rows);
@@ -298,7 +303,7 @@
 
         // Completed BELOW the transfer: the base64 push over the SignalR circuit is the last thing
         // the operator waits on. The read is a local captured before the first await.
-        exportNotConfirmed = !answered;
+        exportNotConfirmed = !answered && exportedList == shownList;
         activity.Complete(true, answered ? $"{rows.Count:N0} blocked sender(s) exported." : FileHandOver.NotConfirmed);
     }
 

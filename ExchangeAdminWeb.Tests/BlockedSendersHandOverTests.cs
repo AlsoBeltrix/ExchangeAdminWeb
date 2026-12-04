@@ -69,6 +69,15 @@ public sealed class BlockedSendersHandOverTests : HandOverPageTests<Page>
         Assert.DoesNotContain(FileHandOver.NotConfirmed, Shown(page), StringComparison.Ordinal);
     }
 
+    protected override string ReloadMethod => "LoadBlockedSenders";
+
+    // The page has no Blocked Senders service here, so the reload fails at once and reads nothing.
+    [Fact]
+    public Task TheNotConfirmedNotice_GoesWithAReloadOfTheList() => TheNoticeGoesWithAReloadOfTheList();
+
+    [Fact]
+    public Task AnExportsAnswerLostAfterAReload_IsNotSaidOverTheNewList() => AnAnswerLostAfterAReload_IsNotSaidOverTheNewList();
+
     [Fact]
     public async Task AScriptError_LeavesTheOneSentLine_AndFaultsTheHandlerAsBefore()
     {

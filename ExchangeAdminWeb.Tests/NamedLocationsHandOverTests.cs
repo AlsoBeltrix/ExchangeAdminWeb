@@ -94,6 +94,16 @@ public sealed class NamedLocationsHandOverTests : HandOverPageTests<Page>
         Assert.DoesNotContain(FileHandOver.NotConfirmed, Shown(page), StringComparison.Ordinal);
     }
 
+    protected override string ReloadMethod => "LoadLocations";
+
+    // The service's credential source is absent here, so the reload fails before any request and reads nothing. Refresh
+    // is disabled while an export runs; the click is the one a browser sent before the disabled button rendered.
+    [Fact]
+    public Task TheNotConfirmedNotice_GoesWithAReloadOfTheList() => TheNoticeGoesWithAReloadOfTheList();
+
+    [Fact]
+    public Task AnExportsAnswerLostAfterAReload_IsNotSaidOverTheNewList() => AnAnswerLostAfterAReload_IsNotSaidOverTheNewList();
+
     [Fact]
     public async Task AScriptError_LeavesTheOneSentLine_AndFaultsTheHandlerAsBefore()
     {
