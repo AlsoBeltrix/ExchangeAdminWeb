@@ -679,7 +679,7 @@ public static class ProgressRegistry
             new("DownloadCsvAsync",
                 [
                     "BuildCsv(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the third of the silent CSV-export shape to be fixed, after "
                 + "AdminEventLog.DownloadCsv and MessageTrace.ExportCsv, and the first of the "
@@ -769,7 +769,7 @@ public static class ProgressRegistry
             new("DownloadCsvAsync",
                 [
                     "BuildCsv(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the fourth of the silent CSV-export shape to be fixed, and the first of the "
                 + "four the plan's survey DID name. Identical two-pin form to "
@@ -994,7 +994,7 @@ public static class ProgressRegistry
                 [
                     "Comms10kService.GetMembersAsync(",
                     "CsvExport.Write(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the page's slowest read. THREE calls named because the cost is in three "
                 + "consecutive places and each is operation-scale on the same ten thousand "
@@ -1011,7 +1011,7 @@ public static class ProgressRegistry
             new("DownloadRejections",
                 [
                     "CsvExport.Write(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the errors report the owner ruled for on 2026-10-12: every address that did "
                 + "not resolve, with the reason, as a CSV. TWO calls named rather than "
@@ -1258,7 +1258,7 @@ public static class ProgressRegistry
             new("DownloadCsvAsync",
                 [
                     "BuildCsv(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "D3 refuses entry while either operation owns IsBusy; rejected calls start no "
                 + "progress and cannot lower the owning flag. The fifth of the silent CSV-export shape "
@@ -1318,7 +1318,7 @@ public static class ProgressRegistry
             new("DownloadCsvAsync",
                 [
                     "BuildCsv(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the sixth of the silent CSV-export shape to be fixed, and the twin of "
                 + "DefenderEndpointDevices.DownloadCsvAsync one commit earlier: a "
@@ -1798,7 +1798,7 @@ public static class ProgressRegistry
             new("Download",
                 [
                     "Exports.TryDownloadAsync(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the ninth and LAST of the survey's nine PARTIALs (docs/ProgressCoverage-Plan.md "
                 + "S3), and the one the survey found by contrast rather than by shape: "
@@ -2187,7 +2187,7 @@ public static class ProgressRegistry
             new("DownloadCsvAsync",
                 [
                     "BuildCsv(",
-                    "JS.InvokeVoidAsync(",
+                    "FileHandOver.SendAsync(",
                 ],
                 "the seventh of the silent CSV-export shape to be fixed, and the third in a row "
                 + "on a ClickGate-converted page - guard, raise, snapshot and yield were already "

@@ -242,13 +242,13 @@ Analyze message headers and search mail flow across Exchange Online and on-premi
   | **Download details (up to 10)** | the selected messages | the full per-hop delivery trail | downloads immediately |
   | **Export details as a job** | the selected messages, max 50 | the full per-hop delivery trail | background job, listed on Downloadable Reports |
 
-  Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10
+  Delivery detail costs one Exchange lookup per message, so the 50 is a **ceiling rather than a page**: there is no way to obtain detail for every result in one export, and narrowing the search is how to cover more. Live download is capped lower still, at 10. A live detail download is audited (`MessageTrace_DetailDownload`) when the file is sent (see [Export audit lines](#export-audit-lines))
 - Subject and Message ID filters work on every range, including a 90-day one
 - Per-message delivery-detail exports above the live threshold run as background jobs. The notification email carries a link to the Downloadable Reports page (`/message-analysis/reports`), never the export itself, so the data stays behind the login gate
 - Submitting a detail export asks the module's permission and Trace Search as it starts and afresh as the last step before the job is queued, both held to one signed-in account, and the job's record of the operator's access is taken of the operator as read there, not as the page was opened. That account owns the job, is the audit record's operator and - when the notify box was left as the page filled it - is the one notified; an address the operator typed is kept as typed. Each ask reads the app's own access settings and whether the session has been revoked; a removal from a directory group is detected by the next successful session re-check (Session Revalidation). A refusal queues nothing and is recorded with `refusedAt`; one that could not be made - the section access the job's record is taken from included - says "Authorization could not be re-checked", never a denial; and a record that holds none of the operator's groups for either permission queues nothing, as a denial
 - A queued detail export is checked again before every message and once more as it ends (see Background Jobs under Session Revalidation), against Trace Search as well as the module's own permission: it runs only while a group that gave its operator Trace Search when it was queued is still allowed for Trace Search. If it is refused at either point, no export is produced and no email is sent, and Downloadable Reports lists it as Denied, which is never downloadable. That includes a job cancelled before it started or interrupted by a restart: if still allowed, it produces its export with every message marked not processed, as before. A detail export queued before Trace Search was enforced carries no record of it and is refused the same way
 - The notification recipient box is pre-filled with the operator's own address and is freely editable: any address may be added, and clearing it entirely is valid and means no email is sent. The export is still produced and still listed on the Downloadable Reports page. Administrators are never added to the recipient set
-- Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit
+- Downloadable Reports lists those exports with who requested what, to operators who hold Trace Search; a download also requires a ticket number, which is recorded with the download for audit (`MessageTrace_ExportDownload`, written when the file is sent; see [Export audit lines](#export-audit-lines))
 - Exports are kept for 30 days. The app deletes expired ones itself at startup, in the same pass that prunes old job records — there is nothing to install and no scheduled task. A row whose export could not be saved shows as Failed, distinct from an expired one, and a refused job's row as Denied
 - **Leaving the page** during a search, a delivery detail or a detail download cancels it at its next step: while it waits
   for a free Exchange Online connection or for the on-premises server, between a wide search's windows, as its on-premises
@@ -1306,7 +1306,9 @@ Dedicated bulk member replacement for broadcast distribution lists.
   jobs before replacing again. Either way the confirmed upload, its validation and any member
   preview are retired. A failed Preview or Download CSV is shown in the member list's card, and a
   failed errors-CSV download beside its button; neither replaces a replace's result banner, and each goes when what it
-  was about does (a new file or validation for the errors CSV, a submitted replace for both).
+  was about does (a new file or validation for the errors CSV, a submitted replace for both). Both downloads are
+  audited (`Comms10k_Export`, `Comms10k_ExportRejected`) when the file is sent; one the browser does not confirm is
+  shown in the same place as sent and not confirmed (see [Export audit lines](#export-audit-lines)).
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.
@@ -2252,7 +2254,8 @@ Authorize or deauthorize DHCP servers in Active Directory.
   recorded as "Authorization could not be re-checked", never as a denial. The audit record of
   a refusal says what refused (`refusedAt`), that nothing was attempted
   (`mutationAttempted: false`) and, when the last check found it, `foundAtRecheck: true`
-- Results can be downloaded as CSV (`DnsName,IpAddress`)
+- Results can be downloaded as CSV (`DnsName,IpAddress`); the download is audited (`ExportCsv`) when the file is
+  sent (see [Export audit lines](#export-audit-lines))
 - **Requires:** Module-specific Delinea secret (Enterprise Admin credentials)
 - Section access key: `DhcpAuthorization`
 
@@ -2284,7 +2287,8 @@ Disabled by default and fail-closed, because a recovery key decrypts a whole dis
 - Results can be downloaded as CSV (`Computer,RecoveryKey,Created,KeyId,Source,LastSeenInAd,Ticket`),
   with the recovery keys included in the file -- the export's whole purpose is bulk key
   retrieval. The download is itself an audited disclosure event (`ExportRecoveryKeysCsv`,
-  recording the search ticket and row count), and as with every other BitLocker audit
+  recording the search ticket and row count), written when the file is sent (see
+  [Export audit lines](#export-audit-lines)), and as with every other BitLocker audit
   event the key material itself never enters the audit log
 - **Requires:** `ArchiveDatabasePath` pointing at a **local** path (SQLite WAL
   needs shared memory that SMB does not provide, so UNC paths are refused). Live
@@ -2329,7 +2333,8 @@ Manage Entra ID Conditional Access named locations via Microsoft Graph API.
   refusal stays visible; a module configuration that could not be read is told apart from a
   Secret ID that is not set, from one read of the configuration
 - Full pagination support for large tenants
-- Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`)
+- Results can be downloaded as CSV (`Name,Type,Trusted,IpRanges,CountryCodes,IncludeUnknownCountries,Created,Modified`);
+  the download is audited (`ExportCsv`) when the file is sent (see [Export audit lines](#export-audit-lines))
 - **Requires:** Graph app registration with `Policy.ReadWrite.ConditionalAccess` permission
 - Section access key: `NamedLocations`
 
@@ -2393,7 +2398,8 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   record of an unblock that was sent names the grant that held at the last check. A
   servicer group that cannot be read, at the first check or a later one, is a check that
   could not be made ("Authorization could not be re-checked"), never a protected sender's refusal
-- Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
+- Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`); the download is audited
+  (`ExportCsv`) when the file is sent (see [Export audit lines](#export-audit-lines))
 - **Requires:** Exchange Online connection (no module-specific Delinea secret)
 - Section access key: `BlockedSenders` (granular: `BlockedSendersUnblock`)
 
@@ -2424,7 +2430,8 @@ permission that could. Disabled by default and fail-closed.
   get-machine-by-id, which Microsoft documents only under `Machine.ReadWrite.All`
 - Results can be downloaded as CSV (27 columns: device identity and DNS name, OS, health,
   IP and MAC addresses, first/last seen in UTC, risk and exposure, machine tags and group, Entra
-  join state, and the five discovery columns), audited with the row count
+  join state, and the five discovery columns), audited with the row count when the file is sent (see
+  [Export audit lines](#export-audit-lines)); a download the browser reports as failed also gets its failure line
 - **Requires:** a module-specific Delinea secret holding `Tenant ID`, `Application ID` and
   `Client Secret` for an app registration with `Machine.Read.All` on **WindowsDefenderATP** and,
   for discovery sources, `ThreatHunting.Read.All` on **Microsoft Graph**. Both need admin consent,
@@ -3149,7 +3156,9 @@ an open tab once the answer that tab was confirmed on is older than the interval
   shown, and the reload can end it as leaving any page can; the browser's own "leave this page?"
   question is asked first only where the page had turned it on before the tab was blocked. A
   prompt or a download whose answer is lost simply does not finish (the page's call times out
-  after a minute); an upload still streaming ends the tab a minute later. To see what a run
+  after a minute), except that an audited export has already written its line and its page says the
+  file was sent and not confirmed (see [Export audit lines](#export-audit-lines)); an upload still
+  streaming ends the tab a minute later. To see what a run
   changed, read the module's own audit lines in the Event Log and the target itself. Until the
   timer is removed, two failed reads in a row of its own still end a session (above). A tab that
   is only being repainted (the status bar, a job list) is checked at most once per interval while
@@ -3302,6 +3311,19 @@ it or, after a click, the one that click's check read - with that account's addr
 - DhcpAuthorization: `target`, `operation`
 
 Null fields are omitted. `error` appears on every result but `Success`.
+
+#### Export audit lines
+
+An audited export's line (BitLocker Recovery, Blocked Senders, Comms-10k's two, DHCP Authorization, Named
+Locations, Defender for Endpoint Devices, Message Analysis's detail download, Downloadable Reports) is written when
+the app sends the file to the browser on the tab's connection, not after the browser answers. It records that the
+file was sent; it does not record that the browser received it, so it can stand for a file that never arrived
+(the tab's connection was down when it was sent). When the browser does not answer, the line stands, no failure
+line is written, and the page says "The file was sent to the browser, but its arrival was not confirmed."
+A call that faults as it is made records nothing. When the browser answers that its script failed, the sent line
+stands and the page reports the error as before; Defender for Endpoint Devices, the detail download and
+Downloadable Reports then also write their failure line, so that export has two lines - sent, then failed.
+Migration's three exports are not covered: their line is still written only after the browser answers.
 
 **`result` - the closed list of values (for Splunk searches).** Every audit record's `result` is one of:
 

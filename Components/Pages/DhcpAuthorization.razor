@@ -56,6 +56,10 @@
                     </div>
                 </div>
                 <div class="card-body p-0">
+                    @if (exportNotConfirmed)
+                    {
+                        <div class="alert alert-warning m-3">@FileHandOver.NotConfirmed</div>
+                    }
                     @if (loadError != null)
                     {
                         <div class="alert alert-danger m-3">@loadError</div>
@@ -139,6 +143,7 @@
     private bool isLoading;
     private bool isOperating;
     private bool isDownloadingCsv;
+    private bool exportNotConfirmed;
     private string? loadError;
 
     private List<DhcpServerEntry> servers = new();
@@ -204,6 +209,7 @@
 
         var rows = servers;
         isDownloadingCsv = true;
+        exportNotConfirmed = false;
 
         // The Begin sits between the raise and the yield already on this page, so the greyed
         // controls and the status bar reach the operator in ONE frame. ActivitySize.Unknown rather
@@ -226,27 +232,28 @@
             var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
             var base64 = Convert.ToBase64String(bytes);
             var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            await JS.InvokeVoidAsync("downloadFile", $"DhcpAuthorization_{timestamp}.csv", "text/csv", base64);
-
-            try
+            // The audit line is written once the file is sent, so it records the hand-over, not the
+            // browser's answer; its own catch swallows and logs an audit failure.
+            var answered = await FileHandOver.SendAsync(JS, $"DhcpAuthorization_{timestamp}.csv", "text/csv", base64, () =>
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv", "DhcpAuthorization",
-                    $"{rows.Count} rows", true);
-            }
-            catch (Exception auditEx)
-            {
-                Logger.LogError(auditEx, "Audit failed for DHCP Authorization CSV export");
-            }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv", "DhcpAuthorization",
+                        $"{rows.Count} rows", true);
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for DHCP Authorization CSV export");
+                }
+            });
 
-            // Completed BELOW the transfer, the settled order on both worked examples: the base64
-            // push over the SignalR circuit is the last thing the operator waits on. The audit
-            // above is inside the window because its own catch swallows and logs. At the bottom
-            // of the TRY rather than in the finally, deliberately: the finally lowers the flag on
-            // every exit, but only the straight-line path is a finished export and a throw falls
-            // to the dispose fallback, which is what that fallback is for. The transfer MECHANISM
-            // is untouched - docs/DownloadMemoryRetention-Plan.md is a DRAFT. The read is `rows`,
-            // the local the page already captured before its first await.
-            activity.Complete(true, $"{rows.Count:N0} server(s) exported.");
+            // Completed BELOW the transfer: the base64 push over the SignalR circuit is the last
+            // thing the operator waits on. At the bottom of the TRY rather than in the finally,
+            // deliberately: the finally lowers the flag on every exit, but only the straight-line
+            // path is a finished export and a throw falls to the dispose fallback. The read is
+            // `rows`, the local the page already captured before its first await.
+            exportNotConfirmed = !answered;
+            activity.Complete(true, answered ? $"{rows.Count:N0} server(s) exported." : FileHandOver.NotConfirmed);
         }
         finally
         {

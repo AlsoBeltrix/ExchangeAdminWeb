@@ -116,7 +116,7 @@ public class BitLockerRecoveryCsvTests
         var body = end > start ? text[start..end] : text[start..];
 
         Assert.Contains("BuildCsv", body);
-        Assert.Contains("downloadFile", body);
+        Assert.Contains("FileHandOver.SendAsync", body);
         Assert.Contains("if (results.Count == 0)", body);
         Assert.Contains("\"ExportRecoveryKeysCsv\"", body);
         Assert.Contains("LogModuleAction", body);

@@ -309,7 +309,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.9.10",
+            Version = "1.9.11",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -379,7 +379,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.18",
+            Version = "1.5.19",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -447,7 +447,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.4.37",
+            Version = "1.4.38",
             MainPermission = new(
                 "Access",
                 "Comms10k",
@@ -599,7 +599,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.16",
+            Version = "1.6.17",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
@@ -704,7 +704,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.15",
+            Version = "1.9.16",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -727,7 +727,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.8",
+            Version = "1.3.9",
             // Fail-closed: a recovery key decrypts an entire disk.
             MainPermission = new(
                 "Access",
@@ -783,7 +783,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.25",
+            Version = "1.6.26",
             // One permission, no granular tier: the module reads and exports and mutates nothing.
             MainPermission = new(
                 "Access",

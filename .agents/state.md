@@ -18,9 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.90 since `b81a0c60` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.91 since `8959cf2a` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `acccbdfe` (package LL's repairs with master merged in; merged as `2c9d7391`, the
+- Last gates: AGENT-RUN on `140ba37c` (session-check slice 3c with master merged in; merged as `2250f6e4`, the
+  merged tree equal to that tip outside `.agents`): xUnit 14064 passed, 0 failed; Release build 17 warnings,
+  0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on
+  `acccbdfe` (package LL's repairs with master merged in; merged as `2c9d7391`, the
   merged tree equal to that tip outside `.agents`): xUnit 14020 passed, 0 failed; Release build 17 warnings,
   0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: SUPERVISOR-RUN on
   `03150546` (session-check slice 3b with master merged in; merged as
@@ -559,6 +562,15 @@ Packages X, Z, V and V2:
 144. [slice 3b] At the first REAL directory failure (it cannot be provoked): one audit line with reason
      `Unverified` and trigger `Activity` for the blocked tab; the log shows one failed lookup for that tab,
      not one per click; no session ended by that check; a reload works once the directory answers.
+145. [session-check slice 3c, `2250f6e4`] THE NINE EXPORTS, ordinary use: BitLocker Recovery's keys CSV, Blocked
+     Senders', DHCP Authorization's and Named Locations' Export CSV, Comms-10k's two downloads, Defender's
+     device export, Message Analysis's detail download and a Downloadable Report - each still arrives and
+     leaves ONE audit line with the action, target and ticket it had. Migration's three exports behave as
+     before.
+146. [slice 3c] With the browser's tab taken offline right after the click (the developer tools' offline
+     mode), wait past a minute: the audit line stands, NO Failed line appears, the page says "The file was
+     sent to the browser, but its arrival was not confirmed." and keeps working. `unverified` without a
+     browser: that a call refused on a connection that is gone for good is reported as "never sent".
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1247,6 +1259,21 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **SLICE 3c MERGED `2250f6e4` (2026-12-04; app 2.37.91 at `8959cf2a`; BitLocker Recovery 1.3.9, Blocked Senders
+  1.5.19, DHCP Authorization 1.9.16, Named Locations 1.6.17, Defender 1.6.26, Comms-10k 1.4.38, Message
+  Analysis 1.9.11; one Opus agent, 390K tokens).** One shared helper, `Services/FileHandOver.cs`
+  (`SendAsync`): it issues the browser's `downloadFile` call, calls the page's audit callback once when the
+  call was issued without an immediate fault, then waits; an answer is true; no answer (the framework's
+  time-out, a disconnect after the call was issued) is false and throws nothing; a script error is thrown
+  on after the line. Nine audited exports on eight pages call it; the page says "The file was sent to the
+  browser, but its arrival was not confirmed." when no answer comes. No audit action, field or value changed.
+  `Migration.razor` is NOT edited (its three exports are the tripwire's one exception). Agent-run gates on
+  the merged tip (section 1). The agent also added one clause to README's session-check text (a lost
+  download answer on an audited export has already written its line). SEVEN OF ITS COMMITS FAIL ONE TEST
+  ALONE (the progress-registry pins, repaired in `835c98f9`) - on the bisect-skip list (Verification). ITS
+  ONE BLIND REVIEW IS RUNNING on the fallback (one Fable agent, `codex\sc3c-prompt.txt`, report
+  `sc3c-last.txt`, range `00cd7d4d..2250f6e4`; `same-family`). NOT DONE by the slice: the prose of the eight
+  progress-registry entries still names the old call.
 - **SLICE 3b's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted; the server half found
   sound** (`.agents/review/session-check-slice3b-samefamily-2026-12-04.md`; triage in
   `reviewer-comparison.md`). REPAIRS with the slice's agent, `fix/session-check-3b-repairs` (worktree
@@ -1903,7 +1930,9 @@ Last results, each with its commit, as the supervising session recorded them:
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
   `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)); `1a4df589` (package EE's repairs: committed with
   a guard-proof mutation left in `OutOfOfficeService`, removed by the next commit `c0d8801d`); `4be3f433` to
-  `6c4e93ee` on the same branch (the shared-base log change is in, and five Migration create tests fail). Rewriting them needs the owner's authority.
+  `6c4e93ee` on the same branch (the shared-base log change is in, and five Migration create tests fail);
+  `e0ae17b1` to `24edb708` of session-check slice 3c (the progress-registry test fails until `835c98f9` moves
+  its eight pins to the hand-over helper). Rewriting them needs the owner's authority.
 
 Not exercised by any gate: browser rendering (there is no bUnit harness; `.agents/decisions.md`
 2026-10-01, "Rendered is not visible"), live writes, and the live forest and tenant.

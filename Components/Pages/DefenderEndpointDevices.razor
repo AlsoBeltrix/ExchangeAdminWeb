@@ -242,6 +242,10 @@
     {
         <div class="alert alert-danger" role="alert">@csvExportError</div>
     }
+    @if (exportNotConfirmed)
+    {
+        <div class="alert alert-warning" role="status">@FileHandOver.NotConfirmed</div>
+    }
 
     @* Branch order is load-bearing. A failed read must never fall through to the empty-table
        branch, and a refusal must never fall through to the table branch: a refusal carries zero
@@ -512,6 +516,7 @@
     private string clientIpAddress = "Unknown";
     private string? loadError;
     private string? csvExportError;
+    private bool exportNotConfirmed;
     private DefenderDeviceListResult? result;
     private FilterAuditSnapshot? appliedFilterAudit;
 
@@ -896,6 +901,7 @@
         isLoading = true;
         loadError = null;
         csvExportError = null;
+        exportNotConfirmed = false;
         try
         {
             await Task.Yield();
@@ -1065,6 +1071,7 @@
             try
             {
                 csvExportError = null;
+                exportNotConfirmed = false;
 
                 // Begin before yielding so controls and progress reach the operator together. The
                 // synchronous projection/encoding has no reportable steps, so only its size is named.
@@ -1079,25 +1086,23 @@
                 var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
                 var base64 = Convert.ToBase64String(bytes);
                 var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                await JS.InvokeVoidAsync("downloadFile",
-                    $"DefenderEndpointDevices_{timestamp}.csv", "text/csv", base64);
+                // The line is written once the file is sent, so it records the hand-over, not the
+                // browser's answer. The bytes are on their way by then, so an audit failure must not
+                // fail the export: SafeAudit logs it instead, the same bargain the listing path makes.
+                // A script error the browser answers with still reaches the catch below, which writes
+                // its failure line after this one.
+                var answered = await FileHandOver.SendAsync(JS,
+                    $"DefenderEndpointDevices_{timestamp}.csv", "text/csv", base64,
+                    () => SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv",
+                        "DefenderEndpointDevices", $"{rows.Count} rows", true,
+                        extra: FilterAuditDetails(filterAudit, selectedCount))));
 
-                // The bytes are already on their way to the browser by the time this runs, so an audit
-                // failure must not be allowed to fail the export: the operator HAS the file, and
-                // throwing here would report a completed disclosure as a failed one. SafeAudit logs it
-                // instead, which is the same bargain the listing path makes.
-                SafeAudit(() => Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv",
-                    "DefenderEndpointDevices", $"{rows.Count} rows", true,
-                    extra: FilterAuditDetails(filterAudit, selectedCount)));
-
-                // Completed BELOW the transfer, the settled order on both worked examples: the base64
-                // push over the SignalR circuit is the last thing the operator waits on. The audit
-                // above is inside the window because SafeAudit swallows and logs. A throw anywhere in
-                // the try never reaches this line and falls to the dispose fallback instead, which is
-                // what that fallback is for. The transfer MECHANISM is untouched -
-                // docs/DownloadMemoryRetention-Plan.md proposes replacing it and is a DRAFT. The read
-                // is `rows`, the local the method already captured before its first await.
-                activity.Complete(true, $"{rows.Count:N0} device(s) exported.");
+                // Completed BELOW the transfer: the base64 push over the SignalR circuit is the last
+                // thing the operator waits on. A throw anywhere in the try never reaches this line and
+                // falls to the dispose fallback instead. The read is `rows`, the local the method
+                // already captured before its first await.
+                exportNotConfirmed = !answered;
+                activity.Complete(true, answered ? $"{rows.Count:N0} device(s) exported." : FileHandOver.NotConfirmed);
             }
             finally
             {
