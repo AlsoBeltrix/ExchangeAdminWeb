@@ -18,9 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.92 since `f394b39a` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.93 since `bb3c30d4` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: SUPERVISOR-RUN on `3ac850b3` (slice 3b's repairs with master merged in; merged as `32b9973e`, the
+- Last gates: SUPERVISOR-RUN ON MASTER ITSELF at `bb3c30d4` (2026-12-04 14:45 to 15:06, the tip after the last
+  repair of the day): xUnit 14075 passed, 0 failed; Pester 752 passed, 0 failed (from a fresh shell); Release
+  build 17 warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after. Before
+  it: SUPERVISOR-RUN on `3ac850b3` (slice 3b's repairs with master merged in; merged as `32b9973e`, the
   merged tree equal to that tip outside `.agents`; 2026-12-04 13:48 to 14:01): xUnit 14065 passed, 0 failed;
   Release build 17 warnings, 0 errors; format, diff-check and ASCII clean. Before it: AGENT-RUN on `140ba37c`
   (session-check slice 3c with master merged in; merged as `2250f6e4`, the
@@ -580,6 +583,10 @@ Packages X, Z, V and V2:
      mode), wait past a minute: the audit line stands, NO Failed line appears, the page says "The file was
      sent to the browser, but its arrival was not confirmed." and keeps working. `unverified` without a
      browser: that a call refused on a connection that is gone for good is reported as "never sent".
+147. [slice 3c's repairs, `59ebcdc1`] Start an export and cut the browser's connection before the file is
+     confirmed. On BitLocker Recovery, search again within the minute: the "sent, not confirmed" sentence
+     does NOT appear above the new keys. On Blocked Senders, DHCP Authorization and Named Locations, press
+     Refresh: the sentence goes and does not come back when the old export's minute runs out.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1273,6 +1280,26 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **NOTHING IS IN FLIGHT AND THE REPAIR QUEUE IS EMPTY (2026-12-04 15:06).** All eight owner decisions of the day
+  are answered and what they set going is merged, reviewed once (same-family: the harness is still down -
+  `## Blockers`) and repaired; no agent is running; master's own full gate passed at `bb3c30d4` (section 1).
+  The worktrees left are the kept ones (`dep`, `dep-c`, `plan-ds2`, `stryker`) and the branch
+  `feat/promotion-swap`. WHAT IS NEXT IS THE OWNER'S: his ONE dev deployment (`tools/deploy-pipeline.ps1
+  -Dev`, elevated) and then the checks of section 2 (numbered to 147; 136 to 147 are the day's). AFTER IT, by
+  the approved plans: session-check slice 4 (the timer's removal) and Delinea slice 3. QUEUED, not started
+  (it ships nothing): the mutation-testing set-up - a plan amendment to `docs/ReviewIndependence-Plan.md`
+  first (the trial's report is `.agents/review/mutation-trial-2-2026-12-04.md`). NOT STARTED, each needing a
+  plan of its own or the owner: the open findings of section 5.
+- **SLICE 3c's REVIEW REPAIRS MERGED `59ebcdc1` (2026-12-04; app 2.37.93 at `bb3c30d4`; BitLocker Recovery 1.3.10,
+  Blocked Senders 1.5.20, DHCP Authorization 1.9.17, Named Locations 1.6.18; UNREVIEWED - gates and guard
+  proofs only; the same Opus agent, 479K tokens over both rounds).** README's sentence on a call that faults
+  as it is made is true of all eight pages; the detail download's filter between the operator's own cancel
+  and a time-out is held by a test again; the script function's name is private to the helper and the
+  tripwire reads every `.razor` and `.cs` file of the app (its one exception still Migration's three); the
+  "sent, not confirmed" sentence is cleared where the page's content is replaced (BitLocker Recovery's
+  search; the list loads of Blocked Senders, DHCP Authorization and Named Locations) and is not raised over
+  a newer search or load. Not repaired, as its brief allowed: the audit callback is not wrapped inside the
+  helper; the prose of eight progress-registry entries still names the old call.
 - **SLICE 3c's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted; the helper and every
   line's content found sound** (`.agents/review/session-check-slice3c-samefamily-2026-12-04.md`; triage in
   `reviewer-comparison.md`). REPAIRS with the slice's agent, `fix/session-check-3c-repairs` (worktree
@@ -1959,9 +1986,10 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite on master itself at `e541181d` (2026-12-04): 13956 xUnit passed (SUPERVISOR-RUN); Release build 0
-  errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
-- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on master at `e541181d`.
+- Full suite on master itself at `bb3c30d4` (2026-12-04 15:06): 14075 xUnit passed (SUPERVISOR-RUN); Release
+  build 0 errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error
+  (`cdt-41`).
+- Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on master at `bb3c30d4`.
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));

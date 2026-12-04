@@ -3245,3 +3245,9 @@ Supervisor's triage:
   BitLocker Recovery it can sit above a later search's keys that were never exported): ADMITTED. REPAIR.
 - Not counted by the reviewer: Message Trace's audit callback is the only one not wrapped, as at the base.
 Repairs by the slice's agent on `fix/session-check-3c-repairs`; no further pass (UNREVIEWED).
+
+OUTCOME of SLICE 3c's repairs (2026-12-04): the slice's agent, four commits (`2f90be4d` README; `9021b152` the
+cancel filter's test; `8656573c` the tripwire over the whole app and the private constant; `8e79dcb9` the
+notice cleared where the content is replaced, on four pages), all four findings addressed. Agent-run gates on
+the merged tip (14075 xUnit), merged `59ebcdc1`, app 2.37.93; then the supervisor's full gate on master itself
+at `bb3c30d4` (14075 xUnit, 752 Pester). No further pass (UNREVIEWED).
