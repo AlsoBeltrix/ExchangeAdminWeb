@@ -476,11 +476,9 @@
     /// them in memory, and the whole file is base64-encoded and pushed to the browser over the
     /// SignalR circuit.
     ///
-    /// Completed BELOW the transfer rather than after the read, which is
-    /// MessageTraceReports.Download's settled order - the transfer is the last thing the
-    /// operator waits on. The audit line is written when the file is sent, and SafeAudit logs a local audit failure separately. The transfer MECHANISM is
-    /// deliberately untouched: docs/DownloadMemoryRetention-Plan.md proposes replacing it with
-    /// streaming and is a DRAFT, not approved.
+    /// Completed BELOW the transfer rather than after the read - the transfer is the last thing
+    /// the operator waits on. The audit line is written when the file is sent, and SafeAudit logs
+    /// a local audit failure separately.
     /// </remarks>
     private async Task DownloadFull()
     {
