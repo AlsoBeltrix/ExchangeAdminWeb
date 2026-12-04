@@ -3063,3 +3063,63 @@ Repairs by the package's agent on `fix/queue-ii-repairs`; verified by gates and 
 (UNREVIEWED).
 
 OUTCOME of PACKAGE II's repairs (2026-12-04): the package's agent, three commits (`1efddc4f` the controller located in the room-list preflight before any write and handed to the add, with a refusal when the group changed domain in between; `dfa4cb3d` failures before the write name the controller, the located controller is logged, the missing test, Conference Rooms 2.22.16; `f5c7ab7a` the two stale comments). A forced rediscovery is not offered on this path without changing shared code - reported, not done. The supervisor checked that the stored controller lives for one room's apply only. Agent-run gates on `29b37991` (master merged in; no code moved after): build 17 warnings, xUnit 13956 (13950 + 6), format, diff-check, ASCII clean. Merged `e541181d`. No further pass: UNREVIEWED. Then the supervisor's full gate on master itself at `e541181d`: xUnit 13956, Pester 752, build 17 warnings, format, diff-check and ASCII clean.
+
+## The reload-required amendment to the session-check plan (cc8cccd5) - same-family (Opus; the author Fable), one pass, 2026-12-04
+
+Verbatim: `.agents/review/session-check-reload-plan-samefamily-2026-12-04.md`. The Codex harness could not run
+(its settings file is damaged). No CRITICAL or HIGH; the fail-open analysis was found sound against the code.
+
+Supervisor's triage:
+- F1 MEDIUM (a lost download answer ends the handler as a cancellation, which the framework ignores - the
+  circuit stays up; the plan says in 5.11, 5.12 and 15 that it ends the circuit): ADMITTED; the planner
+  re-checks the two framework lines the reviewer quotes. REPAIR - blocks the build.
+- F4 MEDIUM (the exec summary does not say that the reload stops what is left of a run and loses what a
+  finished run showed): ADMITTED. REPAIR - blocks; and it is told to the owner.
+- F2 MEDIUM (the browser's "leave this page?" prompt depends on an acknowledged repaint): ADMITTED, as a
+  stated limit.
+- F3 MEDIUM (nothing guards the name of the browser function the server calls): ADMITTED - a test and its
+  mutation in slice 3b.
+- F5 MEDIUM (slice 3c: the line would say "released to the browser" when the connection was down; three pages
+  would write a success line and then a failure line): ADMITTED - slice 3c and the owner's question are
+  reworded before he is asked.
+- F6 to F9 LOW (the reconnect display against the inert page; tabs blocked while the directory is healthy when
+  the interval is shorter than a lookup or a reconnect falls inside a long wait; one audit line per blocked
+  tab and the timer's two-failures rule until slice 4; two missing tests): ADMITTED as plan edits.
+- The reviewer's owner question 1 (should the notice tell the operator to wait for a running job): NOT put.
+  The supervisor keeps the planner's three-sentence notice, which says a run may still be going and that
+  reloading can stop it; the consequence is told to the owner. Question 2 belongs to owner item 7.
+Repairs by the planner in one further commit on the branch; no further pass (UNREVIEWED).
+
+OUTCOME of the reload-required plan's repairs (2026-12-04): the planner, one commit (`d2ace908`), all nine
+findings and the reviewer's first dangerous assumption written into the plan in place; it re-read the
+reviewer's framework quotations and found none wrong, and added what the reviewer could not check (an upload
+stream's time-out does end the circuit). Its own first hand-back's claim that an unanswered interop call tears
+the circuit down was the error F1 found. Merged `6bf2b748`. No further pass (UNREVIEWED).
+
+## Package JJ (Cloud Password Reset answers by how far the reset got), merge dd52d289 - same-family (two Fable agents; the author Opus), general and write pass, 2026-12-04
+
+Verbatim: `.agents/review/queue-jj-samefamily-2026-12-04.md`. The Codex harness could not run. No CRITICAL or
+HIGH from either pass; both found the handler sound (stage placement, rows and alerts once on every path, no
+new route for the password).
+
+Supervisor's triage:
+- MEDIUM, both passes (a password mail whose answer was lost is reported "could not be delivered ...
+  discarded", `SendFailed`, FAILED, though the owner may hold the password; README and the module's document,
+  as the package wrote them, call that case `Unconfirmed`; the test that pins `Unconfirmed` gets there with a
+  throwing substitute): CONFIRMED in `Services/EmailService.cs` - the catch of `SendCloudPasswordResetAsync`
+  turns every exception of the send, `client.SendAsync` included, into false. Older than the range; the range's
+  own text makes it its defect. REPAIR: three answers from the password mail (accepted / not sent / not
+  known), "discarded" only when it is certain the owner did not get it.
+- LOW, both (the failure log in that catch is unguarded - a throwing logger turns a refused mail into
+  `Unconfirmed`): CONFIRMED by reading. REPAIR.
+- LOW, general (the mail client's disposal runs after the acceptance outside every guard; not verified against
+  MailKit): PLAUSIBLE. REPAIR (guard it).
+- LOW, general (the once-only flags and the catch's Delivered arm on the mail route are held by no test - the
+  named test passes on the alert sender's own guard): ADMITTED. REPAIR.
+- LOW, both (the two new alerts do not say the password was changed; the NOT CONFIRMED subject is the same as
+  the one for a password write whose reply was lost): ADMITTED. REPAIR through the alert's existing result
+  text.
+- LOW, general (the document's "What is audited" names only `Indeterminate` as filed Undetermined): REPAIR.
+- Process, both reviewers: each wrote one scratch file outside its permitted report (one into the user temp
+  folder, one into the session scratchpad) and deleted it; the repository was not touched. Recorded.
+Repairs by the package's agent on `fix/queue-jj-repairs`; gates and guard proofs; no further pass (UNREVIEWED).

@@ -5,6 +5,62 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: help that disagrees with what a page does is corrected, not asked about
+
+Open decision 6 (Conference Rooms: the two mail tip settings' hover help says "blank uses the built-in
+default" while the page gives rooms of that type no mail tip when the setting is saved blank) was put to him
+as a choice between correcting the help and changing the behaviour. His answer, verbatim: "there is no
+built-in default mailtip that I know of. we're not changing how that process works, so what's the point of
+this question? the help has to match reality and reality has to match what the user expects."
+
+So, for item 6: nothing about what a room gets changes; the two hover helps are corrected to say what the page
+does (a blank setting means no mail tip).
+
+And as a STANDING RULE (the supervisor's reading of how to apply his words): when in-app help, README or a
+guide says something the code does not do, and no change of behaviour has been asked for, the text is
+corrected to match the code without putting a question to him. It goes to him only when the behaviour itself
+is what an administrator would not expect - then that is said as a defect with a recommendation, not as a
+choice about wording.
+
+A fact he may not have had, told to him in the reply: the service does carry its own texts for these two
+settings ("Only exec admins may book this room." and "This is a restricted room. Email <contact address> for
+assistance with booking this room."), used only for a setting that has never been saved at all
+(`Services/ConferenceRoomService.cs`, `RestrictedMailTip`, `ExecMailTip`). Whether that state can still occur
+once the settings page has been saved is being reported by the repair's agent; nothing is changed for it.
+
+### 2026-12-04 - Owner: the forest-wide directory searches are withdrawn (go-item 20 of 2026-11-13)
+
+Open decision 5 was put to the owner whole, in one message: his go-item 20 made the directory searches behind
+the pickers cover the whole forest, other domain trees included; it merged with package X and was taken back
+out the same day (`53755d24`) because the code that uses what a search finds went wrong for objects in
+another tree - an excluded mailbox judged eligible for migration, a nesting loop across trees passing, a
+`DOMAIN\name` protected-user entry storing a namesake from another tree, a room added to an unrelated group
+carrying the list's address, two same-named groups showing identical rows. He was told it needs a plan that
+first hardens Migration's exclusion check, the group nesting check, the protected-user entry check and the
+room-list binding; that Migration is closed by his order, so that plan would need his word to touch it; and
+that nothing is needed to keep it out. Two choices: (A) leave the searches as they are - the item withdrawn,
+to be raised again whenever he wants it (the supervisor's recommendation "for now", added in that message);
+(B) have the plan written. He answered "A".
+
+So: the item is withdrawn; the four services search as they always have; no plan is written. It is his to
+raise again.
+
+### 2026-12-04 - Owner: mutation testing gets one more trial, with the tool's newer test runner
+
+Open decision 4 was put to the owner whole, in one message: the Stryker trial he approved on 2026-11-13 ("and,
+if it runs, the set-up") ran, and the tool does not work with this project's tests as they are - its first
+pass over the suite did not finish in forty minutes, a known unfixed fault stops it telling which tests cover
+which change, and one large service would take between half a day and several days. Three choices: (A) stop,
+recommended; (B) one more trial with the tool's newer, preview test runner, which may get past the fault; (C)
+a small script that makes the hand-made "break it and watch the test fail" proofs repeatable for one file. He
+answered "actually B."
+
+So: ONE more trial, nothing committed, in the scratch worktree. The set-up slice is still not started; what
+the second trial finds goes back to him. The supervisor's condition on the trial, not put to him because the
+standing rule "do not probe Active Directory without a direct go" already decides it: the newer runner does
+not read the run-settings filter that keeps the live-directory test classes out of every ordinary run, so the
+trial removes those classes from its scratch copy and proves they are gone before any test is run.
+
 ### 2026-12-04 - Owner: phase 4 is withdrawn; the defects its planning found are fixed as separate repairs
 
 Open decision 3 was put to the owner whole, in one message: whether to carry on with phase 4 (his go of

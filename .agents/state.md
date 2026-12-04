@@ -18,9 +18,12 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.85 since `0e006fdf` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.86 since `4c664ed0` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, SUPERVISOR-RUN ON MASTER ITSELF at `e541181d` (2026-12-04 00:01, the tip after the last queued
+- Last gates: AGENT-RUN on `a5d0e165` (package JJ with master merged in; merged as `dd52d289`, the merged tree
+  equal to that tip outside `.agents`): xUnit 13965 passed, 0 failed; Release build 17 warnings, 0 errors;
+  format, diff-check and ASCII clean; no PowerShell file changed. Before it, SUPERVISOR-RUN ON MASTER ITSELF
+  at `e541181d` (2026-12-04 00:01, the tip after the last queued
   repair): xUnit 13956 passed, 0 failed; Pester 752 passed, 0 failed (from a fresh shell); Release build 17
   warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after.
   Earlier: Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
@@ -481,6 +484,14 @@ Packages X, Z, V and V2:
      (before `Set-Place`), and the add logs "through domain controller <host>". A row whose located controller
      fails its first read is refused with nothing written and names that host; a re-run gets the same host for
      as long as Windows remembers it (the app does not force a rediscovery on this path).
+136. [package JJ, `dd52d289`] Cloud Password Reset, ordinary use unchanged: reset a test cloud account whose
+     owner has a mailbox - "...was reset and emailed to <owner>", the owner gets one mail, the administrators
+     one SUCCESS alert, the Event Log one `CloudPasswordReset_Execute` Success row. With the reveal permission
+     and an account with no resolvable owner: the password shown once ("is shown below"), one
+     `CloudPasswordReset_Revealed` row, one SUCCESS alert. The new ends need a fault and cannot be provoked on
+     dev (tests hold them): "changed but could not be shown / delivered ... discarded ... Run the reset again"
+     with a FAILED alert, and "changed, but whether it was delivered could not be confirmed" with a NOT
+     CONFIRMED alert.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -591,8 +602,19 @@ Amendments from later entries, folded in:
 - Item 3 is ANSWERED (2026-12-04): put to him whole; he answered "A" - PHASE 4 IS WITHDRAWN (the three uniform
   changes and the runner). The defects still open are fixed as separate, reviewed repairs, and by choosing A
   he approved the new audit values Cloud Password Reset's repair needs (`.agents/decisions.md` 2026-12-04).
-  Both repairs are in flight (section 8, packages JJ and KK). THE NEXT TO PUT IS ITEM 4 - put to him
-  2026-12-04 in the message that confirmed item 3; not answered.
+  Both repairs are in flight (section 8, packages JJ and KK).
+- Item 4 is ANSWERED (2026-12-04): put to him whole; he answered "actually B." - ONE MORE TRIAL of the mutation
+  tool, with its newer (preview) test runner; nothing committed; the set-up slice still not started; what the
+  trial finds goes back to him (`.agents/decisions.md` 2026-12-04). The trial is in flight (section 8).
+- Item 5 is ANSWERED (2026-12-04): put to him whole; he answered "A" - the forest-wide searches are WITHDRAWN
+  (go-item 20 is no longer owed); the four services search as they always have; no plan is written; his to
+  raise again (`.agents/decisions.md` 2026-12-04).
+- Item 6 is ANSWERED (2026-12-04), and he asked what the point of the question was: "we're not changing how
+  that process works ... the help has to match reality and reality has to match what the user expects." The
+  behaviour stays; the two hover helps are corrected (package LL, section 8). THE SUPERVISOR'S ERROR to have
+  asked: a help text that disagrees with the code is corrected, not put to him (`.agents/decisions.md`
+  2026-12-04; `## Carried forward`, standing owner instructions). ALL SIX ARE ANSWERED. Item 7 (below) is new
+  and waits for the plan amendment's review.
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -620,6 +642,46 @@ one. Choices: (A) keep what the page does and correct the hover help to say a bl
 saved blank use the built-in text, as the hover help says, and correct README - then there is no way to have no
 tip for those two types. Where the text lives: `Modules/ModuleCatalog.cs` (the two field helps), README's
 Conference Rooms section.
+
+ITEM 7, ADDED 2026-12-04 (from the reload-required plan amendment; to be put to him after item 6, whole, in
+these words): The record of a download. Twelve exports on nine pages write their audit line only after the
+browser confirms the download. If that confirmation is lost because Active Directory could not be asked at
+that moment, the file may have arrived while its audit line is missing (nine of them) or says the export
+failed (three: Defender, Message Trace detail, Message Trace Reports). The reload-required change does not
+alter that. Choices: (A) recommended - those pages write the line when the file is handed to the browser, and
+show a hand-over the browser did not confirm as "sent, not confirmed" instead of as a failure; no new audit
+name, field or value; it changes those nine pages and nothing else; (B) leave the pages as they are and keep
+it as a known limit; (C) a new audit value "sent, arrival not confirmed" on those twelve actions - a change
+to the published audit list. Where the text lives: `docs/SessionCheckOnAction-Plan.md` on branch
+`plan/session-check-reload`, section 5.12 and slice 3c. (The plan is on master since `6bf2b748`.)
+REWORDED after the amendment's review and PUT TO HIM 2026-12-04 in these words (the plan's exec summary
+carries the same): the choice is which mistake the record may make. Written after the browser's answer, as
+today, the line can miss an export that did arrive. Written when the app sends the file, it can record an
+export that never arrived, because the operator's connection may have been down at that moment. Recommended
+(slice 3c): write the line when the file is sent, and have the page say "sent, not confirmed" when the
+browser does not answer; the line then means "sent", not "received"; no audit name, field or value is added;
+on the three pages that record a failed export today, an export the browser itself reports as failed leaves
+two lines (sent, then failed); it changes those nine pages and adds one shared piece of code; the app
+version and those modules' versions go up. The alternative: leave the pages as they are, a known limit.
+Not answered.
+
+ITEM 8, ADDED 2026-12-04 (from package LL's report; to be put to him after item 7, whole, in these words - a
+defect with a recommendation, not a choice about wording): Conference Rooms - an empty mail tip box that was
+never saved. The settings page shows the two mail tip boxes (Restricted, Executive) empty both when the
+setting was saved blank and when it was never saved; they look the same. Saved blank, rooms of that type get
+no mail tip. Never saved, they get a text written in the code that the page does not show: "Only exec admins
+may book this room." for Executive, "This is a restricted room. Email <contact address> for assistance with
+booking this room." for Restricted. And the page cannot store a blank in a never-saved box (it saves only
+what changed, and empty-to-empty is no change): an administrator can switch the hidden text off only by
+saving some text and then clearing it. Choices: (A) recommended - remove the hidden texts, so an empty box
+always means no mail tip, which is what the page shows and what the corrected help says; what changes is
+only where one of the two settings has never been saved - rooms of that type set up or re-applied from then
+on get no mail tip; where the boxes hold text nothing changes. (B) keep the hidden texts and show them: a
+never-saved box shows the text rooms will get, so the administrator sees it and can clear it - a change to
+the shared settings page. (C) leave it and say both cases in the help - an administrator still cannot tell
+which case a box is in. Where it lives: `Services/ConferenceRoomService.cs` (`RestrictedMailTip`,
+`ExecMailTip`), `Components/Pages/ModuleConfig.razor` (the save of changed keys), branch
+`fix/queue-ll-cr-mailtip-help`.
 
 Older questions that entries still mark as asked and unanswered, each checked against later entries:
 
@@ -963,6 +1025,13 @@ Out of Office:
 - No cloud read-back yet (needs a dev check of what Exchange Online returns for schedule times; slice 5).
 - The lost-answer-then-refused-retry branch has no executed test ((br)).
 
+Conference Rooms (package LL's report, 2026-12-04; not started):
+- A blank contact address setting (`RestrictedContactEmail`, `ExecContactEmail`, `ADGTContactEmail`) produces a
+  mail tip or a booking response with an empty address ("Email  for assistance with booking this room.");
+  nothing refuses the apply. A required GROUP that is not set fails the apply closed; these do not.
+- `docs/mockups/q1-tabbed.html` still shows the placeholder "built-in default" for the two mail tip settings (a
+  mockup, not shipped).
+
 Cloud Password Reset:
 - Its two known defects ("not attempted" after the password was changed; "not delivered" for a mail that was
   accepted) are IN FLIGHT as package JJ (owner decision 3 answered "A", 2026-12-04; section 8).
@@ -1081,6 +1150,96 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL HANDED BACK (2026-12-04; branch `fix/queue-ll-cr-mailtip-help`, worktree `qll`, tip `0dfa50fa`
+  with master `4c664ed0` merged; agent-run gates pass, xUnit 13967 = 13965 + 2; Conference Rooms 2.22.17) -
+  NOT MERGED, HELD FOR OWNER ITEM 8.** It corrected the two helps ("... leave it blank and those rooms get no
+  mail tip") and REPORTED what makes them still untrue: a mail tip box that was NEVER SAVED looks exactly like
+  one saved blank (an empty box), yet rooms of that type get the text written in the service; and the settings
+  page cannot store a blank in a never-saved box (it saves only changed keys, and empty-to-empty is no
+  change) - a blank can only be stored by saving some text and clearing it again. That is behaviour an
+  administrator would not expect, so by the owner's rule of 2026-12-04 it goes to him as a defect with a
+  recommendation (section 3, item 8, after item 7). The branch is finished by the same agent when he answers.
+  Also reported, recorded in section 5: a blank contact address setting produces text with an empty address.
+- **THE RELOAD-REQUIRED PLAN IS MERGED `6bf2b748` (2026-12-04; its review's nine findings repaired by the planner
+  at `d2ace908` - UNREVIEWED; planner 444K tokens for the repair round).** SLICE 3b IS BEING BUILT: one Opus
+  agent, `feat/session-check-3b-reload-required` (worktree `sc3b`, `brief-sc3b.md`); its one blind review
+  follows the merge. Slice 3c waits for the owner's answer to item 7 (section 3; put to him 2026-12-04).
+  The exec summary now says, and the owner was told on 2026-12-04: a run on a blocked tab goes on but may
+  stop showing; the reload stops what is left of it; what a finished run showed is lost with the reload; a
+  queued job is not affected. NOTED BY THE PLANNER, not in the plan and not started: upload pieces held at
+  the gate for a check that takes close to its 60 seconds can meet the framework's one-minute stream
+  time-out, which would end the tab even if the check then confirms (an existing slice 3 edge).
+- **PACKAGE JJ's REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; one MEDIUM (both passes) and five LOW, all
+  admitted** (`.agents/review/queue-jj-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). The
+  MEDIUM, confirmed by the supervisor in `Services/EmailService.cs`: every exception from the send becomes
+  "not sent", so a password mail whose answer was lost is still reported "could not be delivered ...
+  discarded" with a FAILED alert although the owner may hold the password - older than the package, but its
+  README says that case is `Unconfirmed`. REPAIRS with the package's agent, `fix/queue-jj-repairs` (worktree
+  `qjj2`, `brief-qjj-repairs.md`): the password mail answers accepted / not sent / not known, and "not
+  known" reaches the `Unconfirmed` end; the failure log and the mail client's disposal guarded; a test that
+  holds the once-only flags on the mail route; the two new alerts say the password was changed; the doc's
+  audit paragraph. No further pass after them (UNREVIEWED).
+- **PACKAGE JJ MERGED `dd52d289` (2026-12-04; app 2.37.86 at `4c664ed0`; Cloud Password Reset 1.2.17).** The
+  reset handler tracks how far it got and its catch answers by it: before any write, as before; after the
+  write and before the password was shown or handed to the mail - "changed but could not be shown /
+  delivered ... discarded ... Run the reset again", a `CloudPasswordReset_DeliveryFailed` row with
+  `passwordDelivery: Discarded`, a FAILED alert; a throw in the mail step - "changed, but whether it was
+  delivered could not be confirmed", a `CloudPasswordReset_Execute` row filed Undetermined with
+  `passwordDelivery: Unconfirmed`, a NOT CONFIRMED alert; after the password was shown or the mail accepted -
+  the success stands, its row and alert once. `Services/EmailService.cs` (shared): only the send is inside
+  the try that returns false; the log lines after an accepted send are guarded. TWO audit values are new
+  (`Discarded`, `Unconfirmed`; approved with decision 3) and TWO administrators' alerts are new (the owner was
+  told of the NOT CONFIRMED one on 2026-12-04; the FAILED "Discarded" one is to be told with the result).
+  Agent-run gates on the merged tip (section 1). ITS ONE BLIND REVIEW IS RUNNING on the fallback: two Fable
+  agents, general (`codex\qjj-prompt.txt`, report `qjj-last.txt`) and the write pass (`qjj-writes-*`), range
+  `7c08fa68..dd52d289`; `same-family`. The phase 4 plan branch `plan/operation-runner` (worktree `p4`) was
+  REMOVED after the merge (unmerged tip `82fcbc4f`; its three reviews stay under `.agents/review/`).
+- **THE PLAN AMENDMENT'S REVIEW RETURNED (2026-12-04): no CRITICAL or HIGH; nine findings, all admitted**
+  (`.agents/review/session-check-reload-plan-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`).
+  The planner is repairing them in one further commit on `plan/session-check-reload` (no further pass:
+  UNREVIEWED). THEN: merge the plan; an Opus build of slice 3b; its one blind review. TO BE TOLD TO THE OWNER
+  with it (the exec summary gains the sentence): on a blocked tab a run's progress may stop showing, the
+  reload stops whatever is left of that run, and what a finished run showed on the screen is lost with the
+  reload. Item 7 of section 3 (the record of a download) is reworded by the same repair before it is put: a
+  line written at hand-over can record an export that never arrived; a line written after the browser's
+  answer can miss one that did.
+- **THE SECOND MUTATION-TESTING TRIAL RETURNED (2026-12-04): IT WORKS.** Stryker.NET 5.2.0 with its
+  Microsoft.Testing.Platform runner (preview): the initial run of the whole suite took about 8 minutes;
+  per-test coverage works once the tests' temp redirect (`ExchangeAdminWeb.Tests/TestTempRun.cs`) is skipped
+  under Stryker; a run on two pure-logic files with a test filter by class took 5m47s and gave a report (168
+  mutants tested, 145 killed, 23 survived - real gaps in `Models/BulkOperationResult.cs`'s tests). Without a
+  test filter the coverage capture alone is about 2.3 hours. NO test reached a real system: the two
+  live-directory classes were taken out of the scratch copy's compilation and the built assembly was scanned
+  before each run (the runner reads no run-settings filter and rejects trait filters). Report:
+  `.agents/review/mutation-trial-2-2026-12-04.md`. THE SET-UP is covered by the owner's go of 2026-11-13
+  ("and, if it runs, the set-up") and is QUEUED BEHIND the deployment-bound work (the supervisor's ordering;
+  it ships nothing): it needs a plan amendment to `docs/ReviewIndependence-Plan.md` first - the live-directory
+  classes moved out of the main test project (a compile-time boundary), the temp redirect made Stryker-aware
+  without losing the guard that keeps C: from filling, a tool manifest and config, and
+  `tools/Invoke-MutationTest.ps1`, which refuses to start unless a metadata scan of the built test assembly
+  finds no live-directory test. The scratch worktree `stryker` is kept for that planner (two uncommitted
+  scratch edits of tracked files; reports under `StrykerOutput\`). One 4-byte file the tool left in the user
+  temp folder was removed by the supervisor.
+- **IN FLIGHT since 2026-12-04, on owner decision 6: PACKAGE LL**, `fix/queue-ll-cr-mailtip-help` (worktree
+  `qll`, `brief-qll.md`), one Opus agent: Conference Rooms' two mail tip settings' hover help says what the
+  page does (a blank setting means no mail tip); nothing a room gets changes. It also REPORTS (no change)
+  what the settings page shows for a mail tip that was never saved and whether that state can still exist
+  after any save - the service's own fallback texts apply only then, and the owner did not know of them.
+- **THE PLAN AMENDMENT CAME BACK (2026-12-04): `cc8cccd5` on `plan/session-check-reload`, one file, NOT merged,
+  NOT yet reviewed** (planner 449K tokens). Its ONE blind review is running on the fallback (an Opus agent,
+  the author being Fable; prompt `codex\prl-plan-review-prompt.txt`, report to `codex\prl-plan-review-last.txt`
+  in the session scratchpad; `same-family`). THE DESIGN: a one-way mark per tab, set when the gate's check for
+  an opened tab could not be made (every cause) and by the gate's own catch; once set, every browser message
+  is dropped with no check, lookup, log or audit line, also after Active Directory answers; nothing clears it
+  but a reload; a write's own ask that could not be made does NOT mark the tab; the notice is sent by a
+  server-to-browser script call (a repaint may never arrive), the page is made inert and dimmed, the reload
+  is a plain link; the retained timer no longer takes the notice down (this reverses that repair of
+  `82ed5c05`); work already running is not stopped. SLICE 3b is what the owner's "1" covers (shared code
+  only). SLICE 3c is NOT approved and is A NEW QUESTION FOR THE OWNER, TO BE PUT AFTER ITEM 6 (section 3,
+  item 7 below). Found by the planner outside the amendment and NOT started: four exports of operator data
+  write no audit line at all (Event Log, Calendar Permissions, Mailbox Permissions, Message Trace);
+  `UnsavedChangesGuard.razor` awaits `confirm` with no catch; an unanswered interop call in a handler with no
+  catch tears the circuit down.
 - **IN FLIGHT since 2026-12-04, on owner decision 3 answered "A" (phase 4 withdrawn):** two Opus repairs, each
   a NEW change with its one blind review after the merge (the same-family fallback while the harness is down;
   package JJ also the narrow write pass). PACKAGE JJ, `fix/queue-jj-cpr-outcome` (worktree `qjj`,
@@ -1093,6 +1252,14 @@ As of `e541181d` (2026-12-04).
   a failure in the usage counts (the counts only if the usage database can take it additively - else handed
   back with options). The phase 4 plan branch `plan/operation-runner` (worktree `p4`) is kept ONLY until
   package JJ has merged (JJ reads its section 7.2), then removed.
+- **IN FLIGHT since 2026-12-04, on owner decision 4 answered "B": the SECOND mutation-testing trial.** One
+  Opus agent in the scratch worktree `stryker` (`brief-stryker2.md`): Stryker's newer Microsoft.Testing.Platform
+  runner; nothing committed; one worker, through the slot script, at most three runs of 40 minutes. ITS SAFETY
+  CONDITION (the supervisor's, from the standing rule against probing Active Directory): that runner does not
+  read the run-settings filter that keeps the two live-directory test classes out of every ordinary run, so
+  the agent takes every class of the `LiveDirectory` collection out of its scratch copy's compilation and
+  proves from the built assembly that none is left BEFORE any test runs; only mutants in pure-logic files may
+  be active. Its result goes back to the owner; the set-up slice is not started.
 - **As of `e541181d`: THE REPAIR QUEUE IS EMPTY.** Every package dispatched on 2026-12-03 (AA to II)
   and every round of review repairs is merged; no agent is running; the only worktrees and branches left are
   the kept ones listed below. Master's own full gate passed at `e541181d` (section 1). WHAT IS NEXT IS THE
@@ -1269,17 +1436,18 @@ As of `e541181d` (2026-12-04).
 - WAITS ON THE OWNER'S DEV DEPLOYMENT: session-check slice 4 (the timer deleted) - its gate is check 36; Delinea
   slice 3, after dev is proven and prod is switched (section 6); every check of section 2. The ONE reminder in
   `## Next` is owed in the hand-over before the deployment that includes Delegate Settings.
-- WAITS ON AN OWNER DECISION (section 3, one at a time; items 1, 2 and 3 were ANSWERED 2026-12-04):
-  item 4 (mutation testing); item 5 (forest-wide
-  searches, go-item 20). Also the Delegate Settings plan (parked at revision 6).
+- WAITS ON AN OWNER DECISION (section 3): items 1 to 6 were ALL ANSWERED 2026-12-04; item 7 (the
+  record of a download, new) is put once the plan amendment's review has returned. Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
   - REMOVED 2026-12-04, on decision 2 answered "A" (withdrawn): `fix/queue-w-deploy-backup` (worktree `qw`,
     tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and
     `plan/deploy-binaries-backup` (worktree `pw`; one unmerged commit, the blocked draft plan
     `docs/DeployBinariesBackup-Plan.md`, tip `576daa4e` - recoverable by that id until git prunes it).
-  - `plan/operation-runner` (worktree `p4`, `82fcbc4f`): the phase 4 plan, revision 3 - decision 3 answered "A"
-    (withdrawn) 2026-12-04; kept ONLY until package JJ has merged, then removed.
-  - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): waits on decision 4.
+  - REMOVED 2026-12-04 after package JJ merged: `plan/operation-runner` (worktree `p4`; unmerged, tip
+    `82fcbc4f` - the phase 4 plan, revision 3, withdrawn by decision 3).
+  - Scratch worktree `stryker` (detached at `3e80f1e9`, two untracked files): decision 4 answered "B"
+    2026-12-04 - the second trial ran in it (two uncommitted scratch edits of tracked files, its configs and
+    reports); kept for the set-up's planner.
   - `plan/delegate-settings-2` (worktree `plan-ds2`, `88de24c8`): the Delegate Settings plan revision 6, parked.
   - `feat/promotion-swap` (`722a9c41`, no worktree): dropped by the owner, shelved unmerged.
   - `fix/deploy-premirror-backup` (worktree `dep`, `bcabd651`) and `fix/deploy-premirror-backup-c` (worktree
@@ -1306,6 +1474,12 @@ lines not marked otherwise were carried as they stood.
   carry a standing "still open with you" pointer to something he cannot see. (The supervisor's reading of how
   to apply it; the quoted words are his.)
 
+- **Help that disagrees with the code is corrected, not asked about (owner, 2026-12-04: "the help has to match
+  reality and reality has to match what the user expects", said when he was asked to choose between correcting
+  a hover help and changing the behaviour it misdescribed).** When in-app help, README or a guide says
+  something the code does not do and no change of behaviour was asked for, correct the text. He is asked only
+  when the behaviour itself is what an administrator would not expect - as a defect with a recommendation.
+  (The supervisor's reading; the quoted words are his.)
 - **Do not probe Active Directory without a direct go** (owner, 2026-10-14).
 - **The Migration module is closed by owner order** (2026-09-29). Work on it only for a prod
   blocker the owner names; his two named exceptions were the `@key` checkbox fix and queue item
