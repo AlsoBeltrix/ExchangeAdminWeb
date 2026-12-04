@@ -504,9 +504,16 @@ internal sealed class AttributeEditorHarness : IDisposable
             if (logLevel != LogLevel.Warning)
                 return;
 
+            var line = formatter(state, exception);
+            if (ThrowsOn is { } throwsOn && line.Contains(throwsOn, StringComparison.Ordinal))
+                throw new InvalidOperationException("the logging provider failed");
+
             lock (_warnings)
-                _warnings.Add(formatter(state, exception));
+                _warnings.Add(line);
         }
+
+        /// <summary>When set, a warning whose text holds this throws from the logger, as a failing provider does.</summary>
+        public string? ThrowsOn { get; set; }
     }
 
     private sealed class NoNetwork : HttpMessageHandler

@@ -2104,44 +2104,48 @@ public class ADAttributeEditorService
         var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, distinguishedName);
         if (controller is null)
         {
-            _logger.LogWarning(
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
                 "AD attribute save for {Target}: no writable domain controller of its domain was located ({Reason}), so nothing is read again or written",
-                targetName, notLocated);
+                targetName, notLocated));
             return (null, null, NoWritableController(notLocated));
         }
 
+        // Only the directory read is inside the try: what it found is decided after it, and no log line can turn that
+        // decision into "the RootDSE could not be read".
+        PSObject? root = null;
         try
         {
             ps.AddCommand("Get-ADRootDSE")
               .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop")
               .AddParameter("Server", controller);
-            var root = ps.Invoke();
-            var clean = !ps.HadErrors && root.Count == 1;
-            ps.Commands.Clear();
-            ps.Streams.Error.Clear();
-
-            if (clean && IsReadOnlyDomainController(root[0]))
-            {
-                _logger.LogWarning(
-                    "AD attribute save for {Target}: the domain controller {Server} located as writable reports itself read-only, so nothing is read again or written",
-                    targetName, controller);
-                return (null, null, ReadOnlyController(controller));
-            }
-
-            var schema = clean ? TextOf(root[0].Properties["schemaNamingContext"]?.Value) : null;
-            _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, controller);
-            return (controller, schema, null);
+            var answered = ps.Invoke();
+            if (!ps.HadErrors && answered.Count == 1)
+                root = answered[0];
         }
         catch (Exception ex)
         {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(ex,
+                "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read; the save stays pinned to it and the schema is not read",
+                targetName, controller));
+        }
+        finally
+        {
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
-            _logger.LogWarning(ex,
-                "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read; the save stays pinned to it and the schema is not read",
-                targetName, controller);
-            return (controller, null, null);
         }
+
+        if (root is not null && IsReadOnlyDomainController(root))
+        {
+            AuthorizationRecheck.Report(() => _logger.LogWarning(
+                "AD attribute save for {Target}: the domain controller {Server} located as writable reports itself read-only, so nothing is read again or written",
+                targetName, controller));
+            return (null, null, ReadOnlyController(controller));
+        }
+
+        var schema = root is null ? null : TextOf(root.Properties["schemaNamingContext"]?.Value);
+        AuthorizationRecheck.Report(() => _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, controller));
+        return (controller, schema, null);
     }
 
     /// <summary>The step a save is refused at when no writable domain controller could be pinned: nothing was sent.</summary>

@@ -228,6 +228,25 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
     }
 
     [Fact]
+    public async Task ALoggerThatThrowsOnTheReadOnlyWarning_DoesNotTurnTheRefusalIntoASave()
+    {
+        // The verdict is settled before its log line, and a log line that fails changes nothing.
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc05.example.test";
+        _h.Ad.ReadOnlyDcs.Add("dc05.example.test");
+        _h.Ad.RootDseHost = server => server;
+        _h.Logger.ThrowsOn = "reports itself read-only";
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.Equal(ADAttributeEditorService.ReadOnlyController("dc05.example.test"), result.Error);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.DoesNotContain(_h.Ad.Calls, call => call.StartsWith("Set-ADUser", StringComparison.Ordinal));
+        Assert.Equal("DomainControllerLocation", Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
+    }
+
+    [Fact]
     public async Task EveryCallOfTheSave_CarriesTheOneLocatedDc_NeverTheDomainName()
     {
         // A controller the locator names that the domain's name would not reach: the re-read, the schema read, the write
