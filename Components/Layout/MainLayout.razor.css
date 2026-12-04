@@ -165,3 +165,35 @@ main {
         right: 0.75rem;
         top: 0.5rem;
     }
+
+/* The notice for a tab whose access could not be verified, and the page it blocks (App.razor's script sets both).
+   Above the page and below the ended-session card (2000) and the framework's reconnect display (10000). The overlay
+   lets the wheel through, so the dimmed page can still be scrolled and read; only the card takes clicks. */
+.app-shell.access-blocked {
+    opacity: 0.45;
+}
+
+.access-unverified {
+    position: fixed;
+    inset: 0;
+    z-index: 1980;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 4rem 1rem 1rem;
+    pointer-events: none;
+}
+
+    .access-unverified[hidden] {
+        display: none;
+    }
+
+.access-unverified-card {
+    max-width: 34rem;
+    padding: 1.5rem;
+    border-radius: 0.5rem;
+    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, #212529);
+    box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+}
