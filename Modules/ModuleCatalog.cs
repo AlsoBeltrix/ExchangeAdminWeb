@@ -379,7 +379,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.19",
+            Version = "1.5.20",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -599,7 +599,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.6.17",
+            Version = "1.6.18",
             MainPermission = new(
                 "Access",
                 "NamedLocations",
@@ -704,7 +704,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.16",
+            Version = "1.9.17",
             MainPermission = new(
                 "Access",
                 "DhcpAuthorization",
@@ -727,7 +727,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Infrastructure,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.3.9",
+            Version = "1.3.10",
             // Fail-closed: a recovery key decrypts an entire disk.
             MainPermission = new(
                 "Access",

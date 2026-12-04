@@ -27,8 +27,11 @@ namespace ExchangeAdminWeb.Services;
 /// </remarks>
 public static class FileHandOver
 {
-    /// <summary>The browser's script function that saves a base64 payload as a file.</summary>
-    public const string ScriptFunction = "downloadFile";
+    /// <summary>
+    /// The browser's script function that saves a base64 payload as a file. Private, so that this method is the only
+    /// way an audited export can name it.
+    /// </summary>
+    private const string ScriptFunction = "downloadFile";
 
     /// <summary>What a page shows when the file was sent and the browser did not answer.</summary>
     public const string NotConfirmed = "The file was sent to the browser, but its arrival was not confirmed.";

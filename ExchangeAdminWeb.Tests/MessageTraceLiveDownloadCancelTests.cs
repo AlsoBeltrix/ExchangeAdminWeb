@@ -130,6 +130,27 @@ public sealed class MessageTraceLiveDownloadCancelTests : IDisposable
         Assert.Equal("INC0001", row.GetProperty("ticket").GetString());
     }
 
+    // A cancellation that is not the operator's - here the browser call cancelled as it is made, which the hand-over throws
+    // on - is a download that failed, shown and filed in its own words; only the activity's own cancel is filed as the
+    // operator's (the operator's case is TheOperatorsCancel_... above).
+    [Fact]
+    public async Task ACancellationThatIsNotTheOperators_IsADownloadThatFailed_NotTheOperatorsCancel()
+    {
+        _js.InvokeAsync<IJSVoidResult>("downloadFile", Arg.Any<object?[]?>())
+            .Returns(_ => ValueTask.FromException<IJSVoidResult>(new TaskCanceledException("the browser call timed out")));
+        var progress = new RecordingProgress();
+        var page = PageOver(progress, Message("<m1@contoso.test>", "NotABackend"), Message("<m2@contoso.test>", "NotABackend"));
+
+        await Download(page).WaitAsync(Bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, DownloadsPushed());
+        Assert.Equal("the browser call timed out", Get(page, "detailActionError"));
+        var row = Assert.Single(_credentials.AuditRows());
+        Assert.Equal("MessageTrace_DetailDownload", row.GetProperty("action").GetString());
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal("the browser call timed out", row.GetProperty("error").GetString());
+    }
+
     private static async Task<IJSVoidResult> TimesOutLater()
     {
         await Task.Delay(1);

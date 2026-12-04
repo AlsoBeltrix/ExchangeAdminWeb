@@ -144,6 +144,8 @@
     private bool isOperating;
     private bool isDownloadingCsv;
     private bool exportNotConfirmed;
+    // Moves on with every load of the list: an export whose answer is lost says so only while its list is still shown.
+    private int shownList;
     private string? loadError;
 
     private List<DhcpServerEntry> servers = new();
@@ -210,6 +212,7 @@
         var rows = servers;
         isDownloadingCsv = true;
         exportNotConfirmed = false;
+        var exportedList = shownList;
 
         // The Begin sits between the raise and the yield already on this page, so the greyed
         // controls and the status bar reach the operator in ONE frame. ActivitySize.Unknown rather
@@ -252,7 +255,7 @@
             // deliberately: the finally lowers the flag on every exit, but only the straight-line
             // path is a finished export and a throw falls to the dispose fallback. The read is
             // `rows`, the local the page already captured before its first await.
-            exportNotConfirmed = !answered;
+            exportNotConfirmed = !answered && exportedList == shownList;
             activity.Complete(true, answered ? $"{rows.Count:N0} server(s) exported." : FileHandOver.NotConfirmed);
         }
         finally
@@ -265,6 +268,8 @@
     {
         isLoading = true;
         loadError = null;
+        exportNotConfirmed = false;
+        shownList++;
         await Task.Yield();
         try
         {

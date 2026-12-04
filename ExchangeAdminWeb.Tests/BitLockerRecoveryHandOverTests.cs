@@ -2,6 +2,7 @@ using ExchangeAdminWeb.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
+using NSubstitute;
 using static ExchangeAdminWeb.Tests.MigrationStubExchange;
 using static ExchangeAdminWeb.Tests.SubmittedValueHarness;
 using Page = ExchangeAdminWeb.Components.Pages.BitLockerRecovery;
@@ -99,6 +100,107 @@ public sealed class BitLockerRecoveryHandOverTests : IDisposable
             Assert.DoesNotContain("downloaded", shown, StringComparison.OrdinalIgnoreCase);
             Assert.Equal((true, FileHandOver.NotConfirmed), Assert.Single(_progress.Handles).Outcome);
         }
+    }
+
+    /// <summary>
+    /// The real service over a local archive file in the test's folder holding one key, for PC-03: a search finds it,
+    /// and live Active Directory is never asked.
+    /// </summary>
+    private BitLockerRecoveryService SearchFindingOneKey()
+    {
+        var archivePath = Path.Combine(_temp.Path, "archive.db");
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = archivePath,
+            Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadWriteCreate,
+            Pooling = false,
+        }.ToString()))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE recovery_keys (
+                    short_computer_name TEXT NOT NULL COLLATE NOCASE,
+                    recovery_password   TEXT NOT NULL,
+                    key_guid            TEXT,
+                    volume_guid         TEXT,
+                    created_utc         TEXT,
+                    computer_dn         TEXT,
+                    first_seen_source   TEXT NOT NULL,
+                    first_seen_utc      TEXT NOT NULL,
+                    last_seen_utc       TEXT NOT NULL,
+                    last_seen_in_ad_utc TEXT,
+                    PRIMARY KEY (short_computer_name, recovery_password)
+                );
+                INSERT INTO recovery_keys (short_computer_name, recovery_password, key_guid, created_utc,
+                    first_seen_source, first_seen_utc, last_seen_utc, last_seen_in_ad_utc)
+                VALUES ('PC-03', '311111-222222-333333-444444-555555-666666-777777-888888', 'KEY-3',
+                    '2024-01-01T00:00:00.0000000Z', 'Export', '2024-01-01T00:00:00.0000000Z', '2024-01-01T00:00:00.0000000Z', NULL);
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var env = NSubstitute.Substitute.For<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+        env.ContentRootPath.Returns(_temp.Path);
+        var moduleConfig = new ModuleConfigService(new ExchangeAdminWeb.Modules.ModuleCatalog(), env,
+            TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
+        moduleConfig.SaveModuleConfig("BitLockerRecovery", new Dictionary<string, string> { ["ArchiveDatabasePath"] = archivePath });
+        var gate = NSubstitute.Substitute.For<ITicketValidator>();
+        gate.ValidateAsync(NSubstitute.Arg.Any<string>(), NSubstitute.Arg.Any<string?>())
+            .Returns(Task.FromResult(new TicketGateResult(TicketGateOutcome.Accepted, null)));
+        return new BitLockerRecoveryService(moduleConfig, NSubstitute.Substitute.For<IBitLockerLiveDirectorySearch>(), gate,
+            NullLogger<BitLockerRecoveryService>.Instance);
+    }
+
+    private Page SearchablePageFor(HandOverScript js)
+    {
+        var page = PageFor(js);
+        Set(page, "RecoveryService", SearchFindingOneKey());
+        SetField(page, "searchTerm", "PC-03");
+        SetField(page, "ticketNumber", "INC0002");
+        return page;
+    }
+
+    private static Task Search(RenderedPage rendered) =>
+        HandOverPageTests<Page>.ClickTheButtonThatRuns(rendered, "SearchAsync");
+
+    // The notice is about the keys that were sent; a new search replaces them, and the notice goes with them.
+    [Fact]
+    public async Task TheNotConfirmedNotice_GoesWhenANewSearchReplacesTheKeys()
+    {
+        var page = SearchablePageFor(new HandOverScript(HandOverAnswer.NeverAnswers));
+        using var rendered = new RenderedPage(page, "bitlocker-recovery");
+        await Call(page, "DownloadCsvAsync");
+        Assert.Contains(FileHandOver.NotConfirmed, rendered.Text(), StringComparison.Ordinal);
+
+        await Search(rendered);
+
+        var shown = rendered.Text();
+        Assert.Contains("PC-03", shown, StringComparison.Ordinal); // the new search's key is on the page
+        Assert.DoesNotContain(FileHandOver.NotConfirmed, shown, StringComparison.Ordinal);
+    }
+
+    // An export's answer that is lost only after a new search has replaced the keys says nothing over the new search.
+    [Fact]
+    public async Task AnExportsAnswerLostAfterANewSearch_IsNotSaidOverTheNewSearch()
+    {
+        var js = new HandOverScript(HandOverAnswer.NeverAnswers);
+        var page = SearchablePageFor(js);
+        var searched = false;
+        js.AnswerWhen = () => Volatile.Read(ref searched);
+        using var rendered = new RenderedPage(page, "bitlocker-recovery");
+        rendered.Text();
+
+        var export = Call(page, "DownloadCsvAsync");
+        await HandOverRows.WaitFor(_temp.Path, 1);
+        await Search(rendered);
+        Volatile.Write(ref searched, true);
+        await export;
+
+        Assert.True(js.HeldAtAnswer);
+        var shown = rendered.Text();
+        Assert.Contains("PC-03", shown, StringComparison.Ordinal);
+        Assert.DoesNotContain(FileHandOver.NotConfirmed, shown, StringComparison.Ordinal);
     }
 
     [Fact]

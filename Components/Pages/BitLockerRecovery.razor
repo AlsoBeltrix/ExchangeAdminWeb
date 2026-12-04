@@ -249,6 +249,8 @@
     private bool truncated;
     private string? errorMessage;
     private bool exportNotConfirmed;
+    // Moves on with every search: an export whose answer is lost says so only while the keys it sent are still shown.
+    private int shownResults;
 
     private List<BitLockerRecoveryKey> results = [];
     private List<string> warnings = [];
@@ -307,6 +309,8 @@
 
         isSearching = true;
         errorMessage = null;
+        exportNotConfirmed = false;
+        shownResults++;
         revealed.Clear();
         results = [];
         warnings = [];
@@ -509,6 +513,7 @@
         // been typed.
         var rows = results;
         var ticket = searchTicket;
+        var exportedResults = shownResults;
         exportNotConfirmed = false;
 
         // Unknown rather than Items(rows.Count) although the count IS known here: nothing between
@@ -545,7 +550,7 @@
 
         // Completed BELOW the transfer: the base64 push over the SignalR circuit is the last thing
         // the operator waits on. Both reads are locals captured before the first await.
-        exportNotConfirmed = !answered;
+        exportNotConfirmed = !answered && exportedResults == shownResults;
         activity.Complete(true, answered ? $"{rows.Count:N0} recovery key(s) exported." : FileHandOver.NotConfirmed);
     }
 
