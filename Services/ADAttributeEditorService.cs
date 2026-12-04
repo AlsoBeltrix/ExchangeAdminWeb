@@ -1594,6 +1594,7 @@ public class ADAttributeEditorService
         string? server = null;
         string? schemaContext = null;
         string? notPinned = null;
+        string? reReadError = null;
 
         // Closed on every way out of this half but the last, which hands it on to the write half.
         using var session = new SaveSession(CreateDirectoryRunspace());
@@ -1627,7 +1628,12 @@ public class ADAttributeEditorService
                   .AddParameter("ErrorAction", "Stop")
                   .AddParameter("Server", server);
                 reReadResult = ps.Invoke();
+                // A read that reported an error has proved nothing about what the account holds, whatever row came
+                // with it: a value it left out would read as empty.
+                if (ps.HadErrors)
+                    reReadError = ps.Streams.Error.FirstOrDefault()?.Exception?.Message ?? "Get-ADUser reported an error";
                 ps.Commands.Clear();
+                ps.Streams.Error.Clear();
             }
         }
         catch (Exception ex)
@@ -1644,11 +1650,15 @@ public class ADAttributeEditorService
             return Ended(new(false, refused, null));
         }
 
-        if (reReadResult.Count == 0)
+        // Exactly one object, read without an error, decides what the write changes; anything else ends the save here.
+        var unusable = reReadError
+            ?? (reReadResult.Count == 1 && reReadResult[0] is not null ? null
+                : reReadResult.Count == 0 ? "no object answered" : $"{reReadResult.Count} objects answered");
+        if (unusable is not null)
         {
-            const string notFoundMsg = "Target object no longer exists or could not be re-read.";
-            LogAudit(target, [], performedBy, ip, ticket, false, notFoundMsg);
-            return Ended(new(false, notFoundMsg, null));
+            var notRead = ReReadUnusable(server, unusable);
+            LogRefusal(target, performedBy, ip, ticket, ReReadStep, notRead);
+            return Ended(new(false, notRead, null));
         }
 
         var reReadUser = reReadResult[0];
@@ -2140,6 +2150,13 @@ public class ADAttributeEditorService
     /// <summary>The refusal of a save for which no writable domain controller of the account's domain was located.</summary>
     internal static string NoWritableController(string? notLocated) =>
         $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the account was not read again and nothing was written.";
+
+    /// <summary>The step a save is refused at when its re-read before the write gave no one usable object: nothing was sent.</summary>
+    internal const string ReReadStep = "ReReadBeforeWrite";
+
+    /// <summary>The refusal of a save whose re-read before the write reported an error or did not answer with exactly one object.</summary>
+    internal static string ReReadUnusable(string controller, string why) =>
+        $"The account could not be read on {controller} before the write ({why}), so what to change cannot be established. Nothing was written.";
 
     /// <summary>The refusal of a save whose located domain controller reports itself read-only.</summary>
     internal static string ReadOnlyController(string controller) =>

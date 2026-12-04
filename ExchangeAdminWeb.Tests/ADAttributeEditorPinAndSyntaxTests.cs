@@ -150,6 +150,48 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         Assert.Equal("Failed", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
     }
 
+    // ---- the re-read before the write -------------------------------------------------------------
+
+    private void AssertRefusedAtTheReRead(LocalAd.User user, AttributeSaveResult result, string why)
+    {
+        var refusal = ADAttributeEditorService.ReReadUnusable("dc01.example.test", why);
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Error);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("007", user.Attributes["employeeNumber"]);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
+        Assert.Equal(ADAttributeEditorService.ReReadStep, Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(refusal, Text(record, "error"));
+    }
+
+    [Fact]
+    public async Task AReReadThatReportsAnErrorBesideAPartialRow_RefusesTheSave_SoARequestedClearIsNotDropped()
+    {
+        // The row leaves out the value to be cleared, beside an error: read as it came, the clear would be "no change".
+        var jordan = AddJordan();
+        _h.Ad.PreWriteReadError = "A referral was returned from the server";
+        _h.Ad.PreWriteReadDrops.Add("employeeNumber");
+
+        var result = await Save(jordan, new() { ["employeeNumber"] = null });
+
+        AssertRefusedAtTheReRead(jordan, result, "A referral was returned from the server");
+    }
+
+    [Theory]
+    [InlineData(0, "no object answered")]
+    [InlineData(2, "2 objects answered")]
+    public async Task AReReadThatAnswersOtherThanOneObject_RefusesTheSave_WithNothingWritten(int copies, string why)
+    {
+        var jordan = AddJordan();
+        _h.Ad.PreWriteReadCopies = copies;
+
+        var result = await Save(jordan, new() { ["employeeNumber"] = null });
+
+        AssertRefusedAtTheReRead(jordan, result, why);
+    }
+
     [Fact]
     public async Task ALocatorThatNamesNoDc_RefusesTheSave_WithNothingWritten()
     {

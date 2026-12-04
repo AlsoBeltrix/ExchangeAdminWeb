@@ -570,6 +570,18 @@ internal sealed class LocalAd
     /// </summary>
     public Dictionary<string, string> FailingBases { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// When set, a Get-ADUser by identity before any write writes this message as an error record without throwing,
+    /// and still answers - with <see cref="PreWriteReadDrops"/> left out of its row: a partial answer beside an error.
+    /// </summary>
+    public string? PreWriteReadError { get; set; }
+
+    /// <summary>The attributes a Get-ADUser by identity before any write leaves out of its row.</summary>
+    public HashSet<string> PreWriteReadDrops { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many times a Get-ADUser by identity before any write emits the object it found (0: none, without an error).</summary>
+    public int PreWriteReadCopies { get; set; } = 1;
+
     /// <summary>When set, Set-ADUser fails with this message as a terminating error.</summary>
     public string? SetFailure { get; set; }
 
@@ -928,6 +940,12 @@ internal sealed class LocalAd
                 $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
                     [System.InvalidOperationException]::new("Cannot find an object with identity: '$Identity'"),
                     'ObjectNotFound', [System.Management.Automation.ErrorCategory]::ObjectNotFound, $Identity))
+            }
+            if ($Identity -and -not $global:AttributeWriteSent) {
+                foreach ($row in $found) { foreach ($name in $directory.PreWriteReadDrops) { $row.PSObject.Properties.Remove($name) } }
+                if ($directory.PreWriteReadError) { Write-Error -Message $directory.PreWriteReadError -ErrorAction Continue }
+                for ($copy = 0; $copy -lt $directory.PreWriteReadCopies; $copy++) { $found }
+                return
             }
             $found
             """));
