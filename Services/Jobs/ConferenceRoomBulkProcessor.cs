@@ -209,6 +209,22 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         }
     }
 
+    /// <summary>
+    /// The rooms of a job with no recorded row, told apart: the one in progress when a started job was interrupted - the
+    /// host stopped, or recording its row failed, after its writes may have been sent - whose outcome is not known; and
+    /// those the job never reached, not attempted. A job cancelled between rooms, or one that never started, reached
+    /// none of its unrecorded rooms.
+    /// </summary>
+    public static (int InProgress, int NotAttempted) Unrecorded(BulkJob job, int total)
+    {
+        var unrecorded = Math.Max(0, total - job.SuccessCount - job.PartialCount - job.FailedCount);
+        var inProgress = job.Status == BulkJobStatus.Interrupted && job.StartedAtUtc is not null && unrecorded > 0 ? 1 : 0;
+        return (inProgress, unrecorded - inProgress);
+    }
+
+    /// <summary>How a job's summary says the room in progress when it was interrupted.</summary>
+    internal const string InProgressWhenInterrupted = "not confirmed (in progress when the job was interrupted)";
+
     /// <summary>How many rooms a job's payload holds.</summary>
     public static int RoomsIn(ConferenceRoomJobPayload payload) =>
         payload.Kind == ConferenceRoomJobPayload.FinderJobType
@@ -391,7 +407,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         // Without the rows, a partial room may be one whose outcome is not known.
         var notKnown = unknownRows is null ? job.PartialCount > 0 : unknownRows > 0;
         var total = RoomsSubmitted(job);
-        var notAttempted = Math.Max(0, total - job.SuccessCount - job.PartialCount - job.FailedCount);
+        var (inProgress, notAttempted) = Unrecorded(job, total);
+        notKnown |= inProgress > 0;
         // Each room's facts added up: what was written, and what is known not done, in any room. Without the rows, only
         // what the job's own counts hold: its rooms that succeeded wrote, its failed rooms and the rooms it never reached
         // were not done - a partial room proves neither.
@@ -402,6 +419,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         var onlyNotKnown = !success && notKnown && !knownNotDone;
         var summary =
             $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed" +
+            (inProgress > 0 ? $", {inProgress} {InProgressWhenInterrupted}" : "") +
             (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
             $" of {total} ({job.Status}).";
         var details = new Dictionary<string, string>
@@ -415,7 +433,8 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             // Each kind of row apart: written in full, written in part, not confirmed, failed or refused, not attempted.
             details[ConferenceRoomService.WrittenNotificationRow] = $"{job.SuccessCount}";
             details[PartlyWrittenNotificationRow] = unknownRows is null ? "could not be read" : $"{knownPartial}";
-            details[ConferenceRoomService.NotConfirmedNotificationRow] = unknownRows is null ? "could not be read" : $"{unknownRows}";
+            details[ConferenceRoomService.NotConfirmedNotificationRow] = (unknownRows is null ? "could not be read" : $"{unknownRows + inProgress}")
+                + (inProgress > 0 ? $" ({inProgress} {InProgressWhenInterrupted})" : "");
             details[ConferenceRoomService.FailedOrRefusedNotificationRow] = $"{job.FailedCount}";
             details[ConferenceRoomService.NotAttemptedNotificationRow] = $"{notAttempted}";
             // What the rooms not confirmed hold besides, each counted once on each row it belongs to.

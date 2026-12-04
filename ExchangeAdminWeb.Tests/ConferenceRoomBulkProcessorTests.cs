@@ -949,6 +949,20 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Equal("0 succeeded, 0 partial, 0 failed, 10 not attempted of 10 (Cancelled).", details["Result"]);
     }
 
+    // Of the unrecorded rooms of a started job that was interrupted, the first may have been changed: not confirmed; only
+    // those after it are not attempted. A job cancelled between rooms, or interrupted before it started, reached none.
+    [Theory]
+    [InlineData(BulkJobStatus.Interrupted, true, 1, 2)]
+    [InlineData(BulkJobStatus.Interrupted, false, 0, 3)]
+    [InlineData(BulkJobStatus.Cancelled, true, 0, 3)]
+    public void TheUnrecordedRoomsOfAJob_AreToldApart(BulkJobStatus status, bool started, int inProgress, int notAttempted)
+    {
+        var job = TypeJob(Group, "room1@x", "room2@x", "room3@x", "room4@x");
+        (job.Status, job.StartedAtUtc, job.TotalRows, job.SuccessCount) = (status, started ? DateTime.UtcNow : null, 4, 1);
+
+        Assert.Equal((inProgress, notAttempted), ConferenceRoomBulkProcessor.Unrecorded(job, 4));
+    }
+
     // A row stored by an earlier build states no facts: its status says them.
     [Theory]
     [InlineData(BulkJobRowStatus.Success, "Done.", ConferenceRoomBulkProcessor.RoomFacts.Written)]
@@ -1080,9 +1094,12 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         var notice = await sent.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
 
         Assert.Equal(BulkJobStatus.Interrupted, store.Get(job.Id)!.Status);
-        // The row the restart left unrun is counted as not attempted.
-        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed, 1 not attempted of 3 (Interrupted).";
+        // The room after the last recorded one may have been in progress when the process stopped, its writes sent: it is
+        // not confirmed, never "not attempted".
+        const string Summary = "0 succeeded, 2 partial (1 with outcome unknown), 0 failed, 1 not confirmed (in progress when the job was interrupted) of 3 (Interrupted).";
         Assert.Equal(Summary, notice.Details["Result"]);
+        Assert.Equal("2 (1 not confirmed (in progress when the job was interrupted))", notice.Details[ConferenceRoomService.NotConfirmedNotificationRow]);
+        Assert.Equal("0", notice.Details[ConferenceRoomService.NotAttemptedNotificationRow]);
         Assert.Equal(Summary, notice.Error);
         Assert.Empty(before.Rooms.TypeCalls);
     }
