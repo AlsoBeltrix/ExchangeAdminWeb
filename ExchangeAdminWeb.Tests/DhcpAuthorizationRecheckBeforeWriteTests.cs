@@ -304,6 +304,7 @@ public sealed class DhcpAuthorizationRecheckBeforeWriteTests : IDisposable
         state.Commands.Add(new SessionStateFunctionEntry("Get-ADDomainController", """
             param($Discover, $Writable, $Service, $Filter, $Credential, $ErrorAction)
             $note.Invoke('discover')
+            if ($Discover -and $Credential) { throw 'Parameter set cannot be resolved using the specified named parameters.' }
             if ($noWritableController) {
                 if (-not $Discover) { [pscustomobject]@{ HostName = 'rodc01.example.test'; IsReadOnly = $true } }
                 return

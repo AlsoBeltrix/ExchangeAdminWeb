@@ -235,7 +235,9 @@ public class DhcpAuthorizationService
 
     // A writable domain controller the change can be sent to: the locator's answer for a writable one, or, when that
     // names none, the first controller of the domain's list that says it is not read-only. An answer read with an
-    // error is not taken. Null when neither names one.
+    // error is not taken. Null when neither names one. The locator is asked as the app's own identity - the cmdlet's
+    // -Discover parameter set takes no credential, and the shared locator asks it the same way; the list is read under
+    // the module's credential.
     private string? DiscoverDomainController(PowerShell ps, PSCredential credential)
     {
         try
@@ -244,7 +246,6 @@ public class DhcpAuthorizationService
               .AddParameter("Discover", true)
               .AddParameter("Writable", true)
               .AddParameter("Service", "ADWS")
-              .AddParameter("Credential", credential)
               .AddParameter("ErrorAction", "Stop");
             var result = ps.Invoke();
             var clean = !ps.HadErrors;

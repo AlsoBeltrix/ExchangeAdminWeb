@@ -282,7 +282,8 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
                         $global:calls.Add("Import-Module|$Name")
                     }
                     function global:Get-ADDomainController {
-                        param($Discover, $Service, $Filter, $Credential, $ErrorAction)
+                        param($Discover, $Writable, $Service, $Filter, $Credential, $ErrorAction)
+                        if ($Discover -and $Credential) { throw 'Parameter set cannot be resolved using the specified named parameters.' }
                         $global:calls.Add('Get-ADDomainController|Discover')
                         [pscustomobject]@{ HostName = 'dc01.example.test' }
                     }
@@ -355,6 +356,8 @@ public sealed class DhcpAuthorizationPowerShellLifecycleTests
                     }
                     function global:Get-ADDomainController {
                         param($Discover, $Writable, $Service, $Filter, $Credential, $ErrorAction)
+                        # The cmdlet's -Discover parameter set takes no -Credential; only the -Identity and -Filter sets do.
+                        if ($Discover -and $Credential) { throw 'Parameter set cannot be resolved using the specified named parameters.' }
                         if ($Discover) {
                             $global:calls.Add('Get-ADDomainController|Discover' + $(if ($Writable) { '' } else { '|not writable' }))
                             {{discover}}

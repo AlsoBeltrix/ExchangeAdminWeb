@@ -2167,9 +2167,9 @@ Authorize or deauthorize DHCP servers in Active Directory.
 - Authorize a server by IP/hostname to allow DHCP service in the domain
 - Deauthorize a server to revoke DHCP serving rights
 - Confirmation dialog (high-privilege operation)
-- The change is sent through a writable domain controller: the locator is asked for a writable one (under the
-  module's credential), and when it names none, the first controller of the domain's list that says it is not
-  read-only is taken. An answer read with an error is not used. With no writable controller the change is refused
+- The change is sent through a writable domain controller: the locator is asked for a writable one as the app's own
+  identity (its discovery takes no credential), and when it names none, the domain's list of controllers is read under
+  the module's Enterprise Admin credential and the first one that says it is not read-only is taken. An answer read with an error is not used. With no writable controller the change is refused
   with "Could not discover a writable domain controller. Nothing was sent.", recorded with `refusedAt:
   DomainControllerDiscovery` and `mutationAttempted: false`
 - The permission is checked after the ticket, before the Enterprise Admin credential is read,
