@@ -838,6 +838,24 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Equal("Building/Capacity/Floor (Set-Place)", details[ConferenceRoomService.InPlaceAfterLostReplyNotificationRow]);
     }
 
+    // The page's job result card says what the completion notice says, rooms not attempted included.
+    [Fact]
+    public void AJobsResultCard_SaysItsSummaryAsTheCompletionNoticeDoes()
+    {
+        var job = new ExchangeAdminWeb.Services.Jobs.BulkJob
+        {
+            Id = "j1", ModuleId = "ConferenceRooms", JobType = ExchangeAdminWeb.Services.Jobs.ConferenceRoomJobPayload.FinderJobType,
+            Status = ExchangeAdminWeb.Services.Jobs.BulkJobStatus.Cancelled, SubmittedBy = "jdoe", SubmittedIp = "10.0.0.9",
+            AuthSnapshotJson = "{}", PayloadJson = "{}", SubmittedAtUtc = DateTime.UtcNow, StartedAtUtc = DateTime.UtcNow,
+            TotalRows = 3, ProcessedRows = 1, SuccessCount = 1,
+        };
+        RecheckBeforeWriteHarness.SetField(_page.Value, "finderJob", job);
+        RecheckBeforeWriteHarness.SetField(_page.Value, "finderRows", (IReadOnlyList<ExchangeAdminWeb.Services.Jobs.BulkJobRow>)
+            [new ExchangeAdminWeb.Services.Jobs.BulkJobRow { JobId = "j1", RowIndex = 0, Target = Typed, Status = ExchangeAdminWeb.Services.Jobs.BulkJobRowStatus.Success, Message = "Done." }]);
+
+        Assert.Contains("1 succeeded, 0 partial, 0 failed, 2 not attempted of 3 (Cancelled).", RenderedText());
+    }
+
     // ---- the actor of an operation ----
 
     // An apply held at its first write while the circuit, reconnected under another account, uses a job control: that

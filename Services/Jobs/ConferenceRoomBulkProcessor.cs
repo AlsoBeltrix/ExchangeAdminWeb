@@ -222,6 +222,23 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         return (inProgress, unrecorded - inProgress);
     }
 
+    /// <summary>
+    /// A job's summary, as its completion notice and the page's result card say it: each kind of room apart, with
+    /// <paramref name="unknownNote"/> beside the partial count (<see cref="OutcomeUnknownNote"/>). A job that has ended
+    /// says its rooms with no recorded row too - the one in progress when it was interrupted, and those not attempted; a
+    /// job still queued or running has those still to come.
+    /// </summary>
+    public static string JobSummary(BulkJob job, string unknownNote)
+    {
+        var total = RoomsSubmitted(job);
+        var ended = job.Status is not (BulkJobStatus.Queued or BulkJobStatus.Running);
+        var (inProgress, notAttempted) = ended ? Unrecorded(job, total) : (0, 0);
+        return $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknownNote}, {job.FailedCount} failed" +
+            (inProgress > 0 ? $", {inProgress} {InProgressWhenInterrupted}" : "") +
+            (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
+            $" of {total} ({job.Status}).";
+    }
+
     /// <summary>How a job's summary says the room in progress when it was interrupted.</summary>
     internal const string InProgressWhenInterrupted = "not confirmed (in progress when the job was interrupted)";
 
@@ -420,11 +437,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         var knownNotDone = job.FailedCount > 0 || notAttempted > 0 || Rooms((_, facts) => facts.HasFlag(RoomFacts.NotDone)) > 0;
         // A job whose only parts not done are writes whose outcome is not known is mailed NOT CONFIRMED, not FAILED.
         var onlyNotKnown = !success && notKnown && !knownNotDone;
-        var summary =
-            $"{job.SuccessCount} succeeded, {job.PartialCount} partial{unknown}, {job.FailedCount} failed" +
-            (inProgress > 0 ? $", {inProgress} {InProgressWhenInterrupted}" : "") +
-            (notAttempted > 0 ? $", {notAttempted} not attempted" : "") +
-            $" of {total} ({job.Status}).";
+        var summary = JobSummary(job, unknown);
         var details = new Dictionary<string, string>
         {
             ["Rows"] = $"{total}",

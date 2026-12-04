@@ -227,7 +227,7 @@
             <div class="card mt-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <strong>Results — @JobKindLabel(finderJob)</strong>
-                    <small class="text-muted">@finderJob.SuccessCount ok, @finderJob.PartialCount partial@(OutcomeUnknownNote(finderRows)), @finderJob.FailedCount failed of @finderJob.TotalRows</small>
+                    <small class="text-muted">@ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.JobSummary(finderJob, OutcomeUnknownNote(finderRows))</small>
                 </div>
                 <div class="card-body p-0" style="overflow-x:auto">
                     <table class="table table-sm mb-0">
@@ -409,7 +409,7 @@
             <div class="card mt-3">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <strong>Results — @JobKindLabel(typeJob)</strong>
-                    <small class="text-muted">@typeJob.SuccessCount ok, @typeJob.PartialCount partial@(OutcomeUnknownNote(typeRows)), @typeJob.FailedCount failed of @typeJob.TotalRows</small>
+                    <small class="text-muted">@ExchangeAdminWeb.Services.Jobs.ConferenceRoomBulkProcessor.JobSummary(typeJob, OutcomeUnknownNote(typeRows))</small>
                 </div>
                 <div class="card-body p-0" style="overflow-x:auto">
                     <table class="table table-sm mb-0">
