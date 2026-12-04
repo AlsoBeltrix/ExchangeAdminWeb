@@ -1550,22 +1550,20 @@ public class ADAttributeEditorService
     }
 
     /// <summary>
-    /// What the prepare half of a save hands its write half: the open directory session, where the chain is pinned,
-    /// the object as re-read and the changes the write will make. Disposing it closes the session.
+    /// What the prepare half of a save hands its write half: the open directory session, the domain controller the
+    /// save is pinned to, the object as re-read and the changes the write will make. Disposing it closes the session.
     /// </summary>
     private sealed class PreparedSave(
         SaveSession session,
         PSCredential credential,
-        string? server,
-        bool pinned,
+        string server,
         string? objectGuid,
         List<AttributeChange> changes,
         IReadOnlyDictionary<string, ReadBackSyntax> syntaxes) : IDisposable
     {
         public PowerShell Shell => session.Shell;
         public PSCredential Credential { get; } = credential;
-        public string? Server { get; } = server;
-        public bool Pinned { get; } = pinned;
+        public string Server { get; } = server;
         public string? ObjectGuid { get; } = objectGuid;
         public List<AttributeChange> Changes { get; } = changes;
         public IReadOnlyDictionary<string, ReadBackSyntax> Syntaxes { get; } = syntaxes;
@@ -1589,42 +1587,26 @@ public class ADAttributeEditorService
         string ticket,
         string? servicedNote)
     {
-        // aud-a26l (folded in). One server for the whole chain - the re-read before the write, the write and the
-        // read-back - so the read-back is answered where the write went. Unrouted, the module's default could send
-        // each call to a different domain controller of the domain, and one the write had not reached yet reported
-        // a landed save as unconfirmed, with no Undo and a failure notice. The server is the object's own domain,
-        // from the DN the re-read asks for - the object it returns is the one written and read back (aud-a2p/a2q's
-        // routing). A DN naming no domain leaves all three unrouted, as every call was, and says so.
-        // Sweep-f item 27: the DC-affinity assumption (three calls sent to one domain name answered by one domain
-        // controller) is replaced by a pin. Before the re-read, the domain's RootDSE is read through the same -Server and
-        // credential, and the dnsHostName of the domain controller that answered becomes the -Server of the re-read, the
-        // write and the read-back - one named DC, discovered at runtime, never configured. rev-d1: a WRITABLE one - located
-        // as writable first, and never pinned when its RootDSE reports a read-only DC (PinDomainController). Where the RootDSE cannot be
-        // read, the chain goes to the domain name as before (the old assumption, logged); a mismatch then still fails
-        // closed, loud, never a false success.
-        var server = GroupManagementService.ServerFromDn(target.DistinguishedName);
+        // The re-read before the write, the write, the schema read and the read-back all go to one writable domain
+        // controller of the account's own domain, located for this save (PinDomainController), so each is answered by
+        // the controller that took the others. When none can be located the save is refused with nothing read again and
+        // nothing written: a domain name in its place would let each call reach a different controller.
+        string? server = null;
         string? schemaContext = null;
-        var pinned = false;
-        if (server is null)
-        {
-            _logger.LogWarning(
-                "AD attribute save for {Target}: its distinguished name names no domain, so the re-read, the write and the read-back go to the default domain controller",
-                target.UserPrincipalName);
-        }
+        string? notPinned = null;
 
         // Closed on every way out of this half but the last, which hands it on to the write half.
         using var session = new SaveSession(CreateDirectoryRunspace());
         var ps = session.Shell;
         PSCredential credential;
-        System.Collections.ObjectModel.Collection<PSObject> reReadResult;
+        System.Collections.ObjectModel.Collection<PSObject> reReadResult = [];
 
         (AttributeSaveResult? Ended, PreparedSave? Prepared) Ended(AttributeSaveResult result) => (result, null);
 
-        // aud-a28c: under -ErrorAction Stop everything before the write fails by THROWING - the
-        // module missing, a domain controller unreachable, access denied, and an object moved or
-        // deleted since the lookup, which Get-ADUser -Identity reports by throwing rather than by
-        // returning nothing. Uncaught, the attempt left no audit record. Caught here, it gets the
-        // failed record the checks below write, and a failed result SaveAsync announces.
+        // Under -ErrorAction Stop everything before the write fails by THROWING - the module missing, a domain
+        // controller unreachable, access denied, and an object moved or deleted since the lookup, which Get-ADUser
+        // -Identity reports by throwing rather than by returning nothing. Caught here, it gets the failed record the
+        // checks below write, and a failed result SaveAsync announces.
         try
         {
             session.Runspace.Open();
@@ -1634,23 +1616,32 @@ public class ADAttributeEditorService
 
             credential = VaultCredential.ToPSCredential(creds.username, creds.password, creds.domain);
 
-            (server, schemaContext, pinned) = PinDomainController(ps, server, credential, target.UserPrincipalName);
+            (server, schemaContext, notPinned) = PinDomainController(ps, target.DistinguishedName, credential, target.UserPrincipalName);
 
-            ps.AddCommand("Get-ADUser")
-              .AddParameter("Identity", target.DistinguishedName)
-              .AddParameter("Properties", GetPropertiesToLoad(allowlist))
-              .AddParameter("Credential", credential)
-              .AddParameter("ErrorAction", "Stop");
             if (server is not null)
-                ps.AddParameter("Server", server);
-            reReadResult = ps.Invoke();
-            ps.Commands.Clear();
+            {
+                ps.AddCommand("Get-ADUser")
+                  .AddParameter("Identity", target.DistinguishedName)
+                  .AddParameter("Properties", GetPropertiesToLoad(allowlist))
+                  .AddParameter("Credential", credential)
+                  .AddParameter("ErrorAction", "Stop")
+                  .AddParameter("Server", server);
+                reReadResult = ps.Invoke();
+                ps.Commands.Clear();
+            }
         }
         catch (Exception ex)
         {
             var reReadMsg = $"Target object could not be re-read before the write: {ex.InnerException?.Message ?? ex.Message}";
             LogAudit(target, [], performedBy, ip, ticket, false, reReadMsg);
             return Ended(new(false, reReadMsg, null));
+        }
+
+        if (server is null)
+        {
+            var refused = notPinned ?? NoWritableController(null);
+            LogRefusal(target, performedBy, ip, ticket, ControllerLocationStep, refused);
+            return Ended(new(false, refused, null));
         }
 
         if (reReadResult.Count == 0)
@@ -1685,13 +1676,12 @@ public class ADAttributeEditorService
             return Ended(new(false, boundaryMsg, null));
         }
 
-        // aud-a26o. Each attribute is read as the read-back reads it (ReadDirectoryValue): a one-element collection is its
-        // element. Read by ToString a collection was its type name, so its value could never equal the one proposed,
-        // and the record's old value was that name. An attribute the save would write that holds several values is
-        // refused before the write: written as one, the others would be lost, and v1 edits single-valued attributes
-        // only. Refused here rather than by the allowlist's save, which cannot tell a multi-valued attribute without
-        // reading the schema - and one holding a single value is safely written as one. Since aud-a26r a binary value is
-        // refused here too, as binary: the editor writes text attributes only.
+        // Each attribute is read as the read-back reads it (ReadDirectoryValue): a one-element collection is its
+        // element. An attribute the save would write that holds several values is refused before the write: written
+        // as one, the others would be lost, and the editor edits single-valued attributes only. Refused here rather
+        // than by the allowlist's save, which cannot tell a multi-valued attribute without reading the schema - and
+        // one holding a single value is safely written as one. A binary value is refused here too, as binary: the
+        // editor writes text attributes only.
         var notSingleText = NotSingleTextRefusal(reReadUser, proposedValues, allowlist);
         if (notSingleText != null)
         {
@@ -1699,19 +1689,19 @@ public class ADAttributeEditorService
             return Ended(new(false, notSingleText, null));
         }
 
-        // Sweep-f item 27. Each proposed attribute's syntax, from the schema the pinned DC holds, so a value is judged by
+        // Each proposed attribute's syntax, from the schema the pinned DC holds, so a value is judged by
         // what the attribute is rather than by the CLR type the module hands back or a list of names.
         var syntaxes = ReadSchemaSyntaxes(ps, schemaContext, proposedValues.Keys, server, credential, target.UserPrincipalName);
 
         var changes = ComputeChanges(proposedValues, CurrentValues(reReadUser, allowlist), allowlist, syntaxes);
         if (changes.Count == 0)
         {
-            // aud-a26d: SaveAsync announces this result too, so it needs a record to answer to.
+            // SaveAsync announces this result too, so it needs a record to answer to.
             LogNoChangeAudit(target, performedBy, ip, ticket, servicedNote);
             return Ended(new(true, "No changes to apply.", changes, ServicedNote: servicedNote));
         }
 
-        return (null, new PreparedSave(session.HandOn(), credential, server, pinned, reReadGuid, changes, syntaxes));
+        return (null, new PreparedSave(session.HandOn(), credential, server, reReadGuid, changes, syntaxes));
     }
 
     /// <summary>
@@ -1794,8 +1784,8 @@ public class ADAttributeEditorService
         ps.AddCommand("Set-ADUser")
           .AddParameter("Identity", prepared.ObjectGuid)
           .AddParameter("Credential", credential)
-          .AddParameter("ErrorAction", "Stop");
-        if (server is not null) ps.AddParameter("Server", server);
+          .AddParameter("ErrorAction", "Stop")
+          .AddParameter("Server", server);
         if (replace.Count > 0) ps.AddParameter("Replace", replace);
         if (clear.Count > 0) ps.AddParameter("Clear", clear.ToArray());
     }
@@ -1815,17 +1805,16 @@ public class ADAttributeEditorService
         var server = prepared.Server;
         var changes = prepared.Changes;
 
-        // aud-a26j. Done is the attributes reading back as written, not the write raising no error: a
-        // directory that takes a modify and applies nothing, or stores another value, raises none (Known
-        // Failure Class 2; aud-a2p, the Conference Rooms twin). "As written" is in the attribute's own
-        // syntax (aud-a26l): a DN in the directory's case and spacing, or a Boolean read back as True, is
-        // the value written. A save not confirmed is recorded failed with no old/new pair - the event log
-        // offers no Undo of a change its record cannot vouch for - and a confirmed one is recorded with the
-        // values read: what the directory holds, not what was proposed.
-        var (confirmError, asRead, confirmed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes, prepared.Pinned);
+        // Done is the attributes reading back as written, not the write raising no error: a directory that takes a
+        // modify and applies nothing, or stores another value, raises none. "As written" is in the attribute's own
+        // syntax: a DN in the directory's case and spacing, or a Boolean read back as True, is the value written. A
+        // save not confirmed is recorded failed with no old/new pair - the event log offers no Undo of a change its
+        // record cannot vouch for - and a confirmed one is recorded with the values read: what the directory holds,
+        // not what was proposed.
+        var (confirmError, asRead, confirmed) = ConfirmWrite(ps, target, prepared.ObjectGuid, changes, allowlist, server, credential, prepared.Syntaxes);
         if (confirmError != null)
         {
-            // aud-a28o. What it tried is recorded as attempted_<name>, old and proposed, not as old_/new_ pairs:
+            // What it tried is recorded as attempted_<name>, old and proposed, not as old_/new_ pairs:
             // a pair is what the event log offers to undo, and this change is not known to have been made. Without
             // the values a reviewer could see neither what the editor tried to set nor what the attribute held
             // before the write. The names the read-back did confirm go back with the failure, for the notice to name.
@@ -1838,23 +1827,21 @@ public class ADAttributeEditorService
         return new(true, null, asRead);
     }
 
-    // aud-a26j. The read-back and its verdict: the failure message, or the changes as read. A throw is
-    // the read's error. Both failures name the object and what was sent, because the record they become
-    // has no old/new pair to say it - and, since aud-a26l, the server asked. A value read that is not the
-    // one written may be one the domain controller that answered has not been sent yet, which the
-    // not-confirmed message says, so an operator saving again knows a second try can read differently.
+    // The read-back and its verdict: the failure message, or the changes as read. A throw is the read's error. Both
+    // failures name the object, what was sent and the domain controller asked, because the record they become has no
+    // old/new pair to say it. The read is answered by the controller the write was sent to, so a value read that is
+    // not the one written is not a replication delay.
     private (string? Error, List<AttributeChange> AsRead, List<string> Confirmed) ConfirmWrite(
         PowerShell ps,
         ResolvedDirectoryPrincipal target,
         string? objectGuid,
         List<AttributeChange> written,
         List<EditableAttribute> allowlist,
-        string? server,
+        string server,
         PSCredential credential,
-        IReadOnlyDictionary<string, ReadBackSyntax> syntaxes,
-        bool pinned)
+        IReadOnlyDictionary<string, ReadBackSyntax> syntaxes)
     {
-        var asked = server ?? "the default domain controller";
+        var asked = server;
         string? readError;
         PSObject? read = null;
         try
@@ -1883,10 +1870,7 @@ public class ADAttributeEditorService
         {
             var detail = string.Join("; ", unconfirmed);
             _logger.LogWarning("Set-ADUser on {Target} was not confirmed by reading it back by objectGUID {ObjectGuid} from {Server}: {Detail}", target.UserPrincipalName, objectGuid, asked, detail);
-            // Sweep-f item 27: read back from the domain controller the write went to, a difference is not replication's.
-            var why = pinned
-                ? $"The read-back was answered by {server}, the domain controller the write was sent to."
-                : $"The value may not have replicated yet to {(server is null ? "the default domain controller" : $"the domain controller that answered for {server}")}.";
+            var why = $"The read-back was answered by {server}, the domain controller the write was sent to.";
             return ($"Set-ADUser on {target.UserPrincipalName} was not confirmed: read back by objectGUID {objectGuid} from {asked}, {detail}. {why}", written, confirmed);
         }
 
@@ -2097,66 +2081,69 @@ public class ADAttributeEditorService
         syntaxes is not null && syntaxes.TryGetValue(name, out var syntax) ? syntax : null;
 
     /// <summary>
-    /// Sweep-f item 27. The domain controller the save's chain is pinned to: the RootDSE of <paramref name="domain"/>
-    /// (or of the default DC when the DN names no domain) read with the save's credential, and its <c>dnsHostName</c> -
-    /// the DC that answered - used as the -Server of the re-read, the write and the read-back; its
-    /// <c>schemaNamingContext</c> for the syntax read. Never throws: a RootDSE that cannot be read leaves the chain on
-    /// <paramref name="domain"/>, as before, and says so in the log.
+    /// The domain controller a save is pinned to: one writable controller of the domain <paramref name="distinguishedName"/>
+    /// names, located on the save's session through the shared locator
+    /// (<see cref="GroupManagementService.LocateWritableControllerOf"/>), the <c>-Server</c> of the re-read, the write, the
+    /// schema read and the read-back. Its own RootDSE, read with the save's credential, gives the schema's naming context
+    /// for the syntax read. Never throws. No server, with the refusal to give, when none is located or the one located
+    /// reports itself read-only (<see cref="ReadOnlyDcCapability"/>); a RootDSE that cannot be read leaves the save on the
+    /// located controller with no schema context, logged.
     /// </summary>
-    /// <remarks>
-    /// rev-d1. The pin is a WRITABLE domain controller: the domain's name can be answered by a read-only one, whose RootDSE
-    /// and reads succeed and whose every write is refused. So the DC is first discovered by the locator as writable
-    /// (<c>Get-ADDomainController -Discover -Writable -Service ADWS</c>, for the DN's own domain - discovered at runtime, never
-    /// configured), its RootDSE is read on it with the save's credential, and a RootDSE that still reports the read-only
-    /// capability (<see cref="ReadOnlyDcCapability"/>) is not pinned. A discovery that fails falls back to the domain's own
-    /// RootDSE, with the same read-only test; whatever is not pinned leaves the chain on the domain name, logged.
-    /// </remarks>
-    private (string? Server, string? SchemaContext, bool Pinned) PinDomainController(PowerShell ps, string? domain, PSCredential credential, string targetName)
+    private (string? Server, string? SchemaContext, string? NotPinned) PinDomainController(PowerShell ps, string? distinguishedName, PSCredential credential, string targetName)
     {
+        var (controller, notLocated) = GroupManagementService.LocateWritableControllerOf(ps, distinguishedName);
+        if (controller is null)
+        {
+            _logger.LogWarning(
+                "AD attribute save for {Target}: no writable domain controller of its domain was located ({Reason}), so nothing is read again or written",
+                targetName, notLocated);
+            return (null, null, NoWritableController(notLocated));
+        }
+
         try
         {
-            var writable = DiscoverWritableDomainController(ps, domain, targetName);
-
             ps.AddCommand("Get-ADRootDSE")
               .AddParameter("Credential", credential)
-              .AddParameter("ErrorAction", "Stop");
-            if ((writable ?? domain) is { } rootServer)
-                ps.AddParameter("Server", rootServer);
+              .AddParameter("ErrorAction", "Stop")
+              .AddParameter("Server", controller);
             var root = ps.Invoke();
             var clean = !ps.HadErrors && root.Count == 1;
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
 
-            var host = clean ? TextOf(root[0].Properties["dnsHostName"]?.Value) : null;
-            var schema = clean ? TextOf(root[0].Properties["schemaNamingContext"]?.Value) : null;
-            if (host is not null && IsReadOnlyDomainController(root[0]))
+            if (clean && IsReadOnlyDomainController(root[0]))
             {
                 _logger.LogWarning(
-                    "AD attribute save for {Target}: the domain controller {Server} that answered is read-only, so it is not pinned; the re-read, the write and the read-back go to the domain name",
-                    targetName, host);
-                return (domain, schema, false);
-            }
-            if (host is null)
-            {
-                _logger.LogWarning(
-                    "AD attribute save for {Target}: the RootDSE of {Domain} named no domain controller, so the re-read, the write and the read-back go to the domain name (DC affinity assumed)",
-                    targetName, domain ?? "the default domain controller");
-                return (domain, schema, false);
+                    "AD attribute save for {Target}: the domain controller {Server} located as writable reports itself read-only, so nothing is read again or written",
+                    targetName, controller);
+                return (null, null, ReadOnlyController(controller));
             }
 
-            _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, host);
-            return (host, schema, true);
+            var schema = clean ? TextOf(root[0].Properties["schemaNamingContext"]?.Value) : null;
+            _logger.LogInformation("AD attribute save for {Target}: pinned to domain controller {Server}", targetName, controller);
+            return (controller, schema, null);
         }
         catch (Exception ex)
         {
             ps.Commands.Clear();
             ps.Streams.Error.Clear();
             _logger.LogWarning(ex,
-                "AD attribute save for {Target}: the RootDSE of {Domain} could not be read, so the re-read, the write and the read-back go to the domain name (DC affinity assumed)",
-                targetName, domain ?? "the default domain controller");
-            return (domain, null, false);
+                "AD attribute save for {Target}: the RootDSE of the domain controller {Server} could not be read; the save stays pinned to it and the schema is not read",
+                targetName, controller);
+            return (controller, null, null);
         }
     }
+
+    /// <summary>The step a save is refused at when no writable domain controller could be pinned: nothing was sent.</summary>
+    internal const string ControllerLocationStep = GroupManagementService.ControllerLocationStep;
+
+    /// <summary>The refusal of a save for which no writable domain controller of the account's domain was located.</summary>
+    internal static string NoWritableController(string? notLocated) =>
+        $"No writable domain controller of the account's domain could be located ({notLocated ?? "the locator named none"}): the account was not read again and nothing was written.";
+
+    /// <summary>The refusal of a save whose located domain controller reports itself read-only.</summary>
+    internal static string ReadOnlyController(string controller) =>
+        $"The domain controller {controller} located for the account's domain reports itself read-only: the account was not read again and nothing was written.";
 
     /// <summary>
     /// rev-d1. LDAP_CAP_ACTIVE_DIRECTORY_PARTIAL_SECRETS_OID: a RootDSE whose <c>supportedCapabilities</c> carries it is a
@@ -2175,53 +2162,6 @@ public class ADAttributeEditorService
                 ? many.Cast<object?>().Select(TextOf).Where(c => c is not null).Cast<string>()
                 : Enumerable.Empty<string>();
         return capabilities.Any(c => string.Equals(c.Trim(), ReadOnlyDcCapability, StringComparison.Ordinal));
-    }
-
-    /// <summary>
-    /// rev-d1. The host name of a writable domain controller of <paramref name="domain"/> (the session's own domain when
-    /// null) running the AD web services, from the DC locator; null, logged, when none could be discovered - the caller then
-    /// reads the domain's own RootDSE.
-    /// </summary>
-    private string? DiscoverWritableDomainController(PowerShell ps, string? domain, string targetName)
-    {
-        try
-        {
-            ps.AddCommand("Get-ADDomainController")
-              .AddParameter("Discover")
-              .AddParameter("Writable")
-              .AddParameter("Service", "ADWS")
-              .AddParameter("ErrorAction", "Stop");
-            if (domain is not null)
-                ps.AddParameter("DomainName", domain);
-            var found = ps.Invoke();
-            var clean = !ps.HadErrors && found.Count >= 1;
-            var host = clean ? FirstText(found[0].Properties["HostName"]?.Value) : null;
-            if (host is null)
-                _logger.LogWarning("AD attribute save for {Target}: no writable domain controller of {Domain} was discovered", targetName, domain ?? "the session's domain");
-            return host;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "AD attribute save for {Target}: discovering a writable domain controller of {Domain} failed", targetName, domain ?? "the session's domain");
-            return null;
-        }
-        finally
-        {
-            ps.Commands.Clear();
-            ps.Streams.Error.Clear();
-        }
-    }
-
-    // A host name the module may hand back as one string or as a collection of them.
-    private static string? FirstText(object? value)
-    {
-        if (value is PSObject wrapped)
-            value = wrapped.BaseObject;
-        if (value is string single)
-            return single.Length > 0 ? single.Trim() : null;
-        if (value is System.Collections.IEnumerable many)
-            return many.Cast<object?>().Select(TextOf).FirstOrDefault(t => t is not null)?.Trim();
-        return TextOf(value)?.Trim();
     }
 
     /// <summary>

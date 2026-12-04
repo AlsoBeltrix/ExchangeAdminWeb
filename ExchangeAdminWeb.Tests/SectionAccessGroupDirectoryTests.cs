@@ -272,6 +272,36 @@ public class SectionAccessGroupDirectoryTests
             () => Find(commands, "ExchangeWebAdmins", "ANALOG"));
     }
 
+    [Fact]
+    public void ARootDseReadThatReportedAnError_IsFatal_EvenWithARow_AndMapsNoServer()
+    {
+        // A read that complained proved nothing: its row is never taken for the forest's naming context, so no
+        // partition is read from it, no server is mapped and no group query is sent anywhere.
+        var commands = new FakeCommands();
+        commands.Returns("Get-ADRootDSE", new DirectoryCommandOutcome(
+            [Row(("configurationNamingContext", "CN=Configuration,DC=ad,DC=analog,DC=com"))], "The server is not operational."));
+        commands.Returns("Get-ADObject", DirectoryCommandOutcome.Success(Row(("dnsRoot", "ad.analog.com"))));
+
+        var ex = Assert.Throws<DirectoryUnavailableException>(
+            () => Find(commands, "ExchangeWebAdmins", "ANALOG"));
+
+        Assert.Contains("RootDSE failed: The server is not operational.", ex.Message);
+        Assert.Equal(["Get-ADRootDSE"], commands.Calls.Select(c => c.Command));
+    }
+
+    [Fact]
+    public void ARootDseReadThatFailedWithNoRow_IsFatal_AndSaysWhy()
+    {
+        var commands = new FakeCommands();
+        commands.Returns("Get-ADRootDSE", DirectoryCommandOutcome.Failure("Access is denied."));
+
+        var ex = Assert.Throws<DirectoryUnavailableException>(
+            () => SectionAccessGroupDirectory.ResolveDomainServer(commands, "ANALOG", CancellationToken.None));
+
+        Assert.Contains("Access is denied.", ex.Message);
+        Assert.Equal(["Get-ADRootDSE"], commands.Calls.Select(c => c.Command));
+    }
+
     [Theory]
     [InlineData(0, "matched no forest partition")]
     [InlineData(2, "matched 2 forest partitions")]
