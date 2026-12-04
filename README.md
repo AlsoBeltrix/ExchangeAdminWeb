@@ -940,8 +940,8 @@ A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 - Browse audit events by date (one file per rotation period).
 - Filter by category, user, IP address, and result (Success, Failed, Ineligible, Undetermined, Cancelled).
 - With "Show diagnostics" on, an operation's trace rows are shown beside its audit row. The trace's `Complete` row says
-  the result the audit row was filed under: a change whose outcome could not be confirmed reads `Undetermined` in the
-  same yellow badge, never a red `Failed`.
+  the result the audit row was filed under: an operation filed `Undetermined` reads `Undetermined` in the same yellow
+  badge, never a red `Failed`, and a cancel reads `Cancelled`.
 - Displays full event detail in an expandable JSON view.
 - Download CSV includes a `Ticket` column carrying the stored audit/trace ticket field.
 - A line in a log file that cannot be parsed is not shown, and the page says how many such lines
@@ -951,9 +951,11 @@ A read-only JSONL audit log viewer, also gated by `Security:AdminGroups`.
 anonymous usage view: per module, how many times it was opened, how many audited actions ran,
 how many failed, how many were not confirmed and how many visits touched it (every module is listed, so a module nobody
 opens shows zeros); per theme, how many visits ended on it; and a one-line visit summary. An action whose audit record
-is filed `Undetermined` - a change whose outcome could not be confirmed - is counted under "Not confirmed", never under
-"Failed"; it is stored with no success flag, so a build from before that column counts it as an action and not as
-failed. Every other result but `Success` (`Failed`, `Cancelled`, `Ineligible`) is counted failed. The
+is filed `Undetermined` - a change whose outcome could not be confirmed, or a Migration eligibility check that reached
+no verdict, where nothing was sent - is counted under "Not confirmed", not under "Failed". Such actions recorded by a
+build from before that column were stored as failed and stay under "Failed" until they are deleted at 90 days. It is
+stored with no success flag, so a build from before that column counts it as an action and not as failed. Every other
+result but `Success` (`Failed`, `Cancelled`, `Ineligible`) is counted failed. The
 rows behind it come from `config/exchangeadmin-usage.db`, a separate database that is never
 promoted between instances and is not part of the config backup. What is recorded: a throwaway
 per-visit id, a timestamp, the route or module opened, the audit category and action name of a
