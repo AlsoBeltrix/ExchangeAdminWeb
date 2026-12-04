@@ -251,6 +251,51 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
         Assert.False(row.TryGetProperty(ConferenceRoomService.MembershipConfirmedAuditKey, out _), row.ToString());
     }
 
+    // A queued job's room goes through the same on-premises add: with a writable controller of the group's domain located,
+    // the add's membership read, its write and its read-back all go to it; with none, the add is not made, nothing is sent
+    // for it, and the job's row and its audit say the room was not added and why, with no object recorded as written.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AJobsRoom_IsAddedToItsOnPremList_ThroughTheOneLocatedController_OrNotAtAll(bool located)
+    {
+        const string Controller = "dc7.contoso.test";
+        _h.ListSyncState[ConferenceRoomService.BuildRoomListName(Building)] = true;
+        _h.Failures["Add-DistributionGroupMember"] = OnPremMastered;
+        if (located)
+            _h.DomainControllers["contoso.test"] = Controller;
+        else
+            _h.Failures["Get-ADDomainController"] = "The locator is unavailable.";
+
+        var row = await ApplyAndReadAudit("bulk");
+
+        var outcome = Assert.IsType<BulkJobRowOutcome>(_bulkRow);
+        var calls = _h.Calls.Cast<Hashtable>().ToList();
+        var locate = Assert.Single(Enumerable.Range(0, calls.Count), i => (string)calls[i]["__Command"]! == "Get-ADDomainController");
+        var add = calls.Skip(locate + 1).Where(c => ((string)c["__Command"]!).Contains("-AD", StringComparison.Ordinal)).ToList();
+        if (located)
+        {
+            Assert.Equal("Success", row.GetProperty("result").GetString());
+            Assert.Equal(BulkJobRowStatus.Success, outcome.Status);
+            Assert.Equal(["Get-ADGroup", "Set-ADGroup", "Get-ADGroup"], add.Select(c => (string)c["__Command"]!));
+            Assert.All(add, c => Assert.Equal(Controller, ExchangeWriteHarness.Bound(c, "Server")));
+            Assert.Equal(CheckedObject, row.GetProperty(ValidatedMailbox.DirectoryAuditKey).GetString());
+            return;
+        }
+        Assert.Empty(add);
+        Assert.Empty(_h.CallsTo("Set-ADGroup"));
+        Assert.Equal("Failed", row.GetProperty("result").GetString());
+        Assert.Equal(BulkJobRowStatus.Partial, outcome.Status);
+        var said = $"the room was not added to room list '{ConferenceRoomService.BuildRoomListName(Building)}': no writable domain controller of the domain of its on-premises group "
+            + $"{ExchangeWriteHarness.DirectoryGroupDn(ExchangeWriteHarness.DefaultDirectoryGroupGuid)} could be located (The locator is unavailable), "
+            + "so nothing was sent to add the room.";
+        Assert.Contains(said, outcome.Message, StringComparison.Ordinal);
+        Assert.Contains(said, row.GetProperty("error").GetString(), StringComparison.Ordinal);
+        Assert.False(outcome.Message!.StartsWith(ConferenceRoomBulkProcessor.OutcomeUnknownRow, StringComparison.Ordinal));
+        Assert.False(row.TryGetProperty(ValidatedMailbox.DirectoryAuditKey, out _), row.ToString());
+        Assert.False(row.TryGetProperty(ConferenceRoomService.MembershipConfirmedAuditKey, out _), row.ToString());
+    }
+
     [Theory]
     [InlineData("page")]
     [InlineData("bulk")]

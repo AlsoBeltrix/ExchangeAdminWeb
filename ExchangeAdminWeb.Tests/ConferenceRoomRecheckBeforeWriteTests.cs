@@ -304,6 +304,26 @@ public sealed class ConferenceRoomRecheckBeforeWriteTests : IDisposable
         Assert.Contains(add, Sent());
     }
 
+    // No writable controller of the synced list's group's domain is located for the on-premises add: the add is refused
+    // there, before its ask - a permission withdrawn while the add looks up the list's group is not what the administrator
+    // is told - and what was written before stands and is said.
+    [Fact]
+    public async Task NoControllerLocatedForTheOnPremAdd_RefusesItBeforeItsAsk_AndSaysWhy()
+    {
+        WithTheRoomList("synced list");
+        _h.FailuresAfterSetPlace["Get-ADDomainController"] = "The locator is unavailable.";
+        _h.AtCall = command => { if (command == "Get-ADGroup" && Sent().Contains("Set-Place")) _r.Permitted = false; };
+
+        var banner = await SetUpTheRoom();
+
+        Assert.Contains("Set-MailboxCalendarConfiguration", Sent());
+        Assert.DoesNotContain("Set-ADGroup", Sent());
+        Assert.Null(banner.RecheckRefusal);
+        AssertThePartial(banner, $"Partial: room metadata was set, but the room was not added to room list '{List}': no writable domain controller of the domain "
+            + $"of its on-premises group {ExchangeWriteHarness.DirectoryGroupDn(ExchangeWriteHarness.DefaultDirectoryGroupGuid)} could be located "
+            + "(The locator is unavailable), so nothing was sent to add the room.");
+    }
+
     private void WithTheRoomList(string list)
     {
         RecheckBeforeWriteHarness.SetField(_page.Value, "building", "Building 1");
