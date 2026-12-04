@@ -609,7 +609,9 @@ public sealed class UsageTelemetryServiceTests : IDisposable
         Assert.Equal(13, usage.Events.Count);
         Assert.All(usage.Events, e => Assert.Equal("action", e.Kind));
         Assert.All(usage.Events, e => Assert.False(string.IsNullOrWhiteSpace(e.Category)));
-        Assert.All(usage.Events, e => Assert.NotNull(e.Success));
+        // A migration check whose status is neither Eligible nor Ineligible is filed Undetermined: it has no success flag.
+        Assert.Null(usage.Events[2].Success);
+        Assert.All(usage.Events.Where((_, i) => i != 2), e => Assert.NotNull(e.Success));
 
         // A failed operation must be recorded as a failure, not merely counted.
         audit.LogModuleAction("u", "1.1.1.1", "Do", "GroupManagement", "t", false);
@@ -619,9 +621,9 @@ public sealed class UsageTelemetryServiceTests : IDisposable
     [Fact]
     public void AuditService_CountsOnlyARowFiledSuccess_AsASuccessfulAction()
     {
-        // aud-a70 (13). Every result but "Failed" was counted a successful action: an ineligible eligibility check, an undetermined
-        // one, a permission change whose outcome could not be confirmed, a cancelled lookup. docs/UsageTelemetry-Plan.md specified
-        // result == "Success", and only that row is.
+        // Only a row filed Success is a successful action. A row filed Undetermined - an eligibility check that could not
+        // decide, a permission change whose outcome could not be confirmed - has no success flag, so it is counted neither a
+        // success nor a failure; an ineligible check and a cancelled lookup are not successes.
         var (audit, usage) = CreateAudit();
 
         audit.LogModuleAction("u", "1.1.1.1", "Do", "GroupManagement", "t", true);
@@ -633,7 +635,36 @@ public sealed class UsageTelemetryServiceTests : IDisposable
             extra: new Dictionary<string, object?> { ["result"] = "Cancelled" });
         audit.LogMigrationCheck("u", "1.1.1.1", "a@b.c", "Eligible", "T1");
 
-        Assert.Equal(new bool?[] { true, false, false, false, false, false, true }, usage.Events.Select(e => e.Success));
+        Assert.Equal(new bool?[] { true, false, false, null, null, false, true }, usage.Events.Select(e => e.Success));
+    }
+
+    [Fact]
+    public void ANotConfirmedChange_IsCountedNotConfirmed_NeitherFailedNorASuccess()
+    {
+        // Through the audit writer and the telemetry service into the usage database on a temp file: a reset whose outcome
+        // could not be confirmed is one action of its module, counted "not confirmed", not failed, and stored with no success.
+        var config = AuditConfig();
+        var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
+        var repository = Repo();
+        var usage = new StoringTelemetry(repository, Config(), new ModuleCatalog(), NullLogger<UsageTelemetryService>.Instance);
+        var audit = new AuditService(log, new OperationTraceService(config, log), usage);
+
+        audit.LogMfaResetAction("u", "1.1.1.1", "MfaReset_DeleteMethod", "t", false, "T1", "accepted, not confirmed",
+            extra: new Dictionary<string, object?> { ["result"] = nameof(AuditResult.Undetermined) });
+        audit.LogMfaResetAction("u", "1.1.1.1", "MfaReset_DeleteMethod", "t", false, "T1", "refused");
+        audit.LogMfaResetAction("u", "1.1.1.1", "MfaReset_DeleteMethod", "t", true, "T1");
+
+        var row = Assert.Single(repository.ModuleSummary(DateTime.UtcNow.AddHours(-1), DateTime.UtcNow.AddHours(1)));
+        Assert.Equal("MfaReset", row.Module);
+        Assert.Equal(3, row.Actions);
+        Assert.Equal(1, row.FailedActions);
+        Assert.Equal(1, row.NotConfirmedActions);
+
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={repository.DatabasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM usage_event WHERE kind = 'action' AND success = 1;";
+        Assert.Equal(1L, (long)command.ExecuteScalar()!);
     }
 
     [Fact]
@@ -817,6 +848,17 @@ public sealed class UsageTelemetryServiceTests : IDisposable
             Interlocked.Increment(ref _attempts);
             throw new InvalidOperationException("the logging provider failed");
         }
+    }
+
+    /// <summary>Writes each event to the real usage database on the caller's thread, so a test can read it back at once.</summary>
+    private sealed class StoringTelemetry(
+        UsageEventRepository repository,
+        ModuleConfigService moduleConfig,
+        ModuleCatalog catalog,
+        ILogger<UsageTelemetryService> logger)
+        : UsageTelemetryService(repository, moduleConfig, catalog, logger)
+    {
+        internal override void Enqueue(UsageEvent e) => InsertQueued(e);
     }
 
     /// <summary>Captures events at the write seam so assertions do not race the insert task.</summary>
