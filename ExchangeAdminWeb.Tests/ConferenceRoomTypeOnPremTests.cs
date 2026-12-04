@@ -1840,7 +1840,9 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
     [InlineData(RoomType.Executive, "none")]
     public async Task TheMailTipEachRoomTypeSets_AtEachSite_IsTakenForARoomTypes_AndClearedByATypeWithNone(RoomType setBy, string site)
     {
-        // The tip as the type itself writes it, whatever its text is built from.
+        // The tip as the type itself writes it, whatever its text is built from - for Restricted and Executive, the
+        // text their settings hold, since an empty one gives none.
+        SaveSettings(("RestrictedMailTip", "Restricted: book through the coordinators."), ("ExecMailTip", "Executives only."));
         var service = new Service(_h);
         var set = await Apply(service, CloudOnly(), setBy, site);
         Assert.True(set.Success, set.Message);
@@ -1944,6 +1946,67 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(write.ContainsKey("MailTip"), "an empty mail tip was written over the room's own");
         Assert.Equal(HandWritten, RoomMailbox["MailTip"]);
         Assert.True(Assert.Single(result.Steps, s => s.Stage == ConferenceRoomService.TagStage).Success);
+    }
+
+    // The settings page's help for a type's mail tip setting says what a blank one does, and it is what the apply does:
+    // an empty setting - never saved or saved blank alike - gives rooms of the type no mail tip, and one with text gives that text.
+    [Theory]
+    [InlineData("RestrictedMailTip", RoomType.Restricted)]
+    [InlineData("ExecMailTip", RoomType.Executive)]
+    public async Task AMailTipSettingsHelp_SaysABlankOneGivesNoMailTip_AsTheApplyDoes(string key, RoomType type)
+    {
+        var help = new ExchangeAdminWeb.Modules.ModuleCatalog().GetById("ConferenceRooms")!.ConfigFields.Single(f => f.Key == key).Description;
+        Assert.Contains("leave it blank and", help, StringComparison.Ordinal);
+        Assert.EndsWith("get no mail tip.", help, StringComparison.Ordinal);
+        Assert.DoesNotContain("default", help, StringComparison.OrdinalIgnoreCase);
+
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        settings["RestrictedContactEmail"] = "conf-admins@contoso.test";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        Assert.Null(_h.ModuleConfig.GetValue("ConferenceRooms", key));
+        foreach (var saved in new string?[] { null, "", "Book through the coordinators." })
+        {
+            if (saved is not null)
+            {
+                settings[key] = saved;
+                _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+            }
+            RoomMailbox["MailTip"] = null;
+            var before = _h.CallsTo("Set-Mailbox").Count;
+
+            var result = await Apply(new Service(_h), CloudOnly(), type);
+
+            Assert.True(result.Success, result.Message);
+            var tips = _h.CallsTo("Set-Mailbox").Skip(before).Where(call => call.ContainsKey("MailTip")).Select(call => Text(call["MailTip"])).ToList();
+            if (string.IsNullOrEmpty(saved))
+            {
+                Assert.Empty(tips);
+                Assert.Null(RoomMailbox["MailTip"]);
+            }
+            else
+            {
+                Assert.Equal(new[] { saved }, tips);
+            }
+        }
+    }
+
+    // The texts the module once gave these two types when their setting was never saved are still a room type's: a
+    // re-apply with the setting empty clears such a tip and says so, as for any room type's tip it does not set.
+    [Theory]
+    [InlineData(RoomType.Executive, "Only exec admins may book this room.")]
+    [InlineData(RoomType.Restricted, "This is a restricted room. Email conf-admins@contoso.test for assistance with booking this room.")]
+    public async Task ATypesOldBuiltInMailTip_IsStillRecognised_AndAReApplyWithTheSettingEmpty_ClearsIt(RoomType type, string held)
+    {
+        var settings = ConferenceRoomService.RequiredGroupConfigKeys.ToDictionary(k => k, k => k.ToLowerInvariant() + "@contoso.test");
+        settings["RestrictedContactEmail"] = "other-admins@contoso.test";
+        _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
+        RoomMailbox["MailTip"] = held;
+
+        var result = await Apply(new Service(_h), CloudOnly(), type);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal($"Configured as {type}. The room's mail tip '{held}', one a room type sets, was cleared.", result.Message);
+        Assert.Null(RoomMailbox["MailTip"]);
     }
 
     [Fact]
