@@ -20,8 +20,10 @@ at the tip.
 
 - Base app version 2.37.89 since `b22004d1` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `c54fda18` (package KK's repairs with master merged in; merged as `4dc8d521`, the
-  merged tree equal to that tip outside `.agents`): xUnit 13991 passed, 0 failed; Release build 17 warnings,
+- Last gates: AGENT-RUN on `65f3fdbf` (package LL with master merged in; merged as `3fe87386`, the merged tree
+  equal to that tip outside `.agents`): xUnit 13995 passed, 0 failed; Release build 17 warnings, 0 errors;
+  format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on `c54fda18` (package
+  KK's repairs with master merged in; merged as `4dc8d521`): xUnit 13991 passed, 0 failed; Release build 17 warnings,
   0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on
   `967a629b` (package JJ's repairs with master merged in; merged as `edf2d2df`, the
   merged tree equal to that tip outside `.agents` and one plan document): xUnit 13988 passed, 0 failed;
@@ -520,6 +522,12 @@ Packages X, Z, V and V2:
      red Failed. A Blocked Senders unblock cancelled before it is sent reads Cancelled; one that stalls after
      it was sent has a `BackendWrite` row reading NotConfirmed. Usage: hovering "Not confirmed" gives the new
      sentence; a date range from before this build still shows old not-confirmed actions under Failed.
+140. [package LL, `3fe87386`] Conference Rooms settings: hover the two mail tip settings - each says a blank
+     one gives those rooms no mail tip. With a box empty (never saved or cleared), apply that type to a
+     Restricted room (not at the ADGT site) or an Executive room: no mail tip is set. On a room that holds
+     "Only exec admins may book this room." or the old Restricted text, apply its type with the box empty:
+     the result says the tip "one a room type sets, was cleared". With text in the box, saved: that text is
+     set.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1065,7 +1073,16 @@ The operation trace (package KK's review, 2026-12-04; older than the package, le
 - A standalone not-confirmed step that carried an exception would complete Undetermined with the message
   "Backend operation failed"; no caller passes one today.
 
+Tests (2026-12-04; not started):
+- `CircuitRevalidationTests.OneDeadlineCoversTheWholeWait_AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft`
+  measures real elapsed time (`Stopwatch`, a real `Task.Delay` of 2.4 s against a 3 s limit, asserts under
+  4.5 s) and failed once in the supervisor's gate on slice 3b while both slots were busy; alone it passes. It
+  should run on the harness's clock or carry a margin that load cannot eat.
+
 Conference Rooms (package LL's report, 2026-12-04; not started):
+- Texts written in the service and given to rooms with no setting showing them (only a contact address comes
+  from a setting): the Video mail tip and booking response; the ADGT site's Restricted mail tip and booking
+  response; the Restricted, Executive and CEO booking responses.
 - A blank contact address setting (`RestrictedContactEmail`, `ExecContactEmail`, `ADGTContactEmail`) produces a
   mail tip or a booking response with an empty address ("Email  for assistance with booking this room.");
   nothing refuses the apply. A required GROUP that is not set fails the apply closed; these do not.
@@ -1190,6 +1207,26 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL MERGED `3fe87386` (2026-12-04; Conference Rooms 2.22.18; no shared code, no base bump; one Opus
+  agent, 167K tokens over both parts).** The Restricted and Executive mail tip settings are read with no
+  fallback: an empty one - never saved or saved blank - takes the existing path of a setting stored empty,
+  and the type has no mail tip. The service's texts stay in the recognition lists, so a room holding an old
+  built-in text is recognised and a re-apply clears it ("..., one a room type sets, was cleared") or replaces
+  it. The two helps: "Mail tip given to Restricted rooms outside the ADGT site; leave it blank and those rooms
+  get no mail tip." and "Mail tip given to Executive rooms; leave it blank and Executive rooms get no mail
+  tip." Agent-run gates on the merged tip (section 1). ITS ONE BLIND REVIEW IS RUNNING on the fallback (one
+  Fable agent, `codex\qll-prompt.txt`, report `qll-last.txt`, range `25ef9b63..3fe87386`; `same-family`).
+  REPORTED, no change, recorded in section 5: the other texts written in the service and given to rooms with
+  no setting showing them.
+- **SLICE 3b HANDED BACK (2026-12-04; branch `feat/session-check-3b-reload-required`, worktree `sc3b`; one Opus
+  agent, 335K tokens; its own gates passed at `37acdadc`, xUnit 14009) - NOT YET MERGED.** Master's code moved
+  under it, so the supervisor merged master in and gates it. FIRST SUPERVISOR GATE (tip `c9866a40`): 14011
+  of 14012 passed; the one failure was `CircuitRevalidationTests.OneDeadlineCoversTheWholeWait_
+  AStateReadThatResolvesLateLeavesTheCheckOnlyWhatIsLeft`, an older test that measures real elapsed time (a
+  3 s limit, a 2.4 s real delay, an assertion of under 4.5 s); alone it passed three times of three; other
+  agents' test runs held the second slot at the time. Its message was not kept. SECOND GATE running on tip
+  `03150546` (master with package LL merged in) with each step's whole output kept (`gate-sc3b-2.log` in the
+  session scratchpad). It is merged only on a whole pass. THE TEST IS A FINDING either way (section 5).
 - **PACKAGE KK's REVIEW REPAIRS MERGED `4dc8d521` (2026-12-04; app 2.37.89 at `b22004d1`; Conference Rooms
   2.22.17, Blocked Senders 1.5.18, Event Log 1.5.17; UNREVIEWED - gates and guard proofs only; the same Opus
   agent, 444K tokens over both rounds).** Conference Rooms' own trace scopes (the page's Room Finder and Room
