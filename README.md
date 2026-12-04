@@ -3320,7 +3320,8 @@ the app sends the file to the browser on the tab's connection, not after the bro
 file was sent; it does not record that the browser received it, so it can stand for a file that never arrived
 (the tab's connection was down when it was sent). When the browser does not answer, the line stands, no failure
 line is written, and the page says "The file was sent to the browser, but its arrival was not confirmed."
-A call that faults as it is made records nothing. When the browser answers that its script failed, the sent line
+A call that faults as it is made writes no sent line: the other six exports record nothing for it, and Defender for
+Endpoint Devices, the detail download and Downloadable Reports write their failure line, as before. When the browser answers that its script failed, the sent line
 stands and the page reports the error as before; Defender for Endpoint Devices, the detail download and
 Downloadable Reports then also write their failure line, so that export has two lines - sent, then failed.
 Migration's three exports are not covered: their line is still written only after the browser answers.
