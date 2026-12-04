@@ -166,7 +166,9 @@ Category `CloudPasswordReset`, actions `CloudPasswordReset_Execute`,
 success when Entra accepted it, Undetermined when Entra's answer did not show whether it was saved
 (`WriteIndeterminate`), failure otherwise, with the reason (a status code at most) as its error. A
 password write whose outcome is not known (`passwordDelivery` `Indeterminate`) is filed Undetermined
-too, and both alerts of such a write are sent NOT CONFIRMED, never FAILED.
+too, and both alerts of such a write are sent NOT CONFIRMED, never FAILED. So is a password that was
+certainly changed and whose mail to the owner got no definite answer (`passwordDelivery`
+`Unconfirmed`, under `CloudPasswordReset_Execute`): the owner may hold it.
 
 **These events go to Splunk, so the field names are an interface, not a convenience.** Successes
 and refusals carry the same key set, with the string `"n/a"` where a field does not apply - the
@@ -200,11 +202,16 @@ The administrator alert names the target, the operator, the ticket, the destinat
 the password was revealed, and from `1.2.0` the fill-in's outcome and the directory account it
 read the number from. A save gets its own alert, on every outcome, naming the number, that account
 and what became of the save - including, when Entra refused it or did not answer, that the number
-was not saved or may not have been. Neither alert ever contains the password.
+was not saved or may not have been. A reset's alert for a password that was changed and then discarded
+(`Discarded`), or whose mail got no definite answer (`Unconfirmed`), says so in its Result row. No
+alert ever contains the password.
 
 ## Failure modes worth knowing
 
-**The password was changed but could not be delivered.** The write cannot be undone, so the module
+**The password was changed but could not be delivered.** Said only when it is certain the owner did
+not get it: nothing of the mail was transmitted (the connection or the sign-in to the mail server
+failed), or the server refused it with a failure status. A mail that was transmitted and got no
+definite answer is not this case (see below). The write cannot be undone, so the module
 discards the password rather than displaying it - showing it would hand every operator a way to
 see a password by provoking a send failure. The account is briefly in a state where nobody knows
 its password; running the reset again fixes it. This logs at **Critical** and audits as
@@ -220,8 +227,9 @@ withdrawn reveal permission drops the password unshown, logs at **Critical** and
 succeeded: "The reset failed", `CloudPasswordReset_Execute`, `passwordDelivery` `NotAttempted`, no
 alert. After it, before the password was shown or handed to the mail: changed and discarded, as
 above, `CloudPasswordReset_DeliveryFailed` with `passwordDelivery` `Discarded`, alert FAILED. In
-the mail step, with no answer from the mail service: the password was changed and its delivery is
-not confirmed - check with the owner before running it again - `CloudPasswordReset_Execute` filed
+the mail step - a mail transmitted with no definite answer from the mail server, or a failure of
+the step itself: the password was changed and its delivery is not confirmed - check with the owner
+before running it again - `CloudPasswordReset_Execute` filed
 Undetermined with `passwordDelivery` `Unconfirmed`, alert NOT CONFIRMED. Once the password is on
 the page or the mail server accepted it, the success stands, with one row and one alert. A failure
 after the write is logged by its type only, at **Critical** while the password is not delivered.
