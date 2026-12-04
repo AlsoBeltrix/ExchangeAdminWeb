@@ -1,3 +1,5 @@
+using ExchangeAdminWeb.Services;
+
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
@@ -19,47 +21,57 @@ public class RefusalAuditTests
     private static string Source(string file) =>
         File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", file));
 
-    private static string Body(string source, string signature, string endMarker)
+    // The service's file, and every other file under Services that declares a part of a partial type the file declares:
+    // a declaration of the scanned method in another part is the method's too.
+    private static IReadOnlyList<string> PartsOfTheClass(string file)
     {
-        var start = source.IndexOf(signature, StringComparison.Ordinal);
-        Assert.True(start > 0, signature + " not found - this guard is stale.");
-        var end = source.IndexOf(endMarker, start + 1, StringComparison.Ordinal);
-        return source[start..(end > start ? end : source.Length)];
+        var path = AuditCategoryFilingTests.FindRepoFile("Services", file);
+        var source = File.ReadAllText(path);
+        var parts = new List<string> { source };
+        var partialTypes = System.Text.RegularExpressions.Regex.Matches(source, @"\bpartial\s+(?:class|record|struct)\s+(\w+)")
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        if (partialTypes.Count == 0)
+            return parts;
+
+        var services = Path.GetDirectoryName(path)!;
+        foreach (var other in Directory.EnumerateFiles(services, "*.cs", SearchOption.AllDirectories)
+                     .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
+        {
+            var text = File.ReadAllText(other);
+            if (partialTypes.Any(type => System.Text.RegularExpressions.Regex.IsMatch(text, @"\bpartial\s+(?:class|record|struct)\s+" + type + @"\b")))
+                parts.Add(text);
+        }
+
+        return parts;
     }
 
     [Fact]
     public void EveryEmergencyDisableRefusal_WritesAnAuditRecord()
     {
-        // Six early returns, all of them before the success-path LogAudit. A missing Graph credential and a cloud
-        // state that cannot be read are no longer refusals: the on-premises steps run for them.
-        var body = Body(Source("EmergencyDisableService.cs"),
-            "public async Task<EmergencyDisableResult> DisableAsync", "\n    private ");
-
-        var refusals = System.Text.RegularExpressions.Regex.Matches(
-            body, @"return new EmergencyDisableResult\(false,");
-        Assert.True(refusals.Count >= 6, $"Expected the refusal returns; found {refusals.Count}.");
+        // The refusal returns, all of them before the success-path LogAudit, counted from the same parsed inventory the
+        // pairing scan below reads, so a refusal laid out over several lines is counted as one. A missing Graph
+        // credential and a cloud state that cannot be read are not refusals: the on-premises steps run for them.
+        var scan = ScanRefusalReturns(PartsOfTheClass("EmergencyDisableService.cs"), "DisableAsync", "EmergencyDisableResult");
+        Assert.True(scan.Refusals >= 6, $"Expected the refusal returns; found {scan.Refusals}.");
 
         // A run whose first write's ask refused has written its begun row: it is closed by its own closing row, which
         // records that nothing was attempted, and not by a refusal row beside it.
-        var audited = System.Text.RegularExpressions.Regex.Matches(body, @"LogRefusal\(target,");
-        var closedWithNothingAttempted = System.Text.RegularExpressions.Regex.Matches(body, @"LogClosedWithNothingWritten\(target,");
-        Assert.Single(closedWithNothingAttempted);
-        Assert.Equal(refusals.Count, audited.Count + closedWithNothingAttempted.Count);
+        var audited = scan.LogCalls.GetValueOrDefault("LogRefusal");
+        var closedWithNothingAttempted = scan.LogCalls.GetValueOrDefault("LogClosedWithNothingWritten");
+        Assert.Equal(1, closedWithNothingAttempted);
+        Assert.Equal(scan.Refusals, audited + closedWithNothingAttempted);
     }
 
-    // aud-a26b moved SaveAsync's body, refusals included, into SaveAndAuditAsync; public SaveAsync
-    // now only awaits it and announces the result. These guards follow the refusals there.
     [Fact]
     public void EveryAttributeSaveRefusal_WritesAnAuditRecord()
     {
-        var source = Source("ADAttributeEditorService.cs");
-        var body = Body(source, "private async Task<AttributeSaveResult> SaveAndAuditAsync", "\n    private ");
+        // The save's refusals are in SaveAndAuditAsync; SaveAsync only awaits it and announces the result. Counted from
+        // the parsed inventory: one refusal log call in the method for each refusal it returns.
+        var scan = ScanRefusalReturns(PartsOfTheClass("ADAttributeEditorService.cs"), "SaveAndAuditAsync", "AttributeSaveResult");
+        Assert.True(scan.Refusals >= 7, $"Expected the refusal returns; found {scan.Refusals}.");
 
-        var refusals = System.Text.RegularExpressions.Regex.Matches(body, @"return new\(false, ");
-        Assert.True(refusals.Count >= 7, $"Expected the refusal returns; found {refusals.Count}.");
-
-        var audited = System.Text.RegularExpressions.Regex.Matches(body, @"LogRefusal\(target,");
-        Assert.Equal(refusals.Count, audited.Count);
+        Assert.Equal(scan.Refusals, scan.LogCalls.GetValueOrDefault("LogRefusal"));
     }
 
     [Theory]
@@ -70,13 +82,137 @@ public class RefusalAuditTests
         // Counting calls and returns proves neither ORDER nor PAIRING: the counts stay equal if a
         // LogRefusal is moved BELOW its return (dead code), or if a braced LogRefusal has its return
         // outside the block. So the method is parsed, and every refusal return in it - however it is
-        // laid out - must have a refusal log as the statement directly before it in the same block.
-        var scan = ScanRefusalReturns(Source(file), method, resultType);
+        // laid out - must have a refusal log call as the statement directly before it in the same block.
+        // The named exceptions below are the returns whose row is written elsewhere on some path; each
+        // must still be found, once, or the list is stale.
+        var scan = ScanRefusalReturns(PartsOfTheClass(file), method, resultType);
 
         Assert.True(scan.Refusals >= atLeast,
             $"{file}: expected at least {atLeast} refusal returns in {method}; found {scan.Refusals} - this guard is stale.");
-        Assert.True(scan.Unlogged.Count == 0,
-            $"{file}: refusal return(s) with no LogRefusal directly above them - " + string.Join("; ", scan.Unlogged));
+
+        var named = LoggedElsewhere.Where(e => e.File == file && e.Method == method).ToList();
+        foreach (var exception in named)
+        {
+            Assert.True(scan.Unlogged.Count(u => u.Contains(exception.Fragment, StringComparison.Ordinal)) == 1,
+                $"{file}: the named exception '{exception.Fragment}' in {method} is not one unlogged refusal return - this list is stale.");
+        }
+
+        var unlogged = scan.Unlogged.Where(u => !named.Any(e => u.Contains(e.Fragment, StringComparison.Ordinal))).ToList();
+        Assert.True(unlogged.Count == 0,
+            $"{file}: refusal return(s) with no LogRefusal directly above them - " + string.Join("; ", unlogged));
+    }
+
+    /// <summary>
+    /// The refusal returns that have no log call of their own directly above them, because on one of their paths the
+    /// row is written by the caller. Each is named by its method and a fragment of the return, and each has a test
+    /// below that drives both paths and finds the row.
+    /// </summary>
+    private static readonly (string File, string Method, string Fragment, string Reason)[] LoggedElsewhere =
+    [
+        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "new(false, notMade.Message,",
+            "a servicer entry that cannot be read: a forward save logs its refusal row; a reversal's row is the undo's "
+            + "refused row, which ExecuteUndoAsync writes from this result"),
+        ("ADAttributeEditorService.cs", "SaveAndAuditAsync", "new(false, refusal.Message,",
+            "a refusal at the ask before the write: a forward save, and a reversal the save itself refuses, log it; a "
+            + "reversal its caller's permission refuses is recorded once, by the undo's refused row"),
+    ];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAttributeSaveWhoseServicerEntryCannotBeRead_LeavesItsRefusalRow_ForwardOrReversal(bool reversal)
+    {
+        // The named exception "return new(false, notMade.Message,": the account is protected, the operator services
+        // it, and the servicer entry cannot be read when the save checks it.
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex(title: "Lead Analyst");
+        var servicer = AttributeEditorHarness.Operator(AttributeEditorHarness.OperatorSid, AttributeEditorHarness.ServicerSid);
+        h.GrantServicer();
+
+        var checks = 0;
+        h.Protection.Decide = _ =>
+        {
+            // A reversal's undo checks the account first, then its save does: the entry becomes unreadable for the
+            // save's check. A forward save has only its own.
+            if (++checks == (reversal ? 2 : 1))
+                h.SectionStore.ReadsFail = true;
+            return ProtectedPrincipalResult.Protected("protected for test", "User: alex.morgan@example.test");
+        };
+
+        bool success;
+        string? error;
+        if (reversal)
+        {
+            var undone = await h.CreateUndoService().ExecuteUndoAsync(
+                AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
+                "EXAMPLE\\operator", "10.0.0.5", "CHG0200", servicer, AttributeEditorHarness.StillAuthorizedToUndo);
+            (success, error) = (undone.Success, undone.Error);
+        }
+        else
+        {
+            var saved = await h.Service.SaveAsync(
+                AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Analyst" }, "EXAMPLE\\operator", "10.0.0.5",
+                "CHG0200", servicer, AttributeEditorHarness.StillAuthorized);
+            (success, error) = (saved.Success, saved.Error);
+        }
+
+        Assert.Equal(reversal ? 2 : 1, checks);
+        Assert.False(success);
+        Assert.Equal(AuthorizationRecheck.UnreadableNothingWritten, error);
+        Assert.Empty(h.Ad.Sets);
+        AssertTheOneRefusalRow(h, reversal ? "ADAttributeEditor_Undo" : "ADAttributeEdit_Refused",
+            WriteRefusal.AuthorizationStep, AuthorizationRecheck.UnreadableNothingWritten);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAttributeSaveRefusedByItsCallersPermissionAtTheWrite_LeavesItsRefusalRow_ForwardOrReversal(bool reversal)
+    {
+        // The named exception "return new(false, refusal.Message,": the caller's permission refuses at the ask made
+        // immediately before the write.
+        const string denied = "Authorization denied.";
+        using var h = new AttributeEditorHarness();
+        var alex = h.Ad.AddAlex(title: "Lead Analyst");
+        var refusing = WriteAuthorityStandIn.Permission(
+            policy => policy.StartsWith("ADAttributeEditorLevel", StringComparison.Ordinal),
+            denied,
+            operatorNow: () => AttributeEditorHarness.Operator());
+
+        bool success;
+        string? error;
+        if (reversal)
+        {
+            var undone = await h.CreateUndoService().ExecuteUndoAsync(
+                AttributeEditorHarness.ForwardEdit(alex, "title", from: "Analyst", to: "Lead Analyst"),
+                "EXAMPLE\\operator", "10.0.0.5", "CHG0200", AttributeEditorHarness.Operator(), refusing);
+            (success, error) = (undone.Success, undone.Error);
+        }
+        else
+        {
+            var saved = await h.Service.SaveAsync(
+                AttributeEditorHarness.PrincipalFor(alex), new() { ["title"] = "Analyst" }, "EXAMPLE\\operator", "10.0.0.5",
+                "CHG0200", AttributeEditorHarness.Operator(), refusing);
+            (success, error) = (saved.Success, saved.Error);
+        }
+
+        Assert.False(success);
+        Assert.Equal(denied, error);
+        Assert.Empty(h.Ad.Sets);
+        AssertTheOneRefusalRow(h, reversal ? "ADAttributeEditor_Undo" : "ADAttributeEdit_Refused",
+            WriteRefusal.AuthorizationStep, denied);
+    }
+
+    // The one audit row the refusal left: of the action given, failed, saying where it was refused and that nothing was
+    // sent.
+    private static void AssertTheOneRefusalRow(AttributeEditorHarness h, string action, string refusedAt, string error)
+    {
+        var record = Assert.Single(h.AuditEvents());
+        Assert.Equal(action, record.GetProperty("action").GetString());
+        Assert.Equal("Failed", record.GetProperty("result").GetString());
+        Assert.Equal(refusedAt, record.GetProperty("refusedAt").GetString());
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(error, record.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -108,7 +244,22 @@ public class RefusalAuditTests
                             LogRefusal(3);
                         }
 
-                        return new(Success: false, "logged in the block above", null);
+                        return new(Success: false, "logged only in a condition above", null);
+                    }
+                    if (a)
+                    {
+                        await LogRefusal(5);
+                        return new R(false, "logged, awaited", null);
+                    }
+                    if (a)
+                    {
+                        this.LogRefusal(6);
+                        return new R(false, "logged, through this", null);
+                    }
+                    if (a)
+                    {
+                        Task.Run(() => LogRefusal(7));
+                        return new R(false, "logged only in a lambda above", null);
                     }
                     if (a)
                     {
@@ -130,6 +281,15 @@ public class RefusalAuditTests
                     }
                     if (a)
                         return new R(false, "brace-less, not logged", null);
+                    switch (a)
+                    {
+                        case true:
+                            LogRefusal(8);
+                            return new R(false, "in a case, logged", null);
+                        default:
+                            Other();
+                            return new R(false, "in a case, not logged", null);
+                    }
                     Func<R> f = () => { return new R(false, "a lambda's, not the method's", null); };
                     if (a)
                     {
@@ -139,79 +299,242 @@ public class RefusalAuditTests
                     return ended ?? throw new Exception("new R(false, a string)");
                 }
 
-                R Run() { return new R(false, "another method's", null); }
+                R Other() { return new R(false, "another method's", null); }
             }
             """;
 
         var scan = ScanRefusalReturns(source, "Run", "R");
 
-        Assert.Equal(7, scan.Refusals);
+        Assert.Equal(12, scan.Refusals);
+        Assert.Equal(8, scan.LogCalls["LogRefusal"]);
         Assert.Equal(
-            new[] { "wrapped, not logged", "awaited, not logged", "log not directly above", "brace-less, not logged" },
+            new[]
+            {
+                "logged only in a condition above", "logged only in a lambda above", "wrapped, not logged",
+                "awaited, not logged", "log not directly above", "brace-less, not logged", "in a case, not logged",
+            },
             scan.Unlogged.Select(u => u[(u.IndexOf('"') + 1)..u.IndexOf('"', u.IndexOf('"') + 1)]));
     }
 
-    private sealed record RefusalScan(int Refusals, List<string> Unlogged);
-
-    // The method is found by name (the first one with a body whose return type names the result type), its own
-    // return statements - not a lambda's or a local function's - are read from the syntax tree, and a return is a
-    // refusal when its value, through await, parentheses, casts, a ternary or Task.FromResult, is the result type
-    // built with false for its first argument. The statement directly before it in its block must log a refusal.
-    private static RefusalScan ScanRefusalReturns(string source, string method, string resultType)
+    [Fact]
+    public void TheRefusalReturnScan_ReadsEveryDeclaration_ItsLocalFunctions_AndEachSwitchArm()
     {
-        var root = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source).GetRoot();
-        var declaration = root.DescendantNodes()
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
-            .FirstOrDefault(m => m.Identifier.Text == method && m.Body is not null
-                && m.ReturnType.DescendantNodesAndSelf().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax>()
-                    .Any(n => n.Identifier.Text == resultType));
-        Assert.True(declaration is not null, $"{method} returning {resultType} not found - this guard is stale.");
+        const string first = """
+            partial class S
+            {
+                R Run(int reason)
+                {
+                    if (reason == 0)
+                    {
+                        LogRefusal(1);
+                        return reason switch
+                        {
+                            1 => new R(false, "an arm, logged", null),
+                            _ => new R(true, "an arm that succeeds", null),
+                        };
+                    }
+                    if (reason == 2)
+                    {
+                        return reason switch
+                        {
+                            2 => new R(false, "an arm, not logged", null),
+                            _ => new R(false, "another arm, not logged", null),
+                        };
+                    }
+                    return Local();
+
+                    R Local()
+                    {
+                        return new R(false, "a local function's, not logged", null);
+                    }
+
+                    R Arrow() => new R(false, "an expression-bodied local function's", null);
+
+                    string Text() { return new(false, "a local function of another type"); }
+                }
+
+                R Run(string overload)
+                {
+                    LogRefusal(2);
+                    return new R(false, "an overload's, logged", null);
+                }
+
+                R Run(bool built) => MakeRefusal();
+            }
+            """;
+        const string second = """
+            partial class S
+            {
+                async Task<R> Run(long otherPart)
+                {
+                    return new R(false, "another partial declaration's, not logged", null);
+                }
+            }
+            """;
+
+        var scan = ScanRefusalReturns([first, second], "Run", "R");
+
+        Assert.Equal(7, scan.Refusals);
+        Assert.Equal(
+            new[]
+            {
+                "an arm, not logged", "another arm, not logged", "a local function's, not logged",
+                "an expression-bodied local function's", "another partial declaration's, not logged",
+            },
+            scan.Unlogged.Select(u => u[(u.IndexOf('"') + 1)..u.IndexOf('"', u.IndexOf('"') + 1)]));
+    }
+
+    [Fact]
+    public void TheRefusalReturnScan_FailsOnASourceThatDoesNotParse()
+    {
+        const string broken = """
+            class S
+            {
+                R Run(bool a)
+                {
+                    LogRefusal(1);
+                    return new R(false, "unbalanced", null;
+                }
+            }
+            """;
+
+        var thrown = Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => ScanRefusalReturns(broken, "Run", "R"));
+        Assert.Contains("does not parse cleanly", thrown.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// What the scan found: the refusals, those with no log call directly above, and how many calls of each refusal log
+    /// the method's declarations make.
+    /// </summary>
+    private sealed record RefusalScan(int Refusals, List<string> Unlogged, Dictionary<string, int> LogCalls);
+
+    private static RefusalScan ScanRefusalReturns(string source, string method, string resultType) =>
+        ScanRefusalReturns([source], method, resultType);
+
+    // Every declaration of the method - each overload and each partial declaration, in every source handed in, whose
+    // return type names the result type - is read from its syntax tree, with the local functions inside it that return
+    // the result type; a lambda's returns are not the method's. A return is a refusal when its value, through await,
+    // parentheses, casts, a ternary, a switch expression's arms or Task.FromResult, is the result type built with false
+    // for its first argument; each refusing leaf counts as a refusal of its return, and an expression body is a return
+    // with nothing above it. The statement directly before the return in its block must log a refusal. A refusal built
+    // by a helper method that the method returns the call of is not seen: the scan reads the method's own returns.
+    private static RefusalScan ScanRefusalReturns(IReadOnlyList<string> sources, string method, string resultType)
+    {
+        var declarations = new List<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>();
+        foreach (var source in sources)
+        {
+            var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source,
+                new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(Microsoft.CodeAnalysis.CSharp.LanguageVersion.Latest));
+            var errors = tree.GetDiagnostics()
+                .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)
+                .ToList();
+            Assert.True(errors.Count == 0,
+                "a scanned source does not parse cleanly, so its scan cannot be trusted: " + string.Join("; ", errors.Take(5)));
+
+            declarations.AddRange(tree.GetRoot().DescendantNodes()
+                .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
+                .Where(m => m.Identifier.Text == method && NamesTheResult(m.ReturnType, resultType)));
+        }
+
+        Assert.True(declarations.Count > 0, $"{method} returning {resultType} not found - this guard is stale.");
 
         var refusals = 0;
         var unlogged = new List<string>();
-        foreach (var ret in declaration!.Body!.DescendantNodes(n => n is not Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax
-                     and not Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax)
-                 .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax>())
+        foreach (var node in declarations.SelectMany(d =>
+                     d.DescendantNodes(n => n is not Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax)))
         {
-            if (ret.Expression is null || !IsRefusal(ret.Expression, resultType))
-                continue;
-
-            refusals++;
-            if (!LoggedDirectlyAbove(ret))
+            Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax? value;
+            bool logged;
+            switch (node)
             {
-                var line = ret.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
-                unlogged.Add($"line {line} of the method's file: {string.Join(" ", ret.ToString().Split(new[] { '\r', '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries))}");
+                case Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax ret when ret.Expression is not null && ReturnsTheResult(ret, resultType):
+                    value = ret.Expression;
+                    logged = LoggedDirectlyAbove(ret);
+                    break;
+                case Microsoft.CodeAnalysis.CSharp.Syntax.ArrowExpressionClauseSyntax arrow
+                    when arrow.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax or Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax
+                         && ReturnsTheResult(arrow, resultType):
+                    value = arrow.Expression;
+                    logged = false;
+                    break;
+                default:
+                    continue;
+            }
+
+            foreach (var leaf in RefusalLeaves(value, resultType))
+            {
+                refusals++;
+                if (!logged)
+                {
+                    var line = leaf.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                    unlogged.Add($"line {line} of its file: {string.Join(" ", leaf.ToString().Split(new[] { '\r', '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries))}");
+                }
             }
         }
 
-        return new RefusalScan(refusals, unlogged);
+        var logCalls = declarations
+            .SelectMany(d => d.DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>())
+            .Select(CalledName)
+            .Where(name => name is "LogRefusal" or "LogClosedWithNothingWritten")
+            .GroupBy(name => name!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+
+        return new RefusalScan(refusals, unlogged, logCalls);
     }
 
-    private static bool IsRefusal(Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax expression, string resultType)
+    private static string? CalledName(Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call) =>
+        call.Expression switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
+            Microsoft.CodeAnalysis.CSharp.Syntax.SimpleNameSyntax simple => simple.Identifier.Text,
+            _ => null,
+        };
+
+    private static bool NamesTheResult(Microsoft.CodeAnalysis.CSharp.Syntax.TypeSyntax type, string resultType) =>
+        type.DescendantNodesAndSelf().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax>()
+            .Any(n => n.Identifier.Text == resultType);
+
+    // Whether the innermost method or local function the node returns from returns the result type: a lambda's return
+    // never reaches here, and a local function of another type is not the method's.
+    private static bool ReturnsTheResult(Microsoft.CodeAnalysis.SyntaxNode node, string resultType) =>
+        node.Ancestors().FirstOrDefault(a => a is Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax
+                or Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax) switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax local => NamesTheResult(local.ReturnType, resultType),
+            Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax => true,
+            _ => false,
+        };
+
+    // The refusals a returned value can be: each result built with false first, through the shapes that pass a value on.
+    private static IEnumerable<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> RefusalLeaves(
+        Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax expression, string resultType)
     {
         switch (expression)
         {
             case Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax awaited:
-                return IsRefusal(awaited.Expression, resultType);
+                return RefusalLeaves(awaited.Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax inner:
-                return IsRefusal(inner.Expression, resultType);
+                return RefusalLeaves(inner.Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.CastExpressionSyntax cast:
-                return IsRefusal(cast.Expression, resultType);
+                return RefusalLeaves(cast.Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.PostfixUnaryExpressionSyntax bang:
-                return IsRefusal(bang.Operand, resultType);
+                return RefusalLeaves(bang.Operand, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax either:
-                return IsRefusal(either.WhenTrue, resultType) || IsRefusal(either.WhenFalse, resultType);
+                return RefusalLeaves(either.WhenTrue, resultType).Concat(RefusalLeaves(either.WhenFalse, resultType));
+            case Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switched:
+                return switched.Arms.SelectMany(arm => RefusalLeaves(arm.Expression, resultType));
             case Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call
                 when call.Expression.ToString().Split('.')[^1].StartsWith("FromResult", StringComparison.Ordinal)
                     && call.ArgumentList.Arguments.Count == 1:
-                return IsRefusal(call.ArgumentList.Arguments[0].Expression, resultType);
+                return RefusalLeaves(call.ArgumentList.Arguments[0].Expression, resultType);
             case Microsoft.CodeAnalysis.CSharp.Syntax.ObjectCreationExpressionSyntax created
-                when created.Type.ToString().Split('.')[^1] == resultType:
-                return FirstArgumentIsFalse(created.ArgumentList);
-            case Microsoft.CodeAnalysis.CSharp.Syntax.ImplicitObjectCreationExpressionSyntax implicitly:
-                return FirstArgumentIsFalse(implicitly.ArgumentList);
+                when created.Type.ToString().Split('.')[^1] == resultType && FirstArgumentIsFalse(created.ArgumentList):
+                return [created];
+            case Microsoft.CodeAnalysis.CSharp.Syntax.ImplicitObjectCreationExpressionSyntax implicitly
+                when FirstArgumentIsFalse(implicitly.ArgumentList):
+                return [implicitly];
             default:
-                return false;
+                return [];
         }
     }
 
@@ -227,17 +550,33 @@ public class RefusalAuditTests
 
     private static bool LoggedDirectlyAbove(Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax ret)
     {
-        if (ret.Parent is not Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax block)
+        // A block's statements, or a switch section's: both are statement lists.
+        var statements = ret.Parent switch
+        {
+            Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax block => block.Statements,
+            Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax section => section.Statements,
+            _ => default(Microsoft.CodeAnalysis.SyntaxList<Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax>?),
+        };
+        if (statements is not { } list)
             return false;
 
-        var index = block.Statements.IndexOf(ret);
-        if (index <= 0)
+        var index = list.IndexOf(ret);
+        return index > 0 && IsRefusalLog(list[index - 1]);
+    }
+
+    // The statement IS the log call, awaited or not, so it runs whenever the return after it does: a log nested in a
+    // condition, a block or a lambda inside that statement does not count. An Emergency Disable run whose first
+    // write's ask refused is on record already: its own closing row closes it.
+    private static bool IsRefusalLog(Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax statement)
+    {
+        if (statement is not Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax { Expression: var expression })
             return false;
 
-        // An Emergency Disable run whose first write's ask refused is on record already: its own closing row closes it.
-        return block.Statements[index - 1].DescendantNodesAndSelf()
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>()
-            .Any(c => c.Expression.ToString().Split('.')[^1] is "LogRefusal" or "LogClosedWithNothingWritten");
+        if (expression is Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax awaited)
+            expression = awaited.Expression;
+
+        return expression is Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax call
+            && CalledName(call) is "LogRefusal" or "LogClosedWithNothingWritten";
     }
 
     [Theory]

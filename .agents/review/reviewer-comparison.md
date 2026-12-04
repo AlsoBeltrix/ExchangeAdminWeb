@@ -2971,3 +2971,38 @@ Repairs by the same agent on `fix/queue-dd-repairs`; verified by gates and guard
 (UNREVIEWED).
 
 OUTCOME of PACKAGE EE's repairs (2026-12-03): the same agent; Out of Office's NOT CONFIRMED mail (`36ca3d91`), Named Locations' id read (`87a3b07d`) and name box (`f0a38637`), Comms-10k's sync sentence (`62805ee7`) and download errors (`5eaf0975`, `d5a2f588`), the lost answer that stays not known (`4be3f433`, reworked `1a4df589` + `c0d8801d`), the shared time-zone reader's warnings (`592ad2a7`). The repair that made the shared Exchange base's failure log best-effort failed five Migration create tests at the gate (they reach their case through that line); the agent stopped; the supervisor had that one change taken back out (`6c4e93ee`) and the finding recorded as left. One commit (`1a4df589`) went in with a guard-proof mutation and was corrected by the next. Agent-run gates on `012a6421` (master merged in; no code moved after): build 17 warnings, xUnit 13850 (13836 + 14), format, diff-check, ASCII clean. Merged `7045efee`, app 2.37.83. No further pass: UNREVIEWED.
+
+PACKAGE HH (2026-12-03), merged `d828177d`, range `6398470c..d828177d` (cross-family: codex-commercial,
+gpt-6.2-astra, xhigh; general pass `qhh` and narrow write pass `qhh-writes`; both verbatim in
+`.agents/review/queue-hh-codex-2026-12-03.md`). One Opus agent. Both passes NOT CLEAN; both found the pin
+itself sound (the re-read, the schema read, the one write and the read-back carry the located controller).
+Supervisor's triage against the code:
+- An undo from the Event Log can be recorded as done without a write (both, HIGH): the undo checks the value
+  it expects on an unpinned look-up, the save then finds "nothing to change" on the located controller and
+  answers success. CONFIRMED; older than the range. REPAIR: the undo hands the values it expects to the save,
+  and they are checked on the pinned re-read.
+- The protection check runs before the controller is located and reads through the domain name, so its answer
+  can come from another controller than the write goes to (general, HIGH): CONFIRMED and older; it is the
+  app's own rule (every check of one change on the one located controller). REPAIR if the protection check can
+  be made on the located controller the way a finished group module does it; otherwise the agent stops on it.
+- The pre-write re-read accepts a row that came with an error, so a missing value reads as empty and a
+  requested clear can be dropped (both, HIGH): CONFIRMED; older. REPAIR.
+- A write whose reply is lost is filed Failed with no read-back (write 3): CONFIRMED; older; against the app's
+  rule. REPAIR: read back on the same controller; not confirmed when that cannot be read.
+- A readable RootDSE that names another host than the one located is ignored (both, MEDIUM): CONFIRMED.
+  REPAIR: a positive mismatch refuses before the write.
+- The undo's own audit row drops the refusal's fields, and its sentence says the account "was not read again"
+  after the undo did read it (both, MEDIUM): CONFIRMED. REPAIR.
+- A log call between the read-only verdict and its return can throw into a catch that then lets the save go on
+  (general, MEDIUM): CONFIRMED. REPAIR.
+- The new throw in the section-access directory carries only the error's text, so the session re-check takes a
+  timeout reported on the error stream for an answer and does not try a second controller (general, MEDIUM):
+  CONFIRMED and introduced by the range - repeated failures could end an operator's session. REPAIR: the cause
+  travels with the exception so the existing retry rule sees it.
+- README promises a warning some failed reads never log (general, LOW): REPAIR.
+- The base version (general, LOW): bumped by the supervisor after the merge (`e5f90044`, 2.37.84); the range
+  the reviewer saw ended before it.
+Repairs by the same agent on `fix/queue-hh-dhcp-writable` (with its DHCP follow-up); verified by gates and
+guard proofs; no further pass (UNREVIEWED).
+
+OUTCOME of PACKAGE FF's repairs (2026-12-03): a fresh agent, nine commits, test code only (`e5120071` the log must be the statement before the return, two named exceptions each with its own test; `d5f1934e` every declaration, local function and switch arm, and a parse failure fails the test; `916a1b86` the older counts from the parsed inventory; `c92deaf5`, `af765f19`, `170e586f` the three gate tests; `8ccf73e4` one ticket-box finder; `9af1516d` every singleton registration form; `0bfe4282` every Progress.Begin). No stricter scan found a product defect. The supervisor checked the branch holds no product change, merged master in and gated `36ad918b`: build 17 warnings, xUnit 13866 (13856 + 10), format, diff-check, ASCII clean. Merged `fed70def`. No further pass: UNREVIEWED.

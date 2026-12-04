@@ -107,17 +107,26 @@ public sealed class SelfServiceGroupMemberLoadTests : IDisposable
         var page = PageBrowsing();
 
         var opening = Select(page, first);
-        await _vault.FirstArrived.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
-        Assert.False(opening.IsCompleted, "the first group's load finished before the second click could land beside it");
+        try
+        {
+            await _vault.FirstArrived.Task.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            Assert.False(opening.IsCompleted, "the first group's load finished before the second click could land beside it");
 
-        // The second click, landing in the round trip before the disabled attribute reaches the
-        // browser: refused at once, rather than queued behind the first group's read.
-        var reopening = Select(page, second);
-        Assert.Same(first, Field<ManageableGroup>(page, "selected"));
-        Assert.True(reopening.IsCompleted, "the second Manage click was not refused while the first group loaded");
-
-        _vault.Release.SetResult();
-        await opening.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            // The second click, landing in the round trip before the disabled attribute reaches the
+            // browser: refused at once, rather than queued behind the first group's read - and refused,
+            // not faulted: a handler that threw is a failed event, not a refusal.
+            var reopening = Select(page, second);
+            Assert.Same(first, Field<ManageableGroup>(page, "selected"));
+            Assert.True(reopening.IsCompletedSuccessfully,
+                $"the second Manage click was not refused while the first group loaded (status {reopening.Status})");
+            await reopening;
+        }
+        finally
+        {
+            // Released and drained whatever was asserted above, so a failure leaves no load suspended behind it.
+            _vault.Release.TrySetResult();
+            await opening.WaitAsync(Patience, TestContext.Current.CancellationToken);
+        }
 
         // The control: a load whose group is still shown does publish, into its own view.
         Assert.Same(first, Field<ManageableGroup>(page, "selected"));
