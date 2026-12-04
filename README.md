@@ -2384,7 +2384,8 @@ View and unblock Exchange Online accounts blocked from sending mail for outbound
   record of an unblock that was sent names the grant that held at the last check. A
   servicer group that cannot be read, at the first check or a later one, is a check that
   could not be made ("Authorization could not be re-checked"), never a protected sender's refusal
-- Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`)
+- Results can be downloaded as CSV (`SenderAddress,Reason,Blocked`); the download is audited
+  (`ExportCsv`) when the file is sent (see [Export audit lines](#export-audit-lines))
 - **Requires:** Exchange Online connection (no module-specific Delinea secret)
 - Section access key: `BlockedSenders` (granular: `BlockedSendersUnblock`)
 

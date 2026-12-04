@@ -61,6 +61,10 @@
             </div>
         </div>
         <div class="card-body p-0">
+            @if (exportNotConfirmed)
+            {
+                <div class="alert alert-warning m-3 mb-0">@FileHandOver.NotConfirmed</div>
+            }
             @if (loadError is not null)
             {
                 <div class="alert alert-danger m-3 mb-0">@loadError</div>
@@ -144,6 +148,7 @@
 
     private List<BlockedSenderInfo> blockedSenders = new();
     private string? loadError;
+    private bool exportNotConfirmed;
     private PermissionResult? result;
 
     private string? confirmAddress;
@@ -267,34 +272,34 @@
             ActivitySize.Unknown);
 
         // Load-bearing. The projection, the CSV write and both encodes are synchronous end to end
-        // and the only await was the interop transfer AFTER all of them, so without a flush point
-        // here the first paint would not arrive until the expensive part was over - the vacuous
-        // open-and-close ExchangeOnlineConfig.SaveExoConfig recorded.
+        // and the only other await is the transfer after all of them, so without a flush point
+        // here the first paint would not arrive until the expensive part was over.
+        exportNotConfirmed = false;
         await Task.Yield();
 
         var csv = BuildCsv(rows);
         var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
         var base64 = Convert.ToBase64String(bytes);
         var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        await JS.InvokeVoidAsync("downloadFile", $"BlockedSenders_{timestamp}.csv", "text/csv", base64);
-
-        try
+        // The audit line is written once the file is sent, so it records the hand-over, not the
+        // browser's answer; its own catch swallows and logs an audit failure.
+        var answered = await FileHandOver.SendAsync(JS, $"BlockedSenders_{timestamp}.csv", "text/csv", base64, () =>
         {
-            Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv", "BlockedSenders",
-                $"{rows.Count} rows", true);
-        }
-        catch (Exception auditEx)
-        {
-            Logger.LogError(auditEx, "Audit failed for Blocked Senders CSV export");
-        }
+            try
+            {
+                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv", "BlockedSenders",
+                    $"{rows.Count} rows", true);
+            }
+            catch (Exception auditEx)
+            {
+                Logger.LogError(auditEx, "Audit failed for Blocked Senders CSV export");
+            }
+        });
 
-        // Completed BELOW the transfer, which is the settled order on both worked examples: the
-        // base64 push over the SignalR circuit is the last thing the operator waits on. The audit
-        // above sits INSIDE the window because its own catch swallows and logs, so it cannot fail
-        // an export the operator already has. The transfer MECHANISM is untouched -
-        // docs/DownloadMemoryRetention-Plan.md proposes replacing it and is a DRAFT. The read is
-        // a local captured before the first await.
-        activity.Complete(true, $"{rows.Count:N0} blocked sender(s) exported.");
+        // Completed BELOW the transfer: the base64 push over the SignalR circuit is the last thing
+        // the operator waits on. The read is a local captured before the first await.
+        exportNotConfirmed = !answered;
+        activity.Complete(true, answered ? $"{rows.Count:N0} blocked sender(s) exported." : FileHandOver.NotConfirmed);
     }
 
     private void BeginUnblock(BlockedSenderInfo sender)
