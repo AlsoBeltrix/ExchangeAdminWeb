@@ -51,6 +51,10 @@
     {
         <div class="alert alert-danger">@error</div>
     }
+    @if (exportNotConfirmed)
+    {
+        <div class="alert alert-warning">@FileHandOver.NotConfirmed</div>
+    }
 
     @if (items.Count == 0)
     {
@@ -116,6 +120,7 @@
     private bool listRead;
     private string ticketNumber = "";
     private string? error;
+    private bool exportNotConfirmed;
     private bool busy;
     private string? busyJobId;
     private string currentUser = "";
@@ -205,6 +210,7 @@
     private async Task Refresh()
     {
         error = null;
+        exportNotConfirmed = false;
         var seen = refusals;
         if (!(await MaySearchAsync(ListAuditAction, "export list", ticketNumber)).Allowed)
             return;
@@ -223,6 +229,7 @@
         // while busy, but the browser's copy of that is one round trip stale.
         if (busy) return;
         error = null;
+        exportNotConfirmed = false;
         busy = true;
         busyJobId = jobId;
         var ticket = ticketNumber;
@@ -250,6 +257,8 @@
             // A later click's check refused while this download was out: the export is not handed over and the list
             // is not put back. It is recorded as a download that did not succeed, with why.
             var handedOver = false;
+            var answered = true;
+            var recorded = false;
             string? notDone;
             if (refusals != seen)
             {
@@ -259,8 +268,18 @@
             {
                 handedOver = true;
                 notDone = null;
-                await JS.InvokeVoidAsync("downloadFile", result.FileName, "text/csv",
-                    Convert.ToBase64String(result.Bytes!));
+                // The line is written once the file is sent, so it records the hand-over, not the browser's answer.
+                // An audit failure must never fail the download (Constitution).
+                answered = await FileHandOver.SendAsync(JS, result.FileName!, "text/csv",
+                    Convert.ToBase64String(result.Bytes!), () =>
+                    {
+                        recorded = true;
+                        try
+                        {
+                            Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}", true, null, ticket);
+                        }
+                        catch { }
+                    });
             }
             else
             {
@@ -278,16 +297,20 @@
             //
             // Reads locals assigned above and never reassigned, so there is no field for another
             // handler to null while this one is suspended at the interop await.
-            activity.Complete(handedOver, notDone);
+            exportNotConfirmed = !answered;
+            activity.Complete(handedOver, answered ? notDone : FileHandOver.NotConfirmed);
 
-            // Audit every attempt, hit and miss. The ticket is recorded, never validated. An audit
-            // failure must never fail the download (Constitution).
-            try
+            // Audit every attempt, hit and miss; a file sent was recorded as it was sent. The ticket is recorded,
+            // never validated. An audit failure must never fail the download (Constitution).
+            if (!recorded)
             {
-                Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}",
-                    handedOver, notDone, ticket);
+                try
+                {
+                    Audit.LogLookupAction(actor, actorAddress, AuditAction, $"job {jobId}",
+                        handedOver, notDone, ticket);
+                }
+                catch { }
             }
-            catch { }
         }
         catch (Exception ex)
         {

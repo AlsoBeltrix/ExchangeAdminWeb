@@ -170,7 +170,8 @@ public sealed class DefenderFilterAuditTests
             // A refused load cannot replace the selected export's inventory or applied question.
             await fixture.Invoke("LoadAsync");
             Assert.Equal(90, Devices(fixture.Page).Count);
-            Assert.Equal(3, fixture.Audits().Length);
+            // The export's line is written once the file is sent, before the browser has answered.
+            Assert.Equal(4, fixture.Audits().Length);
             fixture.Form("Site", "edited after load");
             fixture.Form("SeenBy", "edited after load");
         }

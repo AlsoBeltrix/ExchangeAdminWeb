@@ -178,9 +178,17 @@
         {
             <div class="alert alert-danger py-2">Could not download the member list: @memberExportError</div>
         }
+        @if (memberExportNotConfirmed)
+        {
+            <div class="alert alert-warning py-2">@FileHandOver.NotConfirmed</div>
+        }
         @if (rejectionsExportError != null)
         {
             <div class="alert alert-danger py-2">Could not download the errors CSV: @rejectionsExportError</div>
+        }
+        @if (rejectionsExportNotConfirmed)
+        {
+            <div class="alert alert-warning py-2">@FileHandOver.NotConfirmed</div>
         }
         @ReplaceResult
     }
@@ -205,6 +213,10 @@
                     @if (memberExportError != null)
                     {
                         <div class="alert alert-danger py-2">Could not download the member list: @memberExportError</div>
+                    }
+                    @if (memberExportNotConfirmed)
+                    {
+                        <div class="alert alert-warning py-2">@FileHandOver.NotConfirmed</div>
                     }
                     @if (preview != null)
                     {
@@ -263,6 +275,10 @@
                     @if (rejectionsExportError != null)
                     {
                         <div class="alert alert-danger py-2 mt-2">Could not download the errors CSV: @rejectionsExportError</div>
+                    }
+                    @if (rejectionsExportNotConfirmed)
+                    {
+                        <div class="alert alert-warning py-2 mt-2">@FileHandOver.NotConfirmed</div>
                     }
                     @if (AllRejections.Count > 0 && (resolveResult == null || !resolveResult.Success))
                     {
@@ -351,6 +367,8 @@
     // Why the last download failed, each shown beside its own button so a replace's result banner stays as it is.
     private string? memberExportError;
     private string? rejectionsExportError;
+    private bool memberExportNotConfirmed;
+    private bool rejectionsExportNotConfirmed;
     private List<string> parsedEmails = new();
     // Query addresses stay trimmed; rejected rows retain the first occurrence's original text.
     private Dictionary<string, string> originalEmailRows = new(StringComparer.OrdinalIgnoreCase);
@@ -458,11 +476,9 @@
     /// them in memory, and the whole file is base64-encoded and pushed to the browser over the
     /// SignalR circuit.
     ///
-    /// Completed BELOW the transfer rather than after the read, which is
-    /// MessageTraceReports.Download's settled order - the transfer is the last thing the
-    /// operator waits on. SafeAudit logs a local audit failure separately after delivery. The transfer MECHANISM is
-    /// deliberately untouched: docs/DownloadMemoryRetention-Plan.md proposes replacing it with
-    /// streaming and is a DRAFT, not approved.
+    /// Completed BELOW the transfer rather than after the read - the transfer is the last thing
+    /// the operator waits on. The audit line is written when the file is sent, and SafeAudit logs
+    /// a local audit failure separately.
     /// </remarks>
     private async Task DownloadFull()
     {
@@ -473,6 +489,7 @@
 
         isLoading = true;
         memberExportError = null;
+        memberExportNotConfirmed = false;
         await Task.Yield();
         try
         {
@@ -481,11 +498,13 @@
                 full.Members.Select(member => new[] { member.Email, member.SamAccountName, member.DisplayName }));
             var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
             var base64 = Convert.ToBase64String(bytes);
-            await JS.InvokeVoidAsync("downloadFile", $"comms10k_members_{DateTime.Now:yyyyMMdd}.csv", "text/csv", base64);
-            SafeAudit(() => Audit.LogLookupAction(currentUser, clientIpAddress, "Comms10k_Export", full.GroupName, true));
+            // The line is written once the file is sent, so it records the hand-over, not the browser's answer.
+            var answered = await FileHandOver.SendAsync(JS, $"comms10k_members_{DateTime.Now:yyyyMMdd}.csv", "text/csv", base64,
+                () => SafeAudit(() => Audit.LogLookupAction(currentUser, clientIpAddress, "Comms10k_Export", full.GroupName, true)));
 
             // Reads full, a local, so nothing another handler owns is read after an await.
-            activity.Complete(true, $"{full.Members.Count:N0} member(s) exported.");
+            memberExportNotConfirmed = !answered;
+            activity.Complete(true, answered ? $"{full.Members.Count:N0} member(s) exported." : FileHandOver.NotConfirmed);
         }
         catch (Exception ex) { memberExportError = ex.Message; }
         finally { isLoading = false; }
@@ -569,6 +588,7 @@
 
         isLoading = true;
         rejectionsExportError = null;
+        rejectionsExportNotConfirmed = false;
         await Task.Yield();
         try
         {
@@ -576,15 +596,17 @@
                 rejections.Select(rejection => new[] { rejection.Address, rejection.Reason }));
             var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
             var base64 = Convert.ToBase64String(bytes);
-            await JS.InvokeVoidAsync(
-                "downloadFile",
+            // The line is written once the file is sent, so it records the hand-over, not the browser's answer.
+            var answered = await FileHandOver.SendAsync(
+                JS,
                 $"comms10k_rejected_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
                 "text/csv",
-                base64);
-            SafeAudit(() => Audit.LogLookupAction(
-                currentUser, clientIpAddress, "Comms10k_ExportRejected", $"{rejections.Count} address(es)", true));
+                base64,
+                () => SafeAudit(() => Audit.LogLookupAction(
+                    currentUser, clientIpAddress, "Comms10k_ExportRejected", $"{rejections.Count} address(es)", true)));
 
-            activity.Complete(true, $"{rejections.Count:N0} rejected address(es) exported.");
+            rejectionsExportNotConfirmed = !answered;
+            activity.Complete(true, answered ? $"{rejections.Count:N0} rejected address(es) exported." : FileHandOver.NotConfirmed);
         }
         catch (Exception ex)
         {
@@ -642,6 +664,7 @@
         duplicateRows = new();
         resolveResult = null;
         rejectionsExportError = null;
+        rejectionsExportNotConfirmed = false;
         confirmation = null;
         confirmPending = false;
         result = null;
@@ -800,6 +823,7 @@
                 return;
             resolveResult = resolved;
             rejectionsExportError = null;
+            rejectionsExportNotConfirmed = false;
             if (!parseRejected && resolved.Success && resolved.ResolvedMembers.Count > 0 && AllRejections.Count == 0)
                 confirmation = new Comms10kConfirmation(emails, sourceFileName, trimmedTicket, resolved.ResolvedMembers);
             resolving.Report(resolveResult.ResolvedDns.Count);
@@ -963,6 +987,8 @@
         previewError = null;
         memberExportError = null;
         rejectionsExportError = null;
+        memberExportNotConfirmed = false;
+        rejectionsExportNotConfirmed = false;
     }
 
     internal const string SubmissionOutcomeUnknown =

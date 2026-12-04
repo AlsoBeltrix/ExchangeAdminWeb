@@ -60,7 +60,7 @@ public class NamedLocationsCsvTests
         var body = end > start ? text[start..end] : text[start..];
 
         Assert.Contains("BuildCsv", body);
-        Assert.Contains("downloadFile", body);
+        Assert.Contains("FileHandOver.SendAsync", body);
         Assert.Contains("if (locations.Count == 0)", body);
         Assert.Contains("\"ExportCsv\"", body);
         Assert.Contains("LogModuleAction", body);

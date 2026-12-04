@@ -42,6 +42,10 @@
             <button type="button" class="btn-close" @onclick="() => operationResult = null" disabled="@isOperating"></button>
         </div>
     }
+    @if (exportNotConfirmed)
+    {
+        <div class="alert alert-warning">@FileHandOver.NotConfirmed</div>
+    }
 
     @* One read of the configuration decides configured, Secret ID not set, or unreadable. An if/else, never a return,
        so the container always closes. *@
@@ -236,6 +240,7 @@
     private bool isLoading;
     private bool isOperating;
     private bool isDownloadingCsv;
+    private bool exportNotConfirmed;
     private string? loadError;
 
     private List<NamedLocation> locations = new();
@@ -679,6 +684,7 @@
         // refresh landing while the JS interop is in flight would otherwise put a different row
         // count in the audit row than the file the operator actually received.
         var rows = locations;
+        exportNotConfirmed = false;
 
         // The Begin sits above the yield already on this page, so the greyed controls and the
         // status bar reach the operator in ONE frame. ActivitySize.Unknown rather than
@@ -700,27 +706,28 @@
             var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
             var base64 = Convert.ToBase64String(bytes);
             var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            await JS.InvokeVoidAsync("downloadFile", $"NamedLocations_{timestamp}.csv", "text/csv", base64);
-
-            try
+            // The audit line is written once the file is sent, so it records the hand-over, not the
+            // browser's answer; its own catch swallows and logs an audit failure.
+            var answered = await FileHandOver.SendAsync(JS, $"NamedLocations_{timestamp}.csv", "text/csv", base64, () =>
             {
-                Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv", "NamedLocations",
-                    $"{rows.Count} rows", true);
-            }
-            catch (Exception auditEx)
-            {
-                Logger.LogError(auditEx, "Audit failed for Named Locations CSV export");
-            }
+                try
+                {
+                    Audit.LogModuleAction(currentUser, clientIpAddress, "ExportCsv", "NamedLocations",
+                        $"{rows.Count} rows", true);
+                }
+                catch (Exception auditEx)
+                {
+                    Logger.LogError(auditEx, "Audit failed for Named Locations CSV export");
+                }
+            });
 
-            // Completed BELOW the transfer, the settled order on both worked examples: the base64
-            // push over the SignalR circuit is the last thing the operator waits on. The audit
-            // above is inside the window because its own catch swallows and logs. At the bottom
-            // of the TRY rather than in the finally, deliberately: the finally lowers the flag on
-            // every exit, but only the straight-line path is a finished export and a throw falls
-            // to the dispose fallback, which is what that fallback is for. The transfer MECHANISM
-            // is untouched - docs/DownloadMemoryRetention-Plan.md is a DRAFT. The read is `rows`,
-            // the local the page already captured before its first await.
-            activity.Complete(true, $"{rows.Count:N0} location(s) exported.");
+            // Completed BELOW the transfer: the base64 push over the SignalR circuit is the last
+            // thing the operator waits on. At the bottom of the TRY rather than in the finally,
+            // deliberately: the finally lowers the flag on every exit, but only the straight-line
+            // path is a finished export and a throw falls to the dispose fallback. The read is
+            // `rows`, the local the page already captured before its first await.
+            exportNotConfirmed = !answered;
+            activity.Complete(true, answered ? $"{rows.Count:N0} location(s) exported." : FileHandOver.NotConfirmed);
         }
         finally
         {
