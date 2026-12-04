@@ -1247,6 +1247,16 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **SLICE 3b's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted; the server half found
+  sound** (`.agents/review/session-check-slice3b-samefamily-2026-12-04.md`; triage in
+  `reviewer-comparison.md`). REPAIRS with the slice's agent, `fix/session-check-3b-repairs` (worktree
+  `sc3b2`, `brief-sc3b-repairs.md`): `inert` sits on `.app-shell`, which holds the page's only scroll
+  container, so the blocked page could not be scrolled - the block moves onto the content so a finished
+  run's results can still be read; a listener that never fires (`blazor:enhancedload` on `document`); a test
+  over the rendered root document that holds the browser function's steps (text, not behaviour - the
+  behaviour is dev check 141); one freshness assertion that could not fail; README's sentence made true of a
+  blocked tab the framework resumes on a new connection after a long disconnect. No further pass
+  (UNREVIEWED).
 - **PACKAGE LL's REVIEW REPAIRS MERGED `2c9d7391` (2026-12-04; Conference Rooms 2.22.19; no shared code, no base
   bump; UNREVIEWED - gates and guard proofs only).** The two mail tip settings are optional (`Required` drives
   only the asterisk and the "required fields" banner - no apply, preflight or refusal reads it); README says a

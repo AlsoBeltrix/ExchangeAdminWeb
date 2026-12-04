@@ -3193,3 +3193,27 @@ optional; `00e9e889` README; `fec1e5d1` the ADGT site's test; Conference Rooms 2
 the agent's list showed no reader treats "adgt" as the site and the tag builder disagrees with the rest, so
 the brief's condition for a small repair was not met - recorded as an open finding. Agent-run gates on the
 merged tip (14020 xUnit), merged `2c9d7391`. No further pass (UNREVIEWED).
+
+## Session check slice 3b (reload required), merge aebfbd8c - same-family (one Fable agent; the author Opus), one general pass with the fail-open lens, 2026-12-04
+
+Verbatim: `.agents/review/session-check-slice3b-samefamily-2026-12-04.md`. The Codex harness could not run. No
+CRITICAL, HIGH or MEDIUM. Found sound: no path on which a marked tab hands a message to page code or starts a
+check; no message that now passes unchecked; no tab marked by anything but its own failed activity check; the
+script call cannot throw into or block the gate or the reconnect hook and its unanswered task is observed; the
+test seams are null in production; nothing left expects the notice to come down; framework claims checked
+against the public source.
+
+Supervisor's triage:
+- LOW 1 (a marked tab disconnected longer than the framework keeps its circuit resumes on a new, unmarked
+  circuit with no page load; the browser stays blocked, but README's "nothing it sends afterwards is run or
+  checked again" is untrue of it): ADMITTED - the plan's section 15 already states the limit. REPAIR README.
+- LOW 2 (`inert` is on `.app-shell`, which contains the only scroll container on the desktop layout, so the
+  blocked page cannot be scrolled; the stylesheet's comment says it can; from the HTML standard, not seen in
+  a browser): ADMITTED, and it matters - the notice tells the operator to check what a run changed and the
+  reload loses what the screen shows. REPAIR: the block goes on the content, not the scroll container.
+- LOW 3 (no test executes the browser function - removing a step fails nothing; one freshness assertion
+  passes without its term): ADMITTED. REPAIR as far as the project can without a browser runner: a test over
+  the rendered root document that holds each step's text, said to be text; the assertion made to bite.
+- LOW 4 (`document.addEventListener('blazor:enhancedload', ...)` never fires; the observer covers it): ADMITTED.
+  REPAIR - the documented registration or removal.
+Repairs by the slice's agent on `fix/session-check-3b-repairs`; no further pass (UNREVIEWED).
