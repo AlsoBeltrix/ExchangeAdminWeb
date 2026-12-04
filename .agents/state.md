@@ -1273,6 +1273,16 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **SLICE 3c's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted; the helper and every
+  line's content found sound** (`.agents/review/session-check-slice3c-samefamily-2026-12-04.md`; triage in
+  `reviewer-comparison.md`). REPAIRS with the slice's agent, `fix/session-check-3c-repairs` (worktree
+  `sc3c2`, `brief-sc3c-repairs.md`): README's sentence that a call faulting as it is made records nothing is
+  untrue of the three exports that write a failure line; the detail download's filter between the operator's
+  own cancel and a time-out is held by no test any more; the tripwire can be walked around (the helper's
+  public constant, a file outside the pages folder); the "sent, not confirmed" sentence on four pages
+  outlives what it was about (on BitLocker Recovery it can sit above a later search's keys). No further pass
+  (UNREVIEWED). AFTER THEY MERGE: the supervisor's full gate on master itself, Pester included - then the
+  code is ready for the owner's dev deployment.
 - **SLICE 3b's REVIEW REPAIRS MERGED `32b9973e` (2026-12-04; app 2.37.92 at `f394b39a`; shared code only;
   UNREVIEWED - the supervisor's full gate on the tip with master merged in, and guard proofs; the same Opus
   agent, 400K tokens over both rounds).** The block is on the content, not on the scroll area: every element

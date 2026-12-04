@@ -3224,3 +3224,24 @@ of the script's steps and its style rule; `f8d16720` the freshness assertion bit
 four findings addressed; finding 1 by README's clause, not by a change of behaviour. The supervisor's full gate
 on the tip with master merged in (14065 xUnit), merged `32b9973e`, app 2.37.92. No further pass (UNREVIEWED);
 what the browser does is the owner's dev check.
+
+## Session check slice 3c (an export's audit line is written when the file is sent), merge 2250f6e4 - same-family (one Fable agent; the author Opus), one general pass, 2026-12-04
+
+Verbatim: `.agents/review/session-check-slice3c-samefamily-2026-12-04.md`. The Codex harness could not run. No
+CRITICAL, HIGH or MEDIUM. Found sound: the helper tells a fault at once from a sent call correctly; one
+callback per send; the operator's cancel cannot be swallowed; every line's action, target, counts, ticket,
+actor and extra match the base and come from locals taken before the first await; no line on any refused or
+not-built path; sent-then-failed cannot invert; busy flags, activities and the held file are released.
+
+Supervisor's triage:
+- F1 LOW (README says a call that faults as it is made records nothing; Defender, the detail download and
+  Downloadable Reports write their failure line for it): ADMITTED. REPAIR README.
+- F2 LOW (the replaced time-out test no longer holds the filter that tells the operator's own cancel from a
+  time-out in the detail download's catch): ADMITTED. REPAIR - the old case back as a second test.
+- F3 LOW (the tripwire is complete today but would miss a bypass through the helper's public constant, a file
+  outside the pages folder, or an audit in a helper method): ADMITTED. REPAIR what is cheap; the rest said in
+  the test's comment.
+- F4 LOW (the "sent, not confirmed" sentence is cleared only by the next export click on four pages; on
+  BitLocker Recovery it can sit above a later search's keys that were never exported): ADMITTED. REPAIR.
+- Not counted by the reviewer: Message Trace's audit callback is the only one not wrapped, as at the base.
+Repairs by the slice's agent on `fix/session-check-3c-repairs`; no further pass (UNREVIEWED).
