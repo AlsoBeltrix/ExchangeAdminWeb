@@ -1207,6 +1207,14 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted**
+  (`.agents/review/queue-ll-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). REPAIRS with the
+  package's agent, `fix/queue-ll-repairs` (worktree `qll2`, `brief-qll-repairs.md`): the two mail tip
+  settings are still marked required, so a blank one shows "required fields that are not yet configured" -
+  made optional; README says that a room holding a setting's earlier text is left in place when the setting
+  is blanked; a test that pins the ADGT site's own mail tip; the site typed in another case ("adgt") is
+  compared exactly - repaired only if every other reader of the site would treat it as that site, else handed
+  back. No further pass (UNREVIEWED).
 - **PACKAGE LL MERGED `3fe87386` (2026-12-04; Conference Rooms 2.22.18; no shared code, no base bump; one Opus
   agent, 167K tokens over both parts).** The Restricted and Executive mail tip settings are read with no
   fallback: an empty one - never saved or saved blank - takes the existing path of a setting stored empty,
