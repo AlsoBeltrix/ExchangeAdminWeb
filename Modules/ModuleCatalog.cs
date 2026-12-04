@@ -565,7 +565,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "2.22.18",
+            Version = "2.22.19",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -582,8 +582,8 @@ public sealed class ModuleCatalog
                 new("ConfCEOGroup", "CEO Room Group", "Group for CEO room booking (e.g. ceo-room@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ConfExceptionGroup", "Exception Room Group", "Group for exception room booking (e.g. exception-room@example.com)", FieldType: ConfigFieldType.RecipientGroup),
                 new("ADGTAdminsGroup", "ADGT Meeting Room Admins", "ADGT site-specific admins group (e.g. adgt-admins@example.com)", FieldType: ConfigFieldType.RecipientGroup),
-                new("RestrictedMailTip", "Restricted Room MailTip", "Mail tip given to Restricted rooms outside the ADGT site; leave it blank and those rooms get no mail tip."),
-                new("ExecMailTip", "Executive Room MailTip", "Mail tip given to Executive rooms; leave it blank and Executive rooms get no mail tip."),
+                new("RestrictedMailTip", "Restricted Room MailTip", "Mail tip given to Restricted rooms outside the ADGT site; leave it blank and those rooms get no mail tip.", Required: false),
+                new("ExecMailTip", "Executive Room MailTip", "Mail tip given to Executive rooms; leave it blank and Executive rooms get no mail tip.", Required: false),
                 new("RestrictedContactEmail", "Restricted Contact Email", "Contact email shown in restricted room responses (e.g. conf-admins@example.com)"),
                 new("ExecContactEmail", "Exec Contact Email", "Contact email shown in exec room responses (e.g. exec-admins@example.com)"),
                 new("ADGTContactEmail", "ADGT Contact Email", "Contact email for ADGT restricted rooms (e.g. adgt-admins@example.com)")
