@@ -3150,7 +3150,9 @@ an open tab once the answer that tab was confirmed on is older than the interval
   shown, and the reload can end it as leaving any page can; the browser's own "leave this page?"
   question is asked first only where the page had turned it on before the tab was blocked. A
   prompt or a download whose answer is lost simply does not finish (the page's call times out
-  after a minute); an upload still streaming ends the tab a minute later. To see what a run
+  after a minute), except that an audited export has already written its line and its page says the
+  file was sent and not confirmed (see [Export audit lines](#export-audit-lines)); an upload still
+  streaming ends the tab a minute later. To see what a run
   changed, read the module's own audit lines in the Event Log and the target itself. Until the
   timer is removed, two failed reads in a row of its own still end a session (above). A tab that
   is only being repainted (the status bar, a job list) is checked at most once per interval while
