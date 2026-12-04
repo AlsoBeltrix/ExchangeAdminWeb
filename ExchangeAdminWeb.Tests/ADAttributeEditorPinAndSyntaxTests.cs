@@ -265,6 +265,14 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
         var notice = Assert.Single(_h.Notices);
         Assert.False(notice.Success);
         Assert.True(notice.OutcomeUnknown);
+        // In the trace, the write's own step and the record's operation both complete Undetermined, neither Failed nor Success.
+        var trace = _h.TraceEvents();
+        var writeStep = Assert.Single(trace, e => Text(e, "stage") == "AttributeWriteCompleted");
+        foreach (var operationId in new[] { Text(writeStep, "operationId"), Text(record, "operationId") })
+        {
+            var completion = Assert.Single(trace, e => Text(e, "eventType") == "operation.complete" && Text(e, "operationId") == operationId);
+            Assert.Equal("Undetermined", Text(completion, "result"));
+        }
     }
 
     [Fact]

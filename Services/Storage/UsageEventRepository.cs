@@ -6,7 +6,8 @@ namespace ExchangeAdminWeb.Services.Storage;
 /// One anonymous usage row. There is deliberately no actor, IP, target or ticket field:
 /// the audit log (<see cref="ExchangeAdminWeb.Services.AuditService"/>) stays the record of
 /// who did what, and this store answers only "what gets used" (docs/UsageTelemetry-Plan.md).
-/// <paramref name="Session"/> is a throwaway per-circuit id, not an identity.
+/// <paramref name="Session"/> is a throwaway per-circuit id, not an identity. <paramref name="Success"/> is null on every
+/// row that is not an action, and on an action whose outcome could not be confirmed.
 /// </summary>
 public sealed record UsageEvent(
     DateTime TsUtc,
@@ -21,9 +22,10 @@ public sealed record UsageEvent(
 /// Per-module aggregate. <paramref name="Module"/> is the grouping key: a catalog module id
 /// where one is known, otherwise the raw audit category of an action that maps to no module
 /// (reported by name in the Usage view). Rows belonging to neither - the home and
-/// access-denied opens - are not aggregated here.
+/// access-denied opens - are not aggregated here. <paramref name="NotConfirmedActions"/> counts the actions whose outcome
+/// could not be confirmed, which are counted in <paramref name="Actions"/> and never in <paramref name="FailedActions"/>.
 /// </summary>
-public sealed record ModuleUsage(string Module, int Opens, int Actions, int FailedActions, int DistinctSessions);
+public sealed record ModuleUsage(string Module, int Opens, int Actions, int FailedActions, int DistinctSessions, int NotConfirmedActions = 0);
 
 /// <summary>Per-theme aggregate: how many sessions ended the range on that theme.</summary>
 public sealed record ThemeUsage(string ThemeId, int Sessions);
@@ -129,7 +131,8 @@ public sealed class UsageEventRepository
                    SUM(CASE WHEN kind = 'open'   THEN 1 ELSE 0 END)                       AS opens,
                    SUM(CASE WHEN kind = 'action' THEN 1 ELSE 0 END)                       AS actions,
                    SUM(CASE WHEN kind = 'action' AND success = 0 THEN 1 ELSE 0 END)       AS failed,
-                   COUNT(DISTINCT session)                                                AS sessions
+                   COUNT(DISTINCT session)                                                AS sessions,
+                   SUM(CASE WHEN kind = 'action' AND success IS NULL THEN 1 ELSE 0 END)   AS not_confirmed
             FROM usage_event
             WHERE ts >= $from AND ts < $to
               AND COALESCE(module, category) IS NOT NULL
@@ -148,7 +151,8 @@ public sealed class UsageEventRepository
                 reader.GetInt32(1),
                 reader.GetInt32(2),
                 reader.GetInt32(3),
-                reader.GetInt32(4)));
+                reader.GetInt32(4),
+                reader.GetInt32(5)));
         }
         return rows;
     }

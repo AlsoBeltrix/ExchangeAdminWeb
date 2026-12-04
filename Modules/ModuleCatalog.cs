@@ -379,7 +379,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Exchange,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.5.16",
+            Version = "1.5.17",
             DependsOn = "ExchangeOnline",
             MainPermission = new(
                 "Access",
@@ -619,7 +619,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.9.4",
+            Version = "1.9.5",
             MainPermission = new(
                 "Access",
                 "EmergencyDisable",
@@ -883,7 +883,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.IdentityAndAccess,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.1.23",
+            Version = "1.1.24",
             MainPermission = new(
                 "Access",
                 "LicensingUpdates",
@@ -905,7 +905,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.DirectoryAndGroups,
             EnabledByDefault = false,
             IsSystemModule = false,
-            Version = "1.7.30",
+            Version = "1.7.31",
             MainPermission = new(
                 "Access",
                 "ADAttributeEditor",
@@ -954,7 +954,7 @@ public sealed class ModuleCatalog
             Category = ModuleCategories.Administration,
             EnabledByDefault = true,
             IsSystemModule = false,
-            Version = "1.5.15",
+            Version = "1.5.16",
             MainPermission = new(
                 "Access",
                 "EventLog",
