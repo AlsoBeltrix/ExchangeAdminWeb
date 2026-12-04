@@ -5,6 +5,29 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-04 - Owner: help that disagrees with what a page does is corrected, not asked about
+
+Open decision 6 (Conference Rooms: the two mail tip settings' hover help says "blank uses the built-in
+default" while the page gives rooms of that type no mail tip when the setting is saved blank) was put to him
+as a choice between correcting the help and changing the behaviour. His answer, verbatim: "there is no
+built-in default mailtip that I know of. we're not changing how that process works, so what's the point of
+this question? the help has to match reality and reality has to match what the user expects."
+
+So, for item 6: nothing about what a room gets changes; the two hover helps are corrected to say what the page
+does (a blank setting means no mail tip).
+
+And as a STANDING RULE (the supervisor's reading of how to apply his words): when in-app help, README or a
+guide says something the code does not do, and no change of behaviour has been asked for, the text is
+corrected to match the code without putting a question to him. It goes to him only when the behaviour itself
+is what an administrator would not expect - then that is said as a defect with a recommendation, not as a
+choice about wording.
+
+A fact he may not have had, told to him in the reply: the service does carry its own texts for these two
+settings ("Only exec admins may book this room." and "This is a restricted room. Email <contact address> for
+assistance with booking this room."), used only for a setting that has never been saved at all
+(`Services/ConferenceRoomService.cs`, `RestrictedMailTip`, `ExecMailTip`). Whether that state can still occur
+once the settings page has been saved is being reported by the repair's agent; nothing is changed for it.
+
 ### 2026-12-04 - Owner: the forest-wide directory searches are withdrawn (go-item 20 of 2026-11-13)
 
 Open decision 5 was put to the owner whole, in one message: his go-item 20 made the directory searches behind

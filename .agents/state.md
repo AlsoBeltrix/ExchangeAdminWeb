@@ -597,8 +597,13 @@ Amendments from later entries, folded in:
   trial finds goes back to him (`.agents/decisions.md` 2026-12-04). The trial is in flight (section 8).
 - Item 5 is ANSWERED (2026-12-04): put to him whole; he answered "A" - the forest-wide searches are WITHDRAWN
   (go-item 20 is no longer owed); the four services search as they always have; no plan is written; his to
-  raise again (`.agents/decisions.md` 2026-12-04). THE NEXT TO PUT IS ITEM 6, the last - put to him 2026-12-04
-  in the message that confirmed item 5; not answered.
+  raise again (`.agents/decisions.md` 2026-12-04).
+- Item 6 is ANSWERED (2026-12-04), and he asked what the point of the question was: "we're not changing how
+  that process works ... the help has to match reality and reality has to match what the user expects." The
+  behaviour stays; the two hover helps are corrected (package LL, section 8). THE SUPERVISOR'S ERROR to have
+  asked: a help text that disagrees with the code is corrected, not put to him (`.agents/decisions.md`
+  2026-12-04; `## Carried forward`, standing owner instructions). ALL SIX ARE ANSWERED. Item 7 (below) is new
+  and waits for the plan amendment's review.
 - Item 3: the repairs listed under its choice (A) were started without waiting, as package Z, because they are
   defects whatever he decides (entry (eh)); package Z and its review repairs merged (`ceba0a29`, then
   `e6a82451`). NOT in package Z and still waiting on item 3: Cloud Password Reset's two defects (it can report
@@ -1100,6 +1105,11 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **IN FLIGHT since 2026-12-04, on owner decision 6: PACKAGE LL**, `fix/queue-ll-cr-mailtip-help` (worktree
+  `qll`, `brief-qll.md`), one Opus agent: Conference Rooms' two mail tip settings' hover help says what the
+  page does (a blank setting means no mail tip); nothing a room gets changes. It also REPORTS (no change)
+  what the settings page shows for a mail tip that was never saved and whether that state can still exist
+  after any save - the service's own fallback texts apply only then, and the owner did not know of them.
 - **THE PLAN AMENDMENT CAME BACK (2026-12-04): `cc8cccd5` on `plan/session-check-reload`, one file, NOT merged,
   NOT yet reviewed** (planner 449K tokens). Its ONE blind review is running on the fallback (an Opus agent,
   the author being Fable; prompt `codex\prl-plan-review-prompt.txt`, report to `codex\prl-plan-review-last.txt`
@@ -1311,8 +1321,8 @@ As of `e541181d` (2026-12-04).
 - WAITS ON THE OWNER'S DEV DEPLOYMENT: session-check slice 4 (the timer deleted) - its gate is check 36; Delinea
   slice 3, after dev is proven and prod is switched (section 6); every check of section 2. The ONE reminder in
   `## Next` is owed in the hand-over before the deployment that includes Delegate Settings.
-- WAITS ON AN OWNER DECISION (section 3): item 6 only (Conference Rooms' blank mail tip, put to him
-  2026-12-04); items 1 to 5 were ANSWERED 2026-12-04. Also the Delegate Settings plan (parked at revision 6).
+- WAITS ON AN OWNER DECISION (section 3): items 1 to 6 were ALL ANSWERED 2026-12-04; item 7 (the
+  record of a download, new) is put once the plan amendment's review has returned. Also the Delegate Settings plan (parked at revision 6).
 - KEPT BRANCHES AND WORKTREES (verified with `git branch` and `git worktree list` 2026-12-03; entry (fc)):
   - REMOVED 2026-12-04, on decision 2 answered "A" (withdrawn): `fix/queue-w-deploy-backup` (worktree `qw`,
     tip `c6133950`; every commit of it is in master's history, merged then reverted at `b86272e7`) and
@@ -1348,6 +1358,12 @@ lines not marked otherwise were carried as they stood.
   carry a standing "still open with you" pointer to something he cannot see. (The supervisor's reading of how
   to apply it; the quoted words are his.)
 
+- **Help that disagrees with the code is corrected, not asked about (owner, 2026-12-04: "the help has to match
+  reality and reality has to match what the user expects", said when he was asked to choose between correcting
+  a hover help and changing the behaviour it misdescribed).** When in-app help, README or a guide says
+  something the code does not do and no change of behaviour was asked for, correct the text. He is asked only
+  when the behaviour itself is what an administrator would not expect - as a defect with a recommendation.
+  (The supervisor's reading; the quoted words are his.)
 - **Do not probe Active Directory without a direct go** (owner, 2026-10-14).
 - **The Migration module is closed by owner order** (2026-09-29). Work on it only for a prod
   blocker the owner names; his two named exceptions were the `@key` checkbox fix and queue item
