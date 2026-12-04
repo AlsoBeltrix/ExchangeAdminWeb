@@ -1654,7 +1654,8 @@ Room mailbox metadata configuration and booking policy management.
     job queued by an earlier build, without that number, is counted from its payload). A job interrupted after it
     started - the host stopped, or a room's row could not be recorded - counts its first unrecorded room "not
     confirmed (in progress when the job was interrupted)", since its writes may have been sent, and only the rooms
-    after it as not attempted; a job cancelled between rooms counts every unrecorded room as not attempted.
+    after it as not attempted; a job cancelled between rooms counts every unrecorded room as not attempted. A job
+    that could not start (its stored rooms could not be read) processed no room and is mailed FAILED with its reason.
   - *Audit.* Every row of a Room Finder or Room Type apply (`ConferenceRooms_SetMetadata`, `ConferenceRooms_SetType`
     and their `_Bulk` rows, refusals and on-premises side rows included) carries `partiallyWritten`, a JSON boolean:
     `true` when the apply did not complete and at least one of its writes was answered as done by its own command;

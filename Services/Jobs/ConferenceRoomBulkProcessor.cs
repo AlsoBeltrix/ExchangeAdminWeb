@@ -367,8 +367,11 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
             : "ConferenceRooms_SetType_Bulk";
         // Success only when the job ran to completion AND every row fully succeeded - a partial row
         // is not a success (matches the live page, which reports bulk success only when all rows
-        // succeed). A cancelled/interrupted job, or any failed/partial row, notifies as not-success.
-        var success = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0;
+        // succeed). A cancelled/interrupted job, or any failed/partial row, notifies as not-success. A job the runner ended
+        // Completed without starting it - its payload could not be read - processed no room: it failed, for its reason.
+        var couldNotStart = job.Status == BulkJobStatus.Completed && job.StartedAtUtc is null && job.ProcessedRows == 0
+            && job.SuccessCount + job.PartialCount + job.FailedCount == 0;
+        var success = job.Status == BulkJobStatus.Completed && job.FailedCount == 0 && job.PartialCount == 0 && !couldNotStart;
         // The partial count holds the rows whose outcome is not known; the summary says how many of them there are,
         // counted from the job's recorded rows - never from this processor's own run, which a job the next start
         // completes after a restart did not make. Rows that cannot be read are said as that, not as none.
@@ -463,7 +466,7 @@ public sealed class ConferenceRoomBulkProcessor : IBulkJobProcessor
         await _email.SendAdminNotificationAsync(
             job.SubmittedBy, job.SubmittedIp, action, success, job.Ticket ?? "",
             details,
-            success ? null : summary,
+            success ? null : couldNotStart && !string.IsNullOrWhiteSpace(job.Message) ? $"{job.Message} {summary}" : summary,
             outcomeUnknown: onlyNotKnown);
     }
 

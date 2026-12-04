@@ -963,6 +963,25 @@ public class ConferenceRoomBulkProcessorTests : IDisposable
         Assert.Equal((inProgress, notAttempted), ConferenceRoomBulkProcessor.Unrecorded(job, 4));
     }
 
+    // A job whose payload could not be read is ended Completed by the runner without starting, with no room processed: it
+    // is mailed FAILED with its reason, never SUCCESS.
+    [Fact]
+    public async Task AJobThatCouldNotStart_IsMailedFailed_WithItsReason()
+    {
+        var f = CreateFixture();
+        var job = new BulkJob
+        {
+            Id = "j1", ModuleId = "ConferenceRooms", JobType = ConferenceRoomJobPayload.TypeJobType, Status = BulkJobStatus.Completed,
+            SubmittedBy = "jdoe", SubmittedIp = "10.0.0.9", Ticket = "INC1", AuthSnapshotJson = "{}", PayloadJson = "{not json",
+            SubmittedAtUtc = DateTime.UtcNow, Message = "Job could not start: the payload is not JSON.",
+        };
+
+        await f.Processor.OnJobCompletedAsync(job, null);
+
+        await f.Email.Received(1).SendAdminNotificationAsync("jdoe", "10.0.0.9", "ConferenceRooms_SetType_Bulk", false, "INC1",
+            Arg.Any<IReadOnlyDictionary<string, string>>(), "Job could not start: the payload is not JSON. 0 succeeded, 0 partial, 0 failed of 0 (Completed).", false);
+    }
+
     // A row stored by an earlier build states no facts: its status says them.
     [Theory]
     [InlineData(BulkJobRowStatus.Success, "Done.", ConferenceRoomBulkProcessor.RoomFacts.Written)]
