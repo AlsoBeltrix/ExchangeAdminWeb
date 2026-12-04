@@ -3029,3 +3029,5 @@ change sent after a refusal. Supervisor's triage:
   not say a writable controller is needed (general 5, LOW): REPAIR both.
 Repairs by the same agent on `fix/queue-hh-dhcp-repairs`; verified by gates and guard proofs; no further pass
 (UNREVIEWED).
+
+OUTCOME of the DHCP change's repairs (2026-12-03): the same agent, one commit each (`dac69a72` the writable discovery asked without a credential, the three stand-ins refuse the pair - with the credential put back thirty DHCP tests fail; `953f50c6` the first row that is both writable and named; `183bfbec` a wrapped flag; `fbbdc33e` a discarded answer's error logged; `a225c085` the page note), DHCP Authorization 1.9.15. Not established by the agent: that the directory cmdlet's error text never carries a credential (recorded unverified). Agent-run gates on `e9394a1e` (master merged in; no code moved after): build 17 warnings, xUnit 13916 (13903 + 13), format, diff-check, ASCII clean. Merged `6c029fc0`. No further pass: UNREVIEWED.
