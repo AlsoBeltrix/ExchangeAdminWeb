@@ -431,6 +431,7 @@ public class AuditServiceTests : IDisposable
     [InlineData("Failed", "Failed")]
     [InlineData("Undetermined", "Undetermined")]
     [InlineData("NotConfirmed", "Undetermined")]
+    [InlineData("Cancelled", "Cancelled")]
     public void AStepWithNoOperationOpen_CompletesItsOwnOperation_AsTheStepEnded(string step, string completed)
     {
         // An attribute write whose outcome could not be confirmed writes its step with no operation open: the operation

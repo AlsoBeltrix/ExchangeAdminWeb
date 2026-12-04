@@ -1405,6 +1405,30 @@ internal sealed class ExchangeWriteHarness : IDisposable
         return (item is PSObject wrapped ? wrapped.BaseObject : item)?.ToString();
     }
 
+    /// <summary>The <c>operation.complete</c> record of the trace operation an audit row was written under.</summary>
+    public JsonElement CompletionOf(JsonElement auditRow)
+    {
+        var operationId = auditRow.GetProperty("operationId").GetString();
+        return Assert.Single(Completions(), e => e.GetProperty("operationId").GetString() == operationId);
+    }
+
+    /// <summary>Every <c>operation.complete</c> record of the trace, oldest first.</summary>
+    public List<JsonElement> Completions()
+    {
+        var completions = new List<JsonElement>();
+        foreach (var path in Jsonl.GetTraceLogPaths(DateTime.Now).Where(File.Exists))
+        {
+            foreach (var line in File.ReadAllLines(path).Where(line => !string.IsNullOrWhiteSpace(line)))
+            {
+                using var document = JsonDocument.Parse(line);
+                if (document.RootElement.GetProperty("eventType").GetString() == "operation.complete")
+                    completions.Add(document.RootElement.Clone());
+            }
+        }
+
+        return completions;
+    }
+
     public List<JsonElement> AuditRows()
     {
         var rows = new List<JsonElement>();
