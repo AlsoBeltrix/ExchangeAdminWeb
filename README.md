@@ -3132,16 +3132,25 @@ an open tab once the answer that tab was confirmed on is older than the interval
   since. A fresh tab's activity runs at once. Otherwise it waits for the tab's one check (normally
   no lookup, or one directory read; at most 60 seconds), and what waited runs in the order it was
   sent. When the directory says no, nothing that waited runs and the session ends as above (audit
-  trigger `Activity`). When the check cannot be made, nothing that waited runs, nothing is retried,
-  and the session is NOT ended: the tab shows "Access could not be verified with Active Directory
-  just now, so what you asked for was not carried out. Try again in a moment. If a run was under
-  way, check its results before retrying." until its next confirmed check, and writes one audit
-  line (reason `Unverified`, trigger `Activity`) when the notice comes up, none while it stays.
-  The next thing the browser sends tries again. A reply that is not run stops what waited on it: a
-  repaint's after-render work, a prompt's result (the page's call times out after a minute), an
-  upload (it fails); a navigation that is not run can show the error banner with its Reload. A tab
-  that is only being repainted (the status bar, a job list) is checked at most once per interval
-  while updates arrive; a tab that is sent nothing sends nothing. A tab whose sign-in holds none of
+  trigger `Activity`). When the check cannot be made, nothing that waited runs and the session is
+  NOT ended, but the tab takes nothing more until it is reloaded: nothing it sends afterwards is
+  run or checked again, also once the directory answers, so an outage costs one check and one
+  audit line (reason `Unverified`, trigger `Activity`) for each tab. The tab is dimmed and blocked
+  under "Access could not be verified with Active Directory just now. Reload the page to continue.
+  Work already started on this page may still be running, and reloading can stop it - check what
+  it changed before repeating it." The notice is sent to the browser by a script call, outside the
+  page's repaints (again whenever the tab reconnects), and stays until the page is loaded again. A
+  reload works once the directory answers; until then it shows "This page was not shown", audited
+  as any page request. Work already running is not stopped, but its progress may no longer be
+  shown, and the reload can end it as leaving any page can; the browser's own "leave this page?"
+  question is asked first only where the page had turned it on before the tab was blocked. A
+  prompt or a download whose answer is lost simply does not finish (the page's call times out
+  after a minute); an upload still streaming ends the tab a minute later. To see what a run
+  changed, read the module's own audit lines in the Event Log and the target itself. Until the
+  timer is removed, two failed reads in a row of its own still end a session (above). A tab that
+  is only being repainted (the status bar, a job list) is checked at most once per interval while
+  updates arrive, and when the directory cannot be asked its first acknowledgement blocks it; a
+  tab that is sent nothing sends nothing. A tab whose sign-in holds none of
   the groups the app grants through is checked on every activity, without a directory lookup. A tab
   whose sign-in is not authenticated, or whose name, account and groups are not one identity's, has
   nothing it sends run, as when the check cannot be made (a sign-in of that second kind is refused

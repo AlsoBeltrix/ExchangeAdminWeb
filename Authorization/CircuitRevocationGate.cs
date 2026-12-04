@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
+using Microsoft.JSInterop;
 
 namespace ExchangeAdminWeb.Authorization;
 
@@ -47,9 +48,17 @@ namespace ExchangeAdminWeb.Authorization;
 /// (<see cref="MembershipRevalidatingAuthenticationStateProvider.IsFreshForActivity"/>). Every activity is treated alike:
 /// the framework offers no way to tell a click from one of the browser's replies, and this does not try. An activity on a
 /// circuit that is not fresh waits for the circuit's one check; those that wait together run in arrival order on a
-/// confirmation, and are all dropped on a refusal (which ends the session) or on a check that could not be made (which
-/// ends nothing and raises <see cref="CircuitAccessNotice"/>). Nothing is retried. With the switch on and a provider that
-/// is not this app's, nothing the browser sends runs.
+/// confirmation, and are all dropped on a refusal (which ends the session) or on a check that could not be made. Nothing is
+/// retried. With the switch on and a provider that is not this app's, nothing the browser sends runs.
+/// </para>
+/// <para>
+/// <b>After a check that could not be made, the tab takes nothing more until it is reloaded.</b> The check marks the tab
+/// (<see cref="CircuitAccessNotice"/>) before its outcome comes back here, and the mark is read before anything else but
+/// "ended": for every message, before a check is started, before each release and in the open hold's release. A marked
+/// tab's message is dropped at once - no check, no lookup, no log line, no audit line - for as long as the circuit lives.
+/// The mark ends no session, replaces no principal and cancels nothing already running. The operator is told by a call to
+/// the page's script (<see cref="CircuitAccessNotice.ScriptFunction"/>), made when the tab is marked and again whenever its
+/// connection comes back, because a repaint may never reach a tab whose acknowledgements are being dropped.
 /// </para>
 /// <para>
 /// <see cref="Order"/> 1 runs this after handlers at the default 0, so <c>ClientInfoCircuitHandler</c>
@@ -63,6 +72,8 @@ public sealed class CircuitRevocationGate : CircuitHandler
     private readonly CircuitRevocation _revocation;
     private readonly AuthenticationStateProvider _authenticationState;
     private readonly CircuitRevalidationOptions _options;
+    private readonly CircuitAccessNotice _notice;
+    private readonly IJSRuntime _script;
     private readonly ILogger<CircuitRevocationGate> _logger;
     private readonly object _sync = new();
 
@@ -83,11 +94,15 @@ public sealed class CircuitRevocationGate : CircuitHandler
         CircuitRevocation revocation,
         AuthenticationStateProvider authenticationState,
         CircuitRevalidationOptions options,
+        CircuitAccessNotice notice,
+        IJSRuntime script,
         ILogger<CircuitRevocationGate> logger)
     {
         _revocation = revocation;
         _authenticationState = authenticationState;
         _options = options;
+        _notice = notice;
+        _script = script;
         _logger = logger;
         _provider = authenticationState as MembershipRevalidatingAuthenticationStateProvider;
     }
@@ -135,9 +150,23 @@ public sealed class CircuitRevocationGate : CircuitHandler
     }
 
     /// <summary>
-    /// What the browser sends on this tab, in this order: on an ended tab, dropped; with the switch on and a provider that
-    /// is not this app's, dropped; before the open check has confirmed, held on it; with the switch off, passed; on a fresh
-    /// tab with nothing waiting, passed at once; otherwise held on the tab's check (<see cref="WaitForCheckAsync"/>).
+    /// The connection came up again on this circuit: a tab whose access could not be verified is sent its notice again,
+    /// since the call made when it was marked may have been lost while it was disconnected. Never waits for the browser's
+    /// answer and never throws: the framework waits for this before the reconnect completes, and a throw ends the circuit.
+    /// </summary>
+    public override Task OnConnectionUpAsync(Circuit circuit, CancellationToken cancellationToken)
+    {
+        if (_notice.IsRaised)
+            ShowNotice();
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// What the browser sends on this tab, in this order: on an ended tab, dropped; on a tab whose access could not be
+    /// verified, dropped with nothing checked, logged or audited; with the switch on and a provider that is not this app's,
+    /// dropped; before the open check has confirmed, held on it; with the switch off, passed; on a fresh tab with nothing
+    /// waiting, passed at once; otherwise held on the tab's check (<see cref="WaitForCheckAsync"/>).
     /// </summary>
     public override Func<CircuitInboundActivityContext, Task> CreateInboundActivityHandler(
         Func<CircuitInboundActivityContext, Task> next)
@@ -147,6 +176,9 @@ public sealed class CircuitRevocationGate : CircuitHandler
         {
             if (_revocation.IsRevoked)
                 return Refuse();
+
+            if (_notice.IsRaised)
+                return Task.CompletedTask;
 
             // Nothing can check this tab, so nothing it sends may run.
             if (_options.Enabled && _provider is null)
@@ -166,11 +198,17 @@ public sealed class CircuitRevocationGate : CircuitHandler
     /// <summary>How many checks the gate has started for an opened tab, for a test.</summary>
     internal int ChecksStarted => Volatile.Read(ref _checksStarted);
 
+    /// <summary>Run after an activity has passed the handler's first reads and before it takes the gate's lock: a test's interleaving; nothing else sets it.</summary>
+    internal Action? PastTheFirstRead { get; set; }
+
     // An activity on an opened tab that is not fresh, or that arrived while others wait. It joins the check under way, or
     // starts one; it runs when that check confirms, in the order it arrived, and never otherwise. Nothing is retried: when
-    // the check refuses or cannot be made, every activity that waited on it is dropped, and the next one starts a new check.
+    // the check refuses or cannot be made, every activity that waited on it is dropped. After a refusal the tab is ended;
+    // after a check that could not be made it is marked, and what it sends from then on is dropped before it gets here.
     private async Task WaitForCheckAsync(CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next)
     {
+        PastTheFirstRead?.Invoke();
+
         var waiting = new WaitingActivity(context, next, ExecutionContext.Capture());
         var start = false;
         var passNow = false;
@@ -211,8 +249,9 @@ public sealed class CircuitRevocationGate : CircuitHandler
     // What waits, decided a batch at a time in arrival order. A batch is what has arrived when its verdict does: passed if
     // the tab is fresh then, otherwise decided by one check. From its verdict on a batch takes no more - what arrives later
     // waits behind it and is decided on its own - and each of its activities is released only while the tab is open, not
-    // ended, and still under the hand-over the verdict was made for; handed another principal part-way, what is left of the
-    // batch is decided again, ahead of what came later. Refused or Unverified: the batch is dropped, and nothing is retried.
+    // ended, not marked unverifiable, and still under the hand-over the verdict was made for; handed another principal
+    // part-way, what is left of the batch is decided again, ahead of what came later. Refused or Unverified: the batch is
+    // dropped, and nothing is retried. Once the tab is marked, nothing more is checked and everything queued is dropped.
     private async Task DecideWaitingAsync()
     {
         // When the batch being decided again began: what is left of a batch keeps the batch's one deadline.
@@ -228,6 +267,14 @@ public sealed class CircuitRevocationGate : CircuitHandler
                     return;
                 }
 
+                if (_notice.IsRaised)
+                {
+                    while (_waiting.Count > 0)
+                        _waiting.Dequeue().Turn.TrySetResult(null);
+
+                    continue;
+                }
+
                 since = carried ?? _waiting.Peek().Arrived;
                 carried = null;
             }
@@ -235,6 +282,9 @@ public sealed class CircuitRevocationGate : CircuitHandler
             var verdict = !Ended && _provider!.FreshHandOver() is { } fresh
                 ? new ActivityCheck(ActivityCheckOutcome.Confirmed, fresh)
                 : await CheckOnceAsync(since).ConfigureAwait(false);
+
+            if (verdict.Outcome == ActivityCheckOutcome.Unverified)
+                ShowNotice();
 
             int batch;
             lock (_sync)
@@ -244,7 +294,8 @@ public sealed class CircuitRevocationGate : CircuitHandler
             for (var i = 0; i < batch; i++)
             {
                 var ended = Ended;
-                if (confirmed && !ended && !_provider!.StillHolds(verdict.HandOver))
+                var marked = _notice.IsRaised;
+                if (confirmed && !ended && !marked && !_provider!.StillHolds(verdict.HandOver))
                 {
                     carried = since;
                     break;
@@ -254,7 +305,7 @@ public sealed class CircuitRevocationGate : CircuitHandler
                 lock (_sync)
                     next = _waiting!.Dequeue();
 
-                next.Turn.TrySetResult(confirmed && !ended ? Start(next) : null);
+                next.Turn.TrySetResult(confirmed && !ended && !marked ? Start(next) : null);
             }
 
             if (verdict.Outcome == ActivityCheckOutcome.Refused)
@@ -285,9 +336,45 @@ public sealed class CircuitRevocationGate : CircuitHandler
         }
         catch (Exception ex)
         {
-            // The check does not throw; were it to, nothing that waited may run.
+            // The check does not throw; were it to, nothing that waited may run, and the tab is marked as after any check
+            // that could not be made.
             _logger.LogError(ex, "The access check for an open tab's activity failed");
+            _provider!.MarkUnverified($"The access check failed unexpectedly: {ex.Message}");
             return ActivityCheckOutcome.Unverified;
+        }
+    }
+
+    /// <summary>How long the notice's script call waits for the browser's answer before it stops waiting.</summary>
+    internal static readonly TimeSpan NoticeAnswerLimit = TimeSpan.FromSeconds(10);
+
+    // Tells the browser to show the notice and block the page: a call to the page's own script, sent on the connection
+    // directly, so it does not depend on a repaint getting through. The answer is not waited for here, and a call that
+    // fails, faults or is never answered changes nothing and is no warning: the tab is marked whatever the browser does.
+    private void ShowNotice()
+    {
+        try
+        {
+            var call = _script.InvokeVoidAsync(CircuitAccessNotice.ScriptFunction, NoticeAnswerLimit);
+            if (call.IsCompletedSuccessfully)
+                return;
+
+            _ = ObserveAsync(call.AsTask());
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "The access notice could not be sent to the browser");
+        }
+
+        async Task ObserveAsync(Task answer)
+        {
+            try
+            {
+                await answer.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "The browser did not answer the access notice");
+            }
         }
     }
 
@@ -347,10 +434,10 @@ public sealed class CircuitRevocationGate : CircuitHandler
         public TaskCompletionSource<Task?> Turn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    // An activity that reached a pending circuit. It runs only on a verdict that confirmed access,
-    // and only if nothing has revoked the circuit in the meantime. Activities held together are
-    // released together when the verdict arrives; they are not re-ordered on purpose, but nothing
-    // here promises their arrival order either (see the aud-a29c record).
+    // An activity that reached a pending circuit. It runs only on a verdict that confirmed access, and only if nothing has
+    // revoked the circuit, or marked it as one whose access could not be verified, in the meantime. Activities held
+    // together are released together when the verdict arrives; they are not re-ordered on purpose, but nothing here
+    // promises their arrival order either.
     private async Task HoldAsync(CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next)
     {
         if (!await AwaitVerdictAsync(CancellationToken.None).ConfigureAwait(false) || _revocation.IsRevoked)
@@ -358,6 +445,9 @@ public sealed class CircuitRevocationGate : CircuitHandler
             await Refuse().ConfigureAwait(false);
             return;
         }
+
+        if (_notice.IsRaised)
+            return;
 
         await next(context).ConfigureAwait(false);
     }
@@ -422,7 +512,10 @@ internal enum ActivityCheckOutcome
     /// <summary>The directory or the app's settings said no: the tab is ended and what waited is dropped.</summary>
     Refused,
 
-    /// <summary>The check could not be made: what waited is dropped, the tab stays open and shows the notice.</summary>
+    /// <summary>
+    /// The check could not be made: what waited is dropped, and the tab stays open, is marked, and takes nothing more until
+    /// it is reloaded.
+    /// </summary>
     Unverified,
 
     /// <summary>The tab closed while it waited: what waited is dropped and nothing is written.</summary>

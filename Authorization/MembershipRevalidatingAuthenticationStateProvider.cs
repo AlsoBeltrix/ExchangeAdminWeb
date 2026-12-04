@@ -210,20 +210,16 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
 
         if (result.IsValid)
         {
-            // rev-b5, rev-e1. Two failed reads in a row end the session however short the interval, but the count is not
-            // this circuit's: the revalidator keeps it per account beside the recorded answer, so a page request, a reload
-            // and every tab charge the same one, and the second in a row comes back as LookupFailed and is revoked below.
+            // Two failed reads in a row end the session however short the interval, but the count is not this circuit's:
+            // the revalidator keeps it per account beside the recorded answer, so a page request, a reload and every tab
+            // charge the same one, and the second in a row comes back as LookupFailed and is revoked below.
 
             // What this check confirmed joins what the circuit is held to; nothing is taken out, so
-            // a grant first seen now is watched from now on (aud-a29d).
+            // a grant first seen now is watched from now on.
             lock (_grantsSync)
                 _grants.UnionWith(result.Grants);
 
-            // The timer's own read confirmed the tab's current principal: the notice comes down, as on the tab's next
-            // confirmed check. An older answer standing in for a failed read confirms nothing new and leaves it up.
-            if (trigger == TriggerInterval && !result.FromRecordedAnswer && IsTheTabsPrincipal(user))
-                ClearNotice();
-
+            // A tab whose access could not be verified stays so: a confirmation does not undo what it dropped.
             return true;
         }
 
@@ -270,8 +266,9 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
 
     /// <summary>
     /// True when what this tab's browser sends may pass with no check: its last check confirmed on an answer that is still
-    /// the account's recorded answer and still usable under the rule, and the tab has not been handed a principal since.
-    /// A tab whose last check had nothing to confirm is never fresh. Takes no allocation and waits for nothing.
+    /// the account's recorded answer and still usable under the rule, the tab has not been handed a principal since, and
+    /// its access has never been found unverifiable (<see cref="CircuitAccessNotice"/>). A tab whose last check had nothing
+    /// to confirm is never fresh. Takes no allocation and waits for nothing.
     /// </summary>
     internal bool IsFreshForActivity() => FreshHandOver() is not null;
 
@@ -280,6 +277,7 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     {
         var fresh = Volatile.Read(ref _fresh);
         return fresh is not null
+            && !_notice.IsRaised
             && ReferenceEquals(fresh.Handed, Volatile.Read(ref _handed))
             && ReferenceEquals(_accessCheck.UsableAnswerFor(fresh.UserSid), fresh.Answer)
                 ? fresh.Handed
@@ -301,11 +299,11 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     /// the session comparison of the tab's principal and the grants it was confirmed through. Never throws.
     /// </summary>
     /// <remarks>
-    /// Confirmed: the grants join what the tab is held to, the tab is fresh on that answer, the notice is taken down.
-    /// Refused: the tab is revoked exactly as any other refusal - mark, warning, one audit line, anonymous principal.
-    /// Unverified: nothing about the tab changes - it is not ended, its principal is untouched, its grants are as they were -
-    /// and the notice is raised; the first time it comes up the tab writes one warning and one audit line, and none while it
-    /// stays up. Closed: the tab was disposed while it waited; nothing is written. Each outcome is applied only while the
+    /// Confirmed: the grants join what the tab is held to, and the tab is fresh on that answer. Refused: the tab is revoked
+    /// exactly as any other refusal - mark, warning, one audit line, anonymous principal. Unverified: the tab is not ended,
+    /// its principal is untouched, its grants are as they were; the notice is raised, before the outcome is returned, so the
+    /// tab takes nothing more from its browser; it writes one warning and one audit line when it comes up, and none after.
+    /// Closed: the tab was disposed while it waited; nothing is written. Each outcome is applied only while the
     /// principal it was made for is still the tab's: a check made for a principal the tab has since been handed another in
     /// place of - a confirmation, a refusal or one that could not be made - counts for nothing, and the tab's current principal
     /// is checked instead.
@@ -318,6 +316,8 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
     {
         if (!_options.Enabled)
             return new ActivityCheck(ActivityCheckOutcome.Confirmed, Volatile.Read(ref _handed));
+
+        CheckingForActivity?.Invoke();
 
         var cancellationToken = _disposed.Token;
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline);
@@ -389,7 +389,6 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                     if (!result.NothingToConfirm && result.Answer is { } answer && OperatorAccessCheck.AccountSidOf(copy!) is { } userSid)
                         Volatile.Write(ref _fresh, new Freshness(userSid, answer, handed!));
 
-                    ClearNotice();
                     return new ActivityCheck(ActivityCheckOutcome.Confirmed, handed);
 
                 case AccessCheckOutcome.Refused:
@@ -403,6 +402,38 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
                 default:
                     RaiseNotice(user, result.Detail);
                     return ActivityCheckOutcome.Unverified;
+            }
+        }
+    }
+
+    /// <summary>Run as a tab's activity check begins: a test's way to make the check throw; nothing else sets it.</summary>
+    internal Action? CheckingForActivity { get; set; }
+
+    /// <summary>
+    /// The gate's own check for this tab threw: the tab is marked as one whose access could not be verified, for its current
+    /// principal, with the one warning and the one audit line any such tab writes. Never throws.
+    /// </summary>
+    internal void MarkUnverified(string detail)
+    {
+        try
+        {
+            ClaimsPrincipal? user = null;
+            if (Volatile.Read(ref _handed)?.State is { IsCompletedSuccessfully: true } state)
+                user = state.Result.User;
+
+            RaiseNotice(user, detail);
+        }
+        catch (Exception ex)
+        {
+            // Whatever failed, the tab is marked.
+            try
+            {
+                _notice.TryRaise();
+                _logger.LogError(ex, "Marking the tab as unverified failed");
+            }
+            catch (Exception)
+            {
+                // TryRaise sets the flag before it raises Changed, so only a handler or the log can have thrown here.
             }
         }
     }
@@ -427,28 +458,13 @@ public sealed class MembershipRevalidatingAuthenticationStateProvider
 
         var account = AccountOf(user);
         _logger.LogWarning(
-            "Access for {User} could not be verified ({Trigger}); what the tab sent was not run and the session stays open. {Detail}",
+            "Access for {User} could not be verified ({Trigger}); what the tab sent was not run, the tab takes nothing more "
+            + "until it is reloaded, and the session stays open. {Detail}",
             account, TriggerActivity, detail);
 
         WriteAuditLine(
             _audit, _logger, account, _clientInfo.IpAddress, OperatorAccessCheck.UnverifiedReason,
             Array.Empty<string>(), detail, TriggerActivity);
-    }
-
-    // True when user is the principal the tab was last handed.
-    private bool IsTheTabsPrincipal(ClaimsPrincipal user) =>
-        Volatile.Read(ref _handed)?.State is { IsCompletedSuccessfully: true } state && ReferenceEquals(state.Result.User, user);
-
-    private void ClearNotice()
-    {
-        try
-        {
-            _notice.Clear();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Taking down the access notice failed");
-        }
     }
 
     private sealed record Freshness(string UserSid, AccountAnswer Answer, HandedPrincipal Handed);

@@ -3166,3 +3166,24 @@ Senders' not-confirmed step; `8c831268` the test that could not fail; `edafb0b8`
 with a sweep of every self-completed trace scope. Not repaired because not admitted: the reviewer's suggested
 source guard against a yes/no completion beside an Undetermined or Cancelled filing; two smaller test gaps.
 Agent-run gates on the merged tip (13991 xUnit), merged `4dc8d521`, app 2.37.89. No further pass (UNREVIEWED).
+
+## Package LL (Conference Rooms: an empty mail tip setting always means no mail tip), merge 3fe87386 - same-family (one Fable agent; the author Opus), one general pass, 2026-12-04
+
+Verbatim: `.agents/review/queue-ll-samefamily-2026-12-04.md`. The Codex harness could not run. No CRITICAL,
+HIGH or MEDIUM. Found sound: both settings read with no fallback; never saved, saved blank and white space all
+make a type with no mail tip; no room is given a wrong tip, written or cleared; synced and unsynced rooms and
+the preview use the same plan; nothing says a tip was set when none was.
+
+Supervisor's triage:
+- LOW 1 (both settings are still required by default, so a blank one shows the red asterisk and "required
+  fields that are not yet configured" although the help says to leave it blank): CONFIRMED -
+  `Modules/ModuleConfigField.cs` `Required = true`; `Services/ModuleConfigService.cs` reads it. REPAIR.
+- LOW 2 (a room holding the setting's own earlier text is left in place once the setting is blanked; README's
+  "changed since" does not plainly cover "blanked"): ADMITTED. REPAIR README; the helps stay.
+- LOW 3 (no test pins the named site's own mail tip; the theory's row passes either way): ADMITTED. REPAIR.
+- LOW 4, older cause (the Type CSV's Site is compared exactly, so "adgt" is outside the site; with the setting
+  empty that room's site tip is now cleared, not replaced): ADMITTED - repaired only if every other reader of
+  the site treats such a value as that site; otherwise handed back as its own piece.
+- Noted by the reviewer, not counted: the tip is read from settings more than once per apply over a config
+  read that fails open (older); a mock-up still says "built-in default" (recorded in state section 5).
+Repairs by the package's agent on `fix/queue-ll-repairs`; no further pass (UNREVIEWED).

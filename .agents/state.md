@@ -18,10 +18,13 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.89 since `b22004d1` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.90 since `b81a0c60` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: AGENT-RUN on `65f3fdbf` (package LL with master merged in; merged as `3fe87386`, the merged tree
-  equal to that tip outside `.agents`): xUnit 13995 passed, 0 failed; Release build 17 warnings, 0 errors;
+- Last gates: SUPERVISOR-RUN on `03150546` (session-check slice 3b with master merged in; merged as
+  `aebfbd8c`, the merged tree equal to that tip outside `.agents`; 2026-12-04 12:17 to 12:34): xUnit 14016
+  passed, 0 failed; Release build 17 warnings, 0 errors; format, diff-check and ASCII clean. (A first run on
+  `c9866a40` had one failure in a wall-clock test - section 5, Tests.) Before it: AGENT-RUN on `65f3fdbf`
+  (package LL with master merged in; merged as `3fe87386`): xUnit 13995 passed, 0 failed; Release build 17 warnings, 0 errors;
   format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on `c54fda18` (package
   KK's repairs with master merged in; merged as `4dc8d521`): xUnit 13991 passed, 0 failed; Release build 17 warnings,
   0 errors; format, diff-check and ASCII clean; no PowerShell file changed. Before it: AGENT-RUN on
@@ -528,6 +531,28 @@ Packages X, Z, V and V2:
      "Only exec admins may book this room." or the old Restricted text, apply its type with the box empty:
      the result says the tip "one a room type sets, was cleared". With text in the box, saved: that text is
      set.
+141. [session-check slice 3b, `aebfbd8c`; the plan's section 14, items 8 to 11, 13 and 14] THE BLOCKED TAB, on
+     demand and with no directory failure: on a page with a value typed into a box and a box ticked, open the
+     browser's developer console and run `showAccessUnverifiedNotice()`. The card appears with the words
+     "Access could not be verified with Active Directory just now. Reload the page to continue. Work already
+     started on this page may still be running, and reloading can stop it - check what it changed before
+     repeating it."; the page is dimmed; clicking and typing do nothing; the Tab key reaches only Reload; the
+     page still scrolls. Press Reload: the page loads again and works, and the typed value and the tick are
+     GONE - in each browser the administrators use, and also after the browser's own reload button (if any
+     browser puts a value back, slice 3b is not done).
+142. [slice 3b] With a job running and the status bar moving, run the function: the notice appears and stays
+     while the job runs, and through back and forward. It is still up, and the page still blocked, after the
+     workstation's network has been off for more than ten minutes and back on (press Retry if offered); while
+     the network is off the framework's reconnect display shows ABOVE the notice and its Retry answers a click.
+     On Admin Settings with an unsaved change, and on a page with a run under way, run the function and press
+     Reload: the browser asks its own "leave this page?" first.
+143. [slice 3b] With no failure and WITHOUT calling the function: type a value and tick a box, take the
+     workstation's network off for more than ten minutes, put it back. Note whether the tab comes back by
+     itself, asks for Retry or reloads, and whether the value and the tick are still on screen - if they are,
+     it goes back before prod takes slice 3b.
+144. [slice 3b] At the first REAL directory failure (it cannot be provoked): one audit line with reason
+     `Unverified` and trigger `Activity` for the blocked tab; the log shows one failed lookup for that tab,
+     not one per click; no session ended by that check; a reload works once the directory answers.
 
 Promotion to prod (not a dev check; carried so it is not lost):
 
@@ -1207,6 +1232,14 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **PACKAGE LL's REVIEW RETURNED (2026-12-04): nothing above LOW; four LOW, all admitted**
+  (`.agents/review/queue-ll-samefamily-2026-12-04.md`; triage in `reviewer-comparison.md`). REPAIRS with the
+  package's agent, `fix/queue-ll-repairs` (worktree `qll2`, `brief-qll-repairs.md`): the two mail tip
+  settings are still marked required, so a blank one shows "required fields that are not yet configured" -
+  made optional; README says that a room holding a setting's earlier text is left in place when the setting
+  is blanked; a test that pins the ADGT site's own mail tip; the site typed in another case ("adgt") is
+  compared exactly - repaired only if every other reader of the site would treat it as that site, else handed
+  back. No further pass (UNREVIEWED).
 - **PACKAGE LL MERGED `3fe87386` (2026-12-04; Conference Rooms 2.22.18; no shared code, no base bump; one Opus
   agent, 167K tokens over both parts).** The Restricted and Executive mail tip settings are read with no
   fallback: an empty one - never saved or saved blank - takes the existing path of a setting stored empty,
@@ -1218,7 +1251,19 @@ As of `e541181d` (2026-12-04).
   Fable agent, `codex\qll-prompt.txt`, report `qll-last.txt`, range `25ef9b63..3fe87386`; `same-family`).
   REPORTED, no change, recorded in section 5: the other texts written in the service and given to rooms with
   no setting showing them.
-- **SLICE 3b HANDED BACK (2026-12-04; branch `feat/session-check-3b-reload-required`, worktree `sc3b`; one Opus
+- **SLICE 3b MERGED `aebfbd8c` (2026-12-04; app 2.37.90 at `b81a0c60`; shared code only, no module version).**
+  The supervisor's second full gate passed whole on `03150546` (section 1). What is built: a one-way mark per
+  tab in `Authorization/CircuitAccessNotice.cs` (`Clear` is gone); set by the provider before it returns
+  "could not be made" and by the gate's own catch; read by the gate as its first test after "ended", before a
+  check, before each release and in the open hold's release, and by freshness; the notice is a
+  server-to-browser script call (one constant holds the function's name; the root document must define it),
+  sent again on reconnect, never awaited by the message path; `Components/App.razor` makes `.app-shell`
+  inert and dimmed and unhides the notice element, which `MainLayout.razor` draws; the Reload control is a
+  plain link the script points at the page's own address; the timer's confirmation no longer takes the
+  notice down. NOT seen in a browser - dev checks 141 to 144. ITS ONE BLIND REVIEW IS RUNNING on the fallback
+  (one Fable agent, `codex\sc3b-prompt.txt`, report `sc3b-last.txt`, range `2e043164..aebfbd8c`;
+  `same-family`).
+- **SLICE 3b HANDED BACK - superseded by the entry above (2026-12-04; branch `feat/session-check-3b-reload-required`, worktree `sc3b`; one Opus
   agent, 335K tokens; its own gates passed at `37acdadc`, xUnit 14009) - NOT YET MERGED.** Master's code moved
   under it, so the supervisor merged master in and gates it. FIRST SUPERVISOR GATE (tip `c9866a40`): 14011
   of 14012 passed; the one failure was `CircuitRevalidationTests.OneDeadlineCoversTheWholeWait_
