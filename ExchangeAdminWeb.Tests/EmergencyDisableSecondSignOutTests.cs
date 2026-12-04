@@ -982,7 +982,17 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         var row = Assert.Single(AuditRows(_h.Root), r => Text(r, "action") == "EmergencyDisable_SecondSignOut");
         Assert.Equal("Undetermined", Text(row, "secondSignOut"));
         Assert.Equal("Undetermined", Text(row, "result"));
+        Assert.Equal("Undetermined", Text(CompletionOf(row), "result"));
     }
+
+    /// <summary>The completion row of the trace operation an audit row was written under.</summary>
+    private JsonElement CompletionOf(JsonElement row) =>
+        Assert.Single(
+            Directory.GetFiles(Path.Combine(_h.Root, "ExchangeAdminWeb"), "exchangeadmin_*_trace.jsonl")
+                .SelectMany(File.ReadAllLines)
+                .Where(line => !string.IsNullOrWhiteSpace(line))
+                .Select(line => JsonDocument.Parse(line).RootElement.Clone()),
+            e => Text(e, "eventType") == "operation.complete" && Text(e, "operationId") == Text(row, "operationId"));
 
     [Fact]
     public async Task ThePage_ForARunWhoseOnlyOpenStepIsUnconfirmed_SaysItIsNotConfirmed_NamingTheStep_NotFailed()
@@ -4527,6 +4537,7 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
             + "Review the step details, check the account, and run the disable again for what is not in place.",
             result.Error);
         Assert.Equal("Undetermined", Text(ClosingRow(), "result"));
+        Assert.Equal("Undetermined", Text(CompletionOf(ClosingRow()), "result"));
         Assert.All(Mails(), mail =>
         {
             Assert.Equal(new ModuleNoticeState("NOT CONFIRMED - CHECK THE ACCOUNT - SECOND SIGN-OUT OWED"), mail.State);
@@ -4740,6 +4751,8 @@ public sealed partial class EmergencyDisableSecondSignOutTests : IDisposable
         Assert.Equal(owed, result.SecondSignOut);
         Assert.Equal(status == "OK", result.Success);
         Assert.Equal(status switch { "OK" => "Success", "FAILED" => "Failed", _ => "Undetermined" }, Text(ClosingRow(), "result"));
+        // The run's trace operation completes as its closing row is filed.
+        Assert.Equal(Text(ClosingRow(), "result"), Text(CompletionOf(ClosingRow()), "result"));
 
         if (status == "NOT CONFIRMED")
         {

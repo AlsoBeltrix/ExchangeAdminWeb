@@ -91,6 +91,76 @@ public class UsageEventRepositoryTests
     }
 
     [Fact]
+    public void ModuleSummary_CountsAnActionWithNoSuccessFlag_AsNotConfirmed_NotAsFailed()
+    {
+        using var temp = new TempDir();
+        var repo = CreateRepo(temp);
+
+        repo.Insert(Action("s1", "MfaReset", true));
+        repo.Insert(Action("s1", "MfaReset", false, 1));
+        repo.Insert(new UsageEvent(Base.AddMinutes(2), "s1", "action", "MfaReset", "MfaReset", "MfaReset_DeleteMethod", null));
+
+        var row = Assert.Single(repo.ModuleSummary(Base.AddMinutes(-1), Base.AddMinutes(10)));
+        Assert.Equal(3, row.Actions);
+        Assert.Equal(1, row.FailedActions);
+        Assert.Equal(1, row.NotConfirmedActions);
+    }
+
+    [Fact]
+    public void AFileWrittenBeforeTheNotConfirmedCount_OpensAndShowsItsOldNumbers()
+    {
+        // A usage database as a build without the not-confirmed count left it: the same table, every action with a flag.
+        using var temp = new TempDir();
+        var path = Path.Combine(temp.Path, "exchangeadmin-usage.db");
+        Execute(path,
+            """
+            CREATE TABLE usage_event (
+                id INTEGER PRIMARY KEY, ts TEXT NOT NULL, session TEXT COLLATE NOCASE, kind TEXT NOT NULL COLLATE NOCASE,
+                module TEXT COLLATE NOCASE, category TEXT COLLATE NOCASE, detail TEXT, success INTEGER);
+            INSERT INTO usage_event (ts, session, kind, module, category, detail, success) VALUES
+                ('2026-03-01T12:00:00.0000000Z', 's1', 'open',   'Migration', NULL, 'migration', NULL),
+                ('2026-03-01T12:01:00.0000000Z', 's1', 'action', 'Migration', NULL, 'DoThing', 1),
+                ('2026-03-01T12:02:00.0000000Z', 's2', 'action', 'Migration', NULL, 'DoThing', 0);
+            """);
+
+        var row = Assert.Single(new UsageEventRepository(new SqliteConnectionFactory(path))
+            .ModuleSummary(Base.AddMinutes(-1), Base.AddMinutes(10)));
+        Assert.Equal((1, 2, 1, 2, 0), (row.Opens, row.Actions, row.FailedActions, row.DistinctSessions, row.NotConfirmedActions));
+    }
+
+    [Fact]
+    public void ANotConfirmedAction_ReadByTheCountOfABuildWithoutIt_IsAnActionAndNotAFailure()
+    {
+        // The per-module count a build without the not-confirmed column runs, over a file this build wrote.
+        using var temp = new TempDir();
+        var repo = CreateRepo(temp);
+        repo.Insert(Action("s1", "MfaReset", false));
+        repo.Insert(new UsageEvent(Base.AddMinutes(1), "s1", "action", "MfaReset", "MfaReset", "MfaReset_DeleteMethod", null));
+
+        using var connection = new SqliteConnection($"Data Source={repo.DatabasePath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT SUM(CASE WHEN kind = 'action' THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN kind = 'action' AND success = 0 THEN 1 ELSE 0 END)
+            FROM usage_event;
+            """;
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal((2, 1), (reader.GetInt32(0), reader.GetInt32(1)));
+    }
+
+    private static void Execute(string path, string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
     public void ModuleSummary_GroupsUnmappedActionsByRawCategory()
     {
         using var temp = new TempDir();

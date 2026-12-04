@@ -402,15 +402,15 @@ public class AuditServiceTests : IDisposable
     [Theory]
     [InlineData("a change that succeeded", "Success", "Success", null)]
     [InlineData("a change that failed", "Failed", "Failed", "Audit event recorded failure")]
-    [InlineData("an ineligible eligibility check", "Ineligible", "Failed", "Audit event recorded result Ineligible")]
-    [InlineData("an undetermined eligibility check", "Undetermined", "Failed", "Audit event recorded result Undetermined")]
-    [InlineData("a permission change whose outcome is unknown", "Undetermined", "Failed", "Audit event recorded result Undetermined")]
-    [InlineData("a cancelled lookup", "Cancelled", "Failed", "Audit event recorded result Cancelled")]
-    public void TheRowsImplicitOperation_SucceedsOnlyForARowFiledSuccess(string filed, string result, string completed, string? message)
+    [InlineData("an ineligible eligibility check", "Ineligible", "Ineligible", "Audit event recorded result Ineligible")]
+    [InlineData("an undetermined eligibility check", "Undetermined", "Undetermined", "Audit event recorded result Undetermined")]
+    [InlineData("a permission change whose outcome is unknown", "Undetermined", "Undetermined", "Audit event recorded result Undetermined")]
+    [InlineData("a cancelled lookup", "Cancelled", "Cancelled", "Audit event recorded result Cancelled")]
+    public void TheRowsImplicitOperation_CompletesAsTheRowWasFiled(string filed, string result, string completed, string? message)
     {
-        // aud-a70 (13). Every result but "Failed" completed the operation as succeeded, so the trace said an ineligible check, a
-        // change that may not have been made and a cancelled lookup had all succeeded. A row not filed Success completes it as
-        // not succeeded, and the message names the row's result, so none of them reads as a failure either.
+        // Only a row filed Success completes its operation as succeeded, and the completion row says the result in the audit
+        // row's own word: a change that may not have been made reads Undetermined, an ineligible check Ineligible and a
+        // cancelled lookup Cancelled - none of them Failed. The message names the row's result.
         FileARow(filed);
 
         var row = ReadAuditEvents().Single().RootElement;
@@ -424,6 +424,36 @@ public class AuditServiceTests : IDisposable
                 && details.TryGetProperty("message", out _));
         else
             Assert.Equal(message, complete.GetProperty("details").GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData("Success", "Success")]
+    [InlineData("Failed", "Failed")]
+    [InlineData("Undetermined", "Undetermined")]
+    [InlineData("NotConfirmed", "Undetermined")]
+    public void AStepWithNoOperationOpen_CompletesItsOwnOperation_AsTheStepEnded(string step, string completed)
+    {
+        // An attribute write whose outcome could not be confirmed writes its step with no operation open: the operation
+        // that step opens completes Undetermined, not Success.
+        _trace.Step("AttributeWriteCompleted", step);
+
+        var complete = ReadOperationEvents().Select(e => e.RootElement)
+            .Single(e => e.GetProperty("eventType").GetString() == "operation.complete");
+        Assert.Equal(completed, complete.GetProperty("result").GetString());
+    }
+
+    [Fact]
+    public void AnOperationCompletedAsUndetermined_SaysUndetermined_AndAFailedOneFailed()
+    {
+        using (var notConfirmed = _trace.BeginOperation("BlockedSenders", "UnblockSender", "admin", "10.0.0.1"))
+            notConfirmed.Complete(AuditResult.Undetermined, "Unblock not confirmed");
+        using (var failed = _trace.BeginOperation("BlockedSenders", "UnblockSender", "admin", "10.0.0.1"))
+            failed.Complete(AuditResult.Failed, "Unblock failed");
+
+        var completions = ReadOperationEvents().Select(e => e.RootElement)
+            .Where(e => e.GetProperty("eventType").GetString() == "operation.complete")
+            .Select(e => e.GetProperty("result").GetString());
+        Assert.Equal(new[] { "Undetermined", "Failed" }, completions);
     }
 
     [Fact]

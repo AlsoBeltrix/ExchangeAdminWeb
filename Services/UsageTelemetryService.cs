@@ -184,9 +184,10 @@ public class UsageTelemetryService
     /// <see cref="UsageSession.Current"/> and is null when the action did not come from a
     /// browser circuit (a background job, startup) - the only nullable-session case. The raw
     /// category is stored alongside the mapped module so an action belonging to no catalog
-    /// module can still be reported by name.
+    /// module can still be reported by name. <paramref name="success"/> is null for an action whose outcome could not be
+    /// confirmed: it is counted as an action, as neither a success nor a failure.
     /// </summary>
-    public void RecordAction(string category, string action, bool success) =>
+    public void RecordAction(string category, string action, bool? success) =>
         Record(
             UsageSession.Current.Value,
             kind: "action",
