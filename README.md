@@ -442,7 +442,7 @@ lives first, and reads or writes on that side.
   not be made, `ProtectedPrincipalCheck` for a protected mailbox the operator may no longer service; a refusal found
   after the first check also carries `foundAtRecheck` `true`. No mail is sent for a refusal.
 - **Mail:** the administrators are mailed for every change that reaches the write; the action starts `OnPrem_` for an
-  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome or `_PARTIAL` for a change in place with a
+  on-premises mailbox and ends `_UNCONFIRMED` for an unknown outcome (mailed NOT CONFIRMED) or `_PARTIAL` for a change in place with a
   difference. The mailbox owner is mailed for a change that succeeded and, for a change in place with a difference,
   when the auto-reply is in the state asked for - then with what is in place, a schedule with the window in place.
   The owner's notice goes to the primary address of the mailbox that was checked and written, never to the address
@@ -1271,14 +1271,16 @@ Dedicated bulk member replacement for broadcast distribution lists.
 - Replacements run as durable background jobs. A separate Submitted notice confirms enqueue;
   **Your jobs** on this page shows all your active replacements and paged retained history,
   including job messages, ticket/times and recorded Resolve/Replace stage outcomes. A Completed
-  job may contain failures or no recorded stages. Missing AD credentials do not hide history;
+  job may contain failures or no recorded stages. A confirmed Replace stage adds that the cloud's member count follows
+  the organization's next directory synchronization, where there is one. Missing AD credentials do not hide history;
   current Comms-10k permission and enablement still gate access. A submission that fails with an
   error is never recorded as refused: if its job is in the store it is said as queued; if not, the
   outcome is not known (`Comms10k_Replace`, `Undetermined`, `Outcome` `CouldNotConfirm`, mailed as
   outcome unknown) and the page gives the job's id and says to check the list's members and Your
   jobs before replacing again. Either way the confirmed upload, its validation and any member
   preview are retired. A failed Preview or Download CSV is shown in the member list's card, and a
-  failed errors-CSV download beside its button; neither replaces a replace's result banner.
+  failed errors-CSV download beside its button; neither replaces a replace's result banner, and each goes when what it
+  was about does (a new file or validation for the errors CSV, a submitted replace for both).
 - Request cancellation of your queued/running jobs or delete your finished job records.
   Cancellation cannot undo or abort an in-flight clear/refill. Deleting a record retains its
   audit history; job controls are scoped to your full signed-in identity and are audited.
@@ -3449,7 +3451,8 @@ The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` hold
   Permissions send Target Mailbox, Affected User and Permission Type (for a CSV run: "Bulk Operation", the file and its
   row count). A change or run whose only outcomes not done are not known is NOT CONFIRMED under its own action; one with
   a failure beside them is FAILED as `<action>_UNCONFIRMED` - except MFA Reset, whose reset with any method not
-  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not. A Mailbox Permissions change in which Exchange answered a
+  confirmed is NOT CONFIRMED under its own action (`MfaReset_Execute`), a refused delete beside it or not, and Out of
+  Office, whose one write of unknown outcome is NOT CONFIRMED as `<action>_UNCONFIRMED`. A Mailbox Permissions change in which Exchange answered a
   right as already as asked adds a Changes row: "No change was made" when that is every right, otherwise which rights
   were changed and which were not
 - One administrator mail keeps its own subject: the Send As follow-up, sent when only one side of a Send As change on a

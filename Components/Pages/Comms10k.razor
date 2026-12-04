@@ -128,7 +128,15 @@
                                     @foreach (var row in detailsRows)
                                     {
                                         <tr class="@(row.Status == BulkJobRowStatus.Success ? "" : row.Status == BulkJobRowStatus.Partial ? "table-warning" : "table-danger")">
-                                            <td>@JobStageName(row.RowIndex)</td><td>@row.Target</td><td>@row.Status</td><td>@row.Message</td><td>@JobTime(row.RecordedAtUtc)</td>
+                                            <td>@JobStageName(row.RowIndex)</td><td>@row.Target</td><td>@row.Status</td>
+                                            <td>
+                                                @row.Message
+                                                @if (row.RowIndex == ReplaceStage && row.Status == BulkJobRowStatus.Success)
+                                                {
+                                                    <br /><small>@CloudCountNote</small>
+                                                }
+                                            </td>
+                                            <td>@JobTime(row.RecordedAtUtc)</td>
                                         </tr>
                                     }
                                 </tbody>
@@ -155,7 +163,7 @@
                     {
                         <br />
 
-                        <small>The Entra/Outlook member count updates after the organization's next directory synchronization, where there is one, not immediately.</small>
+                        <small>@CloudCountNote</small>
                     }
                     <button type="button" class="btn-close" @onclick="() => result = null"></button>
                 </div>
@@ -165,6 +173,15 @@
     @if (!Comms10kService.IsConfigured)
     {
         <div class="alert alert-danger">Module not configured. Set the Comms-10k AD credential in Admin Settings.</div>
+        @* A download that failed as the configuration went is still said: its card is not drawn here. *@
+        @if (memberExportError != null)
+        {
+            <div class="alert alert-danger py-2">Could not download the member list: @memberExportError</div>
+        }
+        @if (rejectionsExportError != null)
+        {
+            <div class="alert alert-danger py-2">Could not download the errors CSV: @rejectionsExportError</div>
+        }
         @ReplaceResult
     }
     else
@@ -624,6 +641,7 @@
         rejectedBeforeLookup = new();
         duplicateRows = new();
         resolveResult = null;
+        rejectionsExportError = null;
         confirmation = null;
         confirmPending = false;
         result = null;
@@ -781,6 +799,7 @@
                 || !string.Equals(sourceFileName, uploadedFileName, StringComparison.Ordinal))
                 return;
             resolveResult = resolved;
+            rejectionsExportError = null;
             if (!parseRejected && resolved.Success && resolved.ResolvedMembers.Count > 0 && AllRejections.Count == 0)
                 confirmation = new Comms10kConfirmation(emails, sourceFileName, trimmedTicket, resolved.ResolvedMembers);
             resolving.Report(resolveResult.ResolvedDns.Count);
@@ -942,6 +961,8 @@
         duplicateRows = new();
         preview = null;
         previewError = null;
+        memberExportError = null;
+        rejectionsExportError = null;
     }
 
     internal const string SubmissionOutcomeUnknown =
@@ -1438,7 +1459,14 @@
     }
 
     private static string JobTime(DateTime? utc) => utc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "";
-    private static string JobStageName(int rowIndex) => rowIndex switch { 0 => "Resolve", 1 => "Replace", _ => $"Stage {rowIndex}" };
+    private static string JobStageName(int rowIndex) => rowIndex switch { 0 => "Resolve", ReplaceStage => "Replace", _ => $"Stage {rowIndex}" };
+
+    // The row a job's membership write is recorded in.
+    private const int ReplaceStage = 1;
+
+    // When the cloud shows a membership the directory confirmed: said beside a confirmed replace, never an unconfirmed one.
+    private const string CloudCountNote =
+        "The Entra/Outlook member count updates after the organization's next directory synchronization, where there is one, not immediately.";
     private static string JobOutcomeSummary(BulkJob job) => job.Status switch
     {
         BulkJobStatus.Interrupted => "Interrupted. The group may be empty or partial; check the group and the recorded stages before recovery.",

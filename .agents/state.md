@@ -18,11 +18,11 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.82 since `b834b1ea` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.83 since `8115edeb` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates, as of the commits named: xUnit 13836 passed, SUPERVISOR-RUN on `07286d79` (package DD with master
-  merged in; merged as `53ffa245`, merged tree equal to that tip); Release build 17 warnings, 0 errors; format,
-  diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
+- Last gates, as of the commits named: xUnit 13850 passed, AGENT-RUN on `012a6421` (package EE's review repairs
+  with master merged in; merged as `7045efee`, merged tree equal to that tip; the version commit `8115edeb`
+  follows it); Release build 17 warnings, 0 errors; format, diff-check and ASCII clean (same tip). Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
 - Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
   `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
@@ -745,6 +745,10 @@ Shared pieces and the audit trail:
 - App-wide (package AA's write review, 2026-12-03): an operation recorded Undetermined shows as Failed in the
   diagnostics trace's completion row (Event Log with Show diagnostics) and counts as failed in usage telemetry -
   both take a yes/no from the audit result. Left; belongs with the uniform changes of owner decision 3.
+- `ExchangeServiceBase.RunAsync` logs a failed operation with an unguarded log call: a logger that throws there
+  replaces the operation's own error, and the connection pool can then take the logger's exception for the
+  pre-flight error and send a write again (seen for Out of Office after a lost answer; package EE's write
+  review). Left: five Migration create tests reach "a throw once a write may have been sent" through that line.
 - MFA Reset sends its delete through the buffered Graph send: a status whose body breaks off is read as "no
   answer came back" and the reset stops there (package AA's review; older than it; left).
 - The test-only seam `BulkJobService.AfterTheInsert` (internal; nothing in the app sets it; (et)).
@@ -989,7 +993,14 @@ As of `ef66da3b`.
   the token log's entry and the agent's hand-back). A safety check flagged its agent for audit tampering while
   it worked: the supervisor compared base and tip - no audit call was removed and the shared audit and mail
   services are untouched (a false alarm from editing audit-row code). Its ONE blind review (general `qdd` and
-  the write pass `qdd-writes`, range `8bd82179..53ffa245`) is running. Package CC's review on its branch returned NOT CLEAN
+  the write pass `qdd-writes`, range `8bd82179..53ffa245`) returned NOT CLEAN, the two passes agreeing and
+  neither finding a change to what is written (`.agents/review/queue-dd-codex-2026-12-03.md`; triage in
+  `reviewer-comparison.md`, "PACKAGE DD"): thirteen repairs are with the same agent on `fix/queue-dd-repairs`
+  (worktree `qdd2`) - above all, the two new audit fields and the mail's rows must say only what is known (a
+  step satisfied by a read-back after a lost reply is neither "written" nor "already in place"), a job keeps
+  each room's facts apart, and rows that were not read prove nothing. No further pass after them. NOTED: the
+  Conference Rooms audit record already has a fourth `result` value, `Cancelled` (older; the supervisor's
+  brief wrongly said three). Package CC's review on its branch returned NOT CLEAN
   (`.agents/review/queue-cc-codex-2026-12-03.md`; triage in `reviewer-comparison.md`): its nine repairs were made and
   package CC MERGED as `57883a68` (PowerShell and documents only; no app version change; Pester 752). Package AA MERGED as `80638b4c` (Delegation Report 1.1.5, Message Analysis 1.9.9,
   Event Log 1.5.14, MFA Reset 1.6.22; no base version change): the two report pages keep their own check and
@@ -1010,11 +1021,21 @@ As of `ef66da3b`.
   unreachable lost-answer branch in Out of Office's cloud write (defence only); Recipient Lookup holds its own
   copy of the browser-zone read (display only). Its ONE blind review (general `qee` and the write pass
   `qee-writes`, range `b42d195d..71f917bd`) returned NOT CLEAN, the two passes agreeing
-  (`.agents/review/queue-ee-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE EE"): eight
-  repairs are with the same agent on `fix/queue-ee-repairs` (worktree `qee2`), the first an older defect the
-  review surfaced - an Out of Office change whose answer was lost is mailed FAILED where README says NOT
-  CONFIRMED; two of them touch shared files (one log call each), so the base version is bumped at the merge.
-  No further pass after them.
+  (`.agents/review/queue-ee-codex-2026-12-03.md`; triage in `reviewer-comparison.md`, "PACKAGE EE"): its
+  repairs MERGED as `7045efee`, app 2.37.83 (`8115edeb`; Out of Office 1.2.13, Named Locations 1.6.16, Comms-10k
+  1.4.37; UNREVIEWED - gates and guard proofs only): an Out of Office change whose answer was lost is mailed
+  NOT CONFIRMED (it was FAILED) and stays not known whatever a later attempt answers; Named Locations settles a
+  create from its status before reading the id and binds its name box on input; Comms-10k's download errors go
+  with what they were about and its sync sentence sits with the confirmed stage in Your jobs; the shared
+  time-zone reader's warnings are best-effort. TAKEN BACK OUT: making the shared Exchange base's failure log
+  best-effort - five Migration create tests model "a throw once a write may have been sent" through that very
+  line, and Migration is closed; so a logger that throws there can still cause a lost-answer Out of Office
+  write to be sent a second time (the outcome is then still said as not known). Section 5 keeps it.
+- IN FLIGHT (dispatched 2026-12-03 from `8115edeb`, one Opus agent): package HH, `fix/queue-hh-dc-locator`
+  (worktree `qhh`, `brief-qhh.md`) - a directory change and its read-back go to ONE located writable domain
+  controller: the Attribute Editor (it falls back to the domain name today), an unchecked RootDSE answer, DHCP
+  Authorization's private discovery; Conference Rooms and Emergency Disable are report only. A new change: one
+  blind review and the write pass after it merges.
 - MERGED 2026-12-03: package FF as `e68e1da6`, TEST CODE ONLY (no version change; +34 tests): the refusal-log
   scan parses each method and sees a refusal return however it is laid out; four "second action" tests assert
   the first is still in flight; the shared-piece tripwires see their construct however it is spelled; the
@@ -1290,13 +1311,15 @@ cap, the pinned Pester and PSScriptAnalyzer versions) are in `.agents/machines.m
 
 Last results, each with its commit, as the supervising session recorded them:
 
-- Full suite as of `07286d79` (merged as `53ffa245`): 13836 xUnit passed (SUPERVISOR-RUN); Release build 0
+- Full suite as of `012a6421` (merged as `7045efee`): 13850 xUnit passed (AGENT-RUN); Release build 0
   errors / 17 warnings; format, diff-check and ASCII lint clean. NuGet audit is a build error (`cdt-41`).
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on `166b3730` (merged as `13452261`).
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
 - Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
-  `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)). Rewriting them needs the owner's authority.
+  `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)); `1a4df589` (package EE's repairs: committed with
+  a guard-proof mutation left in `OutOfOfficeService`, removed by the next commit `c0d8801d`); `4be3f433` to
+  `6c4e93ee` on the same branch (the shared-base log change is in, and five Migration create tests fail). Rewriting them needs the owner's authority.
 
 Not exercised by any gate: browser rendering (there is no bUnit harness; `.agents/decisions.md`
 2026-10-01, "Rendered is not visible"), live writes, and the live forest and tenant.
