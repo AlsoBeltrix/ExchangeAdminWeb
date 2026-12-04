@@ -96,11 +96,10 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
     }
 
     [Fact]
-    public async Task AReadOnlyDcThatAnswersTheRootDse_IsNeverPinned_WhenNoWritableDcIsDiscovered()
+    public async Task NoWritableDcLocated_RefusesTheSave_WithNothingReadAgainOrWritten_AndRecordsIt()
     {
-        // The locator could not be asked: the domain's own RootDSE answers from a read-only DC, which is not pinned. The
-        // chain stays on the domain name, logged, as when the RootDSE cannot be read (here the stand-in's domain name takes
-        // the write); a mismatch on that path still fails closed (ARootDseThatCannotBeRead_...).
+        // The locator cannot be answered: the domain's name is never asked in a controller's place, so the save is
+        // refused before the re-read - no RootDSE, no read, no write - and the refusal is recorded with nothing attempted.
         var jordan = AddJordan();
         _h.Ad.ReadOnlyDcs.Add("rodc01.example.test");
         _h.Ad.RootDseHost = server => server == "example.test" ? "rodc01.example.test" : server;
@@ -108,15 +107,111 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
 
         var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
 
-        Assert.Equal(["example.test"], _h.Ad.RootDseServers);
-        Assert.NotEqual("rodc01.example.test", Assert.Single(_h.Ad.Sets).Server);
-        Assert.Contains(_h.Logger.Warnings, w => w.Contains("is read-only, so it is not pinned", StringComparison.Ordinal));
-        Assert.True(result.Success, result.Error);
+        var refusal = ADAttributeEditorService.NoWritableController(_h.Ad.DiscoverFailure);
+        Assert.False(result.Success);
+        Assert.Equal(refusal, result.Error);
+        Assert.Null(result.AppliedChanges);
+        Assert.Equal(["example.test"], _h.Ad.Discoveries);
+        Assert.Empty(_h.Ad.RootDseServers);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Empty(_h.Ad.SchemaReads);
+        Assert.Equal("Analyst", jordan.Attributes["title"]);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("ADAttributeEdit_Refused", Text(record, "action"));
+        Assert.Equal("Failed", Text(record, "result"));
+        Assert.Equal("DomainControllerLocation", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal(refusal, Text(record, "error"));
+        var notice = Assert.Single(_h.Notices);
+        Assert.False(notice.Success);
     }
 
     [Fact]
-    public async Task ARootDseThatCannotBeRead_LeavesTheChainOnTheDomainName_AndAMismatchStillFailsClosed()
+    public async Task AnUndoFromTheEventLog_WithNoWritableDcLocated_IsRefused_WithNothingWritten()
     {
+        // The undo reaches the same save, so it is refused at the same step, the account left as it is.
+        var jordan = AddJordan();
+        jordan.Attributes["title"] = "Lead Analyst";
+        _h.Ad.DiscoverFailure = "The specified domain either does not exist or could not be contacted";
+
+        var result = await _h.CreateUndoService().ExecuteUndoAsync(
+            AttributeEditorHarness.ForwardEdit(jordan, "title", from: "Analyst", to: "Lead Analyst"),
+            "EXAMPLE\\operator", "10.0.0.5", "CHG0100", AttributeEditorHarness.Operator(), AttributeEditorHarness.StillAuthorizedToUndo);
+
+        Assert.False(result.Success);
+        Assert.Contains(ADAttributeEditorService.NoWritableController(_h.Ad.DiscoverFailure), result.Error, StringComparison.Ordinal);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Empty(_h.Ad.RootDseServers);
+        Assert.Equal("Lead Analyst", jordan.Attributes["title"]);
+        var refused = Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEdit_Refused");
+        Assert.Equal("DomainControllerLocation", Text(refused, "refusedAt"));
+        Assert.False(refused.GetProperty("mutationAttempted").GetBoolean());
+        Assert.Equal("Failed", Text(Assert.Single(_h.AuditEvents(), r => Text(r, "action") == "ADAttributeEditor_Undo"), "result"));
+    }
+
+    [Fact]
+    public async Task ALocatorThatNamesNoDc_RefusesTheSave_WithNothingWritten()
+    {
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => null;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.Equal(ADAttributeEditorService.NoWritableController("the locator named no domain controller"), result.Error);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        Assert.Equal("DomainControllerLocation", Text(Assert.Single(_h.AuditEvents()), "refusedAt"));
+    }
+
+    [Fact]
+    public async Task ALocatedDcWhoseRootDseSaysReadOnly_RefusesTheSave_WithNothingWritten()
+    {
+        var jordan = AddJordan();
+        _h.Ad.WritableHost = _ => "dc05.example.test";
+        _h.Ad.ReadOnlyDcs.Add("dc05.example.test");
+        _h.Ad.RootDseHost = server => server;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.False(result.Success);
+        Assert.Equal(ADAttributeEditorService.ReadOnlyController("dc05.example.test"), result.Error);
+        Assert.Equal(["dc05.example.test"], _h.Ad.RootDseServers);
+        Assert.Empty(_h.Ad.Reads);
+        Assert.Empty(_h.Ad.Sets);
+        var record = Assert.Single(_h.AuditEvents());
+        Assert.Equal("DomainControllerLocation", Text(record, "refusedAt"));
+        Assert.False(record.GetProperty("mutationAttempted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task EveryCallOfTheSave_CarriesTheOneLocatedDc_NeverTheDomainName()
+    {
+        // A controller the locator names that the domain's name would not reach: the re-read, the schema read, the write
+        // and the read-back all name it, so a domain whose name reaches any DC cannot fail a landed save.
+        var jordan = AddJordan();
+        _h.Ad.ReplicaLag = true;
+        _h.Ad.DomainNameReachesAnyDc = true;
+        _h.Ad.WritableHost = domain => domain == "example.test" ? "dc07.example.test" : null;
+        _h.Ad.RootDseHost = server => server;
+
+        var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
+
+        Assert.True(result.Success, result.Error);
+        Assert.Equal(["example.test"], _h.Ad.Discoveries);
+        Assert.Equal(["dc07.example.test"], _h.Ad.RootDseServers);
+        Assert.Equal(["dc07.example.test", "dc07.example.test"], _h.Ad.Reads.Select(r => r.Server));
+        Assert.Equal("dc07.example.test", Assert.Single(_h.Ad.Sets).Server);
+        Assert.NotEmpty(_h.Ad.SchemaReads);
+        Assert.All(_h.Ad.SchemaReads, read => Assert.Equal("dc07.example.test", read.Server));
+    }
+
+    [Fact]
+    public async Task ARootDseThatCannotBeRead_KeepsTheChainOnTheLocatedDc_AndTheSaveIsConfirmedThere()
+    {
+        // The RootDSE only gives the schema's context and the read-only test: without it the save stays pinned to the
+        // writable controller the locator named, never moved to the domain name, and the schema is not read.
         var jordan = AddJordan();
         _h.Ad.ReplicaLag = true;
         _h.Ad.DomainNameReachesAnyDc = true;
@@ -124,15 +219,13 @@ public sealed class ADAttributeEditorPinAndSyntaxTests : IDisposable
 
         var result = await Save(jordan, new() { ["title"] = "Lead Analyst" });
 
-        Assert.False(result.Success);
-        Assert.Null(result.AppliedChanges);
-        Assert.Contains("was not confirmed", result.Error, StringComparison.Ordinal);
-        Assert.Contains("replicated", result.Error, StringComparison.Ordinal);
-        Assert.Equal("example.test", Assert.Single(_h.Ad.Sets).Server);
-        Assert.Contains(_h.Logger.Warnings, w => w.Contains("DC affinity assumed", StringComparison.Ordinal));
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("dc01.example.test", Assert.Single(_h.Ad.Sets).Server);
+        Assert.All(_h.Ad.Reads, read => Assert.Equal("dc01.example.test", read.Server));
+        Assert.Empty(_h.Ad.SchemaReads);
+        Assert.Contains(_h.Logger.Warnings, w => w.Contains("could not be read; the save stays pinned to it", StringComparison.Ordinal));
         var record = Assert.Single(_h.AuditEvents());
-        Assert.Equal("Failed", Text(record, "result"));
-        Assert.False(Assert.Single(_h.Notices).Success);
+        Assert.Equal("Success", Text(record, "result"));
     }
 
     // ---- the syntax, from the schema -----------------------------------------------------------
