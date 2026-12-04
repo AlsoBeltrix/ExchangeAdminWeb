@@ -494,6 +494,10 @@
                     {
                         <div class="alert alert-danger">@detailActionError</div>
                     }
+                    @if (detailDownloadNotConfirmed)
+                    {
+                        <div class="alert alert-warning">@FileHandOver.NotConfirmed</div>
+                    }
                     @if (emailJobSubmitted)
                     {
                         <div class="alert alert-success">
@@ -636,6 +640,7 @@
     private string? detailActionKind;
     private string? detailActionError;
     private bool emailJobSubmitted;
+    private bool detailDownloadNotConfirmed;
 
     // The notification recipient box (plan D4). Pre-filled with the operator's own address in
     // OnInitializedAsync as a DEFAULT, not a floor: they may edit it or clear it entirely, and a
@@ -868,6 +873,7 @@
         selectedIndices.Clear();
         detailActionError = null;
         emailJobSubmitted = false;
+        detailDownloadNotConfirmed = false;
 
         // The service splits a wide range into windows, so a 90-day trace is many round trips.
         // Indeterminate: the window count is the service's business and is not surfaced here.
@@ -1253,6 +1259,7 @@
         }
         detailActionError = null;
         emailJobSubmitted = false;
+        detailDownloadNotConfirmed = false;
     }
 
     private void ToggleSelectAll(ChangeEventArgs e)
@@ -1268,6 +1275,7 @@
         }
         detailActionError = null;
         emailJobSubmitted = false;
+        detailDownloadNotConfirmed = false;
     }
 
     private void ClearSelection()
@@ -1275,6 +1283,7 @@
         selectedIndices.Clear();
         detailActionError = null;
         emailJobSubmitted = false;
+        detailDownloadNotConfirmed = false;
     }
 
     // The selected summary rows, in result order (never operator-reordered).
@@ -1286,7 +1295,7 @@
     private async Task DownloadSelectedDetails()
     {
         if (!authChecked) return;
-        // kd-72. A second click while a download runs is ignored, as the disabled button already intends.
+        // A second click while a download runs is ignored, as the disabled button already intends.
         if (detailActionBusy) return;
 
         var messages = SelectedMessages();
@@ -1299,25 +1308,25 @@
 
         detailActionError = null;
         emailJobSubmitted = false;
+        detailDownloadNotConfirmed = false;
         detailActionBusy = true;
         detailActionKind = "download";
         var target = string.Join(",", messages.Select(m => string.IsNullOrWhiteSpace(m.MessageId) ? m.MessageTraceId : m.MessageId));
-        // kd-72. The ticket the download is recorded under, read before its first await: the box is not disabled
-        // while a download runs, and it was read after every read.
+        // The ticket the download is recorded under, read before the first await: the box is not disabled while a
+        // download runs.
         var ticket = ticketNumber;
 
-        // Items, and a REAL one: the selection count is known, so the frame shows a true
+        // Items, and a real one: the selection count is known, so the frame shows a true
         // "x of y" rather than a spinner over an unknown number of cloud round trips.
         //
         // Cancellable: the token comes from the activity, so the navigate-away warning's OK path
-        // stops the download. kd-70: the detail read is fail-soft - it answers a cancel as a
-        // per-message error and never throws - so it used to run on through every message and
-        // push the CSV; the loop now checks the token itself after each message, so the
+        // stops the download. The detail read is fail-soft - it answers a cancel as a per-message
+        // error and never throws - so the loop checks the token itself after each message: the
         // operator's cancel stops it before the next one and nothing reaches the browser. Opened
-        // above the try so the catch can tell that cancel - this activity's token - from any
-        // other cancellation, a browser call that timed out included.
+        // above the try so the catch can tell that cancel - this activity's token - from any other.
+        // Each detail read and the loop take the cancel.
         using var activity = Progress.Begin(
-            "Message Trace", "Downloading delivery detail", ActivitySize.Items(messages.Count).TakingTheCancel()); // kd-58 3.8a: each detail read and the loop take the cancel (kd-70, kd-58 A10)
+            "Message Trace", "Downloading delivery detail", ActivitySize.Items(messages.Count).TakingTheCancel());
         try
         {
             if (!await MaySearchAsync("MessageTrace_DetailDownload", target, ticket))
@@ -1332,7 +1341,7 @@
             foreach (var m in messages)
             {
                 details.Add(await MsgTrace.GetMessageDetailAsync(m, activity.CancellationToken));
-                activity.CancellationToken.ThrowIfCancellationRequested(); // kd-70: the operator's cancel ends the download here
+                activity.CancellationToken.ThrowIfCancellationRequested(); // the operator's cancel ends the download here
                 activity.Report(details.Count);
             }
 
@@ -1340,20 +1349,23 @@
             var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
             var base64 = Convert.ToBase64String(bytes);
             var filename = $"MessageTraceDetail_{DateTime.Now:yyyyMMdd-HHmmss}.csv";
-            await JS.InvokeVoidAsync("downloadFile", filename, "text/csv", base64);
 
-            activity.Complete(true, $"{details.Count:N0} message(s) exported");
+            // The line is written once the file is sent, so it records the hand-over, not the browser's answer. A
+            // browser that does not answer is not a failure: the line stands and the page says so. A script error it
+            // answers with, and a call that faults as it is made, reach the catch below and write the failure line.
+            var answered = await FileHandOver.SendAsync(JS, filename, "text/csv", base64,
+                () => Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailDownload", target, true, null, ticket));
 
-            Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailDownload", target, true, null, ticket);
+            detailDownloadNotConfirmed = !answered;
+            activity.Complete(true, answered ? $"{details.Count:N0} message(s) exported" : FileHandOver.NotConfirmed);
         }
         catch (OperationCanceledException) when (activity.CancellationToken.IsCancellationRequested)
         {
             // The operator chose to leave and cancel. That is not an error and must not be
-            // rendered as one - but it IS audited, because a half-finished export of other
-            // people's mail detail is a thing to have a record of. kd-57: filed Cancelled, not
-            // Failed, in the app's one phrase for a cancel. kd-70: only this activity's cancel is
-            // the operator's; any other cancellation - a browser call that timed out - is a
-            // download that failed, in its own words, below.
+            // rendered as one - but it is audited, because a half-finished export of other
+            // people's mail detail is a thing to have a record of: filed Cancelled, not Failed,
+            // in the app's one phrase for a cancel. Only this activity's cancel is the operator's;
+            // any other exception is a download that failed, in its own words, below.
             detailActionError = null;
             activity.Complete(false, AuditService.CancelledByTheOperator);
             Audit.LogLookupAction(currentUser, clientIpAddress, "MessageTrace_DetailDownload", target,
@@ -1419,6 +1431,7 @@
 
         detailActionError = null;
         emailJobSubmitted = false;
+        detailDownloadNotConfirmed = false;
         detailActionBusy = true;
         detailActionKind = "email";
 

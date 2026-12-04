@@ -24,7 +24,7 @@ namespace ExchangeAdminWeb.Tests;
 /// counts every read and holds each until the test lets it go, so the first download is in flight when the second click
 /// lands. The browser stand-in records every file pushed; the audit rows are read back from the log folder.
 /// </remarks>
-public sealed class MessageTraceReportsDownloadBusyGuardTests : IDisposable
+public sealed partial class MessageTraceReportsDownloadBusyGuardTests : IDisposable
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
     private static readonly DateTime Submitted = new(2026, 7, 1, 9, 0, 0, DateTimeKind.Utc);
