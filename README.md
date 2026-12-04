@@ -991,16 +991,19 @@ tactical account; resetting a Global Administrator is the module's normal operat
 - **Force password change at next sign-in is checked by default** - the password travels by email,
   so forcing a change makes it a one-time handover. Clearable per reset for an account whose
   sign-in path cannot service a change prompt.
-- A send failure after the write discards the password rather than showing it, logs at Critical
-  and audits `CloudPasswordReset_DeliveryFailed`. Running the reset again issues a new one. A mail
-  the mail server accepted is reported sent whatever fails after the acceptance (a closing
-  connection, a log line).
+- The password mail has three answers. Accepted by the mail server: the reset is done, whatever
+  fails after the acceptance (a closing connection, a log line). Certainly not sent - nothing was
+  transmitted (the connection or the sign-in failed) or the server refused it with a failure
+  status: the password is discarded rather than shown, logged at Critical and audited
+  `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: SendFailed`; running the reset
+  again issues a new one. Transmitted with no definite answer (a dropped connection, a time-out):
+  the owner may have it, so it is the `Unconfirmed` end below, never "discarded".
 - A reset that fails unexpectedly is answered by how far it got. Before the password was changed:
   "The reset failed", audited `CloudPasswordReset_Execute` with `passwordDelivery: NotAttempted`,
   no alert. Changed but neither shown nor handed to the mail: the password "was changed but could
   not be shown" (or "delivered"), "discarded", "Run the reset again" - audited
   `CloudPasswordReset_DeliveryFailed` with `passwordDelivery: Discarded`, alert FAILED. Handed to
-  the mail with no answer: the password "was changed, but whether it was delivered could not be
+  the mail with no definite answer from the mail server, or a failure in the mail step: the password "was changed, but whether it was delivered could not be
   confirmed. Check with the account's owner before running the reset again" - audited
   `CloudPasswordReset_Execute`, filed Undetermined, `passwordDelivery: Unconfirmed`, alert NOT
   CONFIRMED. Shown, or accepted by the mail server: the success stands, with its one row and one

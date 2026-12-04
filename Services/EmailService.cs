@@ -30,6 +30,22 @@ public sealed record NotificationDispatch(int Requested, int Delivered, string? 
 /// </summary>
 public sealed record ModuleNoticeState(string Label, bool IsFailure = false);
 
+/// <summary>What became of the cloud password reset mail to the account's owner.</summary>
+public enum PasswordMailOutcome
+{
+    /// <summary>The mail server answered that it took the message.</summary>
+    Accepted,
+
+    /// <summary>
+    /// The owner certainly did not get it: user notifications are off, nothing of the message was transmitted, or the
+    /// mail server answered with a refusal.
+    /// </summary>
+    NotSent,
+
+    /// <summary>The message was being transmitted, or had been, and no definite answer came: it may have been delivered.</summary>
+    NotKnown,
+}
+
 public class EmailService
 {
     private readonly IConfiguration _config;
@@ -864,10 +880,12 @@ public class EmailService
     /// Its own method rather than an overload: every other user-facing mail here is mailbox-,
     /// group- or device-specific, and none of them carries a credential.
     ///
-    /// RETURNS WHETHER IT ACTUALLY SENT. The caller has already changed the password by the time
+    /// RETURNS WHAT BECAME OF THE MAIL. The caller has already changed the password by the time
     /// this runs and cannot undo it, so "was the owner told?" decides whether the reset is
-    /// reported as complete or as changed-but-undelivered. A silent false is indistinguishable
-    /// from a failure and both must be recorded, never assumed.
+    /// reported as complete, as changed-but-undelivered, or as changed with its delivery not
+    /// confirmed. <see cref="PasswordMailOutcome.NotSent"/> is answered only when it is certain;
+    /// when a failure cannot be placed before the hand-over or read as the server's refusal, the
+    /// answer is <see cref="PasswordMailOutcome.NotKnown"/>.
     ///
     /// <paramref name="forceChangeAtNextSignIn"/> exists so the closing line matches what was
     /// actually done. It must never promise a prompt that will not appear: an owner expecting one
@@ -876,7 +894,7 @@ public class EmailService
     ///
     /// The body names the account, the ticket and the password. It does NOT name the operator.
     /// </remarks>
-    public virtual async Task<bool> SendCloudPasswordResetAsync(
+    public virtual async Task<PasswordMailOutcome> SendCloudPasswordResetAsync(
         string ownerEmail,
         string targetUpn,
         string password,
@@ -888,31 +906,55 @@ public class EmailService
             // No address and no target in this line: the send did not happen, and the interesting
             // fact is the switch, not who it would have gone to.
             _logger.LogWarning("User notifications are disabled; a cloud password reset mail was NOT sent");
-            return false;
+            return PasswordMailOutcome.NotSent;
         }
 
         var subject = $"[Exchange Admin] Password reset: {targetUpn}";
         var body = BuildCloudPasswordResetBody(targetUpn, password, ticketNumber, forceChangeAtNextSignIn);
 
+        var transmitting = false;
         try
         {
             // SendEmailOrThrowAsync, not the swallowing SendEmailAsync: a caller that must report
             // whether a credential reached its owner cannot be handed a true it did not earn.
             // Nothing else is in this try: whatever fails once the mail server has accepted the
             // mail, the answer is that it was sent.
-            await SendEmailOrThrowAsync(ownerEmail, subject, body);
+            await SendEmailOrThrowAsync(ownerEmail, subject, body, transmitting: () => transmitting = true);
         }
         catch (Exception ex)
         {
+            var outcome = PasswordMailOutcomeOf(ex, transmitting);
+
             // ex.Message only. The body held a password and must never reach a log through an
             // exception's ToString().
-            _logger.LogError("Failed to send the cloud password reset mail for {TargetUpn}: {Message}", targetUpn, ex.Message);
-            return false;
+            _logger.LogError(
+                outcome == PasswordMailOutcome.NotKnown
+                    ? "The cloud password reset mail for {TargetUpn} was handed to the mail server and no definite answer came; it may have been delivered: {Message}"
+                    : "Failed to send the cloud password reset mail for {TargetUpn}: {Message}",
+                targetUpn, ex.Message);
+            return outcome;
         }
 
         AuthorizationRecheck.Report(() =>
             _logger.LogInformation("Cloud password reset mail accepted by the mail server for {TargetUpn}", targetUpn));
-        return true;
+        return PasswordMailOutcome.Accepted;
+    }
+
+    /// <summary>
+    /// What a failed send of the password mail means. Before the message was handed over (the connection or the sign-in
+    /// failed) nothing was sent. During the hand-over, only the server's own failure status is a refusal: MailKit reports
+    /// a reply the server gave to a command as <see cref="SmtpCommandException"/> with that status, and a broken
+    /// conversation - an I/O error, a time-out, a protocol error, a cancellation - as anything else, after which the
+    /// message may have been queued.
+    /// </summary>
+    internal static PasswordMailOutcome PasswordMailOutcomeOf(Exception failure, bool transmitting)
+    {
+        if (!transmitting)
+            return PasswordMailOutcome.NotSent;
+
+        return failure is SmtpCommandException { StatusCode: var status } && (int)status >= 400
+            ? PasswordMailOutcome.NotSent
+            : PasswordMailOutcome.NotKnown;
     }
 
     /// <summary>
@@ -1520,12 +1562,17 @@ public class EmailService
         }
     }
 
+    /// <param name="transmitting">
+    /// Called once, immediately before the message itself is handed to the mail server: a throw before it is certain to
+    /// have sent nothing. Callers that do not ask are unaffected.
+    /// </param>
     private async Task SendEmailOrThrowAsync(
         string to,
         string subject,
         string htmlBody,
         byte[]? attachmentBytes = null,
-        string? attachmentFileName = null)
+        string? attachmentFileName = null,
+        Action? transmitting = null)
     {
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress(_fromName, _fromAddress));
@@ -1546,6 +1593,7 @@ public class EmailService
         if (!string.IsNullOrWhiteSpace(_smtpUser))
             await client.AuthenticateAsync(_smtpUser, _smtpPass);
 
+        transmitting?.Invoke();
         await client.SendAsync(message);
 
         // THE HANDOFF IS COMPLETE HERE. Everything below is cleanup, and a failure in cleanup

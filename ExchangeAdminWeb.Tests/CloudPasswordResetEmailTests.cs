@@ -108,7 +108,7 @@ public class CloudPasswordResetEmailTests
         // this caller has already changed the password by the time it asks.
         var method = typeof(EmailService).GetMethod(nameof(EmailService.SendCloudPasswordResetAsync));
 
-        Assert.Equal(typeof(Task<bool>), method!.ReturnType);
+        Assert.Equal(typeof(Task<PasswordMailOutcome>), method!.ReturnType);
     }
 
     [Fact]
