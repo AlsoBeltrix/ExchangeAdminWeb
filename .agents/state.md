@@ -673,7 +673,10 @@ browser does not answer; the line then means "sent", not "received"; no audit na
 on the three pages that record a failed export today, an export the browser itself reports as failed leaves
 two lines (sent, then failed); it changes those nine pages and adds one shared piece of code; the app
 version and those modules' versions go up. The alternative: leave the pages as they are, a known limit.
-Not answered.
+ANSWERED 2026-12-04: "A" (`.agents/decisions.md`). Slice 3c is being built (section 8) - WITHOUT Migration's
+three exports: Migration is one of the nine pages and is closed by his order, so nine exports on eight pages
+change and Migration's stay as they are; he was TOLD that in the reply, not asked. ITEM 8 was put to him in
+the same message.
 
 ITEM 8, ADDED 2026-12-04 (from package LL's report; to be put to him after item 7, whole, in these words - a
 defect with a recommendation, not a choice about wording): Conference Rooms - an empty mail tip box that was
@@ -1160,6 +1163,13 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **SLICE 3c IS BEING BUILT (2026-12-04, on the owner's "A" to item 7):** one Opus agent,
+  `feat/session-check-3c-export-record` (worktree `sc3c`, `brief-sc3c.md`), beside slice 3b's agent: one
+  shared hand-over helper; the nine audited exports on the eight pages other than Migration write their
+  audit line when the file is sent; "sent, not confirmed" when the browser does not answer; no audit name,
+  field or value changes. `Migration.razor` is not edited - the module is closed by owner order - and its
+  three exports are a known limit (the plan's slice 3c carries the dated scope note). One blind review after
+  the merge.
 - **PACKAGE KK MERGED `0929b21d` (2026-12-04; app 2.37.87 at `72d87f31`; Event Log 1.5.16, Blocked Senders
   1.5.17, Licensing Updates 1.1.24, AD Attribute Editor 1.7.31, Emergency Disable 1.9.5; one Opus agent, 341K
   tokens).** The trace's completion record carries the audit row's own result word (Undetermined; also
