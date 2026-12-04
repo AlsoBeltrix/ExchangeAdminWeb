@@ -1033,6 +1033,42 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         Assert.Empty(MembershipReads());
     }
 
+    // A controller is located and its first membership read fails - the read itself, or the group answering as another
+    // object: the row is refused in its preflight with nothing written, and the refusal names the controller asked.
+    [Theory]
+    [InlineData("the read fails")]
+    [InlineData("another object answers")]
+    public async Task ALocatedControllerWhoseFirstMembershipReadFails_RefusesTheRow_NamingIt_WithNothingSent(string how)
+    {
+        const string Located = "dc7.contoso.test";
+        SyncedListTheRoomIsNotOnInExchange();
+        _h.DomainControllers[GroupDomain] = Located;
+        if (how == "the read fails")
+            _h.Failures[ExchangeWriteHarness.MemberReadFailureKey] = "The server is not operational.";
+        else
+            _h.DirectoryGroupMemberReadBack[GroupDn] = "77777777-7777-7777-7777-777777777777";
+
+        var result = await Apply(new Service(_h), Room());
+
+        Assert.False(result.Success);
+        Assert.False(result.Partial);
+        Assert.Empty(_h.Writes);
+        Assert.Empty(_h.CallsTo("Set-ADGroup"));
+        Assert.Equal(Located, ExchangeWriteHarness.Bound(_h.Calls.Cast<Hashtable>().ToList()[Assert.Single(MembershipReads())], "Server"));
+        Assert.Equal("Room list preflight", Assert.Single(result.Steps).Stage);
+        if (how == "the read fails")
+        {
+            Assert.StartsWith($"Failed to validate the on-prem room list '{List}' before writing: reading the membership of the list's group on domain controller {Located} failed: ",
+                result.Message, StringComparison.Ordinal);
+            Assert.Contains("The server is not operational.", result.Message, StringComparison.Ordinal);
+            Assert.EndsWith(" Nothing was written.", result.Message, StringComparison.Ordinal);
+            return;
+        }
+        Assert.Equal($"Reading the membership of on-prem room list '{List}' did not return its group ({ExchangeWriteHarness.DefaultDirectoryGroupGuid}): 1 object(s) answered, "
+                + $"ObjectGUID 77777777-7777-7777-7777-777777777777. The membership is read on domain controller {Located}. Nothing was written.",
+            result.Message);
+    }
+
     // The add reached without a preflight that located a controller - called outside a row here - locates one itself: none
     // located, the add is not made and nothing is sent; one located takes its membership read, its write and its read-back.
     [Theory]
@@ -1908,7 +1944,7 @@ public sealed class ConferenceRoomRoomListPreflightTests : IDisposable
         "room object read" => "reading the room's AD object",
         "group search" => "searching the forest's global catalog for the list's group",
         "group re-read" => "reading the list's group in its own domain",
-        "membership read" => "reading the membership of the list's group",
+        "membership read" => $"reading the membership of the list's group on domain controller {GroupController}",
         _ => throw new ArgumentOutOfRangeException(nameof(failing), failing, null),
     };
 

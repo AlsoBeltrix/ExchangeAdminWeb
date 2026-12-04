@@ -4564,7 +4564,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
 
                 // And whether the add will write at all: the room's membership of that group, read on that controller as
                 // the add reads it. A membership that cannot be read refuses the row here, while nothing has been written.
-                step = "reading the membership of the list's group";
+                step = $"reading the membership of the list's group on domain controller {controller}";
                 cancellationToken.ThrowIfCancellationRequested(); // a look before each directory step
                 var (memberError, _) = ReadOnPremListMembership(ps, groupGuid, groupDn, roomDn, list.Name, credential, controller);
                 if (memberError is null)
@@ -4577,8 +4577,9 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 }
                 // Logged as the resolver's refusal above. Not inside the membership read: it is also the add's read-back,
                 // whose outcome the add logs with what the write reported, so a line there would log that outcome twice.
-                _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, memberError);
-                return $"{memberError} Nothing was written.";
+                var unread = ReadOnController(memberError, controller);
+                _logger.LogWarning("On-prem room-list preflight for {Room} on {List} refused the row; nothing was written: {Refusal}", roomEmail, list.Name, unread);
+                return $"{unread} Nothing was written.";
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)) // the operator's cancel is no failed step
             {
@@ -4715,6 +4716,7 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                     }
                     controller = located;
                 }
+                _logger.LogInformation("On-prem room-list add for {Room} on {List}: through domain controller {Controller} to {Group}", roomEmail, roomListName, controller, groupDn);
 
                 // Idempotency: skip the add if the room is already a member (matches the cloud
                 // path's already-member no-op so a re-run is safe). Read from the group's member
@@ -4722,14 +4724,15 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
                 // Get-ADGroupMember. Read again here rather than carried across the writes: a stale
                 // "already a member" would report success, silently, for a room taken off the group in
                 // between; a fresh read adds it, or fails loudly.
-                step = "reading the membership of the list's group";
+                step = $"reading the membership of the list's group on domain controller {controller}";
                 var (memberError, alreadyMember) = ReadOnPremListMembership(ps, groupGuid, groupDn, roomDn, roomListName, credential, controller);
                 if (memberError != null)
                 {
                     // As the resolver's refusal above. The same read as the read-back below, whose outcome is logged
                     // there, with the write's.
-                    _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, memberError);
-                    return (memberError, null, null, OnPremListAddEnd.AsSaid);
+                    var unread = ReadOnController(memberError, controller);
+                    _logger.LogWarning("On-prem room-list add for {Room} on {List} refused before its write: {Refusal}", roomEmail, roomListName, unread);
+                    return (unread, null, null, OnPremListAddEnd.AsSaid);
                 }
                 if (alreadyMember)
                     return (null, null, null, OnPremListAddEnd.AsSaid);
@@ -5326,6 +5329,10 @@ public class ConferenceRoomService : ExchangeServiceBase, Jobs.IConferenceRoomBu
     // group was located, and the locator's reason.
     private static string NoRoomListController(string? groupDn, string? notLocated) =>
         $"no writable domain controller of the domain of its on-premises group {groupDn} could be located ({notLocated?.Trim().TrimEnd('.')})";
+
+    // A membership read before the write that could not be answered, naming the domain controller it is read on.
+    private static string ReadOnController(string error, string controller) =>
+        $"{Sentence(error)} The membership is read on domain controller {controller}.";
 
     // Whether the room is a member of its room list's on-prem group, from the group's own
     // linked member attribute - Get-ADGroup -Properties member, the repo's membership read

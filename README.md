@@ -1711,7 +1711,8 @@ Room mailbox metadata configuration and booking policy management.
   of the add, or to none, the add is not made and the row is the partial "room metadata was set, but the room was not
   added to room list '<list>': <why>". One writable domain controller of the group's domain is located by that check,
   before anything is written, and the check's membership read, the add's own read, its write and its read-back all go
-  to it, named where the membership is read back from. When none can be located the row is refused there with nothing
+  to it, named where the membership is read back from and in the refusal of a membership read before the write that
+  fails on it. When none can be located the row is refused there with nothing
   written: "Room list '<list>' is synchronized from on-premises, and no writable domain controller of the domain of its
   on-premises group <group> could be located (<why>), so the room cannot be added to it. Nothing was written." A group
   that has moved to another domain by the time of the add is not added to, the same partial as above; and an add that
