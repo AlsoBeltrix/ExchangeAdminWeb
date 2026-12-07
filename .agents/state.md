@@ -1327,6 +1327,15 @@ As of `e541181d` (2026-12-04).
   first. IN FLIGHT: the plan's one blind review, same-family (Opus; `codex\plc-plan-review-prompt.txt`,
   report `codex\plc-plan-review-last.txt`), told to redo the load-path survey itself. NOTHING IS BUILT OR
   RUN before the owner answers and the review is triaged.
+- **THE DEV FIX'S REVIEW REPAIRS ARE DONE, NOT MERGED (2026-12-07): `fix/gate-release-context` tip `22108fbe`
+  (`4e7ad274` a failed release drops what waited and logs one error, the decider always answered; `4253b65e`
+  the hand-over and the close while a release waits, and the execution-context test now shows a check ran;
+  `c7da7e37` the class remarks; UNREVIEWED - gates and mutations only).** AGENT-RUN gates on `22108fbe`:
+  xUnit 14097 passed, 0 failed (14075 + 18 + 4; the bulk-jobs test passed); build 17 warnings, 0 errors;
+  format, diff-check, ASCII clean. One test-only seam added (`Releasing`). The agent did NOT mark the tab
+  unverifiable after a failed release (a later activity is decided afresh, as its brief's test asked).
+  Master's code has not moved since, so it can merge on the agent's gates; IT IS HELD UNMERGED so the
+  page-load check's fail leg can run on master's code as deployed and its pass leg on this branch.
 - **THE DEV FIX'S REVIEW RETURNED (2026-12-07): nothing above LOW; the claim about the framework holds; the gate
   found sound on every path the reviewer could construct** (`.agents/review/dev-fix-gate-release-context-
   samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`). REPAIRS with the fix's agent, same branch
