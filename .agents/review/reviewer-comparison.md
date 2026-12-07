@@ -3331,3 +3331,28 @@ Supervisor's triage:
 - L7 (data-protection keys under the user's profile despite the ephemeral provider): to be verified against the
   framework and closed. L8 to L14: left to the agent, each answered in its hand-back.
 Repairs by part one's agent; no further pass on them alone - part two's review covers the whole range.
+
+## The page-load check, the whole range 490d97c6..082c9bae - same-family (one Fable agent; the author Opus), one general pass, 2026-12-07
+
+Verbatim: `.agents/review/page-load-check-whole-samefamily-2026-12-07.md`. The Codex harness could not run. No
+CRITICAL. The reviewer: no path found by which the check as written reaches anything real; the live start's order
+is sound; the repairs made after part one's review are real. Not confirmed without running: the race with the main
+suite in a shared temp folder, the hosted runner's module folders, the framework's event order for the roots line.
+
+Supervisor's triage:
+- H1 (a page whose own body is not interactive passes: the status frame and the theme picker are the layout's, and
+  the circuit's "Update root components succeeded." is written whether or not the page is one of the roots):
+  ADMITTED - true by construction of the three signals. REPAIR: a static proof over the compiled routes and a
+  per-visit proof that the page's body is among the roots added.
+- M2 ("nothing new beside the run's root" reads a shared temp folder): ADMITTED and ALREADY REPAIRED after the
+  reviewed head (`2428cb59`, the run's own parent folder); it is what stopped the build agent in the full run.
+- M3 (the browser's complaints while the new document loads are filed as not judged, and late ones are cleared at
+  the next visit): ADMITTED. REPAIR.
+- M4 (a PowerShell call site needs no proof; hiding the modules does not stop engine-only reach, and the runspace
+  tripwire reports afterwards; the developer guide over-claims): ADMITTED as stated. The text is repaired. Whether
+  to accept "one call, then red" or to build a reachability proof is the owner's: it is an exception to his rule
+  of the kind he accepted on 2026-12-07 and not the one he was told. PUT TO HIM.
+- L5 to L12 (a failed step swallows its window; the stop is not verified; a start that fails late leaves the app
+  running unread; Stage 0 creates before it judges where; the enhanced navigations ask for no click; nothing
+  proves the live project ran a test; the module rule's edges; README wording): left to the agent, each answered.
+Repairs by the check's agent; no further pass (UNREVIEWED).

@@ -732,3 +732,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-07 the page-load check part one's same-family review: one Fable agent 484K tokens, six MEDIUM eight LOW; repairs with its agent.
 - 2026-12-07 the page-load check part one's repairs (b2daea6f): the same Opus agent, 632K tokens over both rounds; 94 tests in the check's project. Part two (the first start, the browser, the acceptance runs) in flight with the same agent.
 - 2026-12-07 the page-load check part two (082c9bae): the same Opus agent, 810K tokens over all rounds; the first start clean; acceptance (a) fails on dev's code with the Dispatcher exception, (b) passes 75 of 77 on the fix. Its whole-range same-family review in flight.
+- 2026-12-07 the page-load check's whole-range same-family review: one Fable agent 449K tokens, 1 HIGH 3 MEDIUM 8 LOW; repairs with the check's agent (881K tokens so far over all its rounds).

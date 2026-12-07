@@ -1294,6 +1294,21 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE WHOLE CHECK'S REVIEW RETURNED (2026-12-07): 1 HIGH, 3 MEDIUM, 8 LOW; "no path by which the check, as
+  written, reaches anything real; the live start's order is sound; the earlier repairs are real".**
+  (`.agents/review/page-load-check-whole-samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`.)
+  REPAIRS with the check's agent (`brief-plcb4.md`): the HIGH - a page whose own body is not interactive
+  would pass, because every "live" signal is the layout's or the circuit's (closed statically over the
+  compiled routes and per visit by the page body's own root marker); the browser's complaints while a
+  document loads were not judged; LOW 5 to 12. One MEDIUM was already repaired (the run's own parent
+  folder). ONE MEDIUM IS PUT TO THE OWNER AS A DECISION, NOT ANSWERED: a PowerShell call site needs no
+  proof, and hiding the modules stops their commands but not what the engine can do alone (remoting or CIM
+  as the account running the check, .NET from script); if a later change put PowerShell on a page's
+  opening path the check would let it run ONCE, then fail the run and name it - a second exception of the
+  kind he accepted, this one noticed. (A) accept it, recommended; (B) first make the check prove from the
+  built app that nothing reachable from a page's opening can reach PowerShell - a larger piece of work.
+  No further pass on the repairs (UNREVIEWED); then the supervisor's gate on the combination, Pester by
+  the owner or on his word, the merges, the version bump.
 - **THE TWO OPEN ITEMS ARE SETTLED AND THE COMBINED GATE IS GREEN (2026-12-07): `feat/page-load-check` tip
   `4c788324`; the combination that will merge is the worktree `plc-b`, branch `plc-acceptance-b`, tip
   `05291cab` (`fix/gate-release-context` `22108fbe` with the check merged in), left in place and clean.**
