@@ -59,7 +59,7 @@ at the tip.
   entry records a prod deployment since. Both `unverified` on the host (`.agents/machines.md` holds an older
   DLL receipt).
 - Pushed: the owner pushed master `2507a053` to both remotes on 2026-12-07 (`b5b9932b..2507a053`, 907
-  commits). The CI run on that commit had started and not finished when this line was written.
+  commits). CI on that commit passed on 2026-12-07 (`build-test` and `powershell` both success).
 - On dev since 2026-12-07 and not on prod: everything on master after `337aaccd` - the shared-pieces phases 0 to 3 and rows
   5.1 to 5.6, all eight slices of `docs/HybridCompleteness-Plan.md` (Implemented), Delinea Platform slices 1
   and 2, the session re-check's domain-controller retry, both re-check-before-write batches (every write page
