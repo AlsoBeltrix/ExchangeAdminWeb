@@ -1301,10 +1301,14 @@ As of `e541181d` (2026-12-04).
   and its one code review were both cross-family (Codex) and neither found it, nor did the supervisor's
   triage; every test stood in for the framework; NO STEP OF THE GATE STARTS THE APP AND LOADS A PAGE. Done
   without asking: the fix's tests must stand on the framework's real dispatcher
-  (`Dispatcher.CreateDefault()`, `AssertAccess()`). PUT TO THE OWNER AS ONE DECISION, NOT ANSWERED: a
-  page-load check in the gate - the app started with stand-in sign-in and directory, every page opened in a
-  headless browser, failing unless each goes live - built now and run against the fix before he deploys
-  again (recommended), or after, or not at all. Nothing of it is started.
+  (`Dispatcher.CreateDefault()`, `AssertAccess()`). PUT TO THE OWNER AS ONE DECISION AND ANSWERED "a"
+  (`.agents/decisions.md` 2026-12-07): a page-load check in the gate - the app started with stand-in sign-in
+  and directory, every page opened in a headless Edge, failing unless each goes live and answers a click -
+  BUILT NOW AND RUN AGAINST THE FIX BEFORE HE DEPLOYS AGAIN. In flight: the planner (Fable, xhigh) on
+  `plan/page-load-check`, worktree `plc`, `brief-plan-plc.md`, writing `docs/PageLoadCheck-Plan.md`. Then:
+  one blind review of the plan (same-family while the harness is down), the build (Opus), its one review,
+  and the check run on the code as deployed (must fail) and on the fix (must pass). THE FIX IS NOT HANDED TO
+  THE OWNER FOR DEPLOYMENT BEFORE THAT.
 - **DEV IS UNUSABLE AT 2.37.93: NO TAB GOES LIVE. THE FIX IS IN FLIGHT (2026-12-07), branch
   `fix/gate-release-context`, worktree `gate-ctx`, one Opus agent, `brief-gate-ctx.md`.** The owner's
   Ctrl+F5 gave the same on Admin Settings, and dev's log (he ran the tail in the session, twice) shows on

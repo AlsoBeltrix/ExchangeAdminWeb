@@ -5,6 +5,28 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-07 - Owner: the gate gets a page-load check, built now and run against the dev fix before he deploys again
+
+What happened: the owner deployed 2.37.93 to dev on 2026-12-07 and no browser tab went live - the access gate
+ran the framework's first message of a tab on the wrong thread and the framework dropped the tab's connection,
+logging nothing dev keeps. The gate had passed (14,075 xUnit, 752 Pester), and the code's plan and its one
+code review (both Codex, 2026-12-02) had not found it. His words: "the review process is supposed to find
+issues like this before wasting my time." The cause of the miss: no step of the gate starts the app and
+loads a page, and every test stood in for the framework.
+
+Put to him whole, in one message: add a page-load check to the gate - it starts the app with stand-in sign-in
+and directory (no real AD, Exchange or vault), opens every page in a headless Edge, and fails unless each
+page goes live and answers a click; it ships nothing, adds one test-only package (Playwright) and a few
+minutes to each full gate, and is its own piece of agent work with a review. (A) recommended - build it now
+and run it against the fix before he deploys again; dev stays down some hours longer, he deploys once, and
+anything else of this kind is found here and not by him; (B) deploy the fix as soon as its tests and review
+pass and add the check after; (C) no check. He answered "a".
+
+So: `docs/PageLoadCheck-Plan.md` is to be written and built now, and the dev fix (`fix/gate-release-context`)
+is not handed to him for deployment until the check has failed on the code as deployed and passed on the
+fix. The supervisor's own rule from this, not his words: "ready for dev" is not said again on tests and
+reading alone - the page-load check is part of the gate from here on.
+
 ### 2026-12-04 - Owner: Conference Rooms - an empty mail tip setting always means no mail tip
 
 Put to the owner whole, in one message, as a defect with a recommendation (found by the agent correcting the
