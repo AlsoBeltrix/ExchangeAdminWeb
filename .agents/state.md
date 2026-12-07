@@ -1294,6 +1294,25 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE TWO OPEN ITEMS ARE SETTLED AND THE COMBINED GATE IS GREEN (2026-12-07): `feat/page-load-check` tip
+  `4c788324`; the combination that will merge is the worktree `plc-b`, branch `plc-acceptance-b`, tip
+  `05291cab` (`fix/gate-release-context` `22108fbe` with the check merged in), left in place and clean.**
+  AGENT-RUN on `05291cab`: the check's layers 116 of 116; THE LIVE RUN 77 OF 77 in 3 m 7 s; the main suite
+  14097 of 14097; build 17 warnings, 0 errors; the coverage floor, format, diff-check, ASCII clean; the
+  whole test line 13 m 51 s. Pester not run. (1) The run's root now sits in a parent folder of the run's
+  own (`2428cb59`), so "nothing beside the root" means what it says. (2) S3 WAS THE SCENARIO'S FAULT, NOT
+  THE APP'S (`db75b4a5`, `7341d2cf`; evidence `fca8e20f`, `f251a669`; no app file changed): the timed log
+  shows tab B's menu click re-rendered tab A's status frame (the frame hears the operator's page loads,
+  `GlobalProgress.razor`), tab A's render acknowledgement is an inbound activity, tab A was not fresh, so
+  it was checked THEN and was fresh again when S3 clicked. The app did what README's "Session Revalidation"
+  says. The scenario is rebuilt so that the acting tab is alone and quiet, and it proves the held path by
+  three facts (a "not fresh" check rose in the window, the acting tab sent an activity, no other tab did);
+  its must-fail (the wait set to 0) fails on both transports. AN OBSERVATION FOR SESSION-CHECK SLICE 4,
+  NOT A DEFECT: with several tabs open, a page request on one tab makes every other tab of the same
+  operator acknowledge a repaint, and that starts an access check on a tab that is not fresh - so an
+  "untouched" tab is not left unchecked when the operator works in another tab (the dev check that gates
+  slice 4, section 2 item 36, says "one tab"). STILL IN FLIGHT: the one blind review of the range (it
+  reads `082c9bae`; the five commits since are small and will be given to its repairs round).
 - **THE PAGE-LOAD CHECK RUNS, AND IT REPRODUCES DEV'S DEFECT (2026-12-07): `feat/page-load-check` tip `082c9bae`
   (the same Opus agent, 810K tokens over all rounds; not merged).** Built through task 7: the command-level
   module rule, the live run in a process of its own (`ExchangeAdminWeb.Tests/PageLoadCheck/Live/`, a second
