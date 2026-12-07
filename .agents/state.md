@@ -1294,6 +1294,17 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **OWNER, 2026-12-07, on the dev defect below (his words): "the review process is supposed to find issues like
+  this before wasting my time."** SUPERVISOR'S ERROR: the code was reported ready for dev on tests and reading
+  alone, with "nothing was seen in a browser" handed to him as a caveat instead of closed. What the record
+  shows: the faulty code came in with session-check slice 3 (`ee5d3933`, merged `4555a33f`); its plan review
+  and its one code review were both cross-family (Codex) and neither found it, nor did the supervisor's
+  triage; every test stood in for the framework; NO STEP OF THE GATE STARTS THE APP AND LOADS A PAGE. Done
+  without asking: the fix's tests must stand on the framework's real dispatcher
+  (`Dispatcher.CreateDefault()`, `AssertAccess()`). PUT TO THE OWNER AS ONE DECISION, NOT ANSWERED: a
+  page-load check in the gate - the app started with stand-in sign-in and directory, every page opened in a
+  headless browser, failing unless each goes live - built now and run against the fix before he deploys
+  again (recommended), or after, or not at all. Nothing of it is started.
 - **DEV IS UNUSABLE AT 2.37.93: NO TAB GOES LIVE. THE FIX IS IN FLIGHT (2026-12-07), branch
   `fix/gate-release-context`, worktree `gate-ctx`, one Opus agent, `brief-gate-ctx.md`.** The owner's
   Ctrl+F5 gave the same on Admin Settings, and dev's log (he ran the tail in the session, twice) shows on
