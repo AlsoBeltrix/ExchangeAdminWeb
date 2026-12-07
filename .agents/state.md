@@ -53,10 +53,14 @@ at the tip.
   warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after.
   Earlier: Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
-- Deployed: dev runs 2.36.1 (code at `337aaccd`, deployed by the owner 2026-11-09); prod was last recorded at
-  `32d28f96` (2026-10-09). Both `unverified` on the host (`.agents/machines.md` holds an older DLL receipt).
-  No entry records a deployment since; the entries of 2026-12-01 say nothing was deployed by the session.
-- Merged and not deployed: everything on master after `337aaccd` - the shared-pieces phases 0 to 3 and rows
+- Deployed: DEV RUNS 2.37.93, deployed by the owner on 2026-12-07 from master at `2507a053` (his words:
+  "2.37.93 deployed"; his `-Dev -PlanOnly` run just before it printed 0 refusals, pasted into the session).
+  Before that dev ran 2.36.1 (`337aaccd`, 2026-11-09). Prod was last recorded at `32d28f96` (2026-10-09); no
+  entry records a prod deployment since. Both `unverified` on the host (`.agents/machines.md` holds an older
+  DLL receipt).
+- Pushed: the owner pushed master `2507a053` to both remotes on 2026-12-07 (`b5b9932b..2507a053`, 907
+  commits). The CI run on that commit had started and not finished when this line was written.
+- On dev since 2026-12-07 and not on prod: everything on master after `337aaccd` - the shared-pieces phases 0 to 3 and rows
   5.1 to 5.6, all eight slices of `docs/HybridCompleteness-Plan.md` (Implemented), Delinea Platform slices 1
   and 2, the session re-check's domain-controller retry, both re-check-before-write batches (every write page
   of `.agents/review/recheck-survey-2026-11-17.md` now asks the shared permission at its write), session-check
@@ -598,7 +602,10 @@ Promotion to prod (not a dev check; carried so it is not lost):
      `Get-ItemProperty ... -Name autoStart` returns under 5.1.
 112. [package CC, `57883a68`; shown by the first dev deployment itself] under Windows PowerShell 5.1 the
      deploy's new check of where the config database lies runs and does not refuse a database outside the site
-     folder or under its `config` folder; the plan (`-PlanOnly`) prints the check's answer.
+     folder or under its `config` folder; the plan (`-PlanOnly`) prints the check's answer. (2026-12-07: the
+     owner's plan run printed 0 refusals and named the shared database as the one it would back up, and his
+     deployment went through. Which PowerShell ran it, and whether the check's own answer line was printed,
+     were not recorded.)
 
 ### 3. OPEN OWNER DECISIONS
 
@@ -1280,6 +1287,13 @@ As of `e541181d` (2026-12-04).
   the amendment (the same-family fallback while the harness is down - an Opus agent, the author being Fable),
   an Opus build of the new slice, its one blind review, merge. Anything the amendment needs beyond the words
   put to the owner (a new audit value, a setting) goes back to him.
+- **THE OWNER'S DEV DEPLOYMENT IS DONE (2026-12-07): dev runs 2.37.93; master `2507a053` is on both remotes.**
+  WHAT IS NEXT IS THE OWNER'S: the checks of section 2. He was given them in this order (the supervisor's
+  ordering, not a ruling of his): the set-up lines (15, 4, 37, 38, 39); the checks of 2026-12-04 (136 to
+  147); one ordinary action per module, read for "done" against "could not be confirmed" or a refusal; check
+  36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
+  result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
+  and his word (section 6). No agent is running. The bullet below is the state before the deployment.
 - **NOTHING IS IN FLIGHT AND THE REPAIR QUEUE IS EMPTY (2026-12-04 15:06).** All eight owner decisions of the day
   are answered and what they set going is merged, reviewed once (same-family: the harness is still down -
   `## Blockers`) and repaired; no agent is running; master's own full gate passed at `bb3c30d4` (section 1).
