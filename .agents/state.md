@@ -1294,6 +1294,26 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **PART ONE'S REPAIRS ARE DONE (`feat/page-load-check` tip `b2daea6f`; UNREVIEWED alone - part two's review
+  covers the range) AND PART TWO IS IN FLIGHT (2026-12-07) with the same Opus agent, `brief-plcb2.md`.**
+  AGENT-RUN gates on `b2daea6f`: the existing suite 14075 passed, the check's project 94 passed; build 17
+  warnings, 0 errors; the coverage floor, format, diff-check, ASCII clean; Pester not run (nothing outside
+  the check's folder changed since the owner's run). The supervisor READ the repairs of items 1 to 3
+  against the code and accepted them: the run's own vault locker name (`RunSettings.NewCredentialTarget`,
+  refused by A1 otherwise); `Stage0Passed` with a private constructor, made only by `Judge`, required by
+  `HostingHook`; the DHCP test asserting the seam holds the refusing delegate BEFORE it calls the service.
+  Told by the agent: on this server the user's PowerShell 7 module folder holds about 150 unrelated modules
+  (Az, Microsoft.Graph and others), so the name allow-list of repair 4 would refuse every start here.
+  THE SUPERVISOR'S DECISIONS FOR PART TWO (process and test design, not put to the owner): (1) the module
+  rule is made about COMMANDS, not module names - the start is refused if any module listable outside the
+  engine's folder exports a command or alias that appears in the compiled app's string literals (a Verb-Noun
+  superset) unless the module is reviewed by name (`ExchangeOnlineManagement`); ActiveDirectory and
+  DhcpServer not being listable stays its own refusal; listing only; (2) the live run gets a process of
+  its own, by construction, not by test ordering. Part two then builds tasks 4 to 7; THE FIRST START OF
+  THE APP IS A STEP OF ITS OWN (start, Stage C, stop, every tripwire read, STOP on anything unexpected);
+  acceptance (a) on the branch must fail for the stated reason, (b) on a throwaway worktree of
+  `fix/gate-release-context` with the check merged in must pass - a page that fails on the fix for another
+  reason is a finding to list, not to fix or excuse.
 - **THE OWNER ANSWERED "A" (2026-12-07; `.agents/decisions.md`, the newest entry): the page-load check runs on
   this server and on CI, and the one narrow gap is accepted as a stated exception** - a later change puts a
   direct Windows name look-up on a page's opening path AND it is wrongly listed as harmless. Lines W1 to W4

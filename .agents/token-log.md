@@ -730,3 +730,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-07 the page-load check's plan repaired and merged 490d97c6: the planner 726K tokens over both rounds (a listing-only PowerShell probe included); the build's part one (no app start) in flight with one Opus agent.
 - 2026-12-07 the page-load check, part one (safety layers, no app start) on feat/page-load-check b4445923: one Opus agent 351K tokens; 63 new tests, existing suite 14075 untouched; Pester not run (refused to the agent). Its same-family review in flight.
 - 2026-12-07 the page-load check part one's same-family review: one Fable agent 484K tokens, six MEDIUM eight LOW; repairs with its agent.
+- 2026-12-07 the page-load check part one's repairs (b2daea6f): the same Opus agent, 632K tokens over both rounds; 94 tests in the check's project. Part two (the first start, the browser, the acceptance runs) in flight with the same agent.
