@@ -1294,6 +1294,27 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE PAGE-LOAD CHECK'S PLAN IS REPAIRED AND MERGED `490d97c6` (2026-12-07; `docs/PageLoadCheck-Plan.md`, the
+  repair commit `56796218`; the planner 726K tokens over both rounds; UNREVIEWED after repair); PART ONE OF
+  ITS BUILD IS IN FLIGHT: `feat/page-load-check`, worktree `plcb`, one Opus agent, `brief-plcb.md`.** Part
+  one is tasks 1 to 3 of the plan's section 7 - the project, Stage 0, the stand-ins, the hook and Stages A
+  and B as pure functions with their must-fail tests - and its hard limit is that NOTHING STARTS THE APP on
+  this machine. What the repair changed: the exec summary says exactly what is replaced, hidden, left real,
+  detected and not seen; the AD and DHCP PowerShell modules are hidden from the check's process by SETTING
+  its `PSModulePath` to an empty folder (probed on this server by listing only: it holds; left unset, the
+  machine's path comes back) and the app is not started unless neither can be listed; the environment is
+  emptied to an allow-list; the proofs run before the app can act, inside `Build()`, with a third stop at
+  `Program.cs`'s audit-root check; a pin over the COMPILED app's outbound call sites that is also a start
+  condition; a listener on .NET's networking events; every first load must carry the framework's "Update
+  root components succeeded."; a scenario for an enhanced navigation on a tab no longer fresh. WHAT IT WOULD
+  STILL NOT SEE: a native Windows call to the directory that is neither PowerShell nor a .NET network
+  connection (a name look-up), newly put on a page's load path AND wrongly listed as harmless. THE OWNER'S
+  CHOICE, PUT AND NOT ANSWERED (the plan's "Owner choice"; lines W1 to W4 of section 6.7): (A / answer 1,
+  recommended) run it here and on CI and accept that gap; (B / answer 2) run it only on CI's machine, which
+  is in no domain - then it runs only after a push, and the planner's estimate is most of a day more with
+  dev down because the check itself must be built through pushes. PART TWO (tasks 4 to 6: the first start
+  of the app, the browser, the sweep, the acceptance runs) IS NOT BRIEFED AND DOES NOT START before he
+  answers.
 - **THE PLAN'S REVIEW RETURNED (2026-12-07): 2 HIGH, 4 MEDIUM, 4 LOW; all HIGH and MEDIUM admitted; the plan is
   back with its planner for repair** (`.agents/review/page-load-check-plan-samefamily-2026-12-07.md`; triage
   in `reviewer-comparison.md`; `brief-plan-plc-repairs.md`). The reviewer's own survey of every page agrees

@@ -727,3 +727,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-07 the page-load check's plan (docs/PageLoadCheck-Plan.md, 1459ea25 on plan/page-load-check): one Fable xhigh planner, 549K tokens; its same-family review (Opus) in flight.
 - 2026-12-07 the dev fix's same-family review: one Fable agent 275K tokens, four LOW, the gate found sound; repairs with the fix's agent.
 - 2026-12-07 the page-load check plan's same-family review: one Opus agent 402K tokens, 2 HIGH 4 MEDIUM 4 LOW; repairs with the planner.
+- 2026-12-07 the page-load check's plan repaired and merged 490d97c6: the planner 726K tokens over both rounds (a listing-only PowerShell probe included); the build's part one (no app start) in flight with one Opus agent.
