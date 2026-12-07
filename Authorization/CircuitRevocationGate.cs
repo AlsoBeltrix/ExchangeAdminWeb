@@ -52,6 +52,16 @@ namespace ExchangeAdminWeb.Authorization;
 /// retried. With the switch on and a provider that is not this app's, nothing the browser sends runs.
 /// </para>
 /// <para>
+/// <b>A held activity runs on the synchronization context it arrived on</b>, read where the framework called the gate; one
+/// that arrived on none is run where its wait ended. The framework wraps most activities in its own move onto the
+/// renderer's dispatcher, but not the root-component add, update and remove (a tab's first render, and each enhanced
+/// navigation): in ASP.NET Core 10 it calls the gate for them already on the dispatcher, with nothing inside the activity
+/// that moves back onto it, while the gate's waits end on the thread pool. Run there, the add faults and the framework
+/// ends the circuit. An activity of a batch that arrived on a context is posted to it, its release decided there, and the
+/// next is not started until it has been, so the batch keeps its arrival order; the context is never waited on by a
+/// blocked thread.
+/// </para>
+/// <para>
 /// <b>After a check that could not be made, the tab takes nothing more until it is reloaded.</b> The check marks the tab
 /// (<see cref="CircuitAccessNotice"/>) before its outcome comes back here, and the mark is read before anything else but
 /// "ended": for every message, before a check is started, before each release and in the open hold's release. A marked
@@ -207,9 +217,10 @@ public sealed class CircuitRevocationGate : CircuitHandler
     // after a check that could not be made it is marked, and what it sends from then on is dropped before it gets here.
     private async Task WaitForCheckAsync(CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next)
     {
+        var arrival = SynchronizationContext.Current;
         PastTheFirstRead?.Invoke();
 
-        var waiting = new WaitingActivity(context, next, ExecutionContext.Capture());
+        var waiting = new WaitingActivity(context, next, ExecutionContext.Capture(), arrival);
         var start = false;
         var passNow = false;
         lock (_sync)
@@ -293,24 +304,50 @@ public sealed class CircuitRevocationGate : CircuitHandler
             var confirmed = verdict.Outcome == ActivityCheckOutcome.Confirmed;
             for (var i = 0; i < batch; i++)
             {
-                var ended = Ended;
-                var marked = _notice.IsRaised;
-                if (confirmed && !ended && !marked && !_provider!.StillHolds(verdict.HandOver))
+                SynchronizationContext? arrival;
+                lock (_sync)
+                    arrival = _waiting!.Peek().Arrival;
+
+                // What may run is released on the context it arrived on, and the next waits until it has been.
+                var released = confirmed && arrival is not null
+                    ? await ReleaseOnAsync(arrival, verdict.HandOver).ConfigureAwait(false)
+                    : Release(confirmed, verdict.HandOver);
+                if (!released)
                 {
                     carried = since;
                     break;
                 }
-
-                WaitingActivity next;
-                lock (_sync)
-                    next = _waiting!.Dequeue();
-
-                next.Turn.TrySetResult(confirmed && !ended && !marked ? Start(next) : null);
             }
 
             if (verdict.Outcome == ActivityCheckOutcome.Refused)
                 _ = Refuse();
         }
+    }
+
+    // Releases the first activity that waits: started on a confirmation while the tab is open, not marked and still under
+    // the hand-over the verdict was made for; dropped when the verdict did not confirm or the tab is ended or marked. False,
+    // with nothing released, when the tab has been handed another principal since: what is left is decided again.
+    private bool Release(bool confirmed, object? handOver)
+    {
+        var ended = Ended;
+        var marked = _notice.IsRaised;
+        if (confirmed && !ended && !marked && !_provider!.StillHolds(handOver))
+            return false;
+
+        WaitingActivity next;
+        lock (_sync)
+            next = _waiting!.Dequeue();
+
+        next.Turn.TrySetResult(confirmed && !ended && !marked ? Start(next) : null);
+        return true;
+    }
+
+    // Release, made on the context the first waiting activity arrived on: posted, and only awaited, so no thread is held.
+    private Task<bool> ReleaseOnAsync(SynchronizationContext arrival, object? handOver)
+    {
+        var released = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        arrival.Post(_ => released.SetResult(Release(confirmed: true, handOver)), null);
+        return released.Task;
     }
 
     // The tab is ended, or closed: nothing it sent may run from here.
@@ -417,13 +454,19 @@ public sealed class CircuitRevocationGate : CircuitHandler
     }
 
     private sealed class WaitingActivity(
-        CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next, ExecutionContext? flow)
+        CircuitInboundActivityContext context,
+        Func<CircuitInboundActivityContext, Task> next,
+        ExecutionContext? flow,
+        SynchronizationContext? arrival)
     {
         public CircuitInboundActivityContext Context { get; } = context;
 
         public Func<CircuitInboundActivityContext, Task> Next { get; } = next;
 
         public ExecutionContext? Flow { get; } = flow;
+
+        // The synchronization context it arrived on, or null: where it is started (see the class remarks).
+        public SynchronizationContext? Arrival { get; } = arrival;
 
         // When it arrived, as a Stopwatch timestamp: a batch's deadline runs from its first activity's arrival.
         public long Arrived { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -437,10 +480,12 @@ public sealed class CircuitRevocationGate : CircuitHandler
     // An activity that reached a pending circuit. It runs only on a verdict that confirmed access, and only if nothing has
     // revoked the circuit, or marked it as one whose access could not be verified, in the meantime. Activities held
     // together are released together when the verdict arrives; they are not re-ordered on purpose, but nothing here
-    // promises their arrival order either.
+    // promises their arrival order either. One that arrived on a synchronization context resumes on it, so it is decided and
+    // run there (see the class remarks).
     private async Task HoldAsync(CircuitInboundActivityContext context, Func<CircuitInboundActivityContext, Task> next)
     {
-        if (!await AwaitVerdictAsync(CancellationToken.None).ConfigureAwait(false) || _revocation.IsRevoked)
+        var onArrivalContext = SynchronizationContext.Current is not null;
+        if (!await AwaitVerdictAsync(CancellationToken.None).ConfigureAwait(onArrivalContext) || _revocation.IsRevoked)
         {
             await Refuse().ConfigureAwait(false);
             return;
