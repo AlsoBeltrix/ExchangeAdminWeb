@@ -1294,6 +1294,26 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE PAGE-LOAD CHECK'S PLAN IS WRITTEN, NOT MERGED, NOT BUILT (2026-12-07): `docs/PageLoadCheck-Plan.md` at
+  `1459ea25` on `plan/page-load-check` (worktree `plc`; the planner, Fable xhigh, 549K tokens; Status
+  Draft).** The design: a separate test project nested under `ExchangeAdminWeb.Tests\PageLoadCheck`, in the
+  slnx; the REAL `Program.cs` started inside the test process on 127.0.0.1 through the host's diagnostic
+  events (no second package); settings as arguments; a stand-in sign-in and refusing stand-ins for every
+  directory seam, HTTP, the DHCP list and mail; the real gate, provider, access check, middleware and
+  policies; every routed page (67 visits) must show the status frame's interactive "Idle" and answer a theme
+  change, on both transports; proof of the stand-ins before the first page; tripwires (a refusal ledger, "no
+  PowerShell ran", ten named failure lines). No change to shipped code, no version bump, one package
+  (`Microsoft.Playwright`). The planner's probe (a throwaway three-file app, not this one) hosted a
+  top-level program and drove headless Edge by the `msedge` channel from an agent's shell. ITS ONE STATED
+  LIMIT, PUT TO THE OWNER AS A DECISION AND NOT ANSWERED: about 80 PowerShell call sites in concrete classes
+  cannot be made to refuse without a change to the shipped app; one page runs PowerShell on load today
+  (DHCP Authorization, closed through its own test seam) and the planner's survey found no other; a missed
+  or future load-path call would run ONE REAL READ as the account running the check before the check fails
+  on it - against the standing rule that no test opens a real directory. (A) accept it, with the reviewer
+  re-verifying the survey independently before anything runs (recommended); (B) a master switch in the app
+  first. IN FLIGHT: the plan's one blind review, same-family (Opus; `codex\plc-plan-review-prompt.txt`,
+  report `codex\plc-plan-review-last.txt`), told to redo the load-path survey itself. NOTHING IS BUILT OR
+  RUN before the owner answers and the review is triaged.
 - **THE DEV FIX IS BUILT, NOT MERGED (2026-12-07): `fix/gate-release-context` tip `4d2ae9c2` (the fix is
   `72dd9f19`; worktree `gate-ctx`; one Opus agent, 222K tokens).** The agent confirmed all five points of
   the supervisor's reading against the code and Microsoft's source, and its three tests on the framework's
