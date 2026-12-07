@@ -1300,9 +1300,10 @@ As of `e541181d` (2026-12-04).
   `ExchangeAdminWeb.Tests/PageLoadCheck/`, one exclude line in the test project, one solution entry; 63
   tests in the new project. AGENT-RUN gates on `b4445923`: build 17 warnings, 0 errors; CI's test line -
   the existing suite 14075 passed, the new project 63 passed; the coverage floor satisfied; format,
-  diff-check, ASCII clean. PESTER WAS NOT RUN: the agent's `Invoke-Pester tests/ps` was refused by the
-  permission classifier and it did not retry. THE SUPERVISOR HAS NOT RUN IT EITHER - an action denied to an
-  agent is not done another way; it is put to the owner. The compiled app's call-site table has 105 rows
+  diff-check, ASCII clean. PESTER: the agent's `Invoke-Pester tests/ps` was refused by the
+  permission classifier and it did not retry; the supervisor did not run it in its place (an action denied
+  to an agent is not done another way) and put it to the owner, WHO RAN IT HIMSELF on `b4445923` in the
+  session (2026-12-07): 752 passed, 0 failed, 0 skipped, exit 0. The compiled app's call-site table has 105 rows
   (77 PowerShell). Found by the scan and not in the plan's survey: `CredentialManagerService.ReadCredential`
   reads the Windows credential locker (reached only from the vault sign-in, which needs a secret id the
   check never configures, and whose next step is a web call the stand-in refuses) - classed "this machine";
