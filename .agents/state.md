@@ -1308,8 +1308,12 @@ As of `e541181d` (2026-12-04).
   AndTellTheRestItIsGone`, `SqliteException: cannot start a transaction within a transaction`; it passed
   alone (67 of its class). NOT BYPASSED AND NOT EXPLAINED: a concurrency test of shipped code that can
   fail this way may be showing a real fault in `BulkJobService`'s delete under concurrent callers - an
-  open finding to be examined whatever the next run says. IN FLIGHT: the supervisor's full gate on the
-  branch (`gate-gatectx.log`); its one blind review, same-family (Fable; `codex\gatectx-prompt.txt`,
+  open finding to be examined whatever the next run says. SUPERVISOR-RUN full gate on `4d2ae9c2` (2026-12-07 10:33 to
+  10:49, `gate-gatectx.log`): xUnit 14093 passed, 0 failed (that test passed); build 17 warnings, 0 errors;
+  format, diff-check, ASCII clean. The bulk-jobs test stays an open finding: `BulkJobRepository.Remove`
+  begins an immediate transaction on its own connection, so "cannot start a transaction within a
+  transaction" under eight concurrent removals is not explained by the test alone. IN FLIGHT: the fix's one
+  blind review, same-family (Fable; `codex\gatectx-prompt.txt`,
   report `codex\gatectx-last.txt`), allowed to read the framework source; the page-load check's planner.
   NOT MERGED until the gate passes whole and the review is triaged; NOT HANDED TO THE OWNER until the
   page-load check has failed on `2507a053` and passed on the fix.
