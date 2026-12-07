@@ -56,10 +56,11 @@ namespace ExchangeAdminWeb.Authorization;
 /// that arrived on none is run where its wait ended. The framework wraps most activities in its own move onto the
 /// renderer's dispatcher, but not the root-component add, update and remove (a tab's first render, and each enhanced
 /// navigation): in ASP.NET Core 10 it calls the gate for them already on the dispatcher, with nothing inside the activity
-/// that moves back onto it, while the gate's waits end on the thread pool. Run there, the add faults and the framework
-/// ends the circuit. An activity of a batch that arrived on a context is posted to it, its release decided there, and the
-/// next is not started until it has been, so the batch keeps its arrival order; the context is never waited on by a
-/// blocked thread.
+/// that moves back onto it, while the gate's waits end on the thread pool. Run there, a tab's first render or a remove
+/// faults and the framework ends the circuit; a later add or update fails unobserved and its component never renders. On a
+/// confirmation, an activity of a batch that arrived on a context is posted to it, its release decided there, and the next
+/// is not started until it has been, so the batch keeps its arrival order; the context is never waited on by a blocked
+/// thread. On any other verdict it is dropped where the decision is made. A release that cannot be made drops what waits.
 /// </para>
 /// <para>
 /// <b>After a check that could not be made, the tab takes nothing more until it is reloaded.</b> The check marks the tab
