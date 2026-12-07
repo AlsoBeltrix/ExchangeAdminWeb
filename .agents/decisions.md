@@ -5,6 +5,37 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-07 - Owner: the page-load check runs on this server and on CI; one narrow gap is accepted as an exception to "nothing is probed against the real directory"
+
+Put to the owner whole, in one message (the last of three wordings; the first two were withdrawn to him as
+inaccurate - the first said a stray read would always be seen and failed, which is true only of PowerShell,
+and offered a PowerShell off-switch in the app that would not have covered direct reads):
+
+What the check does: it replaces the sign-in, the directory questions, every web call, the DHCP server list
+and mail with stand-ins that refuse; it hides the Active Directory and DHCP PowerShell modules from its own
+process and will not start the app unless it has shown they cannot be found (tried on this server by listing
+modules only: it holds); it reads the built app and refuses to start it if it contains any outside call that
+is not on a reviewed list; it watches for any network connection the app's .NET code opens; it presses no
+module's button. Two independent readings of every page agree that, set up this way, nothing the app does
+when a page opens leaves the machine today.
+
+What stays possible: a later change puts a direct Windows name look-up on a page's opening path AND it is
+entered on the reviewed list as harmless and passed by review. The check would then make that look-up in the
+real directory on every run, and nothing would report it. It takes both mistakes.
+
+(A) recommended - run it on this server and on GitHub, accepting that gap as a stated exception to the rule
+that nothing is probed against the real directory, limited to that one case; today's fix is proved here and
+the check is in the gate before "ready" is said. (B) run it only on GitHub's build machine, which is in no
+domain - no gap, but it runs only after a push and is about a day longer to build with dev down.
+
+He answered "A".
+
+So: lines W1 to W4 of `docs/PageLoadCheck-Plan.md` section 6.7 stand as written (answer 1). The exception is
+exactly the one case above and no wider: it does not license any test, probe or agent to read the real
+directory, and every other standing rule is unchanged (no test opens a real session, directory, vault, Graph
+or mail; nothing is created under `C:\ProgramData` or the site folders). The first start of the app by the
+check on this server is allowed only with the check's safety layers in place and repaired after their review.
+
 ### 2026-12-07 - Owner: the gate gets a page-load check, built now and run against the dev fix before he deploys again
 
 What happened: the owner deployed 2.37.93 to dev on 2026-12-07 and no browser tab went live - the access gate

@@ -1294,6 +1294,15 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE OWNER ANSWERED "A" (2026-12-07; `.agents/decisions.md`, the newest entry): the page-load check runs on
+  this server and on CI, and the one narrow gap is accepted as a stated exception** - a later change puts a
+  direct Windows name look-up on a page's opening path AND it is wrongly listed as harmless. Lines W1 to W4
+  of the plan stand as written. The exception is that one case and no wider. NEXT, IN ORDER: part one's
+  repairs come back; the supervisor reads the repairs of items 1 to 3 (the credential target, Stage 0 as a
+  precondition, the DHCP test) before anything starts the app; part two is briefed (tasks 4 to 7: the first
+  start, Stage C and seeding, the browser, the sweep, S1 to S5, the acceptance runs - fail on the code as
+  deployed, pass on `fix/gate-release-context` - and the text); its one blind review over the whole range;
+  the supervisor's full gate; the fix and the check merge; the base version is bumped; the owner deploys.
 - **PART ONE'S REVIEW RETURNED (2026-12-07): no CRITICAL, no HIGH, six MEDIUM, eight LOW; all six MEDIUM admitted;
   REPAIRS with its agent, same branch (`brief-plcb-repairs.md`)** (`.agents/review/page-load-check-part1-
   samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`). The reviewer: used in the described order
