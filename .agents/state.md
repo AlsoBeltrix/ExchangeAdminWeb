@@ -1294,6 +1294,24 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **PART ONE OF THE PAGE-LOAD CHECK IS BUILT, NOT MERGED (2026-12-07): `feat/page-load-check` tip `b4445923`
+  (worktree `plcb`; `30da6da5` the project, `d4710f7d` Stage 0, `4d28b25e` the stand-ins, the hook and Stages
+  A and B; one Opus agent, 351K tokens). NOTHING IN IT STARTED THE APP.** All under
+  `ExchangeAdminWeb.Tests/PageLoadCheck/`, one exclude line in the test project, one solution entry; 63
+  tests in the new project. AGENT-RUN gates on `b4445923`: build 17 warnings, 0 errors; CI's test line -
+  the existing suite 14075 passed, the new project 63 passed; the coverage floor satisfied; format,
+  diff-check, ASCII clean. PESTER WAS NOT RUN: the agent's `Invoke-Pester tests/ps` was refused by the
+  permission classifier and it did not retry. THE SUPERVISOR HAS NOT RUN IT EITHER - an action denied to an
+  agent is not done another way; it is put to the owner. The compiled app's call-site table has 105 rows
+  (77 PowerShell). Found by the scan and not in the plan's survey: `CredentialManagerService.ReadCredential`
+  reads the Windows credential locker (reached only from the vault sign-in, which needs a secret id the
+  check never configures, and whose next step is a web call the stand-in refuses) - classed "this machine";
+  `ProtectedPrincipalServicerService.Evaluate` calls `IsInRole`. Departures told by the agent: the DHCP
+  seam's proof is at Stage C, after the start and before the first page, because resolving it inside
+  `Build()` would construct `ModuleConfigService` early; the mail sink came in task 2. IN FLIGHT: one blind
+  review of part one BEFORE anything starts the app, same-family (Fable; `codex\plcb1-prompt.txt`, report
+  `codex\plcb1-last.txt`). PART TWO IS NOT BRIEFED: it waits on the owner's answer on where the check runs,
+  on Pester, and on this review.
 - **THE PAGE-LOAD CHECK'S PLAN IS REPAIRED AND MERGED `490d97c6` (2026-12-07; `docs/PageLoadCheck-Plan.md`, the
   repair commit `56796218`; the planner 726K tokens over both rounds; UNREVIEWED after repair); PART ONE OF
   ITS BUILD IS IN FLIGHT: `feat/page-load-check`, worktree `plcb`, one Opus agent, `brief-plcb.md`.** Part
