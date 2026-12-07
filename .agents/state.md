@@ -1294,6 +1294,35 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **OWNER, 2026-12-07, on the dev defect below (his words): "the review process is supposed to find issues like
+  this before wasting my time."** SUPERVISOR'S ERROR: the code was reported ready for dev on tests and reading
+  alone, with "nothing was seen in a browser" handed to him as a caveat instead of closed. What the record
+  shows: the faulty code came in with session-check slice 3 (`ee5d3933`, merged `4555a33f`); its plan review
+  and its one code review were both cross-family (Codex) and neither found it, nor did the supervisor's
+  triage; every test stood in for the framework; NO STEP OF THE GATE STARTS THE APP AND LOADS A PAGE. Done
+  without asking: the fix's tests must stand on the framework's real dispatcher
+  (`Dispatcher.CreateDefault()`, `AssertAccess()`). PUT TO THE OWNER AS ONE DECISION, NOT ANSWERED: a
+  page-load check in the gate - the app started with stand-in sign-in and directory, every page opened in a
+  headless browser, failing unless each goes live - built now and run against the fix before he deploys
+  again (recommended), or after, or not at all. Nothing of it is started.
+- **DEV IS UNUSABLE AT 2.37.93: NO TAB GOES LIVE. THE FIX IS IN FLIGHT (2026-12-07), branch
+  `fix/gate-release-context`, worktree `gate-ctx`, one Opus agent, `brief-gate-ctx.md`.** The owner's
+  Ctrl+F5 gave the same on Admin Settings, and dev's log (he ran the tail in the session, twice) shows on
+  every tab open: the page request's lines, the `_blazor` connection, ONE line "Access check started for an
+  open tab's activity (the tab was not fresh)", and then nothing for that tab for 21 minutes - no lookup, no
+  warning, no error, no audit line. THE SUPERVISOR'S READING (from the code and Microsoft's public source of
+  `release/10.0`, kept in the scratchpad's `aspnetcore-src`; not reproduced): a new tab is not fresh after its
+  open check, so its first inbound activity - the framework's root-component add - is held by
+  `CircuitRevocationGate.WaitForCheckAsync`; the check confirms from the recorded answer on a thread-pool
+  thread (`ConfigureAwait(false)` throughout, `Task.Run` in `OperatorAccessCheck`), and `Start(next)` runs the
+  add there; that add is the one inbound activity the framework does not marshal onto the renderer's
+  dispatcher (`CircuitHost.PerformRootComponentOperations`), `Renderer.RenderRootComponentAsync` asserts
+  dispatcher access, the add faults, the framework logs it at Debug (filtered on dev) and ends the circuit.
+  `HoldAsync` has the same hazard and was spared only by the framework's order. Tests could not show it: their
+  `next` needs no dispatcher. THE FIX BRIEFED: a held activity runs on the synchronization context it arrived
+  on; nothing else of the gate changes. THEN: one blind review (same-family), the supervisor's gate, merge,
+  base version bump, and the owner deploys dev again. Prod runs the old build and is not affected. The
+  record below is the finding as first written.
 - **DEV FINDING 1 (2026-12-07, the owner's screenshot of dev at 2.37.93; CAUSE NOT ESTABLISHED, nothing changed).**
   On `/blocked-senders`, reached from Home, the status frame reads "Loading Home ... 2s" with its spinner and
   does not change. The same screenshot shows the theme picker at "Light" on a dark page and the Blocked
