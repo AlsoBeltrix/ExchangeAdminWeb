@@ -1314,6 +1314,16 @@ As of `e541181d` (2026-12-04).
   first. IN FLIGHT: the plan's one blind review, same-family (Opus; `codex\plc-plan-review-prompt.txt`,
   report `codex\plc-plan-review-last.txt`), told to redo the load-path survey itself. NOTHING IS BUILT OR
   RUN before the owner answers and the review is triaged.
+- **THE DEV FIX'S REVIEW RETURNED (2026-12-07): nothing above LOW; the claim about the framework holds; the gate
+  found sound on every path the reviewer could construct** (`.agents/review/dev-fix-gate-release-context-
+  samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`). REPAIRS with the fix's agent, same branch
+  (`brief-gate-ctx-repairs.md`): a release that throws on the arrival context can leave the tab's queue
+  waiting for ever; two test gaps (a hand-over or a close while a release waits there; the
+  execution-context test must show a check ran); the class remarks' two inexact sentences. No further pass
+  (UNREVIEWED). NOTED BY THE REVIEWER AS PRE-EXISTING, NOT REPAIRED, OPEN: when the gate DROPS a tab's first
+  batch (a refusal or an unverifiable check at the first activity) the framework ends the circuit logging
+  at Debug, and the session-ended notice - itself a root component - is never added, so the operator may be
+  left on a static page with nothing said; the open hold checks no hand-over or closed tab.
 - **THE DEV FIX IS BUILT, NOT MERGED (2026-12-07): `fix/gate-release-context` tip `4d2ae9c2` (the fix is
   `72dd9f19`; worktree `gate-ctx`; one Opus agent, 222K tokens).** The agent confirmed all five points of
   the supervisor's reading against the code and Microsoft's source, and its three tests on the framework's
