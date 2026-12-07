@@ -1294,6 +1294,21 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE REVIEW'S REPAIRS ARE BUILT; THE COMBINED GATE DID NOT FINISH (2026-12-07): `feat/page-load-check` with the
+  repairs merged into `plc-b`, tip `b2cb1a16`, tree clean (`5e6e67c9` each page's own body is interactive -
+  statically over the compiled routes, `/access-denied` and `/Error` static on purpose, and per visit by the
+  body's own root marker that the tab must ask its circuit to add; `561b7de5` and `3d48853b` complaints judged
+  from the document's commit and a late one not lost - `561b7de5` is red alone, add it to the bisect-skip
+  list; `cd5993fb` the PowerShell text made true, no guard built; `d51e2216` the module rule's edges, the
+  location allow rule, the stop; `636edd2f` README and guide; UNREVIEWED).** On `b2cb1a16`: build 17
+  warnings, 0 errors; format clean; the check's layers 123 of 123. THE TEST LINE WAS KILLED BY THE HARNESS
+  FOR LOW MEMORY ON THIS SERVER while the live run and the main suite ran together, with a note not to
+  restart it unasked - the agent did not, and neither has the supervisor. NOT RUN on this tip: the live
+  project in the whole line (alone, one text-only commit earlier, 81 of 81 in 4 m), the main suite, the
+  coverage floor, the whole gate's diff-check and ASCII. Memory when looked at afterwards: 32 GB, 8.2 GB
+  free, commit 25.6 of 37.1 GB; IIS worker processes 4.8 GB; helper processes of the agent tooling about 5
+  GB (20 python, 10 PtkMcpServer). PUT TO THE OWNER: a go to run the gate again with the test projects one
+  at a time. Also still with him: the PowerShell-on-load exception (A or B); Pester on the final tip.
 - **THE WHOLE CHECK'S REVIEW RETURNED (2026-12-07): 1 HIGH, 3 MEDIUM, 8 LOW; "no path by which the check, as
   written, reaches anything real; the live start's order is sound; the earlier repairs are real".**
   (`.agents/review/page-load-check-whole-samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`.)
