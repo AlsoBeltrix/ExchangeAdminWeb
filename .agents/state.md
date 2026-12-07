@@ -1294,6 +1294,25 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE DEV FIX IS BUILT, NOT MERGED (2026-12-07): `fix/gate-release-context` tip `4d2ae9c2` (the fix is
+  `72dd9f19`; worktree `gate-ctx`; one Opus agent, 222K tokens).** The agent confirmed all five points of
+  the supervisor's reading against the code and Microsoft's source, and its three tests on the framework's
+  real dispatcher fail on today's code with the framework's own words ("The current thread is not
+  associated with the Dispatcher"). The fix: `WaitForCheckAsync` and `HoldAsync` read the arrival
+  `SynchronizationContext`; a held activity that arrived on one is released by a post to it, the decision
+  (ended, marked, still the same hand-over) made there immediately before the run, the decider awaiting
+  each release so a mixed batch keeps its order; one that arrived on none runs as before. 18 new tests, no
+  existing expectation changed, README unchanged (it does not describe the release). AGENT-RUN gates on
+  `4d2ae9c2`: build 17 warnings / 0 errors; format, diff-check, ASCII clean; xUnit 14092 passed, ONE
+  FAILED: `BulkJobServiceTests.DeleteJob_ConcurrentRemovalsOfOneFinishedJob_RemoveItOnce_
+  AndTellTheRestItIsGone`, `SqliteException: cannot start a transaction within a transaction`; it passed
+  alone (67 of its class). NOT BYPASSED AND NOT EXPLAINED: a concurrency test of shipped code that can
+  fail this way may be showing a real fault in `BulkJobService`'s delete under concurrent callers - an
+  open finding to be examined whatever the next run says. IN FLIGHT: the supervisor's full gate on the
+  branch (`gate-gatectx.log`); its one blind review, same-family (Fable; `codex\gatectx-prompt.txt`,
+  report `codex\gatectx-last.txt`), allowed to read the framework source; the page-load check's planner.
+  NOT MERGED until the gate passes whole and the review is triaged; NOT HANDED TO THE OWNER until the
+  page-load check has failed on `2507a053` and passed on the fix.
 - **OWNER, 2026-12-07, on the dev defect below (his words): "the review process is supposed to find issues like
   this before wasting my time."** SUPERVISOR'S ERROR: the code was reported ready for dev on tests and reading
   alone, with "nothing was seen in a browser" handed to him as a caveat instead of closed. What the record

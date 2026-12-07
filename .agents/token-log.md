@@ -723,3 +723,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-04 slice 3b's review repairs merged 32b9973e, app 2.37.92: the same Opus agent, 400K tokens over both rounds; the supervisor's full gate on the tip with master merged in, xUnit 14065.
 - 2026-12-04 slice 3c's same-family review: one Fable agent 283K tokens, four LOW, the helper sound; repairs with the slice's agent.
 - 2026-12-04 slice 3c's review repairs merged 59ebcdc1, app 2.37.93: the same Opus agent, 479K tokens over both rounds; agent-run gates on the merged tip, then the supervisor's full gate on master itself: xUnit 14075, Pester 752. The day's queue is empty; nothing in flight.
+- 2026-12-07 dev defect 1 (no tab goes live at 2.37.93): the fix on fix/gate-release-context, one Opus agent 222K tokens, 18 tests; agent-run xUnit 14092 passed, 1 failed (a BulkJobService concurrency test, passed alone). Review and the supervisor's gate in flight.
