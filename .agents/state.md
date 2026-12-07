@@ -1294,6 +1294,20 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **DEV FINDING 1 (2026-12-07, the owner's screenshot of dev at 2.37.93; CAUSE NOT ESTABLISHED, nothing changed).**
+  On `/blocked-senders`, reached from Home, the status frame reads "Loading Home ... 2s" with its spinner and
+  does not change. The same screenshot shows the theme picker at "Light" on a dark page and the Blocked
+  Senders card body blank (neither a list nor "No blocked senders found"). Read from the code, not seen: all
+  three are the page's prerendered state - the frame's text is the Home request reporting itself
+  (`PageLoadMiddleware` holds the request while the page prerenders; `GlobalProgress` prints what is in
+  flight), kept across the enhanced navigation because the frame is the same interactive component on both
+  pages - so the tab's circuit had not added its root components when the screenshot was taken. By design
+  (`CircuitRevocationGate`) they are added only after the open check's verdict, which waits on one directory
+  lookup for up to `LookupTimeout` (60 s; the hold gives up at 120 s). NOT KNOWN: whether the open check was
+  slow, was not confirmed (the framework's error bar would show), or the circuit never connected. Asked of
+  the owner: the browser console after a hard reload and whether the frame turns to Idle within a minute.
+  Whatever the cause, the frame's prerendered text ("Loading <page> Ns", a clock that does not tick) is what
+  an operator reads while a tab waits to go live, and it says something is loading - a defect of its own.
 - **NOTHING IS IN FLIGHT AND THE REPAIR QUEUE IS EMPTY (2026-12-04 15:06).** All eight owner decisions of the day
   are answered and what they set going is merged, reviewed once (same-family: the harness is still down -
   `## Blockers`) and repaired; no agent is running; master's own full gate passed at `bb3c30d4` (section 1).
