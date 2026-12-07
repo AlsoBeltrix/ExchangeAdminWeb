@@ -1294,6 +1294,32 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE PAGE-LOAD CHECK RUNS, AND IT REPRODUCES DEV'S DEFECT (2026-12-07): `feat/page-load-check` tip `082c9bae`
+  (the same Opus agent, 810K tokens over all rounds; not merged).** Built through task 7: the command-level
+  module rule, the live run in a process of its own (`ExchangeAdminWeb.Tests/PageLoadCheck/Live/`, a second
+  test project; Stage 0 refuses a process in which a runspace was made before it), `AppUnderTest`, Stage C,
+  seeding, the browser, 72 sweep visits, S1 to S5, README and the developer guide. THE FIRST START was a
+  step of its own and clean: ledger 0, network watch 0, no runspace beyond the warm-up's, the module path
+  as proved, everything created inside the run's root (Stage 0's module proof 5.4 s; the listening address
+  127.0.0.1 only; an anonymous request answered 401). ACCEPTANCE (a), on the branch, whose app code is
+  what dev runs: 71 of 77 FAILED as designed - each page "did not go live within 30 seconds" with the
+  framework's own "Update root components failed." and `InvalidOperationException: The current thread is
+  not associated with the Dispatcher ... Renderer.RenderRootComponentAsync ... CircuitHost.
+  PerformRootComponentOperations`. THE SUPERVISOR'S READING OF THE DEV DEFECT IS NOW REPRODUCED, not only
+  read. ACCEPTANCE (b), on a throwaway worktree of `fix/gate-release-context` with the check merged in: 75
+  of 77 PASSED - every swept page went live and answered a click; S1, S2, S4, S5 passed on both
+  transports. TWO THINGS OPEN, both back with the agent (`brief-plcb3.md`): (1) THE AGENT STOPPED, as
+  briefed, when the full solution run showed four new entries beside the run's root in the shared temp
+  folder (`ExchangeAdminWeb_<guid>` with `.dll` and `.pdb`, and a `tmp*.tmp`) - EXPLAINED by the
+  supervisor: they are the coverage collector's backups of the module it instruments (coverlet's
+  `GetBackupPath` is the temp path plus `<module>_<identifier>.dll`), made by the main suite's process
+  running beside it; the assertion is being made sound by giving the run a parent folder of its own; (2)
+  S3 fails on the fix on both transports - "the gate did not check tab A as not fresh" though the click
+  round-tripped - the agent gathers timed evidence before deciding whether the scenario or the app is
+  wrong, and STOPS if it is the app. Then the combined gate on the fix with the check merged in. On this
+  branch alone the live project is red by design until the fix lands. IN FLIGHT BESIDE IT: the one blind
+  review of the whole range `490d97c6..082c9bae`, same-family (Fable; `codex\plcb2-prompt.txt`, report
+  `codex\plcb2-last.txt`), read through git only.
 - **PART ONE'S REPAIRS ARE DONE (`feat/page-load-check` tip `b2daea6f`; UNREVIEWED alone - part two's review
   covers the range) AND PART TWO IS IN FLIGHT (2026-12-07) with the same Opus agent, `brief-plcb2.md`.**
   AGENT-RUN gates on `b2daea6f`: the existing suite 14075 passed, the check's project 94 passed; build 17
