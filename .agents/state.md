@@ -1294,6 +1294,19 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE PLAN'S REVIEW RETURNED (2026-12-07): 2 HIGH, 4 MEDIUM, 4 LOW; all HIGH and MEDIUM admitted; the plan is
+  back with its planner for repair** (`.agents/review/page-load-check-plan-samefamily-2026-12-07.md`; triage
+  in `reviewer-comparison.md`; `brief-plan-plc-repairs.md`). The reviewer's own survey of every page agrees
+  with the planner's: no route out of the process on a page load today, as the check configures the app.
+  WHAT THE SUPERVISOR TOLD THE OWNER WAS WRONG IN ONE RESPECT AND IS CORRECTED TO HIM: a stray read would be
+  seen and failed only if made through PowerShell; one made directly (a Windows name lookup,
+  `System.DirectoryServices`) would pass unseen; and the "master switch" put to him as option B would not
+  have covered those. The decision is PUT AGAIN, REPLACING THE EARLIER ONE, NOT ANSWERED: (A) accept the
+  remaining gap with two guards added - the AD and DHCP PowerShell modules hidden from the check's own
+  process, the check refusing to start if it can still see them (unproven; the planner probes it), and a
+  test that fails on any new outbound call site until it is classified; (B) run the page-load check only
+  on the CI machine, which is in no domain and can reach nothing real - it then runs only after a push and
+  is not part of the local gate. NOTHING IS BUILT OR RUN before he answers and the repaired plan is back.
 - **THE PAGE-LOAD CHECK'S PLAN IS WRITTEN, NOT MERGED, NOT BUILT (2026-12-07): `docs/PageLoadCheck-Plan.md` at
   `1459ea25` on `plan/page-load-check` (worktree `plc`; the planner, Fable xhigh, 549K tokens; Status
   Draft).** The design: a separate test project nested under `ExchangeAdminWeb.Tests\PageLoadCheck`, in the

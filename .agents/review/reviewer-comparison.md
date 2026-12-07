@@ -3277,3 +3277,30 @@ Supervisor's triage (each checked against the code at the head):
   Debug with no notice a root component could show; the open hold checks no hand-over or closed tab.
 - The reviewer's note for the page-load check: include an enhanced navigation on a tab that is no longer fresh.
 Repairs by the fix's agent on the same branch; no further pass (UNREVIEWED).
+
+## The page-load check's plan, docs/PageLoadCheck-Plan.md at 1459ea25 - same-family (one Opus agent; the planner Fable), 2026-12-07
+
+Verbatim: `.agents/review/page-load-check-plan-samefamily-2026-12-07.md`. The Codex harness could not run. Nothing
+CRITICAL. The reviewer redid the load-path survey: no route out of the process on a page load today, as the check
+configures the app. Found sound: the DHCP seam's timing, the Exchange Online and Graph refusals, the LSA rule, the
+warm-up, the runspace counter, the loopback listener and cookie, the freshness scenario, hosting through the
+host's diagnostic events, the gate integration; the check would fail on the dev defect through several signals.
+
+Supervisor's triage:
+- F1 HIGH (the exec summary says every outside service is replaced and the check fails if anything reaches
+  outside; in fact Exchange Online is closed by blank settings, the AD search and OU services and about 80
+  PowerShell sites stay real, and a non-PowerShell directory read on a load path would pass unseen): ADMITTED - true
+  by the plan's own construction (three detectors: stand-in calls, runspaces, named log lines). REPAIR the summary;
+  the owner is told the correction.
+- F2 HIGH (the residual is an exception to the owner's rule and is not said to be one; part is preventable with no
+  shipped change by hiding the ActiveDirectory and DhcpServer modules from the check's process and refusing to
+  start otherwise): ADMITTED. REPAIR: the planner probes the measure (listing modules only), designs a call-site
+  guard for the routes it does not cover, and rewrites the owner's choice. The child-process idea is not taken now.
+- F3 MEDIUM (environment variables supply unset keys; a name entry reaches `Program.cs` 157-158's Windows name
+  lookup before Build): ADMITTED - the supervisor read those lines. REPAIR: an allow-listed environment and proofs.
+- F4 MEDIUM (the proofs run after start-up; a missed hook fails open): ADMITTED. REPAIR.
+- F5 MEDIUM (the "live" criteria test only the layout; a dead page body passes): ADMITTED. REPAIR, with the fix
+  reviewer's scenario (an enhanced navigation on a tab that is no longer fresh).
+- F6 MEDIUM (the proof's must-fail tests must not start the program a second time): ADMITTED. REPAIR.
+- F7 to F10 LOW: left to the planner, each answered in its hand-back.
+Repairs by the planner on the same branch; no further pass (UNREVIEWED).
