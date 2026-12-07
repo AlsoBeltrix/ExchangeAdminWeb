@@ -2092,6 +2092,65 @@ public class CircuitRevalidationTests
         Assert.Null(await renderer.Run(() => ActivityLabel.Value).WaitAsync(TimeSpan.FromSeconds(15), Ct));
 
         Assert.Equal(["the arrival's own label on the context"], ran.ToArray());
+        Assert.Equal(1, gate.ChecksStarted);
+    }
+
+    // A tab whose answer has aged out, one activity held on its check that arrived on the context, the check confirming
+    // while the context is busy, and something done once the release is waiting there. Returns what ran.
+    private static async Task<System.Collections.Concurrent.ConcurrentQueue<string>> WhileAReleaseWaitsOnTheContextAsync(
+        Harness h, Action<MembershipRevalidatingAuthenticationStateProvider> meanwhile)
+    {
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+        await (await SendOffContext(handler, "first")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        h.Clock.Advance(h.Options.Interval);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var held = await SendOn(renderer, handler, "held");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        using var busy = renderer.Hold();
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Until(() => renderer.Queued > 0 || ran.Count > 1);
+        meanwhile(provider);
+        busy.Set();
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Empty(renderer.Faults);
+        return ran;
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task APrincipalHandedOverWhileAReleaseWaitsOnTheContext_IsNotRunOnTheOldConfirmation_ButDecidedAgain()
+    {
+        using var h = new Harness();
+
+        // The replacement holds a group the directory does not show it in.
+        var ran = await WhileAReleaseWaitsOnTheContextAsync(h, provider =>
+        {
+            h.DirectoryReturnsFor(OtherOperatorSid, enabled: true, DomainUsersSid);
+            SignIn(provider, OtherOperator(SectionGroupSid));
+        });
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal(OtherOperatorName, audit.GetProperty("target").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ATabClosedWhileAReleaseWaitsOnTheContext_RunsNothing()
+    {
+        using var h = new Harness();
+
+        var ran = await WhileAReleaseWaitsOnTheContextAsync(h, provider => ((IDisposable)provider).Dispose());
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Empty(h.AuditEvents());
     }
 
     [Theory(Timeout = 20000)]
