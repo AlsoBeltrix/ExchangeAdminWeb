@@ -1294,6 +1294,24 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **DEV IS UNUSABLE AT 2.37.93: NO TAB GOES LIVE. THE FIX IS IN FLIGHT (2026-12-07), branch
+  `fix/gate-release-context`, worktree `gate-ctx`, one Opus agent, `brief-gate-ctx.md`.** The owner's
+  Ctrl+F5 gave the same on Admin Settings, and dev's log (he ran the tail in the session, twice) shows on
+  every tab open: the page request's lines, the `_blazor` connection, ONE line "Access check started for an
+  open tab's activity (the tab was not fresh)", and then nothing for that tab for 21 minutes - no lookup, no
+  warning, no error, no audit line. THE SUPERVISOR'S READING (from the code and Microsoft's public source of
+  `release/10.0`, kept in the scratchpad's `aspnetcore-src`; not reproduced): a new tab is not fresh after its
+  open check, so its first inbound activity - the framework's root-component add - is held by
+  `CircuitRevocationGate.WaitForCheckAsync`; the check confirms from the recorded answer on a thread-pool
+  thread (`ConfigureAwait(false)` throughout, `Task.Run` in `OperatorAccessCheck`), and `Start(next)` runs the
+  add there; that add is the one inbound activity the framework does not marshal onto the renderer's
+  dispatcher (`CircuitHost.PerformRootComponentOperations`), `Renderer.RenderRootComponentAsync` asserts
+  dispatcher access, the add faults, the framework logs it at Debug (filtered on dev) and ends the circuit.
+  `HoldAsync` has the same hazard and was spared only by the framework's order. Tests could not show it: their
+  `next` needs no dispatcher. THE FIX BRIEFED: a held activity runs on the synchronization context it arrived
+  on; nothing else of the gate changes. THEN: one blind review (same-family), the supervisor's gate, merge,
+  base version bump, and the owner deploys dev again. Prod runs the old build and is not affected. The
+  record below is the finding as first written.
 - **DEV FINDING 1 (2026-12-07, the owner's screenshot of dev at 2.37.93; CAUSE NOT ESTABLISHED, nothing changed).**
   On `/blocked-senders`, reached from Home, the status frame reads "Loading Home ... 2s" with its spinner and
   does not change. The same screenshot shows the theme picker at "Light" on a dark page and the Blocked
