@@ -3251,3 +3251,29 @@ cancel filter's test; `8656573c` the tripwire over the whole app and the private
 notice cleared where the content is replaced, on four pages), all four findings addressed. Agent-run gates on
 the merged tip (14075 xUnit), merged `59ebcdc1`, app 2.37.93; then the supervisor's full gate on master itself
 at `bb3c30d4` (14075 xUnit, 752 Pester). No further pass (UNREVIEWED).
+
+## The dev fix (a held inbound activity runs on the context it arrived on), 9bc58b5d..4d2ae9c2 - same-family (one Fable agent; the author Opus), one general pass, 2026-12-07
+
+Verbatim: `.agents/review/dev-fix-gate-release-context-samefamily-2026-12-07.md`. The Codex harness could not run. No
+CRITICAL, HIGH or MEDIUM. Found sound: the claim about the framework (the root-component batch is sent through the
+inbound pipeline from inside the dispatcher with no second marshal; the renderer asserts access; the failure is
+logged at Debug); the decision and the run are one synchronous stretch on the arrival context, the re-decide path
+included; order across mixed batches; no thread waits on the context; faults reach the awaiter once; the fast path
+unchanged. No other handler in the app invokes `next` off its arrival context.
+
+Supervisor's triage (each checked against the code at the head):
+- LOW 1 (`ReleaseOnAsync` posts `released.SetResult(Release(...))`; a throw there, or a post the context never
+  runs, leaves the decider waiting for ever): ADMITTED for the throw - REPAIR: the decider is always answered, the
+  throw is logged, what waits is dropped. NOT REPAIRED for a post the context never runs: a context that stops
+  pumping is a tab that is gone.
+- LOW 2 (test gaps: a hand-over or a close while a release waits on the context; the production pipeline composed
+  with the usage handler; rows that pass before the fix; the execution-context test does not show a check ran):
+  ADMITTED for the hand-over, the close and the execution-context assertion - REPAIR. The composed pipeline is the
+  page-load check's job (`docs/PageLoadCheck-Plan.md`); the rows that pass before the fix are held by the agent's
+  own mutations.
+- LOW 3 (the version is unchanged at the head): NOT A FINDING - the supervisor bumps the base version at merge.
+- LOW 4 (two sentences of the class remarks are true only in part): ADMITTED. REPAIR.
+- Pre-existing, outside the range, recorded as open in `.agents/state.md`: a dropped first batch ends the circuit at
+  Debug with no notice a root component could show; the open hold checks no hand-over or closed tab.
+- The reviewer's note for the page-load check: include an enhanced navigation on a tab that is no longer fresh.
+Repairs by the fix's agent on the same branch; no further pass (UNREVIEWED).

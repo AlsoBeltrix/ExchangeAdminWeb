@@ -1294,6 +1294,59 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE PAGE-LOAD CHECK'S PLAN IS WRITTEN, NOT MERGED, NOT BUILT (2026-12-07): `docs/PageLoadCheck-Plan.md` at
+  `1459ea25` on `plan/page-load-check` (worktree `plc`; the planner, Fable xhigh, 549K tokens; Status
+  Draft).** The design: a separate test project nested under `ExchangeAdminWeb.Tests\PageLoadCheck`, in the
+  slnx; the REAL `Program.cs` started inside the test process on 127.0.0.1 through the host's diagnostic
+  events (no second package); settings as arguments; a stand-in sign-in and refusing stand-ins for every
+  directory seam, HTTP, the DHCP list and mail; the real gate, provider, access check, middleware and
+  policies; every routed page (67 visits) must show the status frame's interactive "Idle" and answer a theme
+  change, on both transports; proof of the stand-ins before the first page; tripwires (a refusal ledger, "no
+  PowerShell ran", ten named failure lines). No change to shipped code, no version bump, one package
+  (`Microsoft.Playwright`). The planner's probe (a throwaway three-file app, not this one) hosted a
+  top-level program and drove headless Edge by the `msedge` channel from an agent's shell. ITS ONE STATED
+  LIMIT, PUT TO THE OWNER AS A DECISION AND NOT ANSWERED: about 80 PowerShell call sites in concrete classes
+  cannot be made to refuse without a change to the shipped app; one page runs PowerShell on load today
+  (DHCP Authorization, closed through its own test seam) and the planner's survey found no other; a missed
+  or future load-path call would run ONE REAL READ as the account running the check before the check fails
+  on it - against the standing rule that no test opens a real directory. (A) accept it, with the reviewer
+  re-verifying the survey independently before anything runs (recommended); (B) a master switch in the app
+  first. IN FLIGHT: the plan's one blind review, same-family (Opus; `codex\plc-plan-review-prompt.txt`,
+  report `codex\plc-plan-review-last.txt`), told to redo the load-path survey itself. NOTHING IS BUILT OR
+  RUN before the owner answers and the review is triaged.
+- **THE DEV FIX'S REVIEW RETURNED (2026-12-07): nothing above LOW; the claim about the framework holds; the gate
+  found sound on every path the reviewer could construct** (`.agents/review/dev-fix-gate-release-context-
+  samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`). REPAIRS with the fix's agent, same branch
+  (`brief-gate-ctx-repairs.md`): a release that throws on the arrival context can leave the tab's queue
+  waiting for ever; two test gaps (a hand-over or a close while a release waits there; the
+  execution-context test must show a check ran); the class remarks' two inexact sentences. No further pass
+  (UNREVIEWED). NOTED BY THE REVIEWER AS PRE-EXISTING, NOT REPAIRED, OPEN: when the gate DROPS a tab's first
+  batch (a refusal or an unverifiable check at the first activity) the framework ends the circuit logging
+  at Debug, and the session-ended notice - itself a root component - is never added, so the operator may be
+  left on a static page with nothing said; the open hold checks no hand-over or closed tab.
+- **THE DEV FIX IS BUILT, NOT MERGED (2026-12-07): `fix/gate-release-context` tip `4d2ae9c2` (the fix is
+  `72dd9f19`; worktree `gate-ctx`; one Opus agent, 222K tokens).** The agent confirmed all five points of
+  the supervisor's reading against the code and Microsoft's source, and its three tests on the framework's
+  real dispatcher fail on today's code with the framework's own words ("The current thread is not
+  associated with the Dispatcher"). The fix: `WaitForCheckAsync` and `HoldAsync` read the arrival
+  `SynchronizationContext`; a held activity that arrived on one is released by a post to it, the decision
+  (ended, marked, still the same hand-over) made there immediately before the run, the decider awaiting
+  each release so a mixed batch keeps its order; one that arrived on none runs as before. 18 new tests, no
+  existing expectation changed, README unchanged (it does not describe the release). AGENT-RUN gates on
+  `4d2ae9c2`: build 17 warnings / 0 errors; format, diff-check, ASCII clean; xUnit 14092 passed, ONE
+  FAILED: `BulkJobServiceTests.DeleteJob_ConcurrentRemovalsOfOneFinishedJob_RemoveItOnce_
+  AndTellTheRestItIsGone`, `SqliteException: cannot start a transaction within a transaction`; it passed
+  alone (67 of its class). NOT BYPASSED AND NOT EXPLAINED: a concurrency test of shipped code that can
+  fail this way may be showing a real fault in `BulkJobService`'s delete under concurrent callers - an
+  open finding to be examined whatever the next run says. SUPERVISOR-RUN full gate on `4d2ae9c2` (2026-12-07 10:33 to
+  10:49, `gate-gatectx.log`): xUnit 14093 passed, 0 failed (that test passed); build 17 warnings, 0 errors;
+  format, diff-check, ASCII clean. The bulk-jobs test stays an open finding: `BulkJobRepository.Remove`
+  begins an immediate transaction on its own connection, so "cannot start a transaction within a
+  transaction" under eight concurrent removals is not explained by the test alone. IN FLIGHT: the fix's one
+  blind review, same-family (Fable; `codex\gatectx-prompt.txt`,
+  report `codex\gatectx-last.txt`), allowed to read the framework source; the page-load check's planner.
+  NOT MERGED until the gate passes whole and the review is triaged; NOT HANDED TO THE OWNER until the
+  page-load check has failed on `2507a053` and passed on the fix.
 - **OWNER, 2026-12-07, on the dev defect below (his words): "the review process is supposed to find issues like
   this before wasting my time."** SUPERVISOR'S ERROR: the code was reported ready for dev on tests and reading
   alone, with "nothing was seen in a browser" handed to him as a caveat instead of closed. What the record
@@ -1301,10 +1354,14 @@ As of `e541181d` (2026-12-04).
   and its one code review were both cross-family (Codex) and neither found it, nor did the supervisor's
   triage; every test stood in for the framework; NO STEP OF THE GATE STARTS THE APP AND LOADS A PAGE. Done
   without asking: the fix's tests must stand on the framework's real dispatcher
-  (`Dispatcher.CreateDefault()`, `AssertAccess()`). PUT TO THE OWNER AS ONE DECISION, NOT ANSWERED: a
-  page-load check in the gate - the app started with stand-in sign-in and directory, every page opened in a
-  headless browser, failing unless each goes live - built now and run against the fix before he deploys
-  again (recommended), or after, or not at all. Nothing of it is started.
+  (`Dispatcher.CreateDefault()`, `AssertAccess()`). PUT TO THE OWNER AS ONE DECISION AND ANSWERED "a"
+  (`.agents/decisions.md` 2026-12-07): a page-load check in the gate - the app started with stand-in sign-in
+  and directory, every page opened in a headless Edge, failing unless each goes live and answers a click -
+  BUILT NOW AND RUN AGAINST THE FIX BEFORE HE DEPLOYS AGAIN. In flight: the planner (Fable, xhigh) on
+  `plan/page-load-check`, worktree `plc`, `brief-plan-plc.md`, writing `docs/PageLoadCheck-Plan.md`. Then:
+  one blind review of the plan (same-family while the harness is down), the build (Opus), its one review,
+  and the check run on the code as deployed (must fail) and on the fix (must pass). THE FIX IS NOT HANDED TO
+  THE OWNER FOR DEPLOYMENT BEFORE THAT.
 - **DEV IS UNUSABLE AT 2.37.93: NO TAB GOES LIVE. THE FIX IS IN FLIGHT (2026-12-07), branch
   `fix/gate-release-context`, worktree `gate-ctx`, one Opus agent, `brief-gate-ctx.md`.** The owner's
   Ctrl+F5 gave the same on Admin Settings, and dev's log (he ran the tail in the session, twice) shows on
