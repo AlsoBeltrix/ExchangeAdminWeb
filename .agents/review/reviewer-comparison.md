@@ -3304,3 +3304,30 @@ Supervisor's triage:
 - F6 MEDIUM (the proof's must-fail tests must not start the program a second time): ADMITTED. REPAIR.
 - F7 to F10 LOW: left to the planner, each answered in its hand-back.
 Repairs by the planner on the same branch; no further pass (UNREVIEWED).
+
+## The page-load check, part one (the safety layers), 490d97c6..b4445923 - same-family (one Fable agent; the author Opus), one general pass, 2026-12-07
+
+Verbatim: `.agents/review/page-load-check-part1-samefamily-2026-12-07.md`. The Codex harness could not run. No
+CRITICAL, no HIGH. Found sound: the blank audit-root dead-man, Stage B refusing without Stage A, the second-host
+refusal, A1 to A3, B1 and B2, every stand-in, the scanner's opcode decoder and its folding, every non-PowerShell
+row except the credential-locker rows. Not confirmed by the reviewer (it ran nothing): the PowerShell rows' counts
+against the compiled app, the `Closed(C3)` proof, the third-party "cannot reach outside" markings.
+
+Supervisor's triage:
+- M1 (the credential-locker rows say "only for a module with a secret ID"; the vault client's constructor reads the
+  locker at construction under the default target): ADMITTED - the supervisor read `DelineaService`'s constructor
+  (`LoadCredentials()` under `vault.CredentialTarget`) and `VaultSettings.FromConfiguration` (default
+  `Delinea_Client`). REPAIR: a run-unique target, proved; and a search for the same shape at start-up.
+- M2 (nothing makes Stage 0 a condition of the start; Stage 0c undoes 0a's proof once PowerShell rewrites the
+  environment): ADMITTED. REPAIR: the hook cannot be armed without a passed Stage 0; the names PowerShell sets are
+  named with their exact values.
+- M3 (`StandInTests` calls the real DHCP list method on the strength of a seal it does not first verify): ADMITTED -
+  the supervisor read the test. REPAIR: safe by construction, and the same shape hunted in the rest of the range.
+- M4 (the module proof looks for two names; auto-loaded commands leave no import evidence): ADMITTED. REPAIR: an
+  allow-list of what a runspace may list.
+- M5 (free-text classifications; the "reached only from" claims are not pinned): ADMITTED. REPAIR: a closed set
+  that refers to proofs that exist; direct callers pinned for the rows that rest on them.
+- M6 (the runspace tripwire's window): ADMITTED. REPAIR: one baseline before the entry point; its limits stated.
+- L7 (data-protection keys under the user's profile despite the ephemeral provider): to be verified against the
+  framework and closed. L8 to L14: left to the agent, each answered in its hand-back.
+Repairs by part one's agent; no further pass on them alone - part two's review covers the whole range.

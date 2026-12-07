@@ -1294,6 +1294,20 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **PART ONE'S REVIEW RETURNED (2026-12-07): no CRITICAL, no HIGH, six MEDIUM, eight LOW; all six MEDIUM admitted;
+  REPAIRS with its agent, same branch (`brief-plcb-repairs.md`)** (`.agents/review/page-load-check-part1-
+  samefamily-2026-12-07.md`; triage in `reviewer-comparison.md`). The reviewer: used in the described order
+  the layers leave the app no path it could find to the directory, Exchange, Graph, the vault server or
+  mail; the tests open no runspace and never start the app. The six: (1) `DelineaService`'s constructor
+  reads the Windows credential locker under `Delinea:CredentialTarget` (default `Delinea_Client`) AT
+  CONSTRUCTION, and the check's own DHCP factory resolves it - the first start would have read the real
+  stored vault credential of the account running the check (the supervisor read the constructor: true;
+  part one's tests built the DHCP service with nulls, so no such read has happened); (2) nothing makes
+  Stage 0 a condition of the start; (3) one test calls the real DHCP list method after sealing it, so a
+  missing seal would query the real directory; (4) the module proof is a deny-list of two names; (5) the
+  pin fixes call sites, not the claims about who reaches them; (6) the runspace tripwire's window. NO
+  FURTHER PASS on the repairs alone: part two's one review covers the whole range. PART TWO STILL WAITS on
+  the owner's answer on where the check runs.
 - **PART ONE OF THE PAGE-LOAD CHECK IS BUILT, NOT MERGED (2026-12-07): `feat/page-load-check` tip `b4445923`
   (worktree `plcb`; `30da6da5` the project, `d4710f7d` Stage 0, `4d28b25e` the stand-ins, the hook and Stages
   A and B; one Opus agent, 351K tokens). NOTHING IN IT STARTED THE APP.** All under
