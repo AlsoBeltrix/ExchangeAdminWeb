@@ -2094,6 +2094,54 @@ public class CircuitRevalidationTests
         Assert.Equal(["the arrival's own label on the context"], ran.ToArray());
     }
 
+    [Theory(Timeout = 20000)]
+    [InlineData("throws on the context")]
+    [InlineData("cannot be posted")]
+    public async Task AReleaseThatFailsOnTheArrivalContext_DropsWhatWaited_LogsAnError_AndALaterActivityIsDecidedAfresh(
+        string how)
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+        await (await SendOffContext(handler, "first")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        h.Clock.Advance(h.Options.Interval);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var a = await SendOn(renderer, handler, "a");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        var b = await SendOn(renderer, handler, "b");
+        var c = await SendOffContext(handler, "c");
+
+        if (how == "throws on the context")
+            gate.Releasing = () => throw new InvalidOperationException("The release failed (stand-in).");
+        else
+            renderer.RefusesPosts = true;
+
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Task.WhenAll(a, b, c).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        gate.Releasing = null;
+        renderer.RefusesPosts = false;
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        var error = Assert.Single(h.GateLog.Entries, entry => entry.Level == LogLevel.Error);
+        Assert.StartsWith("Releasing an open tab's held activity failed", error.Message, StringComparison.Ordinal);
+        Assert.Empty(renderer.Faults);
+        Assert.False(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+
+        // The decider has ended: what the tab sends next starts a check of its own, and runs on its confirmation.
+        h.Clock.Advance(h.Options.Interval);
+        var checks = gate.ChecksStarted;
+        await (await SendOn(renderer, handler, "later")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first on no context", "later on the context"], ran.ToArray());
+        Assert.Equal(checks + 1, gate.ChecksStarted);
+    }
+
     // The framework's own dispatcher and its own access check: the root-component add arrives on the dispatcher, does not
     // move itself onto it, and the renderer asserts access before it renders.
 
@@ -3588,8 +3636,14 @@ public class CircuitRevalidationTests
         /// <summary>True on the context's own thread with the context current: what the renderer's access check requires.</summary>
         public bool HasAccess => Current == this && Environment.CurrentManagedThreadId == _thread.ManagedThreadId;
 
+        /// <summary>While set, a post is refused with a throw, as a context that has shut down would.</summary>
+        public volatile bool RefusesPosts;
+
         public override void Post(SendOrPostCallback d, object? state)
         {
+            if (RefusesPosts)
+                throw new InvalidOperationException("The context takes no more work (stand-in).");
+
             try
             {
                 _queue.Add((d, state));

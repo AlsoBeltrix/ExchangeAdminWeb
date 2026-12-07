@@ -312,7 +312,12 @@ public sealed class CircuitRevocationGate : CircuitHandler
                 var released = confirmed && arrival is not null
                     ? await ReleaseOnAsync(arrival, verdict.HandOver).ConfigureAwait(false)
                     : Release(confirmed, verdict.HandOver);
-                if (!released)
+
+                // The release failed and everything that waited has been dropped: what arrives from here is decided afresh.
+                if (released is null)
+                    break;
+
+                if (released == false)
                 {
                     carried = since;
                     break;
@@ -338,16 +343,75 @@ public sealed class CircuitRevocationGate : CircuitHandler
         lock (_sync)
             next = _waiting!.Dequeue();
 
-        next.Turn.TrySetResult(confirmed && !ended && !marked ? Start(next) : null);
+        // Whatever happens from here, the activity taken from the queue is answered: started, or dropped.
+        Task? run = null;
+        try
+        {
+            Releasing?.Invoke();
+            if (confirmed && !ended && !marked)
+                run = Start(next);
+        }
+        finally
+        {
+            next.Turn.TrySetResult(run);
+        }
+
         return true;
     }
 
+    /// <summary>Run as a waiting activity is released, once it is taken from the queue and before it is started: a test's interleaving; nothing else sets it.</summary>
+    internal Action? Releasing { get; set; }
+
     // Release, made on the context the first waiting activity arrived on: posted, and only awaited, so no thread is held.
-    private Task<bool> ReleaseOnAsync(SynchronizationContext arrival, object? handOver)
+    // Null when the release could not be made: then everything that waited has been dropped. A post the context never runs
+    // is not timed out: a context that stops running what is posted to it belongs to a tab that is gone.
+    private Task<bool?> ReleaseOnAsync(SynchronizationContext arrival, object? handOver)
     {
-        var released = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        arrival.Post(_ => released.SetResult(Release(confirmed: true, handOver)), null);
+        var released = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            arrival.Post(_ =>
+            {
+                try
+                {
+                    released.TrySetResult(Release(confirmed: true, handOver));
+                }
+                catch (Exception ex)
+                {
+                    Failed(ex);
+                }
+            }, null);
+        }
+        catch (Exception ex)
+        {
+            Failed(ex);
+        }
+
         return released.Task;
+
+        void Failed(Exception ex)
+        {
+            try
+            {
+                DropAfterAFailedRelease(ex);
+            }
+            finally
+            {
+                released.TrySetResult(null);
+            }
+        }
+    }
+
+    // A release that could not be made: as after a check that failed, nothing that waited runs and nothing is retried.
+    private void DropAfterAFailedRelease(Exception ex)
+    {
+        lock (_sync)
+        {
+            while (_waiting!.Count > 0)
+                _waiting.Dequeue().Turn.TrySetResult(null);
+        }
+
+        _logger.LogError(ex, "Releasing an open tab's held activity failed; what waited is dropped");
     }
 
     // The tab is ended, or closed: nothing it sent may run from here.
