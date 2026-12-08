@@ -736,3 +736,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-08 the dev fix merged (4bad1634) at 2.37.94: one fresh Opus agent for the temp-directory tripwire repair, 67K tokens; three supervisor gate runs one project at a time (plc-b red once for that tripwire, then green; master green). No new review (a repair).
 - 2026-12-08 the plan for the deploy to apply the vault settings (7da4fa4e, draft): one Fable planner, 467K tokens; its same-family review (Opus) in flight.
 - 2026-12-08 the vault-settings plan's same-family review: one Opus agent, 202K tokens, 1 HIGH 3 MEDIUM 6 LOW; repairs with the planner.
+- 2026-12-08 the vault-settings plan's repairs (f2977f15): the same Fable planner, 641K tokens over both rounds. The build was not started (the launch was denied; it waits on the owner's go).
