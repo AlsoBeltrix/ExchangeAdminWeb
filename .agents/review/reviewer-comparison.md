@@ -3356,3 +3356,29 @@ Supervisor's triage:
   running unread; Stage 0 creates before it judges where; the enhanced navigations ask for no click; nothing
   proves the live project ran a test; the module rule's edges; README wording): left to the agent, each answered.
 Repairs by the check's agent; no further pass (UNREVIEWED).
+
+## The plan for the deploy to apply the vault settings (7da4fa4e) - same-family (one Opus agent; the author Fable), 2026-12-08
+
+Verbatim: `.agents/review/deploy-vault-settings-plan-samefamily-2026-12-08.md`. The Codex harness could not run. No
+CRITICAL; 1 HIGH, 3 MEDIUM, 6 LOW. Found sound: where the write sits, the account of `finally` and the manifest
+flag, "no rollback in deploy.ps1", the preview staying read-only, the request rule against `VaultSettings.cs`.
+
+Supervisor's triage (F1's and F2's cited lines read in the scripts; they hold):
+- F1 HIGH (a replace that fails part-way leaves an unchecked file or none, the pool is started on it, the next
+  deploy reads "no file" as a fresh install and refuses, and the mirror deletes the saved copy): ADMITTED.
+  `deploy.ps1`'s `finally` starts the pool whenever the mirror succeeded; `/XF appsettings*.json` does not match
+  `appsettings.json.<guid>.old`. REPAIR: an unverified write leaves the pool stopped; the saved copy survives the
+  mirror; the deploy itself can put it back.
+- F2 MEDIUM (between the slices `-Prod -CopyAppSettings` carries dev's vault lines to prod unchecked): ADMITTED,
+  `promote-dev-to-prod.ps1` copies dev's file when the switch is given. REPAIR in slice 1: that promotion refuses
+  when the two files differ in any of the three keys.
+- F3 MEDIUM (slice 2's proof starts from a file the path-base step has already rewritten): ADMITTED; written into
+  slice 2, which now needs its own go.
+- F4 MEDIUM (the Exec summary says more than the body does: "dev up on the new vault", "three lines and nothing
+  else"; leaves out the two directory-read credential IDs, the copy-settings gap, the whole deploy needed to go
+  back, the new refusal of partial values; asks for prod and the installer too): ADMITTED. The summary is rewritten
+  and asks for slice 1 alone. THE SUPERVISOR HAD ALREADY RELAYED the two over-statements to the owner and corrects
+  them to him.
+- F5, F6, F7, F9, F10 LOW: taken. F8 is moot: slice 3 (the installer's wording) is dropped - the installer is the
+  environment-neutral tool and the ruling is about this owner's deployed copies.
+Repairs by the planner; no further pass (UNREVIEWED).

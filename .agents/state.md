@@ -1302,7 +1302,16 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   THE RECORD: section 2 check 12, `Delinea_Platform_Client`. Its second (a later plan so the deploy can
   change the other settings lines too) is not put to him yet. IN FLIGHT: the plan's one blind review,
   same-family (an Opus agent, the author Fable; prompt `codex\dvs-plan-review-prompt.txt`, report
-  `codex\dvs-plan-review-last.txt`). THE OWNER'S GO ON THE EXEC SUMMARY IS ASKED AND NOT GIVEN.
+  `codex\dvs-plan-review-last.txt`). THE OWNER'S GO ON THE EXEC SUMMARY IS ASKED AND NOT GIVEN. THE REVIEW
+  RETURNED (2026-12-08): 1 HIGH, 3 MEDIUM, 6 LOW (`.agents/review/deploy-vault-settings-plan-samefamily-
+  2026-12-08.md`; triage in `reviewer-comparison.md`, all admitted). The HIGH: a settings-file replace that
+  fails part-way would start the pool on an unchecked file or leave none, and the next deploy could not put
+  it back. REPAIRS WITH THE PLANNER (no further pass): an unverified write leaves the pool stopped and the
+  deploy can restore the saved copy; slice 1 also refuses a prod promotion that would copy dev's vault lines;
+  THE GO IS ASKED FOR SLICE 1 ALONE (dev); slice 2 (prod) needs its own go; slice 3 (the installer) is
+  dropped. THE SUPERVISOR TOLD THE OWNER TWO THINGS THE BODY DOES NOT DELIVER ("dev up on the new vault";
+  "changed only those three lines") and corrects them to him: the deploy confirms the pool started, not that
+  the vault answers; the three values change and no other value, the file's layout may be re-laid.
 - THE OWNER'S REMARK ON DEV (2026-12-08, at 2.37.94, Out of Office's Configuration tab, where he was entering
   the on-premises Exchange secret ID): "why are there two fields here? we're not maintaining two
   connections." He did not expect the second box, "... (Delinea Platform)", beside each secret ID. Told to
