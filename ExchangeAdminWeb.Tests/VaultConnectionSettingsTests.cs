@@ -280,16 +280,13 @@ public sealed class VaultConnectionSettingsTests : IDisposable
 
     private static readonly string[] SkippedFolders = [".git", "bin", "obj", ".vs", "TestResults", "_not_for_github", "node_modules"];
 
-    // The files that may name the stored credential's name although they are not the shipped file: documents that
-    // record it, and the set-up scripts' test, which passes a name to the scripts as a parameter.
-    private static readonly string[] MayNameTheCredential =
-    [
-        "README.md",
-        Path.Combine("docs", "DelineaPlatform-Plan.md"),
-        Path.Combine("docs", "PlatformOnlyVault-Plan.md"),
-        Path.Combine("tests", "ps", "DeployInvariants.Tests.ps1"),
-    ];
+    // The one file besides the shipped one that may hold the stored credential's name, and on how many lines: the
+    // set-up scripts' test passes the same name to the scripts as a made-up parameter value, on two lines.
+    private static readonly string FixtureNamingTheCredential = Path.Combine("tests", "ps", "DeployInvariants.Tests.ps1");
+    private const int FixtureLinesNamingTheCredential = 2;
 
+    // Neither address and not the stored credential's name in any file but the shipped one (outside .agents and
+    // docs/history), the one counted fixture excepted. This test takes the values from the file and holds none of them.
     [Fact]
     public void TheShippedValues_AreWrittenInNoOtherFile()
     {
@@ -316,8 +313,13 @@ public sealed class VaultConnectionSettingsTests : IDisposable
                     offenders.Add($"{relative}: {address}");
             }
 
-            if (!MayNameTheCredential.Contains(relative, StringComparer.OrdinalIgnoreCase)
-                && text.Contains(connection.CredentialTarget, StringComparison.OrdinalIgnoreCase))
+            if (relative.Equals(FixtureNamingTheCredential, StringComparison.OrdinalIgnoreCase))
+            {
+                var lines = File.ReadAllLines(file).Count(line => line.Contains(connection.CredentialTarget, StringComparison.OrdinalIgnoreCase));
+                if (lines != FixtureLinesNamingTheCredential)
+                    offenders.Add($"{relative}: the stored credential's name on {lines} lines, not {FixtureLinesNamingTheCredential}");
+            }
+            else if (text.Contains(connection.CredentialTarget, StringComparison.OrdinalIgnoreCase))
             {
                 offenders.Add($"{relative}: the stored credential's name");
             }

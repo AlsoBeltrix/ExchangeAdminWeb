@@ -99,7 +99,7 @@ until the old vault is switched off.
 - `DelineaService`: token address and secrets path chosen once at construction from configuration; two small
   private request builders; everything else (cache, retry, parsing, trace steps) shared. No interface, no new class.
 - Settings: `Delinea:PlatformTokenUrl` (new), `Delinea:SecretServerUrl` and `Delinea:CredentialTarget` (existing;
-  the vault team's guide stores the credential as `Delinea_Platform_Client`).
+  the vault team's guide names the stored credential; the name is now `CredentialTarget` in `vault-connection.json`).
 - Decision 1: a second optional integer beside each `DelineaSecretId` and `GraphDelineaSecretId` field in the module
   configuration. One shared resolver returns the ID that applies to this instance (the Platform one when
   `Delinea:PlatformTokenUrl` is set, else the existing one); every direct reader is moved onto it first, as its own
