@@ -254,7 +254,7 @@ public sealed class VaultConnectionSettingsTests : IDisposable
         });
 
         var first = Task.Run(settings.Read, TestContext.Current.CancellationToken);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         var others = Enumerable.Range(0, 4).Select(_ => Task.Run(settings.Read, TestContext.Current.CancellationToken)).ToArray();
 
         // Give the others time to reach the file if anything let them past the first read.
