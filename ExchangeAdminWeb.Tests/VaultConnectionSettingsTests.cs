@@ -387,7 +387,7 @@ public sealed class VaultConnectionSettingsTests : IDisposable
     private static readonly string FixtureNamingTheCredential = Path.Combine("tests", "ps", "DeployInvariants.Tests.ps1");
     private const int FixtureLinesNamingTheCredential = 2;
 
-    // Neither address and not the stored credential's name in any file but the shipped one (outside .agents and
+    // Neither address and not the stored credential's name in any tracked file but the shipped one (outside .agents and
     // docs/history), the one counted fixture excepted. This test takes the values from the file and holds none of them.
     [Fact]
     public void TheShippedValues_AreWrittenInNoOtherFile()
@@ -430,31 +430,48 @@ public sealed class VaultConnectionSettingsTests : IDisposable
         Assert.Empty(offenders);
     }
 
+    // The files git tracks, so an ignored or untracked local file decides nothing. No list is a failure, never a pass.
     private static IEnumerable<string> Files(string root)
     {
-        var pending = new Stack<string>([root]);
-        while (pending.Count > 0)
+        foreach (var relative in TrackedFiles(root))
         {
-            var folder = pending.Pop();
-            foreach (var sub in Directory.GetDirectories(folder))
+            var folders = relative.Split('/')[..^1];
+            if (folders.Any(folder => SkippedFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                || relative.StartsWith(".agents/", StringComparison.OrdinalIgnoreCase)
+                || relative.StartsWith("docs/history/", StringComparison.OrdinalIgnoreCase))
             {
-                var name = Path.GetFileName(sub);
-                var relative = Path.GetRelativePath(root, sub);
-                if (SkippedFolders.Contains(name, StringComparer.OrdinalIgnoreCase)
-                    || relative.Equals(".agents", StringComparison.OrdinalIgnoreCase)
-                    || relative.Equals(Path.Combine("docs", "history"), StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                pending.Push(sub);
+                continue;
             }
 
-            foreach (var file in Directory.GetFiles(folder))
-            {
-                if (TextExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
-                    yield return file;
-            }
+            var file = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (TextExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase) && File.Exists(file))
+                yield return file;
         }
+    }
+
+    private static List<string> TrackedFiles(string root)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git")
+        {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        };
+        foreach (var argument in new[] { "-c", "core.quotepath=off", "ls-files", "-z", "--", "." })
+            start.ArgumentList.Add(argument);
+
+        using var git = System.Diagnostics.Process.Start(start)
+            ?? throw new InvalidOperationException("git could not be started, so the tracked files could not be listed");
+        var errors = git.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        var output = git.StandardOutput.ReadToEnd();
+        git.WaitForExit();
+
+        var files = output.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (git.ExitCode != 0 || files.Count == 0)
+            throw new InvalidOperationException($"git ls-files listed no tracked files (exit {git.ExitCode}): {errors.Result}");
+
+        return files;
     }
 }
