@@ -90,11 +90,23 @@ public class DelineaService
 
         public string ClientSecret { get; set; } = string.Empty;
 
-        public string? AccessToken { get; set; }
+        // The token and its expiry: written together, only by HoldToken, and only while TokenLock is held.
+        public string? AccessToken { get; private set; }
 
-        public DateTime TokenExpiry { get; set; } = DateTime.MinValue;
+        public DateTime TokenExpiry { get; private set; } = DateTime.MinValue;
 
         public SemaphoreSlim TokenLock { get; } = new(1, 1);
+
+        public void HoldToken(string? token, DateTime expiry)
+        {
+            AccessToken = token;
+            TokenExpiry = expiry;
+        }
+
+        // Fresh while it expires more than five minutes from now. An expiry that is not in the future, however far in
+        // the past, is simply not fresh: the subtraction cannot overflow.
+        public bool HasFreshToken(DateTime now) =>
+            !string.IsNullOrEmpty(AccessToken) && TokenExpiry - now > TimeSpan.FromMinutes(5);
 
         // The credentials kept, by Secret ID - in this process's memory only, the password as a SecureString, never
         // written to disk or to any log.
@@ -292,8 +304,7 @@ public class DelineaService
                 response.StatusCode == System.Net.HttpStatusCode.Forbidden)
             {
                 _logger.LogWarning("Delinea returned {Status} for secret {SecretId} - forcing token refresh", response.StatusCode, secretId);
-                InvalidateToken(session);
-                token = await GetAccessTokenAsync(session, cancellationToken);
+                token = await GetAccessTokenAsync(session, cancellationToken, refusedToken: token);
 
                 using var retryRequest = SecretRequest(session, secretId, token);
                 response = await _httpClient.SendAsync(retryRequest, cancellationToken);
@@ -373,8 +384,7 @@ public class DelineaService
                 response.StatusCode == System.Net.HttpStatusCode.Forbidden)
             {
                 _logger.LogWarning("Delinea returned {Status} for secret {SecretId} - forcing token refresh and retrying", response.StatusCode, secretId);
-                InvalidateToken(session);
-                token = await GetAccessTokenAsync(session, cancellationToken);
+                token = await GetAccessTokenAsync(session, cancellationToken, refusedToken: token);
 
                 using var retryRequest = SecretRequest(session, secretId, token);
                 response = await _httpClient.SendAsync(retryRequest, cancellationToken);
@@ -562,13 +572,9 @@ public class DelineaService
         throw new TokenNotIssuedException(TokenResponseNotReadable);
     }
 
-    private static void InvalidateToken(Session session)
-    {
-        session.AccessToken = null;
-        session.TokenExpiry = DateTime.MinValue;
-    }
-
-    private async Task<string> GetAccessTokenAsync(Session session, CancellationToken cancellationToken = default)
+    // A token, or a new one in place of refusedToken when the vault refused that one. The refused token is dropped only if
+    // it is still the one held: a newer token another read obtained meanwhile is kept and used.
+    private async Task<string> GetAccessTokenAsync(Session session, CancellationToken cancellationToken, string? refusedToken = null)
     {
         await session.TokenLock.WaitAsync(cancellationToken);
         try
@@ -578,12 +584,15 @@ public class DelineaService
             // caller just cached and go on to issue its request. Checked inside the try so the lock is still released.
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (refusedToken is not null && string.Equals(session.AccessToken, refusedToken, StringComparison.Ordinal))
+                session.HoldToken(null, DateTime.MinValue);
+
             var target = session.Connection.CredentialTarget;
-            if (!string.IsNullOrEmpty(session.AccessToken) && DateTime.UtcNow < session.TokenExpiry.AddMinutes(-5))
+            if (session.HasFreshToken(DateTime.UtcNow))
             {
                 _extLog.Write(LogEventLevel.Debug, "Using cached Delinea access token", "Delinea", () => $"Target={target}; ExpiresUtc={session.TokenExpiry:o}");
                 _operationTrace.Step("VaultTokenReused", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target });
-                return session.AccessToken;
+                return session.AccessToken!;
             }
 
             _extLog.Write(LogEventLevel.Debug, "Authenticating to Delinea Secret Server", "Delinea", () => $"Target={target}");
@@ -606,8 +615,7 @@ public class DelineaService
                     {
                         var retryContent = await retryResponse.Content.ReadAsStringAsync(cancellationToken);
                         var (retryToken, retryExpiresIn) = ReadTokenResponse(session, retryContent);
-                        session.AccessToken = retryToken;
-                        session.TokenExpiry = DateTime.UtcNow.AddSeconds(retryExpiresIn);
+                        session.HoldToken(retryToken, DateTime.UtcNow.AddSeconds(retryExpiresIn));
                         _logger.LogInformation("Delinea authentication succeeded after credential reload");
                         _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token (retry)", details: new Dictionary<string, object?> { ["credentialTarget"] = target });
                         return retryToken;
@@ -624,8 +632,7 @@ public class DelineaService
             var tokenContent = await authResponse.Content.ReadAsStringAsync(cancellationToken);
             var (token, expiresIn) = ReadTokenResponse(session, tokenContent);
 
-            session.AccessToken = token;
-            session.TokenExpiry = DateTime.UtcNow.AddSeconds(expiresIn);
+            session.HoldToken(token, DateTime.UtcNow.AddSeconds(expiresIn));
 
             _logger.LogInformation("Successfully authenticated to Delinea Secret Server");
             _extLog.Write(LogEventLevel.Information, "Authenticated to Delinea Secret Server", "Delinea", () => $"Target={target}; ExpiresUtc={session.TokenExpiry:o}");

@@ -410,6 +410,46 @@ public sealed class DelineaVaultClientTests : IDisposable
         Assert.Equal(2, _net.Requests.Count(r => r.StartsWith("GET https://vault.example.test/SecretServer/api/v2/secrets/31\n", StringComparison.Ordinal)));
     }
 
+    // A held token whose expiry is not in the future - however far in the past - is not fresh: the next read logs in
+    // again instead of failing on the expiry.
+    [Fact]
+    public async Task AHeldTokenWithTheEarliestExpiry_IsNotFresh_AndTheNextReadLogsInAgain()
+    {
+        _net.SecretBody = V2SlugAccount;
+        var vault = Vault(Settings());
+        Assert.NotNull(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        var session = typeof(DelineaService).GetField("_session", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(vault)!;
+        session.GetType().GetMethod("HoldToken")!.Invoke(session, ["held-token", DateTime.MinValue]);
+
+        Assert.Equal(("svc-fixture", SecretValue, "CONTOSO"), await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal(2, _net.TokenRequests);
+        Assert.DoesNotContain(_net.Requests, request => request.Contains("held-token", StringComparison.Ordinal));
+    }
+
+    // A read whose token the vault refuses drops that token only if it is still the one held: a newer token another read
+    // took in the meantime is used, not discarded for a further login.
+    [Fact]
+    public async Task ARefusedToken_IsDroppedOnlyIfStillHeld_SoANewerTokenAnotherReadTookIsUsed()
+    {
+        const string Newer = "fixture-newer-token";
+        _net.SecretBody = V2SlugAccount;
+        // Secret requests in order: the other read's first (refused), its retry, this read's first (refused), its retry.
+        _net.SecretStatus = attempt => attempt is 1 or 3 ? HttpStatusCode.Unauthorized : HttpStatusCode.OK;
+        var vault = Vault(Settings());
+        _net.BeforeSecretAnswer = async () =>
+        {
+            _net.TokenBody = "{\"access_token\":\"" + Newer + "\",\"expires_in\":3600}";
+            Assert.NotNull(await vault.GetCredentialsBySecretIdAsync(32, TestContext.Current.CancellationToken));
+        };
+
+        Assert.NotNull(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal(2, _net.TokenRequests); // the first login, and the other read's; none for this read's refusal
+        Assert.Contains("Authorization: Bearer " + Newer + "\n", _net.Requests[^1], StringComparison.Ordinal);
+        Assert.StartsWith("GET https://vault.example.test/SecretServer/api/v2/secrets/31\n", _net.Requests[^1], StringComparison.Ordinal);
+    }
+
     // ---- a field is found by its display name, or by its slug -----------------------------------------------
 
     [Theory]
@@ -943,8 +983,17 @@ public sealed class DelineaVaultClientTests : IDisposable
 
         public Func<int, HttpStatusCode> SecretStatus { get; set; } = _ => HttpStatusCode.OK;
 
+        /// <summary>Run on each secret request before it is answered, so a test can place another read in between.</summary>
+        public Func<Task>? BeforeSecretAnswer { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.Method != HttpMethod.Post && BeforeSecretAnswer is { } before)
+            {
+                BeforeSecretAnswer = null;
+                await before();
+            }
+
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             var text = new StringBuilder().Append(request.Method).Append(' ').Append(request.RequestUri!.OriginalString).Append('\n');
             var headers = request.Headers.Concat(request.Content?.Headers ?? Enumerable.Empty<KeyValuePair<string, IEnumerable<string>>>())
