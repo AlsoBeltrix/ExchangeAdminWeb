@@ -3505,7 +3505,7 @@ The app logs in to the Delinea Platform, and to nothing else, with one shared cl
 | `VaultUrl` | The https address secrets are read from (`<VaultUrl>/api/v2/secrets/<id>`). | The same as `TokenUrl`. |
 | `CredentialTarget` | The name of the Windows Credential Manager entry, in the app pool identity's account, that holds the Platform client ID (user name, sent exactly as stored) and client secret (password). | Not empty. |
 
-None of the three has a default. The file is read once, at the first secret read after the application starts. To change a value, change `vault-connection.json` in the repository and deploy: the deploy copies the file and restarts the application. Nobody can change the connection from a page.
+None of the three has a default. The file is read at the first secret read after the application starts, and what it holds - the connection, or what is wrong with a value - is kept until the application restarts; a file that is missing or could not be read is looked for again at the next secret read. To change a value, change `vault-connection.json` in the repository and deploy: the deploy copies the file and restarts the application. Nobody can change the connection from a page.
 
 **The stored credential.** On the server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name the file gives as `CredentialTarget`. The app cannot create this entry; it only reads it, at the first secret read that needs it.
 

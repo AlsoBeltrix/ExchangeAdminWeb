@@ -30,8 +30,10 @@ public sealed record VaultConnectionRead
 
 /// <summary>
 /// The vault connection this build ships with: three values in <see cref="FileName"/> in the application's folder,
-/// read once, at the first secret read - never when the object is built. There is no default for any of them and no
-/// other place they are read from: a file that is missing, unreadable or invalid is a refusal, and no secret is read.
+/// read at the first secret read - never when the object is built. There is no default for any of them and no other
+/// place they are read from: a file that is missing, unreadable or invalid is a refusal, and no secret is read. A
+/// connection, or a refusal of what the file holds, is kept for the life of the process; a file that is missing or could
+/// not be read is looked for again at the next secret read.
 /// </summary>
 public sealed class VaultConnectionSettings
 {
@@ -66,48 +68,86 @@ public sealed class VaultConnectionSettings
     public const string CredentialTargetNotSet =
         "vault-connection.json: CredentialTarget is not set, so no secret is read.";
 
-    private readonly Lazy<VaultConnectionRead> _read;
+    private readonly Func<string> _filePath;
+    private readonly object _gate = new();
+
+    // The answer kept for the life of the process: a connection, or a refusal of what the file holds.
+    private VaultConnectionRead? _kept;
+
+    // The latest answer, kept or not, and how many times the file has been looked at.
+    private VaultConnectionRead? _latest;
+    private int _looks;
 
     public VaultConnectionSettings(IWebHostEnvironment environment)
         : this(() => Path.Combine(environment.ContentRootPath, FileName))
     {
     }
 
-    /// <summary>For tests: the file is the one <paramref name="filePath"/> names when the first read asks for it.</summary>
+    /// <summary>For tests: the file is the one <paramref name="filePath"/> names each time a read looks for it.</summary>
     internal VaultConnectionSettings(Func<string> filePath)
     {
-        _read = new Lazy<VaultConnectionRead>(() => ReadFile(filePath), LazyThreadSafetyMode.ExecutionAndPublication);
+        _filePath = filePath;
     }
 
     /// <summary>
-    /// The connection, or the refusal that names what is wrong with the file. The file is read at the first call and its
-    /// answer kept for the life of the process; this never throws.
+    /// The connection, or the refusal that names what is wrong with the file; this never throws. A connection, or a
+    /// refusal of the file's content, is kept for the life of the process. A file that is missing or could not be read is
+    /// not kept: the next call looks again. Calls made while another is reading the file take that read's answer.
     /// </summary>
-    public VaultConnectionRead Read() => _read.Value;
+    public VaultConnectionRead Read()
+    {
+        if (Volatile.Read(ref _kept) is { } kept)
+            return kept;
+
+        var looksBefore = Volatile.Read(ref _looks);
+        lock (_gate)
+        {
+            if (_kept is { } keptMeanwhile)
+                return keptMeanwhile;
+
+            if (_looks != looksBefore && _latest is { } readMeanwhile)
+                return readMeanwhile;
+
+            var (read, keep) = ReadFile(_filePath);
+            if (keep)
+                Volatile.Write(ref _kept, read);
+            Volatile.Write(ref _latest, read);
+            Volatile.Write(ref _looks, _looks + 1);
+            return read;
+        }
+    }
 
     /// <summary>
-    /// What <see cref="Read"/> answered, when a secret read has already made it; null when the file has not been read yet
-    /// in this process. This never reads the file.
+    /// The latest answer <see cref="Read"/> gave; null when no secret read has looked at the file yet in this process.
+    /// This never reads the file.
     /// </summary>
-    public VaultConnectionRead? Peek() => _read.IsValueCreated ? _read.Value : null;
+    public VaultConnectionRead? Peek() => Volatile.Read(ref _kept) ?? Volatile.Read(ref _latest);
 
-    private static VaultConnectionRead ReadFile(Func<string> filePath)
+    // The answer, and whether it is kept: a refusal about the file itself is not.
+    private static (VaultConnectionRead Read, bool Keep) ReadFile(Func<string> filePath)
     {
         string text;
         try
         {
             var path = filePath();
             if (!File.Exists(path))
-                return VaultConnectionRead.Refused(FileMissing);
+                return (VaultConnectionRead.Refused(FileMissing), false);
 
             text = File.ReadAllText(path);
         }
         catch (Exception)
         {
-            return VaultConnectionRead.Refused(FileUnreadable);
+            return (VaultConnectionRead.Refused(FileUnreadable), false);
         }
 
-        return Parse(text);
+        try
+        {
+            return (Parse(text), true);
+        }
+        catch (Exception)
+        {
+            return (VaultConnectionRead.Refused(FileNotJson), true);
+        }
     }
 
     /// <summary>The file's text as a connection, or the refusal of the first thing wrong with it.</summary>
@@ -146,9 +186,18 @@ public sealed class VaultConnectionSettings
         if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
             return new FileValue(false, false, null);
 
-        return value.ValueKind == JsonValueKind.String
-            ? new FileValue(true, true, value.GetString())
-            : new FileValue(true, false, null);
+        if (value.ValueKind != JsonValueKind.String)
+            return new FileValue(true, false, null);
+
+        // Text that cannot be decoded - an unpaired surrogate escape such as "\ud800" - is present and not text.
+        try
+        {
+            return new FileValue(true, true, value.GetString());
+        }
+        catch (InvalidOperationException)
+        {
+            return new FileValue(true, false, null);
+        }
     }
 
     // An address is taken only whole: absolute https with a host, and no user name, password, query or fragment, because

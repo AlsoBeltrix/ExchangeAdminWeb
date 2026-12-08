@@ -8,7 +8,8 @@ using NSubstitute;
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// The vault connection the build ships with in vault-connection.json: read once, at the first read and never when built;
+/// The vault connection the build ships with in vault-connection.json: read at the first read and never when built, its
+/// connection or content refusal kept and a missing or unreadable file looked for again;
 /// the rules each value is held to; the exact sentence each refusal gives; and that the file is the one place the values
 /// are written and is published with the application.
 /// </summary>
@@ -146,22 +147,123 @@ public sealed class VaultConnectionSettingsTests : IDisposable
         Assert.Equal("The vault connection file vault-connection.json could not be read, so no secret is read.", read.Refusal);
     }
 
-    [Fact]
-    public void TheFile_IsReadAtTheFirstRead_NotWhenBuilt_AndOnlyOnce()
+    private (VaultConnectionSettings Settings, Func<int> Asked) Counted()
     {
         var asked = 0;
         var settings = new VaultConnectionSettings(() =>
         {
-            asked++;
+            Interlocked.Increment(ref asked);
             return FilePath;
         });
+        return (settings, () => Volatile.Read(ref asked));
+    }
+
+    [Fact]
+    public void TheFile_IsReadAtTheFirstRead_NotWhenBuilt_AndAConnectionIsKept()
+    {
+        var (settings, asked) = Counted();
         WriteFile(Json(Token, Vault, Name)); // written after the object was built
-        Assert.Equal(0, asked);
+        Assert.Equal(0, asked());
 
         Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
         File.Delete(FilePath);
         Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
-        Assert.Equal(1, asked);
+        Assert.Equal(1, asked());
+    }
+
+    // A refusal of what the file holds is kept for the life of the process, as a connection is.
+    [Fact]
+    public void ARefusalOfTheFilesContent_IsKept_EvenWhenTheFileIsMendedAfterwards()
+    {
+        var (settings, asked) = Counted();
+        WriteFile(Json("http://platform.example.test/token", Vault, Name));
+
+        Assert.Equal(TokenInvalid, settings.Read().Refusal);
+        WriteFile(Json(Token, Vault, Name));
+        Assert.Equal(TokenInvalid, settings.Read().Refusal);
+        Assert.Equal(TokenInvalid, settings.Peek()?.Refusal);
+        Assert.Equal(1, asked());
+    }
+
+    // A file that is not there yet at the first secret read is looked for again at the next: once it is in place, the
+    // connection is read from it and kept.
+    [Fact]
+    public void AMissingFile_IsNotKept_TheNextReadLooksAgain()
+    {
+        var (settings, asked) = Counted();
+
+        Assert.Equal(VaultConnectionSettings.FileMissing, settings.Read().Refusal);
+        WriteFile(Json(Token, Vault, Name));
+        Assert.Equal(VaultConnectionSettings.FileMissing, settings.Peek()?.Refusal); // Peek reads nothing
+        Assert.Equal(1, asked());
+
+        Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
+        Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Peek()?.Connection);
+        File.Delete(FilePath);
+        Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
+        Assert.Equal(2, asked());
+    }
+
+    [Fact]
+    public void AFileThatCouldNotBeRead_IsNotKept_TheNextReadLooksAgain()
+    {
+        var (settings, _) = Counted();
+        WriteFile(Json(Token, Vault, Name));
+
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Equal(VaultConnectionSettings.FileUnreadable, settings.Read().Refusal);
+
+        Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
+    }
+
+    // Whatever the file holds, a read never throws: text that cannot be decoded is a value that is not text.
+    [Theory]
+    [InlineData("{\"TokenUrl\":\"\\ud800\",\"VaultUrl\":\"" + Vault + "\",\"CredentialTarget\":\"" + Name + "\"}", TokenInvalid)]
+    [InlineData("{\"TokenUrl\":\"" + Token + "\",\"VaultUrl\":\"https://vault.example.test/\\udc00\",\"CredentialTarget\":\"" + Name + "\"}", VaultInvalid)]
+    [InlineData("{\"TokenUrl\":\"" + Token + "\",\"VaultUrl\":\"" + Vault + "\",\"CredentialTarget\":\"\\ud800\"}", NameNotSet)]
+    public void TextThatCannotBeDecoded_IsARefusalOfTheContent_NeverAThrow(string text, string sentence)
+    {
+        var (settings, asked) = Counted();
+        WriteFile(text);
+
+        var read = settings.Read();
+        Assert.Equal(sentence, read.Refusal);
+
+        Assert.Same(read, settings.Read());
+        Assert.Same(read, settings.Peek());
+        Assert.Equal(1, asked());
+    }
+
+    // Reads that arrive while the first is reading the file wait for it and take its answer: the file is read once.
+    [Fact]
+    public async Task ConcurrentFirstReads_ReadTheFileOnce()
+    {
+        WriteFile(Json(Token, Vault, Name));
+        var asked = 0;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var settings = new VaultConnectionSettings(() =>
+        {
+            if (Interlocked.Increment(ref asked) == 1)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return FilePath;
+        });
+
+        var first = Task.Run(settings.Read, TestContext.Current.CancellationToken);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+        var others = Enumerable.Range(0, 4).Select(_ => Task.Run(settings.Read, TestContext.Current.CancellationToken)).ToArray();
+
+        // Give the others time to reach the file if anything let them past the first read.
+        SpinWait.SpinUntil(() => Volatile.Read(ref asked) > 1, TimeSpan.FromMilliseconds(300));
+        release.Set();
+        var reads = await Task.WhenAll(others.Prepend(first));
+
+        Assert.Equal(1, Volatile.Read(ref asked));
+        Assert.All(reads, read => Assert.Same(reads[0], read));
     }
 
     // What the vault status is drawn from: it gives the outcome a secret read already made and never makes the read.
