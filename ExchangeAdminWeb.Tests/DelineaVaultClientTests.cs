@@ -624,7 +624,7 @@ public sealed class DelineaVaultClientTests : IDisposable
 
         Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
         Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
-            + "no stored login was found under that name for this instance's account.", VaultStatus.Of(file, vault));
+            + "no stored login could be read under that name for this instance's account.", VaultStatus.Of(file, vault));
 
         stored = true;
         _net.SecretBody = V2SlugAccount;
@@ -664,7 +664,21 @@ public sealed class DelineaVaultClientTests : IDisposable
         Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
 
         Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
-            + "the Platform did not accept the stored login, or its answer was not a token.", VaultStatus.Of(file, vault));
+            + "the login to the Platform did not succeed (the application log has the reason).", VaultStatus.Of(file, vault));
+    }
+
+    [Fact]
+    public async Task TheVaultStatus_ASecretShortOfAField_SaysTheVaultReturnedItButItLacksAField()
+    {
+        var clock = new ManualClock();
+        var (file, vault, _) = StatusSources(ConnectionFile("fixture-entry"), _ => ("fixture-client", "fixture-key"), clock);
+        _net.SecretBody = Items(("slug", "username", "svc-fixture"), ("slug", "password", SecretValue));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
+            + "the vault returned the secret, but it lacks a field this application needs (the application log has the reason).",
+            VaultStatus.Of(file, vault));
     }
 
     // The vault status asks for the last read on every render: that answer comes from memory and never reads the
@@ -709,13 +723,93 @@ public sealed class DelineaVaultClientTests : IDisposable
         var vault = Vault(Settings());
         _net.TokenStatus = _ => HttpStatusCode.BadRequest;
         Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
-        Assert.Equal(VaultReadOutcome.LoginNotAccepted, vault.LastRead()!.Outcome);
+        Assert.Equal(VaultReadOutcome.LoginFailed, vault.LastRead()!.Outcome);
 
         var other = Vault(Settings());
         _net.TokenStatus = _ => HttpStatusCode.OK;
         _net.TokenBody = "<html>" + BodyMarker + "</html>";
         Assert.Null(await other.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
-        Assert.Equal(VaultReadOutcome.LoginNotAccepted, other.LastRead()!.Outcome);
+        Assert.Equal(VaultReadOutcome.LoginFailed, other.LastRead()!.Outcome);
+    }
+
+    // Whatever stops the login - a server error, the token address unreachable, a timeout - is recorded as the login, for
+    // both kinds of read, and no secret is asked for.
+    public static TheoryData<string> LoginFailures => ["server error", "unreachable", "timeout"];
+
+    [Theory]
+    [MemberData(nameof(LoginFailures))]
+    public async Task ALoginThatFailsForAnyReason_IsRecordedAsTheLogin_NeverAsTheSecret(string failure)
+    {
+        switch (failure)
+        {
+            case "server error":
+                _net.TokenStatus = _ => HttpStatusCode.ServiceUnavailable;
+                break;
+            case "unreachable":
+                _net.TokenFailure = () => new HttpRequestException("no route to the fixture's token address");
+                break;
+            default:
+                _net.TokenFailure = () => new TaskCanceledException("the fixture's token request timed out");
+                break;
+        }
+
+        var vault = Vault(Settings());
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal(VaultReadOutcome.LoginFailed, vault.LastRead()!.Outcome);
+        Assert.Null(await vault.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal(VaultReadOutcome.LoginFailed, vault.LastRead()!.Outcome);
+        Assert.All(_net.Requests, request => Assert.StartsWith("POST ", request, StringComparison.Ordinal));
+    }
+
+    // A secret the vault returned short of Username, Password or Domain is its own outcome, not one the vault withheld.
+    [Theory]
+    [InlineData("username")]
+    [InlineData("password")]
+    [InlineData("domain")]
+    public async Task ASecretReturnedShortOfAField_IsRecordedAsIncomplete_NotAsNotReturned(string missing)
+    {
+        var all = new[] { ("slug", "username", "svc-fixture"), ("slug", "password", SecretValue), ("slug", "domain", "CONTOSO") };
+        _net.SecretBody = Items(all.Where(i => i.Item2 != missing).ToArray());
+        var vault = Vault(Settings());
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal(VaultReadOutcome.SecretIncomplete, vault.LastRead()!.Outcome);
+    }
+
+    // A refused login whose error member is not text is still reported and still retried once with the stored login.
+    [Theory]
+    [InlineData("{\"error\":17}")]
+    [InlineData("{\"error\":{\"code\":\"x\"}}")]
+    [InlineData("[\"error\"]")]
+    public async Task ARefusedLoginWhoseErrorIsNotText_IsLoggedAndRetried_NotAThrow(string errorBody)
+    {
+        _net.TokenStatus = _ => HttpStatusCode.BadRequest;
+        _net.TokenErrorBody = errorBody;
+        var vault = Vault(Settings());
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal(2, _net.TokenRequests);
+        Assert.Contains(_logger.Lines, line => line.StartsWith("Delinea auth failed: BadRequest | OAuthError: ", StringComparison.Ordinal));
+        Assert.Equal(VaultReadOutcome.LoginFailed, vault.LastRead()!.Outcome);
+    }
+
+    [Fact]
+    public void TheStatusSentences_AreTrueForEveryPathThatRecordsThem()
+    {
+        var opening = $"Vault: {VaultUrl}, stored login 'fixture-entry'. ";
+        var at = new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
+        var connection = VaultConnectionRead.Of(new VaultConnection(PlatformTokenUrl, VaultUrl, "fixture-entry"));
+        string Of(VaultReadOutcome outcome) => VaultStatus.Text(connection, new VaultLastRead(at, outcome, "fixture-entry"));
+        var failed = opening + $"The last secret read failed ({VaultStatus.Time(at)}): ";
+
+        Assert.Equal(opening + $"The last secret read worked ({VaultStatus.Time(at)}).", Of(VaultReadOutcome.Worked));
+        Assert.Equal(failed + "no stored login could be read under that name for this instance's account.", Of(VaultReadOutcome.NoStoredLogin));
+        Assert.Equal(failed + "the login to the Platform did not succeed (the application log has the reason).", Of(VaultReadOutcome.LoginFailed));
+        Assert.Equal(failed + "the vault did not return the secret (the application log has the reason).", Of(VaultReadOutcome.SecretNotReturned));
+        Assert.Equal(failed + "the vault returned the secret, but it lacks a field this application needs (the application log has the reason).",
+            Of(VaultReadOutcome.SecretIncomplete));
     }
 
     // ---- no secret, token or response body in any log, trace or message -------------------------------------
@@ -981,6 +1075,12 @@ public sealed class DelineaVaultClientTests : IDisposable
 
         public Func<string, HttpStatusCode> TokenStatus { get; set; } = _ => HttpStatusCode.OK;
 
+        /// <summary>What the token endpoint answers a refused request with, in place of the usual OAuth error.</summary>
+        public string? TokenErrorBody { get; set; }
+
+        /// <summary>When set, a token request fails with this exception instead of being answered.</summary>
+        public Func<Exception>? TokenFailure { get; set; }
+
         public Func<int, HttpStatusCode> SecretStatus { get; set; } = _ => HttpStatusCode.OK;
 
         /// <summary>Run on each secret request before it is answered, so a test can place another read in between.</summary>
@@ -1006,10 +1106,13 @@ public sealed class DelineaVaultClientTests : IDisposable
 
             if (request.Method == HttpMethod.Post)
             {
+                if (TokenFailure is { } failure)
+                    throw failure();
+
                 var status = TokenStatus(body);
                 return Answer(status, status == HttpStatusCode.OK
                     ? TokenBody ?? "{\"access_token\":\"" + Token + "\",\"expires_in\":" + ExpiresIn + "}"
-                    : "{\"error\":\"invalid_client\",\"error_description\":\"" + BodyMarker + "\"}");
+                    : TokenErrorBody ?? "{\"error\":\"invalid_client\",\"error_description\":\"" + BodyMarker + "\"}");
             }
 
             var secretStatus = SecretStatus(++_secretAttempts);

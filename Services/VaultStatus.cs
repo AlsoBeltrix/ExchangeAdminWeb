@@ -12,11 +12,14 @@ public static class VaultStatus
 
     public const string NoReadYet = "No secret read has asked the vault yet.";
 
-    public const string NoStoredLogin = "no stored login was found under that name for this instance's account.";
+    public const string NoStoredLogin = "no stored login could be read under that name for this instance's account.";
 
-    public const string LoginNotAccepted = "the Platform did not accept the stored login, or its answer was not a token.";
+    public const string LoginFailed = "the login to the Platform did not succeed (the application log has the reason).";
 
     public const string SecretNotReturned = "the vault did not return the secret (the application log has the reason).";
+
+    public const string SecretIncomplete =
+        "the vault returned the secret, but it lacks a field this application needs (the application log has the reason).";
 
     public const string Tip = "The vault connection ships with the application in vault-connection.json and cannot be changed here.";
 
@@ -42,7 +45,8 @@ public static class VaultStatus
         {
             VaultReadOutcome.Worked => opening + $"The last secret read worked ({at}).",
             VaultReadOutcome.NoStoredLogin => opening + $"The last secret read failed ({at}): " + NoStoredLogin,
-            VaultReadOutcome.LoginNotAccepted => opening + $"The last secret read failed ({at}): " + LoginNotAccepted,
+            VaultReadOutcome.LoginFailed => opening + $"The last secret read failed ({at}): " + LoginFailed,
+            VaultReadOutcome.SecretIncomplete => opening + $"The last secret read failed ({at}): " + SecretIncomplete,
             _ => opening + $"The last secret read failed ({at}): " + SecretNotReturned,
         };
     }
