@@ -1279,6 +1279,15 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   ok). `ConferenceRooms.OnPremDelineaSecretId` there is a dead row (no reader).
 - Left: checks 12 to 14 of section 2 on dev at the owner's dev deployment; then the prod switch; then slice 3 at
   once on the owner's word (`.agents/decisions.md` 2026-11-12). No entry after 2026-11-12 changed this.
+- THE OWNER'S REMARK ON DEV (2026-12-08, at 2.37.94, Out of Office's Configuration tab, where he was entering
+  the on-premises Exchange secret ID): "why are there two fields here? we're not maintaining two
+  connections." He did not expect the second box, "... (Delinea Platform)", beside each secret ID. Told to
+  him: an instance uses one vault, fixed at its start; the second box exists only because dev and prod share
+  one settings database and are switched one at a time, and it goes with slice 3. Read as: he wants the
+  doubled boxes gone, which is the cutover finished (dev switch, prod switch, slice 3 on his word) - the
+  supervisor's reading, not a ruling. `unverified`: whether Out of Office's on-premises secret has a Platform
+  ID among the 28 rows (the box showed empty on dev); it must be filled before dev is switched, or
+  on-premises Out of Office is refused there.
 - Owed deletion, outside the repo, once the owner is done testing: `C:\ProgramData\dp`, and the helper files
   `~\dp*.ps1` and `dp.sh` in the home directory. The backup
   `exchangeadmin.before-platform-ids.20261112-141511.db` beside the config database can go after cutover.
