@@ -187,7 +187,7 @@ The catalog validates at startup:
 - No duplicate policy aliases (except system modules sharing a main policy)
 - No `DependsOn` that names the module itself, an unknown module, or a module in a cycle
 
-Beside each `DelineaSecretId` and `GraphDelineaSecretId` field the catalog adds, by itself, an optional Delinea Platform counterpart (`PlatformDelineaSecretId`, `PlatformGraphDelineaSecretId`). An instance that is on the Delinea Platform reads its secret IDs from those fields only. They are temporary and are removed after the cutover; a descriptor does not declare them.
+A descriptor declares its secret IDs as `DelineaSecretId` and `GraphDelineaSecretId`. The catalog stores each under the same name with `Platform` in front (`PlatformDelineaSecretId`, `PlatformGraphDelineaSecretId`), keeping the declared label, help and `Required`, so each secret has one field; a descriptor does not declare the stored key.
 
 ## Shared Pieces
 
@@ -202,7 +202,7 @@ A new module uses the shared pieces; a copy is a defect. A behaviour several mod
 1. Declare a `DelineaSecretId` config field in the module descriptor. The operator sets the secret ID via the module's config page.
 2. Retrieve credentials through `ModuleCredentialService.GetCredentialsAsync(moduleId, purpose)` or call `DelineaService.GetCredentialsBySecretIdAsync(secretId)` only after reading the secret ID from the same module's config with `ModuleConfigService.GetSecretId(moduleId, key)`, the one place a stored secret ID is read. Never use a global or another module's credential.
 3. If the secret ID is not configured or credentials are unavailable, **fail closed** — return an error, do not fall back to the app pool identity or another module's secret.
-4. The Delinea API bootstrap credential (the PasswordVault target `Delinea:CredentialTarget` names, `Delinea_Client` when unset) is shared infrastructure. Individual module secrets retrieved through it are isolated.
+4. The Delinea Platform client login (the Windows Credential Manager entry named by Stored credential name on Admin Settings, Vault; there is no default name) is shared infrastructure. Individual module secrets retrieved through it are isolated.
 5. Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or other interactive workflows. Noninteractive module calls cannot complete a Secret Server checkout flow.
 
 ### For Graph API modules
