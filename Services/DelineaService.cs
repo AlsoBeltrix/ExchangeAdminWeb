@@ -76,7 +76,8 @@ public class DelineaService
         _logger = logger;
         _extLog = extLog;
         _operationTrace = operationTrace;
-        _readConnection = readConnection;        _readStoredLogin = readStoredLogin ?? (_ => (null, null));
+        _readConnection = readConnection;
+        _readStoredLogin = readStoredLogin ?? (_ => (null, null));
     }
 
     private sealed class Session(VaultConnection connection)
