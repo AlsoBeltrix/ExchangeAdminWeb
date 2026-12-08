@@ -1343,6 +1343,22 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   installation built from this public repository without changing the file would post its own stored login
   to this deployment's token address (the scripts neither write nor ask for the file); the set-up scripts'
   stale `-Delinea*` parameters. The planner's estimate of what remains after steps 1 to 3: 3 to 4 hours.
+  AT ABOUT 15:15: AGENT A HANDED BACK STEPS 1 TO 3 on `feat/platform-only` (`0d72366a`, `0817d62a`, `cbb6c1cc`,
+  `f91287a1`; 607K tokens; its own run: build 17 warnings 0 errors, the whole suite 14103 passed, format and
+  diff-check clean; UNREVIEWED - the blind review comes after the remaining steps). Its own notes: `0817d62a`
+  does not build alone (two deletions were staged a commit early; the tip builds; not amended) - a bisect-skip
+  entry at the merge; a session is tied to the first connection it was opened with and a different one is
+  refused, never switched to. THE SUPERVISOR'S TRIAGE, from the code: the settings type reads nothing at
+  construction and never throws; the client's public constructor hands on method groups only; ONE DEFECT FOUND -
+  `DelineaService.LastRead()` reads the connection, so a status drawn from it would read the file when a page
+  opens (briefed to the next agent as a defect to fix, with a test). THE DOCS BRANCH IS MERGED INTO
+  `feat/platform-only` (`43084802`, clean). THE CHECK'S BRANCH IS CUT: `plc-platform-only` (worktree `plc-po`)
+  from `plc-acceptance-b`, with `feat/platform-only` at `f91287a1` merged in (`69572e37`, clean). TWO OPUS AGENTS
+  ARE RUNNING: (C) in `plat` - `Peek()` and a memory-only `LastRead()`, the read-only vault status at the top of
+  Admin Settings, the operator-visible wording, the docs checked against the build, 2.37.95, the tightened
+  "values nowhere else" test (`brief-plat-c.md`); (D) in `plc-po` - the plan's step 9 (`brief-plat-d.md`). AFTER
+  THEM: merge C's tip into `plc-platform-only`; one blind review of `ff5d661e..` the tip (a Fable agent, with
+  the narrow second pass); triage; repairs; the gate on `plc-platform-only` with the check; the merge to master.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
