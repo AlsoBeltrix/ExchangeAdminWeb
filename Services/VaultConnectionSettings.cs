@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace ExchangeAdminWeb.Services;
 
 /// <summary>Where this instance asks for its vault token, where it reads secrets, and which stored login it sends.</summary>
@@ -27,93 +29,133 @@ public sealed record VaultConnectionRead
 }
 
 /// <summary>
-/// The vault connection as entered on Admin Settings, Vault: three values in the configuration database, read afresh at
-/// each secret read. There is no default for any of them and no other place they are read from: a value that is
-/// missing, invalid or unreadable is a refusal, and no secret is read until it is put right.
+/// The vault connection this build ships with: three values in <see cref="FileName"/> in the application's folder,
+/// read once, at the first secret read - never when the object is built. There is no default for any of them and no
+/// other place they are read from: a file that is missing, unreadable or invalid is a refusal, and no secret is read.
 /// </summary>
 public sealed class VaultConnectionSettings
 {
-    /// <summary>The module key the three values are stored under.</summary>
-    public const string ModuleKey = "VaultConnection";
+    /// <summary>The file the connection is read from, in the application's content root.</summary>
+    public const string FileName = "vault-connection.json";
 
     public const string TokenUrlKey = "TokenUrl";
     public const string VaultUrlKey = "VaultUrl";
     public const string CredentialTargetKey = "CredentialTarget";
 
-    public const string Unreadable =
-        "The vault connection could not be read from the configuration database, so no secret is read. Check the database, then Admin Settings, Vault.";
+    public const string FileMissing =
+        "The vault connection file vault-connection.json is not in the application's folder, so no secret is read.";
+
+    public const string FileUnreadable =
+        "The vault connection file vault-connection.json could not be read, so no secret is read.";
+
+    public const string FileNotJson =
+        "The vault connection file vault-connection.json is not a JSON object, so no secret is read.";
 
     public const string TokenUrlNotSet =
-        "Admin Settings, Vault: Token address is not set. No secret is read until it is.";
+        "vault-connection.json: TokenUrl is not set, so no secret is read.";
 
     public const string TokenUrlInvalid =
-        "Admin Settings, Vault: Token address must be an absolute https address with no user name, password, query or fragment in it. No secret is read until it is corrected.";
+        "vault-connection.json: TokenUrl must be an absolute https address with no user name, password, query or fragment in it, so no secret is read.";
 
     public const string VaultUrlNotSet =
-        "Admin Settings, Vault: Vault address is not set. No secret is read until it is.";
+        "vault-connection.json: VaultUrl is not set, so no secret is read.";
 
     public const string VaultUrlInvalid =
-        "Admin Settings, Vault: Vault address must be an absolute https address with no user name, password, query or fragment in it. No secret is read until it is corrected.";
+        "vault-connection.json: VaultUrl must be an absolute https address with no user name, password, query or fragment in it, so no secret is read.";
 
     public const string CredentialTargetNotSet =
-        "Admin Settings, Vault: Stored credential name is not set. No secret is read until it is.";
+        "vault-connection.json: CredentialTarget is not set, so no secret is read.";
 
-    private readonly ModuleConfigService _moduleConfig;
+    private readonly Lazy<VaultConnectionRead> _read;
 
-    public VaultConnectionSettings(ModuleConfigService moduleConfig)
+    public VaultConnectionSettings(IWebHostEnvironment environment)
+        : this(() => Path.Combine(environment.ContentRootPath, FileName))
     {
-        _moduleConfig = moduleConfig;
+    }
+
+    /// <summary>For tests: the file is the one <paramref name="filePath"/> names when the first read asks for it.</summary>
+    internal VaultConnectionSettings(Func<string> filePath)
+    {
+        _read = new Lazy<VaultConnectionRead>(() => ReadFile(filePath), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     /// <summary>
-    /// The connection as stored now, or the refusal that names the first value missing or invalid. A store that cannot be
-    /// read is a refusal, never an empty connection.
+    /// The connection, or the refusal that names what is wrong with the file. The file is read at the first call and its
+    /// answer kept for the life of the process; this never throws.
     /// </summary>
-    public VaultConnectionRead Read()
-    {
-        if (!_moduleConfig.TryGetModuleConfig(ModuleKey, out var values))
-            return VaultConnectionRead.Refused(Unreadable);
+    public VaultConnectionRead Read() => _read.Value;
 
-        return Check(
-            values.GetValueOrDefault(TokenUrlKey),
-            values.GetValueOrDefault(VaultUrlKey),
-            values.GetValueOrDefault(CredentialTargetKey));
+    private static VaultConnectionRead ReadFile(Func<string> filePath)
+    {
+        string text;
+        try
+        {
+            var path = filePath();
+            if (!File.Exists(path))
+                return VaultConnectionRead.Refused(FileMissing);
+
+            text = File.ReadAllText(path);
+        }
+        catch (Exception)
+        {
+            return VaultConnectionRead.Refused(FileUnreadable);
+        }
+
+        return Parse(text);
     }
 
-    /// <summary>The three values, trimmed, as a connection, or the refusal of the first that is missing or invalid.</summary>
-    public static VaultConnectionRead Check(string? tokenUrl, string? vaultUrl, string? credentialTarget)
+    /// <summary>The file's text as a connection, or the refusal of the first thing wrong with it.</summary>
+    internal static VaultConnectionRead Parse(string text)
     {
-        var refusal = TokenUrlRefusal(tokenUrl) ?? VaultUrlRefusal(vaultUrl) ?? CredentialTargetRefusal(credentialTarget);
-        return refusal is null
-            ? VaultConnectionRead.Of(new VaultConnection(tokenUrl!.Trim(), vaultUrl!.Trim(), credentialTarget!.Trim()))
-            : VaultConnectionRead.Refused(refusal);
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return VaultConnectionRead.Refused(FileNotJson);
+
+            var tokenUrl = Value(root, TokenUrlKey);
+            var vaultUrl = Value(root, VaultUrlKey);
+            var credentialTarget = Value(root, CredentialTargetKey);
+
+            var refusal = AddressRefusal(tokenUrl, TokenUrlNotSet, TokenUrlInvalid)
+                ?? AddressRefusal(vaultUrl, VaultUrlNotSet, VaultUrlInvalid)
+                ?? (credentialTarget is { IsText: true, Text: { } name } && !string.IsNullOrWhiteSpace(name) ? null : CredentialTargetNotSet);
+
+            return refusal is null
+                ? VaultConnectionRead.Of(new VaultConnection(tokenUrl.Text!.Trim(), vaultUrl.Text!.Trim(), credentialTarget.Text!.Trim()))
+                : VaultConnectionRead.Refused(refusal);
+        }
+        catch (JsonException)
+        {
+            return VaultConnectionRead.Refused(FileNotJson);
+        }
     }
 
-    /// <summary>Why <paramref name="value"/> cannot be the token address, or null when it can.</summary>
-    public static string? TokenUrlRefusal(string? value) => AddressRefusal(value, TokenUrlNotSet, TokenUrlInvalid);
+    // A value as the file holds it: absent or null is not set; anything but text is present and not text.
+    private readonly record struct FileValue(bool Present, bool IsText, string? Text);
 
-    /// <summary>Why <paramref name="value"/> cannot be the vault address, or null when it can.</summary>
-    public static string? VaultUrlRefusal(string? value) => AddressRefusal(value, VaultUrlNotSet, VaultUrlInvalid);
+    private static FileValue Value(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+            return new FileValue(false, false, null);
 
-    /// <summary>Why <paramref name="value"/> cannot be the stored credential name, or null when it can.</summary>
-    public static string? CredentialTargetRefusal(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? CredentialTargetNotSet : null;
-
-    /// <summary>
-    /// Writes the values in <paramref name="wanted"/> that changed, each only while its row still holds what the page
-    /// loaded (<paramref name="loaded"/>); a key changed since then refuses the whole save and nothing is written.
-    /// </summary>
-    public ModuleConfigSaveOutcome Save(IReadOnlyDictionary<string, string> loaded, IReadOnlyDictionary<string, string> wanted) =>
-        _moduleConfig.SaveChangedValues(ModuleKey, loaded, wanted);
+        return value.ValueKind == JsonValueKind.String
+            ? new FileValue(true, true, value.GetString())
+            : new FileValue(true, false, null);
+    }
 
     // An address is taken only whole: absolute https with a host, and no user name, password, query or fragment, because
     // the token address is sent the stored login and the vault address the token.
-    private static string? AddressRefusal(string? value, string notSet, string invalid)
+    private static string? AddressRefusal(FileValue value, string notSet, string invalid)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (!value.Present || (value.IsText && string.IsNullOrWhiteSpace(value.Text)))
             return notSet;
 
-        var address = value.Trim();
+        if (!value.IsText)
+            return invalid;
+
+        var address = value.Text!.Trim();
         if (!address.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || address.Contains('?') || address.Contains('#') || address.Contains('@'))
             return invalid;

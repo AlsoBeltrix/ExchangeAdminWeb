@@ -1,16 +1,16 @@
-using ExchangeAdminWeb.Modules;
+using System.Text.Json;
+using System.Xml.Linq;
 using ExchangeAdminWeb.Services;
-using ExchangeAdminWeb.Services.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace ExchangeAdminWeb.Tests;
 
 /// <summary>
-/// The vault connection read from the configuration database: the rules each value is held to, the exact sentence each
-/// refusal gives, and the save that writes a value only while its row still holds what the page loaded.
+/// The vault connection the build ships with in vault-connection.json: read once, at the first read and never when built;
+/// the rules each value is held to; the exact sentence each refusal gives; and that the file is the one place the values
+/// are written and is published with the application.
 /// </summary>
 public sealed class VaultConnectionSettingsTests : IDisposable
 {
@@ -19,22 +19,14 @@ public sealed class VaultConnectionSettingsTests : IDisposable
     private const string Name = "Example_Platform_Client";
 
     private readonly TempDir _temp = new();
-    private readonly AttributeEditorHarness.SwitchableStore _store;
-    private readonly ModuleConfigService _moduleConfig;
-    private readonly VaultConnectionSettings _settings;
-
-    public VaultConnectionSettingsTests()
-    {
-        var env = Substitute.For<IWebHostEnvironment>();
-        env.ContentRootPath.Returns(_temp.Path);
-        _store = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_temp.Path));
-        _moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, new ModuleConfigRepository(_store), NullLogger<ModuleConfigService>.Instance);
-        _settings = new VaultConnectionSettings(_moduleConfig);
-    }
 
     public void Dispose() => _temp.Dispose();
 
-    private void Store(string? token, string? vault, string? name)
+    private string FilePath => Path.Combine(_temp.Path, VaultConnectionSettings.FileName);
+
+    private void WriteFile(string text) => File.WriteAllText(FilePath, text);
+
+    private static string Json(string? token, string? vault, string? name)
     {
         var values = new Dictionary<string, string>();
         if (token is not null)
@@ -43,15 +35,17 @@ public sealed class VaultConnectionSettingsTests : IDisposable
             values[VaultConnectionSettings.VaultUrlKey] = vault;
         if (name is not null)
             values[VaultConnectionSettings.CredentialTargetKey] = name;
-        _moduleConfig.SaveModuleConfig(VaultConnectionSettings.ModuleKey, values);
+        return JsonSerializer.Serialize(values);
     }
+
+    private VaultConnectionSettings Settings() => new(() => FilePath);
 
     [Fact]
     public void ThreeValidValues_AreTheConnection()
     {
-        Store(Token, Vault, Name);
+        WriteFile(Json(Token, Vault, Name));
 
-        var read = _settings.Read();
+        var read = Settings().Read();
 
         Assert.Null(read.Refusal);
         Assert.Equal(new VaultConnection(Token, Vault, Name), read.Connection);
@@ -60,147 +54,136 @@ public sealed class VaultConnectionSettingsTests : IDisposable
     [Fact]
     public void SurroundingSpaces_AreTrimmed()
     {
-        Store("  " + Token + " ", "\t" + Vault + "  ", "  " + Name + "  ");
+        WriteFile(Json("  " + Token + " ", "\t" + Vault + "  ", "  " + Name + "  "));
 
-        Assert.Equal(new VaultConnection(Token, Vault, Name), _settings.Read().Connection);
+        Assert.Equal(new VaultConnection(Token, Vault, Name), Settings().Read().Connection);
     }
-
-    [Fact]
-    public void NothingStored_RefusesNamingTheTokenAddress()
-    {
-        var read = _settings.Read();
-
-        Assert.Null(read.Connection);
-        Assert.Equal("Admin Settings, Vault: Token address is not set. No secret is read until it is.", read.Refusal);
-    }
-
-    public static TheoryData<string?, string?, string?, string> Refusals => new()
-    {
-        // each missing
-        { null, Vault, Name, "Admin Settings, Vault: Token address is not set. No secret is read until it is." },
-        { "  ", Vault, Name, "Admin Settings, Vault: Token address is not set. No secret is read until it is." },
-        { Token, null, Name, "Admin Settings, Vault: Vault address is not set. No secret is read until it is." },
-        { Token, "", Name, "Admin Settings, Vault: Vault address is not set. No secret is read until it is." },
-        { Token, Vault, null, "Admin Settings, Vault: Stored credential name is not set. No secret is read until it is." },
-        { Token, Vault, "   ", "Admin Settings, Vault: Stored credential name is not set. No secret is read until it is." },
-
-        // http
-        { "http://platform.example.test/token", Vault, Name, TokenInvalid },
-        { Token, "http://vault.example.test", Name, VaultInvalid },
-
-        // relative, or not an address
-        { "platform.example.test/token", Vault, Name, TokenInvalid },
-        { "/identity/api/oauth2/token", Vault, Name, TokenInvalid },
-        { Token, "vault.example.test", Name, VaultInvalid },
-        { Token, "https:vault.example.test", Name, VaultInvalid },
-        { "ftp://platform.example.test/token", Vault, Name, TokenInvalid },
-
-        // a user name or password in either address
-        { "https://someone@platform.example.test/token", Vault, Name, TokenInvalid },
-        { "https://someone:pass@platform.example.test/token", Vault, Name, TokenInvalid },
-        { Token, "https://someone@vault.example.test", Name, VaultInvalid },
-        { Token, "https://:pass@vault.example.test", Name, VaultInvalid },
-
-        // a query or fragment on either address
-        { Token, "https://vault.example.test/SecretServer?x=1", Name, VaultInvalid },
-        { Token, "https://vault.example.test/SecretServer?", Name, VaultInvalid },
-        { Token, "https://vault.example.test/SecretServer#part", Name, VaultInvalid },
-        { "https://platform.example.test/token?scope=all", Vault, Name, TokenInvalid },
-        { "https://platform.example.test/token#x", Vault, Name, TokenInvalid },
-    };
 
     private const string TokenInvalid =
-        "Admin Settings, Vault: Token address must be an absolute https address with no user name, password, query or fragment in it. No secret is read until it is corrected.";
+        "vault-connection.json: TokenUrl must be an absolute https address with no user name, password, query or fragment in it, so no secret is read.";
 
     private const string VaultInvalid =
-        "Admin Settings, Vault: Vault address must be an absolute https address with no user name, password, query or fragment in it. No secret is read until it is corrected.";
+        "vault-connection.json: VaultUrl must be an absolute https address with no user name, password, query or fragment in it, so no secret is read.";
+
+    private const string TokenNotSet = "vault-connection.json: TokenUrl is not set, so no secret is read.";
+    private const string VaultNotSet = "vault-connection.json: VaultUrl is not set, so no secret is read.";
+    private const string NameNotSet = "vault-connection.json: CredentialTarget is not set, so no secret is read.";
+    private const string NotJson = "The vault connection file vault-connection.json is not a JSON object, so no secret is read.";
+
+    public static TheoryData<string, string> Refusals => new()
+    {
+        // each missing
+        { Json(null, Vault, Name), TokenNotSet },
+        { Json("  ", Vault, Name), TokenNotSet },
+        { Json(Token, null, Name), VaultNotSet },
+        { Json(Token, "", Name), VaultNotSet },
+        { Json(Token, Vault, null), NameNotSet },
+        { Json(Token, Vault, "   "), NameNotSet },
+        { "{\"TokenUrl\":null,\"VaultUrl\":\"" + Vault + "\",\"CredentialTarget\":\"" + Name + "\"}", TokenNotSet },
+        { "{\"TokenUrl\":\"" + Token + "\",\"VaultUrl\":\"" + Vault + "\",\"CredentialTarget\":7}", NameNotSet },
+        { "{}", TokenNotSet },
+
+        // not text, http, relative, or not an address
+        { "{\"TokenUrl\":42,\"VaultUrl\":\"" + Vault + "\",\"CredentialTarget\":\"" + Name + "\"}", TokenInvalid },
+        { Json("http://platform.example.test/token", Vault, Name), TokenInvalid },
+        { Json(Token, "http://vault.example.test", Name), VaultInvalid },
+        { Json("platform.example.test/token", Vault, Name), TokenInvalid },
+        { Json("/identity/api/oauth2/token", Vault, Name), TokenInvalid },
+        { Json(Token, "vault.example.test", Name), VaultInvalid },
+        { Json(Token, "https:vault.example.test", Name), VaultInvalid },
+        { Json("ftp://platform.example.test/token", Vault, Name), TokenInvalid },
+
+        // a user name or password in either address
+        { Json("https://someone@platform.example.test/token", Vault, Name), TokenInvalid },
+        { Json("https://someone:pass@platform.example.test/token", Vault, Name), TokenInvalid },
+        { Json(Token, "https://someone@vault.example.test", Name), VaultInvalid },
+        { Json(Token, "https://:pass@vault.example.test", Name), VaultInvalid },
+
+        // a query or fragment on either address
+        { Json(Token, "https://vault.example.test/SecretServer?x=1", Name), VaultInvalid },
+        { Json(Token, "https://vault.example.test/SecretServer?", Name), VaultInvalid },
+        { Json(Token, "https://vault.example.test/SecretServer#part", Name), VaultInvalid },
+        { Json("https://platform.example.test/token?scope=all", Vault, Name), TokenInvalid },
+        { Json("https://platform.example.test/token#x", Vault, Name), TokenInvalid },
+
+        // not a JSON object
+        { "not json", NotJson },
+        { "", NotJson },
+        { "[\"" + Token + "\"]", NotJson },
+        { "\"" + Token + "\"", NotJson },
+    };
 
     [Theory]
     [MemberData(nameof(Refusals))]
-    public void AValueMissingOrInvalid_IsRefused_WithItsExactSentence(string? token, string? vault, string? name, string sentence)
+    public void AValueMissingOrInvalid_OrAFileThatIsNotAnObject_IsRefused_WithItsExactSentence(string text, string sentence)
     {
-        Store(token, vault, name);
+        WriteFile(text);
 
-        var read = _settings.Read();
+        var read = Settings().Read();
 
         Assert.Null(read.Connection);
         Assert.Equal(sentence, read.Refusal);
-        Assert.Equal(sentence, VaultConnectionSettings.Check(token, vault, name).Refusal);
     }
 
     [Fact]
-    public void TheSentences_AreTheOnesThePageAndTheLogsShow()
+    public void AMissingFile_IsRefused_NamingTheFile()
     {
-        Assert.Equal(TokenInvalid, VaultConnectionSettings.TokenUrlInvalid);
-        Assert.Equal(VaultInvalid, VaultConnectionSettings.VaultUrlInvalid);
-        Assert.Equal(
-            "The vault connection could not be read from the configuration database, so no secret is read. Check the database, then Admin Settings, Vault.",
-            VaultConnectionSettings.Unreadable);
-    }
-
-    [Fact]
-    public void AStoreThatCannotBeRead_IsARefusal_NotAnEmptyConnection()
-    {
-        Store(Token, Vault, Name);
-        _store.ReadsFail = true;
-
-        var read = _settings.Read();
+        var read = Settings().Read();
 
         Assert.Null(read.Connection);
-        Assert.Equal(VaultConnectionSettings.Unreadable, read.Refusal);
-    }
-
-    // ---- the save ----------------------------------------------------------------------------------------
-
-    private static Dictionary<string, string> Values(string? token = null, string? vault = null, string? name = null)
-    {
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (token is not null)
-            values[VaultConnectionSettings.TokenUrlKey] = token;
-        if (vault is not null)
-            values[VaultConnectionSettings.VaultUrlKey] = vault;
-        if (name is not null)
-            values[VaultConnectionSettings.CredentialTargetKey] = name;
-        return values;
+        Assert.Equal("The vault connection file vault-connection.json is not in the application's folder, so no secret is read.", read.Refusal);
     }
 
     [Fact]
-    public void Save_WritesTheChangedValues_AndTheNextReadIsThem()
+    public void AFileThatCannotBeRead_IsRefused_NamingTheFile()
     {
-        var outcome = _settings.Save(Values(), Values(Token, Vault, Name));
+        WriteFile(Json(Token, Vault, Name));
+        using var held = new FileStream(FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
-        Assert.Equal(ModuleConfigSaveStatus.Saved, outcome.Status);
-        Assert.Equal(new VaultConnection(Token, Vault, Name), _settings.Read().Connection);
+        var read = Settings().Read();
+
+        Assert.Null(read.Connection);
+        Assert.Equal("The vault connection file vault-connection.json could not be read, so no secret is read.", read.Refusal);
     }
 
     [Fact]
-    public void Save_RefusesAKeyChangedSinceThePageLoadedIt_NamingIt_AndWritesNothing()
+    public void TheFile_IsReadAtTheFirstRead_NotWhenBuilt_AndOnlyOnce()
     {
-        Store(Token, Vault, Name);
-        var loaded = Values(Token, Vault, Name);
+        var asked = 0;
+        var settings = new VaultConnectionSettings(() =>
+        {
+            asked++;
+            return FilePath;
+        });
+        WriteFile(Json(Token, Vault, Name)); // written after the object was built
+        Assert.Equal(0, asked);
 
-        // Another administrator, or the other instance, changes the vault address after this page loaded.
-        _moduleConfig.UpdateModuleValues(VaultConnectionSettings.ModuleKey, Values(vault: "https://other-vault.example.test"));
-
-        var outcome = _settings.Save(loaded, Values(token: "https://platform2.example.test/token", vault: "https://mine.example.test"));
-
-        Assert.Equal(ModuleConfigSaveStatus.ConcurrentChange, outcome.Status);
-        Assert.Equal([VaultConnectionSettings.VaultUrlKey], outcome.ConflictingKeys);
-        Assert.Equal(new VaultConnection(Token, "https://other-vault.example.test", Name), _settings.Read().Connection);
+        Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
+        File.Delete(FilePath);
+        Assert.Equal(new VaultConnection(Token, Vault, Name), settings.Read().Connection);
+        Assert.Equal(1, asked);
     }
 
     [Fact]
-    public void Save_ReportsAKeyAlreadyHoldingTheWantedValue_AsAlreadyApplied()
+    public void ThePublicConstructor_ReadsNothing_AndAContentRootThatThrows_IsARefusal_NotAThrow()
     {
-        Store(Token, Vault, Name);
-        var loaded = Values(Token, Vault, Name);
-        _moduleConfig.UpdateModuleValues(VaultConnectionSettings.ModuleKey, Values(name: "Other_Client"));
+        var environment = Substitute.For<IWebHostEnvironment>();
+        environment.ContentRootPath.Returns(_ => throw new InvalidOperationException("no content root"));
 
-        var outcome = _settings.Save(loaded, Values(name: "Other_Client"));
+        var settings = new VaultConnectionSettings(environment);
+        Assert.Empty(environment.ReceivedCalls());
 
-        Assert.Equal(ModuleConfigSaveStatus.NothingToSave, outcome.Status);
-        Assert.Equal([VaultConnectionSettings.CredentialTargetKey], outcome.AlreadyApplied);
-        Assert.Empty(outcome.ConflictingKeys);
+        Assert.Equal(VaultConnectionSettings.FileUnreadable, settings.Read().Refusal);
+    }
+
+    [Fact]
+    public void ThePublicConstructor_ReadsTheFileFromTheContentRoot()
+    {
+        WriteFile(Json(Token, Vault, Name));
+        var environment = Substitute.For<IWebHostEnvironment>();
+        environment.ContentRootPath.Returns(_temp.Path);
+
+        Assert.Equal(new VaultConnection(Token, Vault, Name), new VaultConnectionSettings(environment).Read().Connection);
     }
 
     [Fact]
@@ -210,6 +193,132 @@ public sealed class VaultConnectionSettingsTests : IDisposable
                      System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
         {
             Assert.DoesNotContain(constructor.GetParameters(), p => typeof(IConfiguration).IsAssignableFrom(p.ParameterType));
+        }
+    }
+
+    // ---- the file the build ships with ---------------------------------------------------------------------
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "ExchangeAdminWeb.csproj")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the repository root from the test base directory.");
+    }
+
+    private static string ShippedFile => Path.Combine(RepoRoot(), VaultConnectionSettings.FileName);
+
+    // The rules, never the values: the values are this deployment's, and no test names them.
+    [Fact]
+    public void TheShippedFile_HoldsAConnectionThatPassesTheRules()
+    {
+        var read = new VaultConnectionSettings(() => ShippedFile).Read();
+
+        Assert.Null(read.Refusal);
+        Assert.NotNull(read.Connection);
+    }
+
+    [Fact]
+    public void TheShippedFile_IsPublished_AndCopiedToTheBuildOutput()
+    {
+        var project = XDocument.Load(Path.Combine(RepoRoot(), "ExchangeAdminWeb.csproj"));
+        var content = project.Descendants("Content")
+            .Where(c => (string?)c.Attribute("Include") == VaultConnectionSettings.FileName)
+            .ToList();
+
+        var item = Assert.Single(content);
+        Assert.Equal("Always", (string?)item.Attribute("CopyToPublishDirectory"));
+        Assert.Equal("PreserveNewest", (string?)item.Attribute("CopyToOutputDirectory"));
+
+        // The build output this test runs from carries it, through the project reference.
+        Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, VaultConnectionSettings.FileName)),
+            "vault-connection.json is not in the build output");
+    }
+
+    private static readonly string[] TextExtensions =
+    [
+        ".cs", ".razor", ".cshtml", ".ps1", ".psm1", ".psd1", ".md", ".json", ".sample", ".yml", ".yaml", ".xml", ".csproj",
+        ".slnx", ".props", ".targets", ".js", ".css", ".html", ".txt", ".config", ".cmd", ".bat", ".sh",
+    ];
+
+    private static readonly string[] SkippedFolders = [".git", "bin", "obj", ".vs", "TestResults", "_not_for_github", "node_modules"];
+
+    // The files that may name the stored credential's name although they are not the shipped file: documents that
+    // record it, and the set-up scripts' test, which passes a name to the scripts as a parameter.
+    private static readonly string[] MayNameTheCredential =
+    [
+        "README.md",
+        Path.Combine("docs", "DelineaPlatform-Plan.md"),
+        Path.Combine("docs", "PlatformOnlyVault-Plan.md"),
+        Path.Combine("tests", "ps", "DeployInvariants.Tests.ps1"),
+    ];
+
+    [Fact]
+    public void TheShippedValues_AreWrittenInNoOtherFile()
+    {
+        var root = RepoRoot();
+        var connection = new VaultConnectionSettings(() => ShippedFile).Read().Connection
+            ?? throw new InvalidOperationException("the shipped file holds no connection");
+        var addresses = new[]
+        {
+            new Uri(connection.TokenUrl).Host,
+            new Uri(connection.VaultUrl).Host,
+        };
+
+        var offenders = new List<string>();
+        foreach (var file in Files(root))
+        {
+            var relative = Path.GetRelativePath(root, file);
+            if (relative == VaultConnectionSettings.FileName)
+                continue;
+
+            var text = File.ReadAllText(file);
+            foreach (var address in addresses)
+            {
+                if (text.Contains(address, StringComparison.OrdinalIgnoreCase))
+                    offenders.Add($"{relative}: {address}");
+            }
+
+            if (!MayNameTheCredential.Contains(relative, StringComparer.OrdinalIgnoreCase)
+                && text.Contains(connection.CredentialTarget, StringComparison.OrdinalIgnoreCase))
+            {
+                offenders.Add($"{relative}: the stored credential's name");
+            }
+        }
+
+        Assert.Empty(offenders);
+    }
+
+    private static IEnumerable<string> Files(string root)
+    {
+        var pending = new Stack<string>([root]);
+        while (pending.Count > 0)
+        {
+            var folder = pending.Pop();
+            foreach (var sub in Directory.GetDirectories(folder))
+            {
+                var name = Path.GetFileName(sub);
+                var relative = Path.GetRelativePath(root, sub);
+                if (SkippedFolders.Contains(name, StringComparer.OrdinalIgnoreCase)
+                    || relative.Equals(".agents", StringComparison.OrdinalIgnoreCase)
+                    || relative.Equals(Path.Combine("docs", "history"), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                pending.Push(sub);
+            }
+
+            foreach (var file in Directory.GetFiles(folder))
+            {
+                if (TextExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+                    yield return file;
+            }
         }
     }
 }
