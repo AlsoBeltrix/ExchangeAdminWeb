@@ -3409,3 +3409,52 @@ secret to the token address):
 - M4 (on promotion day dev and prod share one vault connection): ADMITTED, into the Exec summary.
 - L1 to L5: taken (L1 held to "audit events are additive only"; L4 to "Later" unless it is new behaviour).
 Repairs by the planner; no further pass (UNREVIEWED).
+
+## The Platform-only vault change, the core ff5d661e..f91287a1 - same-family (two Fable agents; the author Opus), a defect hunt and a narrow pass, 2026-12-08
+
+Verbatim: `.agents/review/platform-only-vault-core-samefamily-2026-12-08.md` (the hunt: no CRITICAL, no HIGH, 1
+MEDIUM, 10 LOW) and `.agents/review/platform-only-vault-core-writes-samefamily-2026-12-08.md` (the narrow pass: 5
+LOW). The Codex harness could not run. Both found sound: every secret ID is read through the one resolver under its
+Platform key; nothing reads, writes, renames or deletes an old key, at a save or at start-up; nothing falls back; no
+constructor or registration reads the file or the credential store; a missing or invalid file refuses every read and
+the application still starts; with no Directory Read ID every protection-checked write is refused; no secret, token
+or body is logged; the saves are one transaction each and report a partial save as one.
+
+Supervisor's triage (lines read in `Services/DelineaService.cs` and `Services/VaultConnectionSettings.cs` at the
+branch's tip):
+- Hunt F1 MEDIUM (the two Directory Read saves now always audit under `ProtectedPrincipals:PlatformDirectoryReadSecretId`
+  and `...PlatformGraphDirectoryReadSecretId`; the plain section names can no longer be written by this build): NOT A
+  DEFECT, BY DESIGN. The section names the row that was written, which is the rule an earlier review made the code
+  keep (`AdminSettingsSecretAuditKeyTests`); both names are ones a Platform instance already wrote, so nothing is
+  invented; filing under the plain name would record a change to a row this build never writes and the older build
+  reads. README states it. FOR THE OWNER when natural, not asked now: a reader that filters on the plain names sees
+  the older build's rows only.
+- Hunt F6 / narrow F1 LOW (the token is dropped outside its lock; `TokenExpiry.AddMinutes(-5)` on `MinValue` throws,
+  and one interleaving leaves every later read throwing until a restart; the same shape before the change):
+  CONFIRMED from the lines. REPAIR R1.
+- Hunt F5 / narrow F2 LOW (the last-read record names the wrong cause: a login that could not be reached recorded as
+  "the vault did not return the secret", a 5xx as "did not accept the login", a returned but incomplete secret as
+  "not returned", an unreadable credential store as "no stored login"): CONFIRMED; the status line shows it. REPAIR
+  R2. A cancelled read recording nothing is left; the summary is made to say "the last read that finished".
+- Hunt F2, F3 / narrow F3 LOW (`Read()` can throw on an unpaired surrogate and the throw is cached; a file-level
+  failure with a passing cause is kept for the life of the process): CONFIRMED. REPAIR R3 - a connection or a refusal
+  about the file's content is kept; a missing or unreadable file is looked for again at the next secret read. THIS
+  CHANGES THE AMENDMENT'S "once per process" for those two cases, on the supervisor's judgement: the owner rules out
+  recycling a deployed instance by hand, so a passing lock at the first read must not need one.
+- Hunt F4 LOW (a log provider that throws turns a refused read into an exception): CONFIRMED. REPAIR R4.
+- Hunt F8 LOW (the "values in no other file" test walks the disk, so an ignored local file can fail it on one
+  machine - the main checkout holds ignored logs and tool folders): CONFIRMED. REPAIR R5 (the tracked files only;
+  fails if the list cannot be had). Its third point (the login's name in README) is gone since the docs merge.
+- Hunt F11 LOW (no guard for a third secret-ID name): REPAIR R6, a catalog test only.
+- Narrow F5 LOW (Admin Settings: when one Save changes both IDs and only the Graph one is written, the message
+  leaves out that it was; not changed by the range): REPAIR R7 if small, else handed back.
+- Hunt F7 LOW (the client follows redirects, so a 307/308 from the token address re-posts the client secret; the
+  same before the change): NOT REPAIRED NOW, OPEN. The Platform login has never run in the application on the host;
+  if the real token address answers with a redirect, refusing it would break the login on the day of the deadline.
+  To be decided after dev is seen working.
+- Hunt F9 LOW (source-text tests a rename would satisfy; start-up's "old rows untouched" is pinned by text, not by
+  behaviour): NOT REPAIRED, OPEN (test strength; both reviewers read the start-up path and found no write).
+- Hunt F10 / narrow F4 LOW (the deploy script, the installer and the test tool still take and describe `Delinea:*`
+  settings the application no longer reads): KNOWN, OPEN - the plan leaves the scripts for a later slice. The deploy
+  the owner runs passes none of those parameters, so its false warning is not printed.
+Repairs by one Opus agent (`brief-plat-e.md`); no further pass (UNREVIEWED).
