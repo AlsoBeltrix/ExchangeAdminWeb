@@ -497,7 +497,7 @@ public class DelineaService
         catch (Exception ex)
         {
             Forget(session, secretId);
-            _logger.LogError(ex, "Error retrieving credentials from Delinea Secret Server for secret {SecretId}", secretId);
+            _logger.LogError(ex, "Error retrieving credentials from Delinea for secret {SecretId}", secretId);
             _extLog.Write(LogEventLevel.Error, "Exception retrieving Delinea credentials", "Delinea", () => $"SecretId={secretId}; ErrorType={ex.GetType().Name}");
             _operationTrace.Step("VaultCredentialRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId }, exception: ex);
             Record(session, FailureOf(ex));
@@ -645,7 +645,7 @@ public class DelineaService
     // The login itself, made while the caller holds the session's TokenLock.
     private async Task<string> LogInAsync(Session session, string target, CancellationToken cancellationToken)
     {
-        _extLog.Write(LogEventLevel.Debug, "Authenticating to Delinea Secret Server", "Delinea", () => $"Target={target}");
+        _extLog.Write(LogEventLevel.Debug, "Authenticating to the Delinea Platform", "Delinea", () => $"Target={target}");
         _operationTrace.Step("VaultTokenRequested", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target });
 
         var authResponse = await _httpClient.PostAsync(session.Connection.TokenUrl, TokenRequestBody(session), cancellationToken);
@@ -676,7 +676,7 @@ public class DelineaService
                 authResponse.StatusCode, target, oauthError);
             _extLog.Write(LogEventLevel.Error, "Delinea authentication failed", "Delinea", () => $"Target={target}; Status={authResponse.StatusCode}; OAuthError={oauthError}");
             _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target, ["status"] = authResponse.StatusCode.ToString(), ["oauthError"] = oauthError });
-            throw new LoginFailedException($"Failed to authenticate to Delinea Secret Server: {authResponse.StatusCode}");
+            throw new LoginFailedException($"Failed to authenticate to the Delinea Platform: {authResponse.StatusCode}");
         }
 
         var tokenContent = await authResponse.Content.ReadAsStringAsync(cancellationToken);
@@ -684,8 +684,8 @@ public class DelineaService
 
         session.HoldToken(token, DateTime.UtcNow.AddSeconds(expiresIn));
 
-        _logger.LogInformation("Successfully authenticated to Delinea Secret Server");
-        _extLog.Write(LogEventLevel.Information, "Authenticated to Delinea Secret Server", "Delinea", () => $"Target={target}; ExpiresUtc={session.TokenExpiry:o}");
+        _logger.LogInformation("Successfully authenticated to the Delinea Platform");
+        _extLog.Write(LogEventLevel.Information, "Authenticated to the Delinea Platform", "Delinea", () => $"Target={target}; ExpiresUtc={session.TokenExpiry:o}");
         _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target, ["expiresUtc"] = session.TokenExpiry.ToString("O") });
         return token;
     }

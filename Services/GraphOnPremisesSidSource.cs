@@ -430,7 +430,7 @@ public sealed class GraphOnPremisesSidSource : IOnPremisesSidSource
         if (fields is null)
         {
             // No secret detail in the message: the Constitution forbids logging PAM responses.
-            _logger.LogError("The Graph Directory Read Credential (Secret ID {SecretId}) could not be read from Secret Server", secretId);
+            _logger.LogError("The Graph Directory Read Credential (Secret ID {SecretId}) could not be read from Delinea", secretId);
             return (null, secretId, "the Graph Directory Read Credential could not be read from Delinea");
         }
 
