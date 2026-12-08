@@ -202,7 +202,7 @@ A new module uses the shared pieces; a copy is a defect. A behaviour several mod
 1. Declare a `DelineaSecretId` config field in the module descriptor. The operator sets the secret ID via the module's config page.
 2. Retrieve credentials through `ModuleCredentialService.GetCredentialsAsync(moduleId, purpose)` or call `DelineaService.GetCredentialsBySecretIdAsync(secretId)` only after reading the secret ID from the same module's config with `ModuleConfigService.GetSecretId(moduleId, key)`, the one place a stored secret ID is read. Never use a global or another module's credential.
 3. If the secret ID is not configured or credentials are unavailable, **fail closed** — return an error, do not fall back to the app pool identity or another module's secret.
-4. The Delinea Platform client login (the Windows Credential Manager entry named by Stored credential name on Admin Settings, Vault; there is no default name) is shared infrastructure. Individual module secrets retrieved through it are isolated.
+4. The Delinea Platform client login (the Windows Credential Manager entry named by `CredentialTarget` in the `vault-connection.json` shipped with the application; there is no default name) is shared infrastructure. Individual module secrets retrieved through it are isolated.
 5. Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or other interactive workflows. Noninteractive module calls cannot complete a Secret Server checkout flow.
 
 ### For Graph API modules
