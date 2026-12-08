@@ -5,6 +5,25 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-08 - Owner ruling: the deployed copy is never edited by hand; a change goes code, deploy, check
+
+Owner, when told to switch dev to the Delinea Platform by editing dev's `appsettings.json` and recycling its
+pool (what README's "To switch an instance" and the dev check list said to do): "no, man. no. we don't edit
+the deployed version directly. you can edit the code. the code then gets deployed. the deployed code then gets
+checked. if it doesn't work, go back to edit the code." And just before it: "I need dev working with platform.
+immediately."
+
+So: no instruction to the owner, in a message, a plan, a check list or README, may tell him to edit a deployed
+instance's files or recycle its pool by hand as the way to make a change. A change to how an instance runs is
+made in the repository and reaches the instance through the deploy. It supersedes README's "an instance already
+installed is switched by hand" (Delinea Platform login) and check 13 of the dev check list, and it meets
+Architectural Invariant 3 ("deploys never overwrite runtime config") head on for the vault settings: the deploy
+keeps an existing `appsettings.json` and only warns. The reconciliation is the owner's to approve as a plan
+(`docs/DeployAppliesVaultSettings-Plan.md`, being drafted): the deploy itself applies the three vault lines.
+The supervisor's reading, not his words: values typed on the deploy's command line are the deploy's inputs,
+as the first install's are, and are not "editing the deployed version". Settings saved through the app's own
+pages (the shared config database) are not touched by this ruling.
+
 ### 2026-12-07 - Owner: the page-load check runs on this server and on CI; one narrow gap is accepted as an exception to "nothing is probed against the real directory"
 
 Put to the owner whole, in one message (the last of three wordings; the first two were withdrawn to him as

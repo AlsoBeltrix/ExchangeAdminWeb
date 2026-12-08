@@ -1279,6 +1279,12 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   ok). `ConferenceRooms.OnPremDelineaSecretId` there is a dead row (no reader).
 - Left: checks 12 to 14 of section 2 on dev at the owner's dev deployment; then the prod switch; then slice 3 at
   once on the owner's word (`.agents/decisions.md` 2026-11-12). No entry after 2026-11-12 changed this.
+- OWNER RULING 2026-12-08 (`.agents/decisions.md`): THE DEPLOYED COPY IS NEVER EDITED BY HAND - code, deploy,
+  check. He wants dev on the Platform "immediately", and not by the hand edit of check 13. SUPERVISOR'S ERROR:
+  he was told to edit dev's `appsettings.json` and recycle the pool (as README and check 13 say). IN FLIGHT:
+  a plan for the deploy to apply the three vault lines itself (`docs/DeployAppliesVaultSettings-Plan.md`,
+  branch `plan/deploy-vault-settings`, a Fable planner); its exec summary is put to him for a go; nothing is
+  built before it. Check 13 is void as written.
 - THE OWNER'S REMARK ON DEV (2026-12-08, at 2.37.94, Out of Office's Configuration tab, where he was entering
   the on-premises Exchange secret ID): "why are there two fields here? we're not maintaining two
   connections." He did not expect the second box, "... (Delinea Platform)", beside each secret ID. Told to
