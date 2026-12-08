@@ -488,7 +488,7 @@ public static class DefenderDiscoveryReasons
     /// <summary>401: the credentials themselves were rejected.</summary>
     public const string Unauthorized =
         "Microsoft Graph rejected the credentials for the advanced hunting query (401 Unauthorized). "
-        + "Check that the client secret in the Secret Server record has not expired.";
+        + "Check that the client secret in the Delinea secret has not expired.";
 }
 
 /// <summary>

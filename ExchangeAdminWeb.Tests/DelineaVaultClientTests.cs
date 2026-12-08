@@ -490,7 +490,7 @@ public sealed class DelineaVaultClientTests : IDisposable
         var lookup = await factory.GetClientAsync("MfaReset");
         Assert.Null(lookup.Client);
         Assert.Equal(GraphClientFailure.SecretIncomplete, lookup.Failure);
-        Assert.Equal("Graph API credentials incomplete in Secret Server.",
+        Assert.Equal("Graph API credentials incomplete in Delinea.",
             Assert.Throws<InvalidOperationException>(() => lookup.ClientOrThrow("MFA Reset")).Message);
     }
 

@@ -1832,8 +1832,7 @@ public class GroupManagementService
     /// finer reason is in its own log line, which the text points to.
     /// </remarks>
     /// <param name="secretIdField">
-    /// PlatformCutover: the setting the instance reads the ID from (<see cref="ModuleCredentialService.SecretIdFieldName"/>);
-    /// on the old vault it is DelineaSecretId and each text is what it was.
+    /// The setting the ID is read from (<see cref="ModuleCredentialService.SecretIdFieldName"/>).
     /// </param>
     internal static string CredentialUnavailableRefusal(string moduleId, ModuleCredentialFailure failure, string secretIdField = "DelineaSecretId") => failure switch
     {

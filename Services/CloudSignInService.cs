@@ -160,7 +160,7 @@ public sealed class CloudSignInService
     /// <summary>Whether a Graph secret has been pointed at this module at all.</summary>
     public bool IsAvailable => _moduleConfig?.GetSecretId(ModuleId, SecretIdConfigKey) is not null;
 
-    /// <summary>PlatformCutover: the label of the secret-ID field this instance reads, for a message that says which to set.</summary>
+    /// <summary>The label of the secret-ID field, for a message that says which to set.</summary>
     public string SecretIdFieldLabel => _moduleConfig?.SecretIdFieldName(GraphClientFactory.SecretIdFieldLabelOnOldVault) ?? GraphClientFactory.SecretIdFieldLabelOnOldVault;
 
     /// <summary>

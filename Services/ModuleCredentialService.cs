@@ -41,8 +41,8 @@ public class ModuleCredentialService
     }
 
     /// <summary>
-    /// PlatformCutover: the key the module credential's secret ID is read from on this instance, for a message that tells
-    /// an administrator which setting to fill in: DelineaSecretId, or PlatformDelineaSecretId on the Delinea Platform.
+    /// The name of the setting the module credential's secret ID is read from, for a message that tells an administrator
+    /// which setting to fill in.
     /// </summary>
     public string SecretIdFieldName => _moduleConfig?.SecretIdFieldName("DelineaSecretId") ?? "DelineaSecretId";
 

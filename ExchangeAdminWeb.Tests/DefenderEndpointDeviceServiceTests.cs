@@ -1917,7 +1917,7 @@ public class DefenderEndpointDeviceServiceTests
         var service = ServiceWithHuntingFactory(
             devices,
             () => throw new InvalidOperationException(
-                "Cannot retrieve the Defender for Endpoint Devices app secret 4242 from Secret Server. "
+                "Cannot retrieve the Defender for Endpoint Devices app secret 4242 from Delinea. "
                 + GraphClientLookup.CheckTheSecretIdAndItsReader));
 
         var result = await service.ListDevicesAsync();

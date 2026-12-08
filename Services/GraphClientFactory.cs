@@ -34,7 +34,7 @@ public enum GraphModuleConfiguration
 
 /// <summary>A module's Graph client, or why there is none. There is never a client and a failure together.</summary>
 /// <param name="SecretIdField">
-/// PlatformCutover: the label of the secret-ID field the instance reads, as the refusal names it; null is the old vault's.
+/// The label of the secret-ID field the refusal names; null names the Graph secret-ID field's own label.
 /// </param>
 public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphClientFailure Failure, int SecretId, string? SecretIdField = null)
 {
@@ -51,10 +51,10 @@ public readonly record struct GraphClientLookup(GraphTokenClient? Client, GraphC
         GraphClientFailure.SecretIdNotSet =>
             $"{moduleName} module is not configured. Set {SecretIdField ?? GraphClientFactory.SecretIdFieldLabelOnOldVault} in Module Config.",
         GraphClientFailure.SecretNotReturned =>
-            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Secret Server. {CheckTheSecretIdAndItsReader}",
+            $"Cannot retrieve {moduleName} Graph app secret {SecretId} from Delinea. {CheckTheSecretIdAndItsReader}",
         GraphClientFailure.ConfigurationUnreadable =>
             $"{moduleName} module's configuration could not be read, so nothing was sent and nothing was changed. Try again.",
-        _ => "Graph API credentials incomplete in Secret Server.",
+        _ => "Graph API credentials incomplete in Delinea.",
     });
 }
 
@@ -70,10 +70,7 @@ public sealed class GraphClientFactory
     /// <summary>The label Module Config gives a module's Graph secret-ID field.</summary>
     public const string SecretIdFieldLabelOnOldVault = "Graph App Delinea Secret ID";
 
-    /// <summary>
-    /// PlatformCutover: the label of the Graph secret-ID field this instance reads, for a page that says which to set: the
-    /// label above, or its Platform counterpart's on the Delinea Platform.
-    /// </summary>
+    /// <summary>The label of the Graph secret-ID field, for a page that says which to set.</summary>
     public string SecretIdFieldLabel => _moduleConfig?.SecretIdFieldName(SecretIdFieldLabelOnOldVault) ?? SecretIdFieldLabelOnOldVault;
 
     private readonly ModuleConfigService _moduleConfig;

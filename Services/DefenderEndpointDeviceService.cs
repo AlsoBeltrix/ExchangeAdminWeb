@@ -362,7 +362,7 @@ public sealed class DefenderEndpointDeviceService
         var fields = await _delineaService.GetSecretFieldsAsync(secretId, cancellationToken);
         if (fields == null)
             throw new InvalidOperationException(
-                $"Cannot retrieve the Defender for Endpoint Devices app secret {secretId} from Secret Server. "
+                $"Cannot retrieve the Defender for Endpoint Devices app secret {secretId} from Delinea. "
                 + GraphClientLookup.CheckTheSecretIdAndItsReader);
 
         var tenantId = fields.GetValueOrDefault("Tenant ID") ?? "";
@@ -370,7 +370,7 @@ public sealed class DefenderEndpointDeviceService
         var clientSecret = fields.GetValueOrDefault("Client Secret") ?? "";
 
         if (string.IsNullOrEmpty(tenantId) || string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(clientSecret))
-            throw new InvalidOperationException("Defender for Endpoint app credentials incomplete in Secret Server.");
+            throw new InvalidOperationException("Defender for Endpoint app credentials incomplete in Delinea.");
 
         return new DefenderApiClient(
             tenantId,
@@ -1934,7 +1934,7 @@ public sealed class DefenderEndpointDeviceService
 
         if (status == HttpStatusCode.Unauthorized)
             return "The Defender for Endpoint API rejected the credentials (401 Unauthorized). Check that the "
-                + "client secret in the Secret Server record has not expired." + chain + detail;
+                + "client secret in the Delinea secret has not expired." + chain + detail;
 
         if (status == HttpStatusCode.Forbidden)
             return "The Defender for Endpoint API refused the request (403 Forbidden). Grant the app "

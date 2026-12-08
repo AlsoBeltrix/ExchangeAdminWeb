@@ -535,7 +535,7 @@ public class DelineaService
 
     /// <summary>What a read fails with when the token address answered with something that is not a token.</summary>
     internal const string TokenResponseNotReadable =
-        "The vault's token response was not the JSON expected, so no token was taken. Check the token address in this instance's Delinea settings.";
+        "The vault's token response was not the JSON expected, so no token was taken. Check TokenUrl in vault-connection.json.";
 
     // The token and its lifetime out of a token response. One that is not the JSON expected - a wrong token address
     // answering with a page, a response with no token in it - fails here with its own plain message, so it is not
