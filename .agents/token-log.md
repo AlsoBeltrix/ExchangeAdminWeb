@@ -739,3 +739,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-08 the vault-settings plan's repairs (f2977f15): the same Fable planner, 641K tokens over both rounds. The build was not started (the launch was denied; it waits on the owner's go).
 - 2026-12-08 the Platform-only plan (36a05455, draft): one fresh Fable planner, 329K tokens; its same-family review (Opus) in flight.
 - 2026-12-08 the Platform-only plan's same-family review: one Opus agent, 172K tokens, 2 HIGH 4 MEDIUM 5 LOW; repairs with the planner.
+- 2026-12-08 the Platform-only change: the plan's repairs and Amendment 1 (the same Fable planner, about 420K tokens over three rounds); the docs agent (Opus) 143K tokens over two rounds; the build agent A (Opus) running.

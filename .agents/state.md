@@ -1327,7 +1327,22 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   it. NO BROWSER IS CONNECTED to this session (checked), so the supervisor could not have entered the values
   for him. STILL OWED: the planner writes the amendment into the plan document (on the docs branch, after B);
   the amendment is UNREVIEWED as a plan - the code's blind review covers it. The neutrality exception is told
-  to the owner in one line, not answered.
+  to the owner in one line, not answered. LATER THE SAME AFTERNOON: the owner asked what goes to GitHub, was
+  told (the one file, three values, no secret; THE GITHUB REPOSITORY IS PUBLIC; the addresses are already in
+  its history notes) and answered "fine" - read as IN GIT (`.agents/decisions.md`). ON THE DOCS BRANCH
+  `feat/platform-only-docs` (worktree `plat-docs`): B's rework for the amendment (`2a7de3c0` README,
+  `e79bc14d` the module spec, `4967d8bd` the sample note; 143K tokens in all) and the plan with Amendment 1
+  written in (`573a5992`; the planner, 380K+ tokens; Status Draft; UNREVIEWED). THE SUPERVISOR'S CHOICES ON
+  WHAT THE AMENDMENT LEFT OPEN, for the step-4 brief: the "no other file holds the values" test covers the TWO
+  ADDRESSES only (the stored login's name is a name, not an address, and a Pester fixture already uses it as
+  a made-up value); the read-only vault status is drawn from memory only (it never reads the file on a
+  page's opening path) and sits at the TOP of Admin Settings, not on the Protected Principals pane (the owner
+  already said that pane is the wrong home for a credential box); a missing or bad file stays a refusal
+  until the next start; the project file names the file explicitly for publishing. FOR LATER, not started:
+  record the exception beside Invariant 7 in `repo-guidance.md` at the merge; AN OPEN FINDING - another
+  installation built from this public repository without changing the file would post its own stored login
+  to this deployment's token address (the scripts neither write nor ask for the file); the set-up scripts'
+  stale `-Delinea*` parameters. The planner's estimate of what remains after steps 1 to 3: 3 to 4 hours.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
