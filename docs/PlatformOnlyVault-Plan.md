@@ -2,22 +2,24 @@
 
 Status: Draft
 Date: 2026-12-08. Branch `feat/platform-only` (cut from master `60950a6f`). One slice.
+Revised 2026-12-08 after the blind review of `36a05455` (section 17).
 Supersedes: `docs/DelineaPlatform-Plan.md` slice 3, in part (section 1). Shelves the unmerged draft
 `docs/DeployAppliesVaultSettings-Plan.md` on `plan/deploy-vault-settings`.
 
 ## Exec summary
 
-- The app logs in to the Delinea Platform only; the old Secret Server login is taken out of the code.
-- Every secret has one box, under its plain name. The Platform IDs you entered on 2026-11-12 carry over untouched.
-- The three vault values (token address, vault address, name of the stored login) are typed once on Admin Settings.
-- No file on the server is edited and nothing is restarted: a saved value is used at the next secret read.
-- Prod is untouched: its older build reads its own file and the old ID values, which this build never reads or changes.
-- Until the values are entered, modules that need a secret refuse; Admin Settings still opens and saves - no lock-out.
-- Tomorrow: deploy dev, enter the three values, save, check one module. The two Directory Read boxes may be empty: fill them.
-- Biggest risk: the real Platform answers differently than expected; only the dev check shows it. Dev refuses; prod is unaffected.
-- Not included: the set-up scripts still ask for the old values, which this build ignores (a named follow-up).
-- Cost: a four-to-five-hour build plus review. Approving authorises those, the page-load check's update on its own
-  branch and one corrected line in the Constitution ("Secret Server" becomes "Platform") - not the deploy.
+- Delinea Platform only, one box per secret. The token address, the vault address and the stored login's name are
+  typed once on Admin Settings: no file edit, no restart.
+- Anyone with Admin Settings can now change where the app sends its vault login; today that takes access to the
+  server's files. Every change is logged and mailed to the administrators.
+- Recorded 2026-11-12, unverified on the host: that login is already stored on the server for the app's account; its
+  name is the third value. If it is not, or the Platform answers unexpectedly, dev's reads refuse and the Vault tab says so.
+- IDs entered on 2026-11-12 are used as stored; a module whose Platform box was left empty then says "not configured".
+- Prod is untouched: it reads its own file and the old IDs. Once it is promoted to this build, dev and prod read the
+  same vault values and IDs: the separation ends then, and keeping them apart is a later decision of yours.
+- Tomorrow: deploy dev; enter the three values and the two Directory Read IDs (until those are in, every
+  protection-checked write on dev is refused); check each module's box; test one module.
+- Cost: 9-11 hours' build plus review. Approval adds one merge into the check's branch and one sample-file note, not the deploy.
 
 ---
 
@@ -77,8 +79,9 @@ In `Services/DelineaService.cs`: `_platform` and every branch on it go; the toke
 secret is read from `<vault address without trailing slash>/api/v2/secrets/<id>` with `Accept: application/json`
 (`:90`, `:115-116`); a field is found by display name, else by slug, compared with `SecretFieldNameComparer` (`:152-155`,
 `:162-173`). The `sdk-client-` prefix, `/oauth2/token` under the vault address, `/api/v1/secrets/` and the ordinal
-field comparer are removed. Log lines that say "Delinea Secret Server" (`:383`, `:510`, `:545`, `:554`, `:555`) say
-"Delinea". Comments in the touched methods lose their finding IDs and history (sprawl rule 1).
+field comparer are removed. Log lines that say "Delinea Secret Server" (`:383`, `:510`, `:545`, `:554`, `:555`) are
+internal text and are left as they are ("Later", section 15). Comments in the touched methods lose their finding IDs
+and history (sprawl rule 1).
 
 ### 3.2 One box per secret
 
@@ -92,7 +95,8 @@ field comparer are removed. Log lines that say "Delinea Secret Server" (`:383`, 
 - `ModuleConfigService`: the `VaultSettings` constructor parameter, `_platformVault` and `UsesPlatformVault` go.
   `SecretIdKey(key)` returns `ModuleCatalog.PlatformSecretIdKey(key)` always. `GetSecretId` is unchanged, so every caller
   keeps passing the plain name. `IsModuleConfigured` (`:128-131`) tests `f.Key` as it is. `SecretIdFieldName` (`:98-101`)
-  is deleted and its callers name the plain field (section 6.3).
+  stays as a one-line function that returns the name it is given, so its twenty-odd callers and their pins are not
+  touched (section 6.3); what it returns is the box's own label or the setting's declared name, which is true on this build.
 - `ProtectedPrincipalService`: `DirectoryReadSecretKey` and `GraphDirectoryReadSecretKey` stay as they are written and now
   always give `PlatformDirectoryReadSecretId` / `PlatformGraphDirectoryReadSecretId`. `FallbackDirectoryReadSecretId`
   (`:410-411`) is deleted with its two uses (`:2203`, `:2233`), `DirectoryReadSecretSetting.FallbackInEffect` (`:176`), the
@@ -120,8 +124,8 @@ compare-under-the-lock save and the existing "unreadable is not unset" read with
 - `Read()` returns either a `VaultConnection(TokenUrl, VaultUrl, CredentialTarget)` or one refusal sentence. It reads
   with `ModuleConfigService.TryGetModuleConfig` (`ModuleConfigService.cs:119-120`), so an unreadable store is a refusal and
   never an empty connection. Values are trimmed. There is no default for any of the three.
-- Rules (the same three functions serve `Read()` and the page's save): token address - absolute, `https`, no user
-  name or password in it, no fragment; vault address - the same and no query; stored credential name - not empty.
+- Rules (the same functions serve `Read()` and the page's save): each address - absolute, `https`, no user name or
+  password in it, no query string, no fragment; stored credential name - not empty.
 - `Save(loaded, wanted)` is `ModuleConfigService.SaveChangedValues("VaultConnection", loaded, wanted)`
   (`ModuleConfigService.cs:196-199`): a key is written only while its row still holds what the page loaded; otherwise
   `ConcurrentChange` names it and nothing is written - the rule the Directory Read save uses
@@ -129,8 +133,17 @@ compare-under-the-lock save and the existing "unreadable is not unset" read with
 - This build reads no `Delinea:*` key from configuration anywhere. `appsettings.json` on dev keeps its old `Delinea`
   block; it is ignored.
 
-Admin Settings gets a fourth tab, "Vault", after "Protected principals": three text boxes, a status line (the refusal
-sentence, or "In use."), and the page's one Save bar. `SaveCurrentTabAsync` (`AdminSettings.razor:511-516`) gets a case;
+Admin Settings gets a fourth tab, "Vault", after "Protected principals": three text boxes, a status line, and the
+page's one Save bar. The status line claims only what has happened, and never that the connection works before a read
+has worked. It is read when the page loads, when the tab is chosen and after a save, from the values and from the
+client's record of its last read (3.4):
+
+- values missing, invalid or unreadable: the refusal sentence of 3.5;
+- valid, no read made with them yet: "No secret has been read with these values yet. Open a module that uses a secret to test them.";
+- "The last secret read with these values worked (<time>).";
+- "The last secret read with these values failed (<time>): " and one of: "no stored login was found under the name
+  '<name>' for this instance's account." / "the Platform did not accept the stored login, or its answer was not a
+  token." / "the vault did not return the secret (the application log has the reason)." `SaveCurrentTabAsync` (`AdminSettings.razor:511-516`) gets a case;
 `CanSaveCurrentTab` (`:524-529`) offers Save only when the three values were read at load. The save follows
 `SaveLogLevel` (`:956-1023`) step for step: values taken above the yield; `WritePermission(...).Requiring("AdminSettings", ...)`
 and its first ask; refuse `StoreUnreadable` / `Validation` with the field named; the write through
@@ -138,10 +151,46 @@ and its first ask; refuse `StoreUnreadable` / `Validation` with the field named;
 `StoreCorrupt` refused as at `:2074-2083`; the catch through `Audit.LogSettingsSaveException`. Empty is allowed (it clears
 the value; reads then refuse naming it). A changed field counts as one unsaved change in the page's dirty state.
 
-Audit (additive): the existing settings-change event (`AuditService.LogSettingsChange`, `Services/AuditService.cs:432-458`,
-and its refused/failed forms) with the **new section value `VaultConnection`**, `removed`/`added` carrying
-`TokenUrl=<value>`, `VaultUrl=<value>`, `CredentialTarget=<value>` for the keys written. No existing event, field or
-section changes. None of the three is a secret: an address with a user name or password in it is refused before the write.
+**Who may change it - a changed trust boundary.** The token request posts the stored client ID and secret to the token
+address (`DelineaService.cs:121-131`, `:515`), and the secret request sends the bearer token to the vault address
+(`:111-117`). Today both addresses and the name come from the instance's file; with this change whoever holds the
+`AdminSettings` policy can point them elsewhere, and the name box chooses which entry of the account's credential store
+is sent. That login reads every secret the vault client may see. No lock is designed here: the trade-off is the owner's
+(Exec summary). What this slice does is make every change visible, twice:
+
+*Audit (the new save's rows are new; nothing existing is renamed).* The page's settings-change rows
+(`AuditService.LogSettingsChange` and its refused and failed forms, `Services/AuditService.cs:432-492`; action
+`UpdateSectionAccess`, `:533`) with a section value no row has carried before, **`VaultConnection`**, and `removed` /
+`added` carrying `TokenUrl=<value>`, `VaultUrl=<value>`, `CredentialTarget=<value>` for the keys written. None of the
+three is a secret; user names, passwords and query strings are refused before the write, so none can be recorded.
+
+*Mail.* After a save that wrote at least one value, and after its audit row, the page mails the administrators through
+the existing path: `EmailService.SendModuleNotificationAsync(string.Join(", ", Email.AdminRecipients), performedBy, ip,
+"VaultConnection_Change", true, "", details)` (`Services/EmailService.cs:139-150`; the form Conference Rooms uses,
+`Components/Pages/ConferenceRooms.razor:1984`, because it reports what was delivered, `:22-24`). `details` holds one
+entry per value written: the field's label and "<old> -> <new>" ("(empty)" for none). The page gains `@inject EmailService`.
+The mail path needs no vault secret: `EmailService(IConfiguration, ILogger<EmailService>)` (`:64`) takes its SMTP
+settings and the administrators' address from the instance's own `Email:*` settings (`:68-80`). It does need
+`Email:AdminNotificationEmail` to be set: with none (`:102`, `:114-118`) nothing can be sent. The mail is awaited in its
+own try/catch; a failure is logged and never changes the save's result (Constitution, Notifications). The save's
+status says which happened: "Vault connection saved. The administrators were mailed." / "... saved. The mail to the
+administrators could not be sent (the application log has the reason)." / "... saved. No administrator address is
+configured, so no mail was sent." A save that writes nothing - no change, a refusal, a value already applied
+elsewhere - mails nothing.
+
+*Existing secret-ID saves' audit rows* (action, category and section names as they are; one value changes on dev, and why):
+
+| Save | Row today on dev (an old-vault instance) | Row with this build |
+|---|---|---|
+| Module Config, a secret ID (`ModuleConfig.razor:1584`, `:1677-1691`) | section `ModuleConfig:<module>`; `added`/`removed` hold `DelineaSecretId=<id>` for the first box, `PlatformDelineaSecretId=<id>` for the second | section unchanged; `PlatformDelineaSecretId=<id>` - what the second box's save records today |
+| Admin Settings, Directory Read ID (`AdminSettings.razor:2035-2036`, `:2087`) | section `ProtectedPrincipals:DirectoryReadSecretId` | section `ProtectedPrincipals:PlatformDirectoryReadSecretId` - what a Platform instance records today |
+| Admin Settings, Graph Directory Read ID (`:2123-2124`, `:2160`) | section `ProtectedPrincipals:GraphDirectoryReadSecretId` | section `ProtectedPrincipals:PlatformGraphDirectoryReadSecretId` - the same |
+
+The two Admin Settings sections are kept as "the key that was written", which is the existing, tested rule
+(`ExchangeAdminWeb.Tests/AdminSettingsSecretAuditKeyTests.cs:8-11`, `:32-34`: the rows "used to name the old vault's key
+whichever was written"). Keeping the plain section name on this build would record a change to a row this build never
+writes and prod's build reads - a wrong record. No new value is invented: both are sections a Platform instance already
+writes. A reader that filters on the plain section names sees prod's rows only; README says so.
 
 No new write control: the tab button only switches panes and the Save button is the existing one. `AdminSettings.razor` is
 on `ClickGateRegistry`'s not-started list (`ExchangeAdminWeb.Tests/ClickGateRegistry.cs:79`), so no entry is due; the
@@ -163,8 +212,11 @@ Restart-free is safely possible, and this is the design:
   - a refusal: the current session is dropped, the sentence is logged (error log, extended log, the existing trace step
     with `reason`), and the read returns null, as every failed read does today (`:199-200`, `:282-286`);
   - a connection equal to the session's: that session is used;
-  - a different connection: a new, empty session replaces it. The old token and every kept credential become
-    unreachable in that one assignment; the stored credential is read again under the new name at first need.
+  - a different connection: a new, empty session replaces it by compare-and-swap (`Interlocked.CompareExchange`
+    against the session this read observed). A read that loses the swap reads the settings once more and uses the
+    session that then matches them, so two reads on either side of a save cannot flip the session back and forth.
+    The old token and every kept credential become unreachable in that one assignment; the stored credential is
+    read again under the new name at first need.
 - A read already in flight finishes on the session it started with and can keep its answer only there, so nothing fetched
   from the old vault is ever served under the new one.
 - The settings read is one indexed SQLite read per secret read. It is the same read every module already makes for its
@@ -172,6 +224,11 @@ Restart-free is safely possible, and this is the design:
 - Because it is read from the database at use, a change saved by another administrator, or on the other instance once
   it runs this build, takes effect the same way.
 - `Invalidate(secretId)` (`:430-437`) acts on the current session. `Endpoints` (`:101-102`) is deleted.
+- Each session records the outcome of its last read that asked the vault: when, and worked or failed with one of three
+  reasons - no stored login under the name (the two returns at `:197-200`, `:279-286`); the login was not accepted or
+  the answer was not a token (the throws at `:482`, `:545`); the secret was not returned (every other null). A
+  kept-credential answer does not change it. `DelineaService.LastRead()` gives the Vault tab that record for the
+  connection now stored, or "none yet". It holds a time, a reason and the credential name; never a secret or a token.
 
 ### 3.5 Fail closed
 
@@ -179,7 +236,7 @@ The refusal sentences, constants on `VaultConnectionSettings` (tests pin them):
 
 - unreadable: "The vault connection could not be read from the configuration database, so no secret is read. Check the database, then Admin Settings, Vault."
 - "Admin Settings, Vault: Token address is not set. No secret is read until it is."
-- "Admin Settings, Vault: Token address must be an absolute https address with no user name or password in it. No secret is read until it is corrected."
+- "Admin Settings, Vault: Token address must be an absolute https address with no user name, password, query or fragment in it. No secret is read until it is corrected."
 - "Admin Settings, Vault: Vault address is not set. No secret is read until it is."
 - "Admin Settings, Vault: Vault address must be an absolute https address with no user name, password, query or fragment in it. No secret is read until it is corrected."
 - "Admin Settings, Vault: Stored credential name is not set. No secret is read until it is."
@@ -213,7 +270,9 @@ Proof from the code that an administrator can open and save Admin Settings with 
    (`ProtectedPrincipalService.cs:370`), whose constructor today throws without a vault address (`DelineaService.cs:85`)
    and reads the credential store (`:95`). Both are singletons, so today an instance with no vault address cannot build
    this page at all. **The design changes exactly here** (3.4): the constructor reads nothing and cannot throw. Acceptance
-   criterion 5 holds it.
+   criterion 5 holds it. The page's other injected services follow from the same change or need nothing:
+   `DirectoryObjectVerifier` (`AdminSettings.razor:20`) is built by a factory from `ProtectedPrincipalService`
+   (`Program.cs:374-383`), and `ADDirectorySearchService(ILogger)` (`Services/ADDirectorySearchService.cs:50`) takes only a logger.
 5. **Load.** `OnInitializedAsync` (`AdminSettings.razor:793-812`) calls `AuthorizeAsync`, `Enablement.IsStoreCorrupt()`,
    `Enablement.GetAllEnablement()`, `ExtendedLog.CurrentLevel` and `LoadProtectedPrincipals()` (`:1025-1062`:
    `TryGetDirectoryReadSecret`, `LoadEffectiveConfig`, `LoadRulesForEditing`, `ReadVerifyLast`) - all configuration-database
@@ -222,7 +281,8 @@ Proof from the code that an administrator can open and save Admin Settings with 
 6. **Save.** The log-level save the new save copies asks `WritePermission ... .Requiring("AdminSettings", ...)`,
    `AskOperatorAsync()` and `AuthorizationRecheck.SendOnPoolAsync(authority, ...)` with `TargetProtection.NotAPrincipal(...)`
    (`AdminSettings.razor:974-994`); `WritePermission` and `AuthorizationRecheck` are in `Services/AuthorizationRecheck.cs`,
-   which names neither `Delinea` nor `ModuleCredentialService`. The write is one `module_config` transaction.
+   which names neither `Delinea` nor `ModuleCredentialService`. The write is one `module_config` transaction. The mail
+   that follows it needs no vault secret (3.3) and cannot undo or fail the save.
 
 What does need a secret on that page and so refuses while the vault is unset: adding or verifying a protected entry
 against the directory (the Protected principals tab's Add and Verify). They fail closed with their own message and are
@@ -261,6 +321,11 @@ then use the same vault connection and the same stored-credential name, so the P
 that name for prod's account too. From that day the old keys and prod's `Delinea` block are unused; removing them is a
 later, separate decision.
 
+From that day there is no dev-only vault connection: a save on dev's Vault tab is prod's connection at prod's next
+read, and an ID changed on dev's Module Config is prod's ID. The owner's "clear separation" holds until the promotion
+and ends with it. Whether the connection and the IDs should then be kept per instance is his decision to take before
+prod is promoted ("Later", section 15); nothing in this slice prepares or prevents it.
+
 ## 6. Help, messages, README, docs
 
 Notes are at most three short sentences and under 350 characters; field help is one sentence.
@@ -281,7 +346,8 @@ an environment's template name from shipped text (Invariant 7).
 
 | Place | Now | New |
 |---|---|---|
-| Vault tab, pane note | (new) | "How this instance reaches the Delinea Platform. All three are needed before any module can read a secret; a saved change is used from the next read, with no restart. See README, Delinea Platform." |
+| Vault tab, pane note | (new) | "How this instance reaches the Delinea Platform. All three are needed before any module can read a secret; a saved change is used from the next read and is mailed to the administrators. See README, Delinea Platform." |
+| Vault tab, status line | (new) | the four texts of 3.3; never "in use" before a read has worked |
 | Token address, help | (new) | "The full https address the Platform issues a token at." |
 | Vault address, help | (new) | "The https address secrets are read from." |
 | Stored credential name, help | (new) | "The Windows Credential Manager entry, in this instance's account, that holds the Platform client ID and secret." |
@@ -295,12 +361,11 @@ are pinned (`SelfGrantDocumentationTests.cs:53-66`, `AdminSettingsGraphSecretTes
 
 ### 6.3 Messages that name a secret-ID field
 
-`SecretIdFieldName` is deleted, so each message names the plain field. On a Platform instance today each of these
-says the counterpart (`PlatformDelineaSecretId`, or the label with " (Delinea Platform)"); new is the plain name, which is
-what an old-vault instance shows today:
+`SecretIdFieldName` returns the name it is given (3.2), so each message names the plain field and no call site is
+edited. On a Platform instance today each of these says the counterpart (`PlatformDelineaSecretId`, or the label with
+" (Delinea Platform)"); new is the plain name, which is what dev shows today. The sites, for the reviewer:
 
-- `Services/ModuleCredentialService.cs:47`, `:82`; `Services/GraphClientFactory.cs:52`, `:71` (constant renamed
-  `SecretIdFieldLabel`, value "Graph App Delinea Secret ID"), `:77`; `Services/CloudSignInService.cs:164`;
+- `Services/ModuleCredentialService.cs:47`, `:82`; `Services/GraphClientFactory.cs:52`, `:71`, `:77`; `Services/CloudSignInService.cs:164`;
   `IntuneDeviceService.cs:48`, `M365GroupManagementService.cs:45`, `NamedLocationsService.cs:25`, `RiskyUsersService.cs:47`,
   `ServiceHealthService.cs:47`; `DhcpAuthorizationService.cs:22`; `EmergencyDisableService.cs:3721`, `:3725`;
   `ADAttributeEditorService.cs:1061`; `LicensingUpdatesService.cs:144`; `MessageTraceService.cs:549`;
@@ -308,11 +373,12 @@ what an old-vault instance shows today:
   `SelfServiceGroups/SelfServiceGroupService.cs:919`; `ConferenceRoomService.cs:3962`; `OutOfOfficeService.cs:225`.
   Example: "DHCP module not configured. Set PlatformDelineaSecretId in Module Config." becomes "... Set DelineaSecretId in Module Config."
 
-Messages that say "Secret Server" say "Delinea": `GraphClientFactory.cs:54` ("... from Secret Server." -> "... from Delinea."),
-`:57` ("... incomplete in Secret Server." -> "... incomplete in Delinea."); `DefenderEndpointDeviceService.cs:365`, `:373`,
-`:1937`; `GraphOnPremisesSidSource.cs:433`, `:434`; `CloudPasswordResetService.cs:332`; the `DelineaService` lines of 3.1.
-`DelineaService.TokenResponseNotReadable` (`:458-459`) ends "Check the Token address on Admin Settings, Vault."
-After the build no file under `Components/`, `Modules/` or `Services/` contains "Secret Server" (test T19).
+Messages an operator is shown that name the old vault are false on this build and say "Delinea":
+`GraphClientFactory.cs:54` ("... from Secret Server." -> "... from Delinea."), `:57` ("... incomplete in Secret Server." ->
+"... incomplete in Delinea."); `DefenderEndpointDeviceService.cs:365`, `:373`, `:1937`; `GraphOnPremisesSidSource.cs:434`
+(the reason it returns). `DelineaService.TokenResponseNotReadable` (`:458-459`) ends "Check the Token address on Admin
+Settings, Vault." Their pins change with them (section 7). Log-only lines and comments that say "Secret Server" are not
+swept in this slice; they are listed in "Later".
 
 ### 6.4 README
 
@@ -325,6 +391,10 @@ After the build no file under `Components/`, `Modules/` or `Services/` contains 
   `-DelineaUrl`, `-DelineaPlatformTokenUrl` and a credential-name parameter and write a `Delinea` block this build does not read.
 - Removed because false: `:3508`, `:3510-3522` (the json block and its table), `:3524-3531`, `:3533` first sentence,
   `:3535-3542` ("To switch an instance", "To go back" - also against the 2026-12-08 ruling), `:3544`.
+- The new section also says: that anyone with Admin Settings can change the three values, and that each change is
+  recorded and mailed to the administrators; that the Platform client ID and secret must already be stored in Windows
+  Credential Manager for the instance's account under the name typed; what the Vault tab's status line says and when;
+  and which section a secret-ID save's audit row carries (the table of 3.3).
 - Scattered: `:377-379` (the fallback, and "read from its Platform counterpart") rewritten; `:464`, `:1049`, `:2489`,
   `:2899` "Secret Server" -> "Delinea" / "Delinea Platform". `:2489` is inside the slice `SelfGrantDocumentationTests.cs:15-49`
   reads; only that phrase changes and the pinned sentences around it stay verbatim.
@@ -332,15 +402,14 @@ After the build no file under `Components/`, `Modules/` or `Services/` contains 
 ### 6.5 Other docs
 
 - `docs/AdminModuleSpec.md:190` (the counterpart paragraph) and `:205` (`Delinea:CredentialTarget`, `Delinea_Client`)
-  rewritten; "Secret Server" at `:33-34`, `:198`, `:206`, `:210`, `:220` -> "Delinea"; its version header set to the new version.
-- `docs/AdminModuleDeveloperGuide.md:603-611` rewritten (no `SecretIdFieldName`, no counterpart); "Secret Server" at `:32`,
-  `:330`, `:631`, `:665` -> "Delinea".
-- `docs/ProjectConstitution.md:43-46`: "Delinea Secret Server is the only backend implemented today" becomes "The Delinea
-  Platform is the only backend implemented today"; `:54` "PAM/Secret Server" -> "PAM". The Constitution is the highest
-  engineering authority: this is a correction of fact, no rule changes, and approving this plan is the owner's approval of it.
+  rewritten, because both become false; its version header set to the new version.
+- `docs/AdminModuleDeveloperGuide.md:603-611` rewritten (no counterpart; `SecretIdFieldName` returns the name it is given).
+- Not changed in this slice, and listed in "Later": the words "Secret Server" elsewhere in those two documents, and
+  `docs/ProjectConstitution.md:43-46` ("Delinea Secret Server is the only backend implemented today"), which this build
+  makes out of date. The Constitution is the owner's to change; the drift is recorded for him, not edited.
 - `appsettings.json.sample:76` `_DelineaPlatformNote` becomes: "This build does not read the Delinea block: the vault
   connection is entered on Admin Settings, Vault. The set-up scripts still write the block, with PlatformTokenUrl when
-  asked, until they are updated." `:24`, `:69` "(Delinea Secret Server today)" -> "(Delinea today)". The `Delinea` block
+  asked, until they are updated." That one note is the file's only change. The `Delinea` block
   (`:77-80`) stays. The one Pester test on the sample (`tests/ps/DeployInvariants.Tests.ps1:3595-3600`) needs the note to
   match `PlatformTokenUrl` and the block not to contain it; both still hold.
 
@@ -376,7 +445,7 @@ Pinned text this slice could break, and what keeps the gates green:
   `PermissionCsvRowsByLocationTests.cs:1354-1356` (slices `README.md:471-654` by two headings, which do not move),
   `SettingsStoreTextTests.cs:263-269` - none touches Delinea wording.
 - **xUnit that pins source or message text this slice changes** (each is rewritten or deleted in section 8):
-  `DelineaPlatformTests.cs` (`:348`, `:365`, `:380`, `:404-437`, `:625-641`, `:742-745`), `SecretIdFieldNameTests.cs` (whole file),
+  `DelineaPlatformTests.cs` (`:348`, `:365`, `:380`, `:404-437`, `:625-641`, `:742-745`), `SecretIdFieldNameTests.cs` (its Platform rows and cases),
   `GraphClientCallerRefusalTests.cs:28, 41, 55, 137, 139`, `GraphClientFactoryTests.cs:157-163`,
   `DefenderEndpointDeviceServiceTests.cs:1920`, `ModuleCatalogTests.cs:149, 195, 254`, `Comms10kTargetPinTests.cs:20`,
   `AdminSettingsSecretAuditKeyTests.cs`, `ModuleSecretIdResolverTests.cs`, `SharedPieceTripwireTests.cs:506-510`,
@@ -397,7 +466,8 @@ Mechanical migration of the existing suite (the swing item of the estimate):
 - Where a test **stores** a secret ID (58 files name the keys), the stored key takes `Platform` in front; where it passes
   the plain name to the resolver or expects it in a message, it stays.
 - Expectations of `/oauth2/token` under the vault address, `/api/v1/secrets/` and `sdk-client-` (11 files) become the Platform's.
-- Deleted with their subject: `SecretIdFieldNameTests.cs`, `GraphSecretKeyMigrationTests.cs`, the old-vault and start-up
+- Deleted with their subject: the Platform rows and cases of `SecretIdFieldNameTests.cs` (the file stays, on the plain
+  names), `GraphSecretKeyMigrationTests.cs`, the old-vault and start-up
   cases of `DelineaPlatformTests.cs` (the file is renamed `DelineaVaultClientTests.cs` and keeps the Platform cases), the
   remap case at `ModuleConfigServiceTests.cs:214`, the fallback cases (`ProtectedPrincipalServiceTests.cs:745-799`,
   `SettingsConnectionAndSecretSaveTests.cs:35` and its uses), `SettingsPageHarness`'s `platform` parameter.
@@ -406,25 +476,29 @@ New tests, each with the mutation that must make it fail (prove each: apply the 
 
 | # | Test | Mutation |
 |---|---|---|
-| T1 | Constructing the client with nothing stored reads no setting, no stored credential, and does not throw | read the connection, or load the credential, in the constructor |
+| T1 | Every constructor the client has reads nothing and cannot throw: (a) the internal one, given a settings reader that throws and a credential reader that throws, constructs without a throw and calls neither; (b) the public one, over a `VaultConnectionSettings` whose `Read()` throws, constructs without a throw; (c) source: `DelineaService.cs` names `ReadCredential` exactly once, as a method group the public constructor hands on, and never calls it | read the connection, or load the credential, in either constructor |
 | T2 | Theory - each value missing, each invalid, store unreadable: the read returns null, logs the exact sentence of 3.5, calls the credential reader zero times and sends zero requests | default the name to `Delinea_Client`; validate after loading the credential |
 | T3 | After a refusal, saving three values through `VaultConnectionSettings.Save` makes the next read ask the saved token address and read `<vault>/api/v2/secrets/<id>`, on the same client object | keep the first `Read()` result in the client |
 | T4 | Changing the vault address or the name drops the token and every kept credential: the next read inside the five-minute window asks for a new token, reads the credential under the new name, and fetches again | carry the token or the kept dictionary across sessions |
 | T5 | Clearing a value refuses even a credential kept a moment before | look up the kept credential before reading the settings |
-| T6 | A read held in flight while the connection changes keeps nothing under the new one: the next read fetches | one kept dictionary shared by all sessions |
+| T6 | A read held in flight while the connection changes keeps nothing under the new one: the next read fetches. A read that observed the old values and resumes after the save does not put the old session back: the reads after it use one session and ask for one token | one kept dictionary shared by all sessions; assign the session without the compare |
 | T7 | The requests are the Platform's: the four token fields, the client ID exactly as stored, `Accept: application/json`, `/api/v2/secrets/` | restore the `sdk-client-` prefix or the v1 path |
-| T8 | No tracked non-test `.cs` or `.razor` contains `"Delinea:`, `PlatformCutover`, `UsesPlatformVault`, `SecretIdFieldName(`, `(Delinea Platform)`, `sdk-client-`, `api/v1/secrets` or the word `VaultSettings`; `Services/VaultSettings.cs` does not exist | restore any one |
+| T8 | No tracked non-test `.cs` or `.razor` reads a `Delinea` configuration key in any form: no `"Delinea:`, no `GetSection("Delinea`, `GetRequiredSection("Delinea`, `GetValue<...>("Delinea` or `Bind("Delinea`, and no indexer `["Delinea"]` (the bare string `"Delinea"` as a trace or log category is not a configuration read and is allowed). Nor does any contain `PlatformCutover`, `UsesPlatformVault`, `(Delinea Platform)`, `sdk-client-`, `api/v1/secrets` or the word `VaultSettings`; `Services/VaultSettings.cs` does not exist | restore any one; read the section with `GetSection("Delinea")` |
 | T9 | Every catalog module: no field keyed `DelineaSecretId` / `GraphDelineaSecretId`, none labelled "(Delinea Platform)", and one field keyed with the Platform key, carrying the declared label, for each secret ID the descriptor declares | add the field as well as re-keying it; or stop re-keying |
 | T10 | The resolver reads the Platform key only: old key set and Platform key empty gives no ID | fall back to the plain key |
 | T11 | Saving a module's one box and the two Admin Settings IDs leaves the old-key rows' values and `updated_at` as they were (the read at `SettingsConnectionAndSecretSaveTests.cs:276` is the model) | write the plain key |
 | T12 | No non-test source calls `RemapKey(` or `MigrateGraphSecretKeys`; `ModuleConfigRepository.cs` has exactly one `DELETE FROM module_config` | restore the remap |
 | T13 | `VaultConnectionSettings.Read()` theory: valid; each missing; `http`; relative; user name or password in either address; query or fragment on the vault address; surrounding spaces trimmed; unreadable store - the exact sentences | drop one rule |
 | T14 | `Save` refuses a key changed since `loaded`, naming it, writes nothing; reports one already holding the wanted value as already applied | write with `UpdateModuleValues` |
-| T15 | The Admin Settings page loads and the Vault tab saves with nothing configured and an HTTP stand-in that throws: values stored, status says saved, one audit row `section=VaultConnection`, `result=Success`, the three values in `added`; zero requests, zero credential reads | have the page's load or save read a secret; make the client's constructor throw when unset |
+| T15 | Through `SettingsPageHarness`, which builds the client with the internal constructor, the real `VaultConnectionSettings` over the harness's database and a credential reader that throws (the public constructor is T1 and T21). The Admin Settings page loads and the Vault tab saves with nothing configured and an HTTP stand-in that throws: values stored, status says saved, one audit row `section=VaultConnection`, `result=Success`, the three values in `added`; zero requests, zero credential reads | have the page's load or save read a secret; make the client's constructor throw when unset |
 | T16 | Saving `http://...` or an address with a user name writes nothing, names the field, records a refused row | skip the validation |
 | T17 | A value changed after the page loaded refuses the save ("changed after this page loaded it"), recorded `ConcurrentChange`; the other writer's value stands | compare nothing |
 | T18 | Permission withdrawn between the first ask and the write: nothing written (the shape of `AdminSettingsRecheckBeforeWriteTests`) | write without `SendOnPoolAsync`'s ask |
-| T19 | Help: the Vault note and the Module Config notice are at most three sentences and under 350 characters; no file under `Components/`, `Modules/`, `Services/` contains "Secret Server" | restore one "Secret Server" |
+| T19 | Help: the Vault note and the Module Config notice are at most three sentences and under 350 characters; `Components/Pages/ModuleConfig.razor`, `Components/Pages/AdminSettings.razor` and `Modules/ModuleCatalog.cs` - the two pages the owner opens and the help they show - do not contain "Secret Server" | restore one "Secret Server" there |
+| T20 | Reflection: no constructor of `DelineaService` or of `VaultConnectionSettings`, public or not, has an `IConfiguration` parameter | add one |
+| T21 | The container: `Program.cs` registers both by type (`AddSingleton<VaultConnectionSettings>()`, `AddSingleton<DelineaService>()`), not through a factory; a provider with the app's registrations for them over an empty database resolves `DelineaService` and `ProtectedPrincipalService` without a throw (the model is `DelineaPlatformTests.cs:625-641`) | register the client through a factory that reads the settings; throw in the constructor when nothing is set |
+| T22 | Mail: a save that writes a value sends one administrator mail naming the account, each changed field and its old and new value; a save that changes nothing, a refused save and one already applied elsewhere send none; a mail that fails leaves the values saved, the audit row written and the status saying the mail was not sent; with no administrator address the status says so | drop the mail; send it before the write's outcome is known; let the mail's exception reach the save's catch |
+| T23 | Status: after a save and before any read the tab says no secret has been read with these values; after a read that found no stored login it says so and names the name; after a read that worked it says that; after the values change it is "none yet" again | derive the status from the saved values alone; keep the last read's record across a change of connection |
 
 What tests cannot prove: that the real Platform accepts the login and answers in the shape the parser expects, and that
 the Platform credential is stored under the name entered. The owner's dev check is the proof (section 16).
@@ -464,7 +538,11 @@ The step (part of this plan; run after the application change is built and revie
 
 This closure rests on acceptance criteria 4 and 5 (settings before the credential store; no default name; a refusal is a
 null, not an exception): the store has no tripwire behind it, and Named Locations and Service Health ask for a Graph
-client while loading.
+client while loading. T1, T20 and T21 are what hold those two criteria on the application's side before the check runs.
+
+The Vault save's mail and status add nothing to the check's lists: it pins the mail client inside `EmailService`
+(`CallSiteTable.cs:191-192`), not that service's callers; `EmailService` and `DelineaService` are already registered; and
+the sweep opens Admin Settings without typing in a box, so no save and no mail happens in a run.
 
 ## 10. Versions
 
@@ -486,43 +564,73 @@ client while loading.
    step and no start-up key repair (T10, T11, T12; `ConfigStoreMigratorTests` unchanged and green).
 4. No `Delinea:*` key is read from configuration. The connection is read from the database at each secret read, before
    the kept-credential lookup and before the credential store; there is no default for any value (T2, T5, T8).
-5. The vault client's constructor reads nothing and cannot throw for a missing or invalid setting (T1, T15).
+5. Every constructor of the vault client reads nothing and cannot throw for a missing or invalid setting; neither it nor
+   the connection-settings type takes `IConfiguration`; both are registered by type (T1, T15, T20, T21).
 6. A saved value is used at the next read with no restart; a changed value drops the token and every kept credential;
-   a read in flight keeps nothing under the new connection (T3, T4, T6).
+   a read in flight keeps nothing under the new connection, and cannot put an old session back (T3, T4, T6).
 7. Missing, unreadable or invalid values: every secret read returns no secret and logs the sentence naming the Admin
    Settings field; nothing falls back (T2, T13).
 8. Admin Settings opens, and its Vault tab saves, with no vault configured and the vault unreachable (T15).
-9. The Vault save validates, is refused when a value changed underneath it, asks the permission again before the
-   write, and records every outcome under section `VaultConnection`; no existing audit event changes (T14, T16, T17, T18).
-10. Help, messages, README and the three docs say what the build does; no "Secret Server" in `Components/`, `Modules/`,
-    `Services/`; notes within the limit (T19; section 6 checked line by line by the reviewer).
+9. The Vault save validates (both addresses: https, no user name, password, query or fragment), is refused when a value
+   changed underneath it, asks the permission again before the write, and records every outcome under the new section
+   `VaultConnection`. No existing action, category or section name changes; a secret-ID save's row names the key that
+   was written, as the table of 3.3 states (T14, T16, T17, T18; `AdminSettingsSecretAuditKeyTests` on the Platform keys).
+10. Every text an operator is shown that would be false on this build is corrected: the boxes, the Module Config notice
+    and help, Admin Settings, the messages that name a field or the old vault, README's Delinea section, the two
+    developer-doc paragraphs; notes within the limit (T19; section 6 checked line by line by the reviewer).
 11. No script and no Pester test is changed; `appsettings.json.sample` changes only as in 6.5.
 12. Base version `2.37.95`; no module version moved.
 13. Gates: `dotnet build ExchangeAdminWeb.slnx -c Release`, `dotnet test ExchangeAdminWeb.slnx`,
     `dotnet format ExchangeAdminWeb.slnx --verify-no-changes --no-restore`, `git diff --check HEAD`,
     `Invoke-Pester tests/ps` (unchanged tests, run to show the sample edit holds) all pass.
 14. On `plc-platform-only` the page-load check's unit tests and the check pass with the updates of section 9.
+15. Every Vault save that writes a value mails the administrators who changed which value from what to what; a save
+    that writes nothing mails nothing; a mail that fails never changes the save, and the status says it was not sent (T22).
+16. The Vault tab's status never says the connection works before a read has worked; it reports the last read made
+    with the stored values, and names a stored login that was not found (T23).
 
-## 12. Build order
+## 12. Build order and estimate
 
-One agent, one session, commits in this order (one concern each):
+Commits in this order, one concern each. Hours are estimates from reading, not measurements.
 
-1. `VaultConnectionSettings` with T13, T14.
-2. `DelineaService`: the session, the at-use read, Platform only; `VaultSettings` and the `Program.cs` block deleted;
-   registration; `TestVault`; the 76 constructor call sites; T1-T7. The suite compiles again here.
-3. One box: the catalog's re-keying, `ModuleConfigService`, `ProtectedPrincipalService` (keys, fallback removed), the
-   remap removed; stored-key renames in tests; T9-T12.
-4. `SecretIdFieldName` removed and the messages of 6.3; their pins.
-5. Admin Settings: the Vault tab and its save; the note and caption removed; T15-T18.
-6. Help and wording (6.1, 6.2), README (6.4), docs and the sample (6.5); T19, T8.
-7. Version bump; the record (`.agents/state.md`, token log, `docs/DelineaPlatform-Plan.md` status line, this plan's status).
-8. All gates of criterion 13. Then the blind review (cross-family harness, `codereview`), with the narrow second pass
-   the guidance asks for on a range that touches the vault.
-9. Section 9 on `plc-platform-only`.
+1. `Services/VaultConnectionSettings.cs`: the read, the rules, the compare-under-lock save, the six sentences; T13, T14
+   and its half of T20. (0.75 h)
+2. `Services/DelineaService.cs`: the two constructors of 3.4, the session, the compare-and-swap, the at-use read, the
+   last-read record, Platform requests only. Delete `Services/VaultSettings.cs` and `Program.cs:233-248`; register
+   `VaultConnectionSettings` by type. Add `TestVault` to the tests project; change the 76 `new DelineaService(` call
+   sites and the 11 files that expect old-vault addresses; rewrite `DelineaPlatformTests.cs` as `DelineaVaultClientTests.cs`.
+   T1-T7, T20, T21; the sentinel at `GlobalProgressWiringTests.cs:59`. The suite builds and passes again here. (2 to 2.5 h)
+3. One box: the catalog's re-keying rule; `ModuleConfigService` (`SecretIdKey` always the Platform key, `SecretIdFieldName`
+   returning its argument, `UsesPlatformVault` gone); `ProtectedPrincipalService` (the fallback and
+   `FallbackInEffect` removed); the start-up remap, `MigrateGraphSecretKeys` and `RemapKey` removed; the tripwire's
+   allowance removed; stored keys renamed in the tests that seed them; the Platform rows of `SecretIdFieldNameTests.cs`
+   and the `platform` parameter of `SettingsPageHarness` removed; T9-T12. (1.5 to 2 h)
+4. `Components/Pages/AdminSettings.razor`: the Vault tab, its save, audit, mail and status; the Platform note and the
+   fallback caption removed; T15-T18, T22, T23. (1.5 to 2 h)
+5. Wording an operator sees: the Module Config notice; the help lines and the DHCP description in the catalog (6.1); the
+   Admin Settings texts (6.2); the messages of 6.3 that name the old vault, with their pins; T19, T8. (0.75 h)
+6. README (6.4); the two developer-doc paragraphs and the sample's note (6.5). (0.5 h)
+7. Version `2.37.95`; the record (`.agents/state.md`, the token log, `docs/DelineaPlatform-Plan.md`'s status line, this
+   plan's status). (0.25 h)
+8. Every gate of criterion 13; each new test proved by its mutation; then the blind review (the cross-family harness,
+   `codereview`), with the narrow second pass the guidance asks for on a range that touches the vault. (1 h before the review)
+9. Section 9 on `plc-platform-only`. (1 h)
 
-If the session runs long, steps 1-5 and 7 must land together; step 6's "Secret Server" sweep of log lines and comments
-(not the page help, README or the notice) is the only part that may move to "Later", and T19 then pins the pages and the
-catalog only. Nothing else is separable.
+**Estimate: 8 to 10 hours for steps 1-8 and one more for step 9 - 9 to 11 hours of agent work, not one four-hour
+session.** The brief's "one agent in about four hours" does not hold; the test suite's 76 construction sites and 58
+seeded-key files are most of the difference. Two agents shorten the wall clock to about six or seven hours: one takes
+steps 1-4, 7 and 8; a second takes steps 5 and 6 on a branch cut once step 3 has landed, and step 9 once step 4 has.
+
+What else could be cut without losing correctness, if the day runs out (each named with what it costs):
+
+- the last-read status (`LastRead`, T23, about half an hour): the tab would say only "Saved. No secret has been read with
+  these values yet.", and why a read failed would stay in the log - the Exec summary's "the Vault tab says so" would then be untrue and must be reworded;
+- the catalog's help lines and the DHCP description (a quarter of an hour): Module Config would still say "Secret Server ID" tomorrow;
+- the two developer-doc paragraphs (ten minutes): the module contract would describe a second field that no longer exists;
+- the compare-and-swap (a quarter of an hour): a save made while reads are in flight could cost a few extra token requests; no secret goes astray.
+
+Not separable: 3.1 to 3.5 otherwise, the removal of the fallback and of the remap, T1-T18 and T20-T22, the audit and
+the mail, the Module Config notice, the Admin Settings texts, README's section.
 
 ## 13. Where the code disagrees with the brief
 
@@ -544,8 +652,11 @@ catalog only. Nothing else is separable.
    The design removes that; no other step of the path needs a secret.
 5. **A new write control needs a `ClickGateRegistry` entry.** No new write control is added, and the page is on the
    registry's not-started list (3.3).
-6. **`appsettings.json.sample`** is edited (one note, two words) although the scripts are not: its note is false on this
+6. **`appsettings.json.sample`** is edited (one note) although the scripts are not: its note is false on this
    build and the one Pester test on it still holds (6.5).
+7. **"One slice, buildable by one agent in about four hours."** It is 9 to 11 hours of agent work (section 12).
+8. **Moving the vault connection onto a page moves who can redirect the vault login** from whoever can edit the
+   server's file to whoever holds `AdminSettings` (3.3). The brief did not name that; the review did (H1).
 
 ## 14. Assumptions, and what was not verified
 
@@ -557,6 +668,14 @@ catalog only. Nothing else is separable.
   under which name (`README.md:3537`; `docs/DelineaPlatform-Plan.md:102` gives the vault team's name `Delinea_Platform_Client`).
   If they are not, reads refuse with "Delinea credentials not found in Credential Manager (target: ...)" in the log, and
   storing them is a one-time action on the server that this change cannot make.
+- The Exec summary's "recorded 2026-11-12, unverified on the host" (the Platform login is already stored on the server
+  for the pool account) is the supervisor's record. It was not found in the files this plan was allowed to read
+  (`docs/DelineaPlatform-Plan.md:102` and `README.md:3514` give only the name `Delinea_Platform_Client`); the builder or
+  the supervisor cites the record when the plan is approved.
+- NOT VERIFIED: that dev has an administrators' address (`Email:AdminNotificationEmail`) and working mail settings. If
+  not, a Vault save is still audited, and its status says no mail was sent.
+- NOT VERIFIED: how the administrator mail shows an empty ticket number (the Vault save has none); the builder reads
+  `EmailService.ModuleNotificationMail` before step 4.
 - NOT VERIFIED: the Platform login and the v2 answer against the real Platform (slice 2 was never run on dev).
 - NOT VERIFIED line by line: the page-text tests `ModuleCatalogTests.cs:760-866`, `SettingsModuleMoveTests.cs:848-1260`,
   `SettingsSaveAuditTests.cs:714, 892`; the one subscriber of `ModuleConfigService.ConfigSaved` (`PermissionValidator.cs:104`)
@@ -571,17 +690,60 @@ catalog only. Nothing else is separable.
 - **A "test the connection" button** on the Vault tab (a new write-free control, a new pinned call site in the check).
 - **Old keys and prod's `Delinea` block removed**, after prod runs this build and the owner says so.
 - **`docs/GraphSecretKeyMigration-Plan.md`** moved to history once the remap is gone.
+- **Whether the vault connection and the secret IDs are kept per instance** once prod runs this build (section 5): the
+  owner's decision, to be taken before prod is promoted.
+- **The Constitution's line** `docs/ProjectConstitution.md:43-46` ("Delinea Secret Server is the only backend implemented
+  today") and `:54` ("PAM/Secret Server"): out of date once this build ships; recorded drift, to be put to the owner.
+- **"Secret Server" in text no operator is shown**, left as it is by this slice:
+  - log lines: `DelineaService.cs:383`, `:510`, `:545`, `:554`, `:555`; `GraphOnPremisesSidSource.cs:433`;
+    `CloudPasswordResetService.cs:332`;
+  - comments in `CloudPasswordResetService.cs`, `CloudSignInService.cs`, `DefenderEndpointDeviceService.cs`,
+    `GraphClientFactory.cs`, `GraphOnPremisesSidSource.cs`, `IntuneDeviceService.cs`, `RiskyUsersService.cs`, `ServiceHealthService.cs`;
+  - `appsettings.json.sample:24`, `:69` ("(Delinea Secret Server today)");
+  - `docs/AdminModuleSpec.md:33-34`, `:198`, `:206`, `:210`, `:220`; `docs/AdminModuleDeveloperGuide.md:32`, `:330`, `:631`, `:665`.
+- **A short time limit on vault requests.** The client is `httpClientFactory.CreateClient()` (`DelineaService.cs:80`) with
+  the framework's default of 100 seconds per request. An address that accepts the connection and never answers holds a
+  read for up to 100 seconds, and reads queue behind the one token request (`:493`), each waiting its turn. Today's
+  behaviour is the same for a wrong address in the file; a box on a page only makes a mistyped address easier. A named
+  client with a limit of a few seconds is a small, separate change.
 
 ## 16. Risks, rollback, the owner's check
 
 - The Platform answers differently from the parser, or the credential is not stored: dev's modules refuse; nothing
   falls back; prod is unaffected. Repair is a code change and a deploy.
-- The test migration overruns: the order of section 12 keeps the application change whole; only the log-line sweep may slip.
-- A wrong value typed on the Vault tab: reads refuse or fail at the vault; correcting the box takes effect at the next read.
+- The build overruns the day: section 12 names the four things that can be cut and what each costs; nothing else is separable.
+- A wrong value typed on the Vault tab: reads refuse or fail at the vault; correcting the box takes effect at the next
+  read. An address that never answers can hold each read for up to 100 seconds, as a wrong address in the file does
+  today ("Later").
+- An Admin Settings holder, or a hijacked administrator session, points the token address at a server of their own: the
+  next read posts the Platform client ID and secret there. This slice does not prevent it; it records and mails it
+  (3.3). Whether that is acceptable is the owner's decision, named in the Exec summary.
 - Rollback: redeploy the previous dev build. It reads its own file and the old keys, which this build never touched;
   the `VaultConnection` rows stay in the database unread.
 
-The owner's check after his deploy of dev: Admin Settings opens; Vault tab - enter the three values, Save, status reads
-"In use."; Protected principals - the two Directory Read boxes hold IDs (enter them if empty); Module Config - one box per
-secret, the Platform ID in it; one module that reads a secret (for example Group Management's member list) works; the
-event log shows the `VaultConnection` save.
+The owner's check after his deploy of dev: Admin Settings opens; Vault tab - enter the three values, Save; the status
+says saved, that the administrators were mailed, and that no secret has been read with these values yet; the mail
+arrives; Protected principals - the two Directory Read boxes hold IDs (enter them if empty: until they do, every
+protection-checked write on dev is refused); Module Config - one box per secret with the Platform ID in it, and no
+module marked as missing a required field; one module that reads a secret (for example Group Management's member list)
+works; back on the Vault tab the status says the last read worked; the event log shows the `VaultConnection` save. If
+the status says no stored login was found under the name, the login is not stored for dev's account under that name:
+that is a one-time action on the server, outside this change.
+
+## 17. Review log
+
+Blind review of `36a05455` on 2026-12-08, same-family fallback (2 HIGH, 4 MEDIUM, 5 LOW; no CRITICAL; prod found safe
+through the shared database). Triage by the supervisor; repairs in this revision:
+
+- H1 admitted: 3.3 names the changed trust boundary; every Vault save that writes is audited and mailed; both addresses
+  refuse user name, password, query and fragment; the Exec summary says it. No lock is designed.
+- H2 admitted: the Exec summary states the stored login as recorded and unverified, and what is seen without it; the
+  status line claims only what a read has shown (3.3, 3.4, T23).
+- M1 admitted: Exec summary and the owner's check say what an empty box and empty Directory Read boxes do.
+- M2 admitted: T1 on every constructor, T20, T21, T8 widened.
+- M3 admitted in part: the whole-tree "Secret Server" ban and the sweep of logs and comments are dropped and listed in
+  "Later"; operator-visible text is kept; the Constitution is not edited; `SecretIdFieldName` stays as a one-line
+  function; the estimate is restated (section 12).
+- M4 admitted: Exec summary and section 5.
+- L1: the table of 3.3 (kept as "the key that was written", justified). L2: taken (3.4, T6). L3: Exec summary's last
+  line. L4: "Later", with the numbers; today's behaviour is the same. L5: section 4, item 4.
