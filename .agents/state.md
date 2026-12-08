@@ -1359,6 +1359,23 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   "values nowhere else" test (`brief-plat-c.md`); (D) in `plc-po` - the plan's step 9 (`brief-plat-d.md`). AFTER
   THEM: merge C's tip into `plc-platform-only`; one blind review of `ff5d661e..` the tip (a Fable agent, with
   the narrow second pass); triage; repairs; the gate on `plc-platform-only` with the check; the merge to master.
+  BY ABOUT 17:00 BOTH HANDED BACK. (D) on `plc-platform-only`: `cf1ea5af`, `0eae65f3`, `b47e71bd`, `119b6f12` -
+  the check's start refuses a content root that holds `vault-connection.json`; the three `Delinea:*` arguments
+  and the credential-name proof are gone; the locker rows rest on that refusal; the pinned locker call is 1; a
+  file read is not a counted call site (`Outbound.cs`), so no row; its own run: 123 unit tests, the live check
+  81 of 81 in 4 min 4 s (159K tokens; UNREVIEWED). (C) on `feat/platform-only`: `3bae75ca` (`Peek()`; a
+  memory-only `LastRead()`), `edc95cc4` (the status at the top of Admin Settings; `Services/VaultStatus.cs`),
+  `ce515012`, `2bbf8843` (the wording; the `PlatformCutover` tags gone), `c8b7fc44` (README, the spec header),
+  `0ade2097` (2.37.95), `0da55398` (the values test tightened); its own run: build 17 warnings, the whole suite
+  14114 passed, format and diff-check clean (231K tokens). Both agents note, not acted on: the refusal
+  sentences built in step 1 differ in wording from the plan's 3.5; the publish copy setting is `Always` where
+  the plan says `PreserveNewest`; the client keeps a session object the plan says it has not - the code is what
+  README describes, and the plan's text is corrected at the merge. `0da55398` IS MERGED INTO `plc-platform-only`
+  (`627c5ecf`, clean) and THE SEQUENTIAL GATE WITH THE CHECK IS RUNNING THERE (`gate-plcpo-1.log`). THE BLIND
+  REVIEW IS RUNNING IN THREE FABLE AGENTS, `same-family`, read by git only: the core `ff5d661e..f91287a1` (the
+  defect hunt and the narrow pass for misreported success and half-written state) and the later part
+  `f91287a1..0da55398` (one pass). Prompts: the scratchpad's `codex\plat-core-prompt.txt`,
+  `plat-core-writes-prompt.txt`, `plat-tail-prompt.txt`.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
