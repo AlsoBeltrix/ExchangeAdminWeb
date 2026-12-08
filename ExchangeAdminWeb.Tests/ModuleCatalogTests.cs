@@ -42,6 +42,25 @@ public class ModuleCatalogTests
         Assert.True(seen >= 20, $"only {seen} secret-ID fields were declared");
     }
 
+    // A secret-ID box shows its field's help as its placeholder and under it: the help reads as words, with no word run
+    // into the next ("Delinea secret IDfor", "Delinea secretcontaining", "Delinea secret(Tenant").
+    [Fact]
+    public void EverySecretIdFieldsHelp_ReadsAsWords_WithNoWordRunIntoTheNext()
+    {
+        var glued = new Regex(@"\bsecret(?=[A-Za-z(])|\bID(?=[a-rt-z(A-Z])");
+        var fields = _catalog.GetAll()
+            .SelectMany(m => m.ConfigFields.Select(f => (Module: m.Id, Field: f)))
+            .Where(x => x.Field.Key.EndsWith("SecretId", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        Assert.True(fields.Count >= 20, $"only {fields.Count} secret-ID fields were found");
+        Assert.All(fields, x =>
+        {
+            Assert.StartsWith("Delinea secret", x.Field.Description, StringComparison.Ordinal);
+            Assert.False(glued.IsMatch(x.Field.Description), $"{x.Module}.{x.Field.Key}: \"{x.Field.Description}\" runs a word into the next");
+        });
+    }
+
     [Fact]
     public void Catalog_HasRiskyUsersModule()
     {
