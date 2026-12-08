@@ -842,7 +842,7 @@ to the grant on either side: on-premises `Add-MailboxPermission` takes the same 
 ### Admin Settings Page (`/admin-settings`)
 
 Module enablement, the extended log level, the protected principals with their two directory-read Secret IDs, and their
-Verify, gated by `Security:AdminGroups`.
+Verify, and a read-only vault status (see Delinea Platform), gated by `Security:AdminGroups`.
 
 **Every write on the administration pages asks the operator's permission again immediately before it is written.**
 This covers Admin Settings, each module's config page (below) and Exchange Online Config (`/exchange-online-config`).
@@ -2663,7 +2663,7 @@ preserves existing `appsettings.json` and `config/` fragments on update:
 ```
 
 Neither the installer nor `deploy.ps1` sets the vault connection: their `-Delinea*` parameters and the `Delinea` block
-they write are not read by this build. After an install, enter it on Admin Settings, Vault (see Delinea Platform).
+they write are not read by this build. The connection is the `vault-connection.json` shipped with the build (see Delinea Platform).
 
 `-NarrowPublishAcl` (opt-in; validate on dev first) replaces the publish folder's ACL: inheritance
 removed, and exactly Administrators and SYSTEM Full control plus the app pool identity Read and
@@ -2898,7 +2898,7 @@ Set-WebConfigurationProperty -Filter '/system.webServer/security/authentication/
 - **Leaving a page while work runs:** the app asks first, and the prompt says what leaving does to each operation still running. Work that takes the cancel - today Recipient Lookup's lookup, a single Mailbox or Calendar Permissions change, an on-premises Mailbox or Calendar Permissions change, a Conference Rooms single-room setup, a Message Analysis search, delivery detail or detail download, and a Blocked Senders unblock - is cancelled on OK, and the prompt says what that does: work still waiting its turn is cancelled; a command already sent to Exchange or the directory finishes and is recorded, and anything already changed stays changed; a bulk job is not affected, because it never depended on the page. For any other work it says "Leaving will not stop the operation in progress: it carries on, any change it makes is recorded as usual, and a lookup's result is simply not shown."
 - **Audit + Operation Trace:** Append-only JSONL files rotated daily/weekly/monthly; every audit transaction includes a correlated `operationId` plus structured `operation.*` records for SIEM ingestion.
 - **Extended Logging:** Separate JSONL diagnostic log with runtime-configurable level (Admin Settings). Viewable from Event Log page.
-- **Credential Management:** Delinea Platform login with a client ID and secret kept in Windows Credential Manager; the vault connection is set on Admin Settings, Vault. Per-module secrets isolated in Delinea.
+- **Credential Management:** Delinea Platform login with a client ID and secret kept in Windows Credential Manager; the vault connection is the `vault-connection.json` shipped with the build. Per-module secrets isolated in Delinea.
 - **Thread Safety:** PermissionValidator uses immutable collections with atomic swap; SectionAccessService uses in-memory cache invalidated on save.
 
 ## Configuration Details
@@ -3489,32 +3489,29 @@ Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`,
 
 The app logs in to the Delinea Platform, and to nothing else, with one shared client login; each module then reads its own privileged secret by the secret ID set in its Module Config. Do not put on-prem Exchange, AD, DHCP, or Graph application credentials in global appsettings.
 
-**The vault connection** is three values entered on Admin Settings, **Vault** tab. Nothing in `appsettings.json` is read for it: this build ignores the file's `Delinea` block.
+**The vault connection** ships with the application: it is the file `vault-connection.json` in the application's folder, tracked in the repository and published with every build. Nothing in `appsettings.json` is read for it: this build ignores that file's `Delinea` block. The file holds three values:
 
-| Field | What it is | A value must be |
-|-------|------------|-----------------|
-| Token address | The full https address the Platform issues a token at (client credentials, scope `xpmheadless`). | An absolute `https` address with no user name, password, query or fragment in it. |
-| Vault address | The https address secrets are read from (`<vault address>/api/v2/secrets/<id>`). | The same as the token address. |
-| Stored credential name | The Windows Credential Manager entry, in the app pool identity's account, that holds the Platform client ID (user name, sent exactly as stored) and client secret (password). | Not empty. |
+```json
+{
+  "TokenUrl": "https://platform.example.test/identity/api/oauth2/token/xpmplatform",
+  "VaultUrl": "https://vault.example.test",
+  "CredentialTarget": "Example_Platform_Client"
+}
+```
 
-- Values are trimmed, and none has a default. Leaving a box empty and saving clears that value.
-- A saved value is used from the next secret read: there is no restart, and a change of any value drops the token and every credential kept from the old values. A change saved by another administrator takes effect the same way.
-- The save is refused, and writes nothing, when a value fails its rule (the field is named), when a value was changed by someone else after the page loaded it, or when the administrator's permission no longer holds at the moment of the write.
-- Anyone who can open Admin Settings can change the three values, and with them where the app sends its vault login. Every change is recorded in the audit log under section `VaultConnection`, with each value written (`TokenUrl=`, `VaultUrl=`, `CredentialTarget=`); a refused or failed save is recorded too.
-- A save that wrote at least one value mails the administrators (`Email:AdminNotificationEmail`), naming who changed which value from what to what. The save's status says "Vault connection saved. The administrators were mailed.", or that the mail could not be sent (the application log has the reason), or that no administrator address is configured so no mail was sent. A mail that fails never undoes the save. A save that writes nothing mails nothing.
+| Value | What it is | It must be |
+|-------|------------|------------|
+| `TokenUrl` | The full https address the Platform issues a token at (client credentials, scope `xpmheadless`). | An absolute `https` address with no user name, password, query or fragment in it. |
+| `VaultUrl` | The https address secrets are read from (`<VaultUrl>/api/v2/secrets/<id>`). | The same as `TokenUrl`. |
+| `CredentialTarget` | The name of the Windows Credential Manager entry, in the app pool identity's account, that holds the Platform client ID (user name, sent exactly as stored) and client secret (password). | Not empty. |
 
-**The stored credential.** On the server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name you type as Stored credential name. The app cannot create this entry; it only reads it, at the first secret read after the values are saved.
+None of the three has a default. The file is read once, at the first secret read after the application starts. To change a value, change `vault-connection.json` in the repository and deploy: the deploy copies the file and restarts the application. Nobody can change the connection from a page.
 
-**The Vault tab's status line** is read when the page loads, when the tab is chosen and after a save. It reports what has happened, never that the connection works before a read has worked:
+**The stored credential.** On the server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name the file gives as `CredentialTarget`. The app cannot create this entry; it only reads it, at the first secret read that needs it.
 
-- a value missing, invalid or unreadable: the sentence that refuses every read (below);
-- "No secret has been read with these values yet. Open a module that uses a secret to test them.";
-- "The last secret read with these values worked (<time>).";
-- "The last secret read with these values failed (<time>): " and the reason - no stored login was found under the name typed for this instance's account; the Platform did not accept the stored login, or its answer was not a token; or the vault did not return the secret (the application log has the reason).
+**When the file is missing or a value is wrong** - the file absent, unreadable or not JSON, or a value missing or failing its rule - every secret read refuses and nothing falls back: not to `appsettings.json`, not to an old secret ID, not to a default credential name. The application log names the file and what is wrong with it. The application still starts and every page still opens; a module's own page gives its usual refusal (for example, that Delinea returned no credential for it), and the application log has the reason.
 
-It reports the reads this instance has made with the values now stored; after the values change it says again that no secret has been read with them.
-
-**Until the three values are entered**, every secret read refuses and nothing falls back - not to `appsettings.json`, not to an old secret ID, not to a default credential name. The application log, the extended log, the operation trace and the Vault tab's status line carry a sentence that names the field, for example "Admin Settings, Vault: Token address is not set. No secret is read until it is."; an unreadable configuration database gives "The vault connection could not be read from the configuration database, so no secret is read. Check the database, then Admin Settings, Vault." A module's own page gives its usual refusal (for example, that Delinea returned no credential for it), and the application log has the reason. Admin Settings still opens and its Vault tab still saves: sign-in, the access check and the page need no secret. On that page only the Protected principals tab's Add and Verify, which read the directory with a secret, refuse.
+**The vault status on Admin Settings** is read-only. It shows the vault address and the stored login's name from the file, or what is wrong with the file, and the last secret read this instance has made since it started: none yet, worked (with its time), or failed (with its time and the reason - no stored login was found under that name for this instance's account; the Platform did not accept the stored login, or its answer was not a token; or the vault did not return the secret, with the reason in the application log). It never says the connection works before a read has worked.
 
 **One box per secret.** Each secret ID has one box on Module Config, under its own label ("On-Prem Exchange Delinea Secret ID", "Graph App Delinea Secret ID", ...), and holds the secret's Delinea Platform ID. A module whose box is empty is "not configured", and its message names the setting to fill (for example "Set DelineaSecretId in Module Config."). The two shared Directory Read boxes are on Admin Settings, Protected principals: the Directory Read Credential and the Graph Directory Read Credential. Until they hold IDs, every write that runs the protection check is refused. There is no fallback for either: `Security:ProtectedPrincipalDirectoryReadSecretId` in `appsettings.json` is not read.
 
@@ -3529,15 +3526,15 @@ The IDs are stored in the shared config database under keys with `Platform` in f
 
 A search of the audit log on the plain section names (`ProtectedPrincipals:DirectoryReadSecretId`, `ProtectedPrincipals:GraphDirectoryReadSecretId`) finds only the saves of an instance on an older build.
 
-**An instance on an older build** sharing the same config database is not affected: it keeps reading the vault settings in its own `appsettings.json` and its own plain keys, which this build never reads, writes, renames or deletes, and it never reads the `VaultConnection` values. An instance moved to this build reads the same three values and the same IDs from the shared database, so from then on both instances use one vault connection and one set of IDs, and the Platform login must be stored under the same name for that instance's account too.
+**An instance on an older build** sharing the same config database is not affected: it keeps reading the vault settings in its own `appsettings.json` and its own plain keys, which this build never reads, writes, renames or deletes. An instance moved to this build gets the same `vault-connection.json` with the build and reads the same IDs from the shared database, so from then on both instances use one vault connection and one set of IDs, and the Platform login must be stored under the same name for that instance's account too.
 
 **The secrets.** A secret for on-prem or AD access must contain fields named `Username`, `Password`, and `Domain`. A Graph secret must contain `Tenant ID`, `Application ID`, and `Client Secret`. A field is found by its display name or, where the response carries none, by its slug compared ignoring case, spaces, hyphens and underscores (`tenant-id` is `Tenant ID`). Module secrets must be directly readable by the Platform client login and must not require checkout, approval, or another interactive vault workflow: the web app cannot complete a checkout prompt during background API calls.
 
 To check a login and one secret's field names from the server, run `tools\test-delinea.ps1 -ServerUrl <vault address> -PlatformTokenUrl <token address> -SecretId <id>`. It prints names and slugs only, never a value; `-PlanOnly` prints the two requests and sends nothing.
 
-**A fresh install.** Run the installer or `deploy.ps1` as for any install, then on Admin Settings, Vault, enter the three values, and enter each secret ID in its box on Module Config and the two Directory Read IDs on Protected principals. Neither script writes a vault value or a secret ID to the database.
+**A fresh install** supplies its own `vault-connection.json`: an environment with a different vault puts its own three values in that file before it builds. Then run the installer or `deploy.ps1` as for any install, store the credential as above, and enter each secret ID in its box on Module Config and the two Directory Read IDs on Protected principals. Neither script writes a vault value or a secret ID.
 
-**The set-up scripts' Delinea settings are not read by this build.** `tools\Install-ExchangeAdminWeb.ps1` and `deploy.ps1` still take `-DelineaUrl`, `-DelineaPlatformTokenUrl` and a credential-name parameter (`-DelineaCredentialTarget` on the installer, `-DelineaTargetName` on `deploy.ps1`), and still write a `Delinea` block into a new `appsettings.json`; the app ignores all of them. `deploy.ps1` still refuses a fresh install without an https `-DelineaUrl`: any https address satisfies it. A script's warning that `PlatformTokenUrl` was not applied to an existing `appsettings.json` needs no action: the vault connection is set on Admin Settings, Vault.
+**The set-up scripts' Delinea settings are not read by this build.** `tools\Install-ExchangeAdminWeb.ps1` and `deploy.ps1` still take `-DelineaUrl`, `-DelineaPlatformTokenUrl` and a credential-name parameter (`-DelineaCredentialTarget` on the installer, `-DelineaTargetName` on `deploy.ps1`), and still write a `Delinea` block into a new `appsettings.json`; the app ignores all of them. `deploy.ps1` still refuses a fresh install without an https `-DelineaUrl`: any https address satisfies it. A script's warning that `PlatformTokenUrl` was not applied to an existing `appsettings.json` needs no action: the vault connection is the `vault-connection.json` shipped with the build.
 
 ### Application Settings
 
