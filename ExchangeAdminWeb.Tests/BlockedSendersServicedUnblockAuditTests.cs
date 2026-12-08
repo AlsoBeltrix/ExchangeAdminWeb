@@ -110,7 +110,7 @@ public sealed class BlockedSendersServicedUnblockAuditTests : IDisposable
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
         var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
-        var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance,
+        var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance,
             new ExtendedLogService(config, environment, TestConfigStore.CreateAppSettings(_directory), NullLogger<ExtendedLogService>.Instance),
             new OperationTraceService(config, log));
 

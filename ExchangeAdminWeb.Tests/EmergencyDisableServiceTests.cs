@@ -881,7 +881,7 @@ public class EmergencyDisableServiceTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
 
         var extendedLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
         var moduleCredentials = new ModuleCredentialService(moduleConfig, delinea, Substitute.For<ILogger<ModuleCredentialService>>());
         var protectedPrincipalService = new ProtectedPrincipalService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_tempDir), delinea, Substitute.For<ILogger<ProtectedPrincipalService>>());
 

@@ -646,7 +646,7 @@ public sealed class ConferenceRoomDirectoryAuditTests : IDisposable
     {
         var env = Environment();
         var extLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(HttpClients(), _h.Config, NullLogger<DelineaService>.Instance, extLog, _h.Trace);
+        var delinea = new DelineaService(HttpClients(), TestVault.From(_h.Config), NullLogger<DelineaService>.Instance, extLog, _h.Trace);
         var check = new RoomResolvingCheck(env, _h.Config, _h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_h.Dir), delinea);
         return new ConferenceRoomBinder(RoomBinderFixtures.ExchangeKnowsASyncedRoom(Checked), check, NullLogger<ConferenceRoomBinder>.Instance);
     }

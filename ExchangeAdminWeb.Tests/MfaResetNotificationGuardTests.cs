@@ -72,7 +72,7 @@ public sealed class MfaResetNotificationGuardTests : IDisposable
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
         var trace = new OperationTraceService(config, log);
-        var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog, trace);
         var protection = new CountingProtection(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_temp.Path), delinea);
 
         // The administrator notification, held open until the test lets it go.

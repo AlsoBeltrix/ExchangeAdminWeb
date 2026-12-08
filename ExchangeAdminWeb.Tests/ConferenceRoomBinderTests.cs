@@ -286,7 +286,7 @@ public sealed class ConferenceRoomBinderTests : IDisposable
             var http = Substitute.For<IHttpClientFactory>();
             http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
             var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(dir), NullLogger<ExtendedLogService>.Instance);
-            var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, extLog,
+            var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog,
                 new OperationTraceService(config, new JsonlLogService(config, NullLogger<JsonlLogService>.Instance)));
             return new CountingService(env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(dir), delinea)
             {

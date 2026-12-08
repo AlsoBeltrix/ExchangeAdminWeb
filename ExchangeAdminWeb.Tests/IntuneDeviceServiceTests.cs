@@ -1454,7 +1454,7 @@ public class IntuneDeviceServiceTests
         var operationTrace = new OperationTraceService(config, jsonlLog);
         var extendedLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(contentRoot),
             Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(),
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(),
             extendedLog, operationTrace);
 
         return new IntuneDeviceService(moduleConfig, new GraphClientFactory(moduleConfig, delinea, httpClientFactory));

@@ -179,7 +179,7 @@ public sealed class TicketBoxBindsOnInputTests
         var trace = new OperationTraceService(config, log);
         var extendedLog = new ExtendedLogService(
             config, env, TestConfigStore.CreateAppSettings(root), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, extendedLog, trace);
+        var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance, extendedLog, trace);
         return new NamedLocationsService(NullLogger<NamedLocationsService>.Instance, new GraphClientFactory(moduleConfig, delinea, http));
     }
 

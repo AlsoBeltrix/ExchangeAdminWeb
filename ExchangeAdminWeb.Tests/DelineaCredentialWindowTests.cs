@@ -63,7 +63,7 @@ public sealed class DelineaCredentialWindowTests : IDisposable
     {
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_vault, disposeHandler: false));
-        return new DelineaService(http, _config, _logger, _extendedLog, _trace, _ => ("fixture-client", "fixture-key"))
+        return new DelineaService(http, TestVault.From(_config), _logger, _extendedLog, _trace, _ => ("fixture-client", "fixture-key"))
         {
             Clock = _clock,
             CredentialWindow = window ?? DelineaService.DefaultCredentialWindow,

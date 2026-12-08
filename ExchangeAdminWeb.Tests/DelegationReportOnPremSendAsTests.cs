@@ -681,7 +681,7 @@ public sealed class DelegationReportOnPremSendAsTests : IDisposable
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_vault, disposeHandler: false));
         var extendedLog = new ExtendedLogService(config, environment, new AppSettingRepository(store), NullLogger<ExtendedLogService>.Instance);
         _logs.Add(extendedLog);
-        var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"))
+        var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"))
         {
             CredentialWindow = TimeSpan.Zero,
         };

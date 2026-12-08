@@ -1299,7 +1299,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extLog = new ExtendedLogService(Config, env, TestConfigStore.CreateAppSettings(Dir),
             NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(httpClientFactory, Config, NullLogger<DelineaService>.Instance, extLog, Trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(Config), NullLogger<DelineaService>.Instance, extLog, Trace);
         ModuleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {

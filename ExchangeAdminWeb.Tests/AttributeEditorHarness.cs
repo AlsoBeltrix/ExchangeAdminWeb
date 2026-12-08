@@ -100,7 +100,7 @@ internal sealed class AttributeEditorHarness : IDisposable
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(new NoNetwork()));
         var extendedLog = new ExtendedLogService(
             Config, Env, TestConfigStore.CreateAppSettings(_root), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(http, Config, NullLogger<DelineaService>.Instance, extendedLog, Trace);
+        var delinea = new DelineaService(http, TestVault.From(Config), NullLogger<DelineaService>.Instance, extendedLog, Trace);
         _credentials = new ModuleCredentialService(ModuleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
 
         Protection = new FakeProtection(Env, Config, ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_root), delinea);

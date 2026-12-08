@@ -37,7 +37,7 @@ public sealed class SecretIdFieldNameTests : IDisposable
 
     private ModuleConfigService ModuleConfig(bool platform) =>
         new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance,
-            VaultSettings.FromConfiguration(Settings(platform)));
+            platformVault: platform);
 
     private static IHttpClientFactory NoNetwork()
     {
@@ -51,7 +51,7 @@ public sealed class SecretIdFieldNameTests : IDisposable
         var settings = Settings(platform);
         var extendedLog = new ExtendedLogService(settings, Environment(), TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var trace = new OperationTraceService(settings, new JsonlLogService(settings, NullLogger<JsonlLogService>.Instance));
-        return new DelineaService(NoNetwork(), settings, NullLogger<DelineaService>.Instance, extendedLog, trace, _ => (null, null));
+        return new DelineaService(NoNetwork(), TestVault.From(settings), NullLogger<DelineaService>.Instance, extendedLog, trace, _ => (null, null));
     }
 
     // ---- the name a message gives a field -----------------------------------------------------------------

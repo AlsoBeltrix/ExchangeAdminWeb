@@ -101,7 +101,7 @@ public sealed class ConferenceRoomAmbiguityMessageTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_tempDir), NullLogger<ExtendedLogService>.Instance);
         var jsonl = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
-        var delinea = new DelineaService(httpClientFactory, config, NullLogger<DelineaService>.Instance, extLog,
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), NullLogger<DelineaService>.Instance, extLog,
             new OperationTraceService(config, jsonl));
 
         var resolver = Substitute.For<IIdentityResolver>();

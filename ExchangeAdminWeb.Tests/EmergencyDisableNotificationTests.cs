@@ -300,7 +300,7 @@ public class EmergencyDisableNotificationTests : IDisposable
             config, env, TestConfigStore.CreateAppSettings(_tempDir),
             Substitute.For<ILogger<ExtendedLogService>>());
         var delinea = new DelineaService(
-            httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
+            httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
         var moduleCredentials = new ModuleCredentialService(
             moduleConfig, delinea, Substitute.For<ILogger<ModuleCredentialService>>());
         var protectedPrincipalService = new ProtectedPrincipalService(

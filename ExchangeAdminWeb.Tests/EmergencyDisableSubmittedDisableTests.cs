@@ -59,7 +59,7 @@ public sealed class EmergencyDisableSubmittedDisableTests : IDisposable
             TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
-        var delinea = new DelineaService(http, config, NullLogger<DelineaService>.Instance,
+        var delinea = new DelineaService(http, TestVault.From(config), NullLogger<DelineaService>.Instance,
             new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance),
             trace);
 

@@ -39,7 +39,7 @@ public sealed class GroupWriteTargetOuTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
         var extLog = new ExtendedLogService(configuration, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var trace = new OperationTraceService(configuration, new JsonlLogService(configuration, NullLogger<JsonlLogService>.Instance));
-        var delinea = new DelineaService(httpClientFactory, configuration, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(configuration), NullLogger<DelineaService>.Instance, extLog, trace);
         var service = new ProtectedPrincipalService(
             env, configuration, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_temp.Path), delinea,
             NullLogger<ProtectedPrincipalService>.Instance)

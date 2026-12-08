@@ -68,7 +68,7 @@ public class MfaResetServiceConfigTests
         var jsonlLog = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var operationTrace = new OperationTraceService(config, jsonlLog);
         var extendedLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(contentRoot), Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(httpClientFactory, config, Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extendedLog, operationTrace);
 
         return new MfaResetService(Substitute.For<ILogger<MfaResetService>>(), new GraphClientFactory(moduleConfig, delinea, httpClientFactory));
     }

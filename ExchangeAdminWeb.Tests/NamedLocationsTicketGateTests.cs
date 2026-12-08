@@ -69,7 +69,7 @@ public sealed class NamedLocationsTicketGateTests : IDisposable
         var trace = new OperationTraceService(_config, log);
         var extendedLog = new ExtendedLogService(
             _config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(http, _config, NullLogger<DelineaService>.Instance, extendedLog, trace);
+        var delinea = new DelineaService(http, TestVault.From(_config), NullLogger<DelineaService>.Instance, extendedLog, trace);
 
         _audit = new AuditService(log, trace);
         _email = Substitute.For<EmailService>(_config, NullLogger<EmailService>.Instance);

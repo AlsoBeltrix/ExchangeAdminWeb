@@ -75,7 +75,7 @@ public sealed class SelfServiceGroupMemberLoadTests : IDisposable
         var extendedLog = new ExtendedLogService(
             config, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var delinea = new DelineaService(
-            http, config, NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"));
+            http, TestVault.From(config), NullLogger<DelineaService>.Instance, extendedLog, trace, _ => ("fixture-client", "fixture-key"));
         var protectedPrincipals = new ProtectedPrincipalService(
             env, config, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_temp.Path), delinea,
             NullLogger<ProtectedPrincipalService>.Instance);

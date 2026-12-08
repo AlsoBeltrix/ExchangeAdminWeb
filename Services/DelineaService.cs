@@ -1,47 +1,115 @@
 using System.Collections.Concurrent;
 using System.Management.Automation;
 using System.Security;
-using System.Text;
 using System.Text.Json;
 using Serilog.Events;
 
 namespace ExchangeAdminWeb.Services;
 
+/// <summary>Why the last secret read that asked the vault failed, or that it worked.</summary>
+public enum VaultReadOutcome
+{
+    Worked,
+
+    /// <summary>No stored login was found under the credential name for this instance's account.</summary>
+    NoStoredLogin,
+
+    /// <summary>The Platform did not accept the stored login, or its answer was not a token.</summary>
+    LoginNotAccepted,
+
+    /// <summary>The vault did not return the secret.</summary>
+    SecretNotReturned,
+}
+
+/// <summary>
+/// The last secret read made with one vault connection that asked the vault: when, how it ended, and the credential
+/// name it used. It never holds a secret or a token.
+/// </summary>
+public sealed record VaultLastRead(DateTimeOffset At, VaultReadOutcome Outcome, string CredentialTarget);
+
+/// <summary>
+/// The Delinea Platform client. The connection - token address, vault address, stored credential name - is asked for at
+/// the start of every secret read, before anything kept is used and before the Windows credential store is read; a
+/// connection that is missing, invalid or unreadable is a refused read (null), never an exception. The constructors read
+/// nothing.
+/// </summary>
 public class DelineaService
 {
     private readonly HttpClient _httpClient;
     private readonly ILogger<DelineaService> _logger;
     private readonly ExtendedLogService _extLog;
     private readonly OperationTraceService _operationTrace;
-    private readonly string _secretServerUrl;
-    private string _apiUsername = string.Empty;
-    private string _apiKey = string.Empty;
-    private string? _accessToken;
-    private DateTime _tokenExpiry = DateTime.MinValue;
-    private readonly SemaphoreSlim _tokenLock = new(1, 1);
-    private readonly Func<string, (string? username, string? password)> _readBootstrapCredentials;
+    private readonly Func<VaultConnectionRead> _readConnection;
+    private readonly Func<string, (string? username, string? password)> _readStoredLogin;
+
+    // Everything that belongs to the connection: the stored login, the token and the kept credentials. Opened at the first
+    // read the connection allows, and tied to that connection.
+    private Session? _session;
 
     /// <summary>
-    /// kd-88 (addition; the supervisor's call of 2026-10-30, to meet the owner's near-instant requirement - the owner may
-    /// veto). How long a credential <see cref="GetCredentialsBySecretIdAsync"/> fetched is kept: five minutes
-    /// from its retrieval (rev-a2: never slid on by a use, so a secret rotated under the same ID is fetched again at most five
-    /// minutes later however busy the instance is). Each fetch from the store takes 2.7-4.1 s on the dev host (app-20261030.log 08:23), so one per
-    /// operation (kd-88 item 2) still put seconds into every grant.
+    /// How long a credential <see cref="GetCredentialsBySecretIdAsync"/> fetched is kept: five minutes from its retrieval,
+    /// never slid on by a use, so a secret rotated under the same ID is fetched again at most five minutes later.
     /// </summary>
     internal static readonly TimeSpan DefaultCredentialWindow = TimeSpan.FromMinutes(5);
 
-    /// <summary>kd-88. The window this instance keeps credentials for; zero keeps none. A test sets its own.</summary>
+    /// <summary>The window this instance keeps credentials for; zero keeps none. A test sets its own.</summary>
     internal TimeSpan CredentialWindow { get; init; } = DefaultCredentialWindow;
 
-    /// <summary>kd-88. The clock the window is measured on; a test sets its own.</summary>
+    /// <summary>The clock the window and the last-read record are measured on; a test sets its own.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
-    // kd-88. The credentials kept, by Secret ID - in this process's memory only, the password as a SecureString, never
-    // written to disk or to any log. A fetch inside the window - five minutes from the retrieval, not from the last use
-    // (rev-a2) - is answered from here; a fetch that fails drops what was kept for its ID, and so does a caller's report that
-    // the directory rejected it (<see cref="Invalidate"/>); another Secret ID - the configured one changed - is another entry, fetched on its
-    // own, and the old one lapses unused.
-    private readonly ConcurrentDictionary<int, KeptCredential> _kept = new();
+    public DelineaService(IHttpClientFactory httpClientFactory, VaultConnectionSettings settings, ILogger<DelineaService> logger,
+        ExtendedLogService extLog, OperationTraceService operationTrace)
+        : this(httpClientFactory, settings.Read, logger, extLog, operationTrace, CredentialManagerService.ReadCredential)
+    {
+    }
+
+    /// <summary>
+    /// For tests: the connection reader and the stored-login reader are handed in. With no stored-login reader, nothing is
+    /// stored under any name.
+    /// </summary>
+    internal DelineaService(IHttpClientFactory httpClientFactory, Func<VaultConnectionRead> readConnection, ILogger<DelineaService> logger,
+        ExtendedLogService extLog, OperationTraceService operationTrace,
+        Func<string, (string? username, string? password)>? readStoredLogin = null)
+    {
+        _httpClient = httpClientFactory.CreateClient();
+        _logger = logger;
+        _extLog = extLog;
+        _operationTrace = operationTrace;
+        _readConnection = readConnection;
+        _readStoredLogin = readStoredLogin ?? (_ => (null, null));
+    }
+
+    private sealed class Session(VaultConnection connection)
+    {
+        public VaultConnection Connection { get; } = connection;
+
+        public string SecretUrlPrefix { get; } = connection.VaultUrl.TrimEnd('/') + "/api/v2/secrets/";
+
+        public string ClientId { get; set; } = string.Empty;
+
+        public string ClientSecret { get; set; } = string.Empty;
+
+        public string? AccessToken { get; set; }
+
+        public DateTime TokenExpiry { get; set; } = DateTime.MinValue;
+
+        public SemaphoreSlim TokenLock { get; } = new(1, 1);
+
+        // The credentials kept, by Secret ID - in this process's memory only, the password as a SecureString, never
+        // written to disk or to any log.
+        public ConcurrentDictionary<int, KeptCredential> Kept { get; } = new();
+
+        private VaultLastRead? _lastRead;
+
+        public VaultLastRead? LastRead
+        {
+            get => Volatile.Read(ref _lastRead);
+            set => Volatile.Write(ref _lastRead, value);
+        }
+
+        public bool HasStoredLogin => !string.IsNullOrEmpty(ClientId) && !string.IsNullOrEmpty(ClientSecret);
+    }
 
     private sealed class KeptCredential(PSCredential credential, string domain, long retrieved)
     {
@@ -49,106 +117,103 @@ public class DelineaService
 
         public string Domain { get; } = domain;
 
-        /// <summary>rev-a2. When the store answered it: the window is measured from here, and a use does not move it.</summary>
+        /// <summary>When the vault answered it: the window is measured from here, and a use does not move it.</summary>
         public long Retrieved { get; } = retrieved;
     }
 
-    // The one constructor the container can use. It is handed the settings the instance started with and never sees the
-    // configuration, so a settings file edited while the app runs cannot move it to another vault or another login.
-    public DelineaService(IHttpClientFactory httpClientFactory, VaultSettings vault, ILogger<DelineaService> logger, ExtendedLogService extLog, OperationTraceService operationTrace)
-        : this(httpClientFactory, vault, logger, extLog, operationTrace, CredentialManagerService.ReadCredential)
+    // Thrown when no token was issued: the Platform refused the stored login, or answered with something that is not a
+    // token. It tells the last-read record that reason apart from a secret the vault did not return.
+    private sealed class TokenNotIssuedException(string message) : InvalidOperationException(message);
+
+    private const string SecretCommand = "GET /api/v2/secrets/{secretId}";
+
+    /// <summary>
+    /// The session for the vault connection, or null - with the refusal logged - when the connection cannot be used. The
+    /// connection is asked for at every read, before anything kept is used and before the credential store is read. One
+    /// session serves the process: a connection that differs from the one the session was opened with is refused, never
+    /// switched to.
+    /// </summary>
+    private Session? CurrentSession(int secretId, string traceStep)
     {
+        var read = ReadConnection();
+        string refusal;
+        if (read.Connection is { } connection)
+        {
+            var session = Volatile.Read(ref _session) ?? Interlocked.CompareExchange(ref _session, new Session(connection), null) ?? _session!;
+            if (session.Connection == connection)
+                return session;
+
+            refusal = ConnectionChanged;
+        }
+        else
+        {
+            refusal = read.Refusal!;
+        }
+
+        _logger.LogError("No secret was read for secret {SecretId}: {Refusal}", secretId, refusal);
+        _extLog.Write(LogEventLevel.Error, "Vault connection refused", "Delinea", () => $"SecretId={secretId}; Reason={refusal}");
+        _operationTrace.Step(traceStep, "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = refusal });
+        return null;
     }
 
-    // For tests that hold a configuration: the settings are read from it here, once, as start-up reads them.
-    internal DelineaService(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<DelineaService> logger, ExtendedLogService extLog, OperationTraceService operationTrace)
-        : this(httpClientFactory, VaultSettings.FromConfiguration(config), logger, extLog, operationTrace, CredentialManagerService.ReadCredential)
+    /// <summary>What a read is refused with when the connection is not the one this process opened its session with.</summary>
+    internal const string ConnectionChanged =
+        "The vault connection is not the one this process started reading secrets with, so no secret is read. Restart the application.";
+
+    private VaultConnectionRead ReadConnection()
     {
+        try
+        {
+            return _readConnection();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The vault connection could not be read");
+            return VaultConnectionRead.Refused(VaultConnectionSettings.FileUnreadable);
+        }
     }
 
-    internal DelineaService(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<DelineaService> logger,
-        ExtendedLogService extLog, OperationTraceService operationTrace,
-        Func<string, (string? username, string? password)> readBootstrapCredentials)
-        : this(httpClientFactory, VaultSettings.FromConfiguration(config), logger, extLog, operationTrace, readBootstrapCredentials)
+    /// <summary>
+    /// The last secret read that asked the vault with the connection this build ships with; null when none has yet, or
+    /// when that connection cannot be used.
+    /// </summary>
+    public VaultLastRead? LastRead()
     {
+        if (ReadConnection().Connection is not { } connection)
+            return null;
+
+        var session = Volatile.Read(ref _session);
+        return session is not null && session.Connection == connection ? session.LastRead : null;
     }
 
-    internal DelineaService(IHttpClientFactory httpClientFactory, VaultSettings vault, ILogger<DelineaService> logger,
-        ExtendedLogService extLog, OperationTraceService operationTrace,
-        Func<string, (string? username, string? password)> readBootstrapCredentials)
+    private void Record(Session session, VaultReadOutcome outcome) =>
+        session.LastRead = new VaultLastRead(Clock.GetUtcNow(), outcome, session.Connection.CredentialTarget);
+
+    private static VaultReadOutcome FailureOf(Exception ex) =>
+        ex is TokenNotIssuedException ? VaultReadOutcome.LoginNotAccepted : VaultReadOutcome.SecretNotReturned;
+
+    // The request for one secret.
+    private static HttpRequestMessage SecretRequest(Session session, int secretId, string token)
     {
-        _httpClient = httpClientFactory.CreateClient();
-        _logger = logger;
-        _extLog = extLog;
-        _operationTrace = operationTrace;
-        _readBootstrapCredentials = readBootstrapCredentials;
-        _secretServerUrl = vault.SecretServerUrl ?? throw new InvalidOperationException("Delinea:SecretServerUrl not configured");
-
-        // PlatformCutover: the login is the one the instance started with, and never changes or falls back.
-        _platform = vault.UsesPlatform;
-        _tokenUrl = vault.PlatformTokenUrl ?? $"{_secretServerUrl}/oauth2/token";
-        _secretUrlPrefix = _platform ? $"{_secretServerUrl.TrimEnd('/')}/api/v2/secrets/" : $"{_secretServerUrl}/api/v1/secrets/";
-        _secretCommand = _platform ? "GET /api/v2/secrets/{secretId}" : "GET /api/v1/secrets/{secretId}";
-        _fieldNames = _platform ? SecretFieldNameComparer.Instance : StringComparer.OrdinalIgnoreCase;
-
-        _credentialTarget = vault.CredentialTarget;
-        LoadCredentials();
-    }
-
-    private readonly string _credentialTarget;
-
-    /// <summary>Where this instance asks for its token and reads its secrets, and under which stored credential.</summary>
-    internal (bool Platform, string TokenUrl, string SecretUrlPrefix, string CredentialTarget) Endpoints =>
-        (_platform, _tokenUrl, _secretUrlPrefix, _credentialTarget);
-
-    private readonly bool _platform; // PlatformCutover
-    private readonly string _tokenUrl;
-    private readonly string _secretUrlPrefix;
-    private readonly string _secretCommand;
-    private readonly IEqualityComparer<string> _fieldNames;
-
-    // The request for one secret. PlatformCutover: the Secret Server request carries no Accept header.
-    private HttpRequestMessage SecretRequest(int secretId, string token)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, $"{_secretUrlPrefix}{secretId}");
+        var request = new HttpRequestMessage(HttpMethod.Get, $"{session.SecretUrlPrefix}{secretId}");
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        if (_platform)
-            request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
         return request;
     }
 
-    // The token request's form, from the stored bootstrap credential as it is now.
-    private FormUrlEncodedContent TokenRequestBody()
-    {
-        if (_platform)
-        {
-            return new FormUrlEncodedContent(new[]
-            {
-                new KeyValuePair<string, string>("grant_type", "client_credentials"),
-                new KeyValuePair<string, string>("scope", "xpmheadless"),
-                new KeyValuePair<string, string>("client_id", _apiUsername),
-                new KeyValuePair<string, string>("client_secret", _apiKey)
-            });
-        }
-
-        // PlatformCutover: the Secret Server login, with its sdk-client- prefix.
-        var clientId = _apiUsername.StartsWith("sdk-client-", StringComparison.OrdinalIgnoreCase)
-            ? _apiUsername
-            : $"sdk-client-{_apiUsername}";
-        return new FormUrlEncodedContent(new[]
+    // The token request's form, from the stored login as it is now. The client ID is sent exactly as stored.
+    private static FormUrlEncodedContent TokenRequestBody(Session session) =>
+        new(new[]
         {
             new KeyValuePair<string, string>("grant_type", "client_credentials"),
-            new KeyValuePair<string, string>("client_id", clientId),
-            new KeyValuePair<string, string>("client_secret", _apiKey)
+            new KeyValuePair<string, string>("scope", "xpmheadless"),
+            new KeyValuePair<string, string>("client_id", session.ClientId),
+            new KeyValuePair<string, string>("client_secret", session.ClientSecret),
         });
-    }
 
-    // The name a secret's item is found by: its display name; on the Platform, where an item may carry none, its slug.
-    private string? FieldNameOf(JsonElement item)
+    // The name a secret's item is found by: its display name, or, where an item carries none, its slug.
+    private static string? FieldNameOf(JsonElement item)
     {
-        if (!_platform)
-            return item.GetProperty("fieldName").GetString(); // PlatformCutover
-
         if (item.TryGetProperty("fieldName", out var name) && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
             return name.GetString();
 
@@ -172,55 +237,72 @@ public class DelineaService
             name is null ? null : string.Concat(name.Where(c => c is not (' ' or '-' or '_'))).ToUpperInvariant();
     }
 
-    private void LoadCredentials()
+    private void LoadStoredLogin(Session session)
     {
-        var (username, password) = _readBootstrapCredentials(_credentialTarget);
+        var (username, password) = _readStoredLogin(session.Connection.CredentialTarget);
 
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
         {
-            _apiUsername = string.Empty;
-            _apiKey = string.Empty;
+            session.ClientId = string.Empty;
+            session.ClientSecret = string.Empty;
         }
         else
         {
-            _apiUsername = username;
-            _apiKey = password;
+            session.ClientId = username;
+            session.ClientSecret = password;
         }
+    }
+
+    // The stored login for the session, read from the credential store at first need; false, logged, when none is stored.
+    private bool EnsureStoredLogin(Session session, int secretId, string traceStep)
+    {
+        if (session.HasStoredLogin)
+            return true;
+
+        var target = session.Connection.CredentialTarget;
+        LoadStoredLogin(session);
+        if (!session.HasStoredLogin)
+        {
+            _logger.LogWarning("Delinea credentials not found in Credential Manager (target: {Target})", target);
+            _extLog.Write(LogEventLevel.Error, "Delinea bootstrap credentials not found", "Delinea", () => $"Target={target}");
+            _operationTrace.Step(traceStep, "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["credentialTarget"] = target, ["reason"] = "Bootstrap credentials unavailable" });
+            Record(session, VaultReadOutcome.NoStoredLogin);
+            return false;
+        }
+
+        _extLog.Write(LogEventLevel.Information, "Delinea bootstrap credentials loaded", "Delinea", () => $"Target={target}; ClientCredentialLoaded=true");
+        return true;
     }
 
     public async Task<Dictionary<string, string>?> GetSecretFieldsAsync(int secretId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrEmpty(_apiUsername) || string.IsNullOrEmpty(_apiKey))
-        {
-            LoadCredentials();
-            if (string.IsNullOrEmpty(_apiUsername) || string.IsNullOrEmpty(_apiKey))
-            {
-                _operationTrace.Step("VaultSecretFieldsRequested", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Bootstrap credentials unavailable" });
-                return null;
-            }
-        }
+        if (CurrentSession(secretId, "VaultSecretFieldsRequested") is not { } session)
+            return null;
+
+        if (!EnsureStoredLogin(session, secretId, "VaultSecretFieldsRequested"))
+            return null;
 
         try
         {
-            _operationTrace.Step("VaultSecretFieldsRequested", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId });
-            var token = await GetAccessTokenAsync(cancellationToken);
+            _operationTrace.Step("VaultSecretFieldsRequested", backend: "Delinea", command: SecretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId });
+            var token = await GetAccessTokenAsync(session, cancellationToken);
 
-            // flake-1: acquiring a token is where this call can sit behind another caller, so
-            // the request is not built until cancellation has been checked past that wait.
+            // Acquiring a token is where this call can sit behind another caller, so the request is not built until
+            // cancellation has been checked past that wait.
             cancellationToken.ThrowIfCancellationRequested();
 
-            using var request = SecretRequest(secretId, token);
+            using var request = SecretRequest(session, secretId, token);
             var response = await _httpClient.SendAsync(request, cancellationToken);
 
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
                 response.StatusCode == System.Net.HttpStatusCode.Forbidden)
             {
                 _logger.LogWarning("Delinea returned {Status} for secret {SecretId} - forcing token refresh", response.StatusCode, secretId);
-                InvalidateToken();
-                token = await GetAccessTokenAsync(cancellationToken);
+                InvalidateToken(session);
+                token = await GetAccessTokenAsync(session, cancellationToken);
 
-                using var retryRequest = SecretRequest(secretId, token);
+                using var retryRequest = SecretRequest(session, secretId, token);
                 response = await _httpClient.SendAsync(retryRequest, cancellationToken);
             }
 
@@ -228,14 +310,15 @@ public class DelineaService
             {
                 _logger.LogError("Failed to retrieve secret fields for secret {SecretId}: {StatusCode}", secretId, response.StatusCode);
                 _extLog.Write(LogEventLevel.Error, "Delinea secret field request failed", "Delinea", () => $"SecretId={secretId}; Status={response.StatusCode}");
-                _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
+                _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", command: SecretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
+                Record(session, VaultReadOutcome.SecretNotReturned);
                 return null;
             }
 
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             using var secret = JsonDocument.Parse(content);
 
-            var fields = new Dictionary<string, string>(_fieldNames);
+            var fields = new Dictionary<string, string>(SecretFieldNameComparer.Instance);
             foreach (var item in secret.RootElement.GetProperty("items").EnumerateArray())
             {
                 var fieldName = FieldNameOf(item);
@@ -245,6 +328,7 @@ public class DelineaService
                     fields[fieldName] = itemValue;
             }
             _operationTrace.Step("VaultSecretFieldsRetrieved", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["fieldCount"] = fields.Count });
+            Record(session, VaultReadOutcome.Worked);
             return fields;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -256,12 +340,14 @@ public class DelineaService
             // The parser's message can quote the response it could not read, so it is not logged.
             _logger.LogError("Secret fields for secret {SecretId} could not be read: the vault's response was not the JSON expected", secretId);
             _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Response not readable" });
+            Record(session, VaultReadOutcome.SecretNotReturned);
             return null;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error retrieving secret fields from Delinea for secret {SecretId}", secretId);
             _operationTrace.Step("VaultSecretFieldsRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId }, exception: ex);
+            Record(session, FailureOf(ex));
             return null;
         }
     }
@@ -269,51 +355,45 @@ public class DelineaService
     public async Task<(string username, string password, string domain)?> GetCredentialsBySecretIdAsync(int secretId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (CurrentSession(secretId, "VaultCredentialRequested") is not { } session)
+            return null;
 
-        // kd-88: inside the window, the credential kept from the last fetch - no request to the store.
-        if (Kept(secretId) is { } kept)
+        // Inside the window, the credential kept from the last fetch under this connection - no request to the vault.
+        if (Kept(session, secretId) is { } kept)
             return kept;
 
-        if (string.IsNullOrEmpty(_apiUsername) || string.IsNullOrEmpty(_apiKey))
+        if (!EnsureStoredLogin(session, secretId, "VaultCredentialRequested"))
         {
-            LoadCredentials();
-            if (string.IsNullOrEmpty(_apiUsername) || string.IsNullOrEmpty(_apiKey))
-            {
-                Forget(secretId);
-                _logger.LogWarning("Delinea credentials not found in Credential Manager (target: {Target})", _credentialTarget);
-                _extLog.Write(LogEventLevel.Error, "Delinea bootstrap credentials not found", "Delinea", () => $"Target={_credentialTarget}");
-                _operationTrace.Step("VaultCredentialRequested", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget, ["reason"] = "Bootstrap credentials unavailable" });
-                return null;
-            }
-            _logger.LogInformation("Delinea credentials loaded on retry from Credential Manager");
-            _extLog.Write(LogEventLevel.Information, "Delinea bootstrap credentials loaded on retry", "Delinea", () => $"Target={_credentialTarget}; ClientCredentialLoaded=true");
+            Forget(session, secretId);
+            return null;
         }
 
         try
         {
-            _operationTrace.Step("VaultCredentialRequested", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId });
-            var token = await GetAccessTokenAsync(cancellationToken);
+            _operationTrace.Step("VaultCredentialRequested", backend: "Delinea", command: SecretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId });
+            var token = await GetAccessTokenAsync(session, cancellationToken);
 
-            using var request = SecretRequest(secretId, token);
+            using var request = SecretRequest(session, secretId, token);
             var response = await _httpClient.SendAsync(request, cancellationToken);
 
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
                 response.StatusCode == System.Net.HttpStatusCode.Forbidden)
             {
                 _logger.LogWarning("Delinea returned {Status} for secret {SecretId} - forcing token refresh and retrying", response.StatusCode, secretId);
-                InvalidateToken();
-                token = await GetAccessTokenAsync(cancellationToken);
+                InvalidateToken(session);
+                token = await GetAccessTokenAsync(session, cancellationToken);
 
-                using var retryRequest = SecretRequest(secretId, token);
+                using var retryRequest = SecretRequest(session, secretId, token);
                 response = await _httpClient.SendAsync(retryRequest, cancellationToken);
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                Forget(secretId);
+                Forget(session, secretId);
                 _logger.LogError("Failed to retrieve secret {SecretId}: {StatusCode}", secretId, response.StatusCode);
                 _extLog.Write(LogEventLevel.Error, "Delinea credential request failed", "Delinea", () => $"SecretId={secretId}; Status={response.StatusCode}");
-                _operationTrace.Step("VaultCredentialRequested", "Failed", backend: "Delinea", command: _secretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
+                _operationTrace.Step("VaultCredentialRequested", "Failed", backend: "Delinea", command: SecretCommand, details: new Dictionary<string, object?> { ["secretId"] = secretId, ["status"] = response.StatusCode.ToString() });
+                Record(session, VaultReadOutcome.SecretNotReturned);
                 return null;
             }
 
@@ -324,6 +404,7 @@ public class DelineaService
             string? username = null;
             string? password = null;
             string? domain = null;
+            var names = SecretFieldNameComparer.Instance;
 
             foreach (var item in items.EnumerateArray())
             {
@@ -333,35 +414,38 @@ public class DelineaService
                 if (fieldName is null)
                     continue;
 
-                if (_fieldNames.Equals(fieldName, "Username"))
+                if (names.Equals(fieldName, "Username"))
                     username = itemValue;
-                else if (_fieldNames.Equals(fieldName, "Password"))
+                else if (names.Equals(fieldName, "Password"))
                     password = itemValue;
-                else if (_fieldNames.Equals(fieldName, "Domain"))
+                else if (names.Equals(fieldName, "Domain"))
                     domain = itemValue;
             }
 
             if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
             {
-                Forget(secretId);
+                Forget(session, secretId);
                 _logger.LogError("Secret {SecretId} missing username or password fields", secretId);
                 _extLog.Write(LogEventLevel.Error, "Delinea credential secret missing username or password", "Delinea", () => $"SecretId={secretId}");
                 _operationTrace.Step("VaultCredentialParsed", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Missing username or password" });
+                Record(session, VaultReadOutcome.SecretNotReturned);
                 return null;
             }
 
             if (string.IsNullOrEmpty(domain))
             {
-                Forget(secretId);
+                Forget(session, secretId);
                 _logger.LogError("Secret {SecretId} missing Domain field - cannot construct credential", secretId);
                 _extLog.Write(LogEventLevel.Error, "Delinea credential secret missing Domain field", "Delinea", () => $"SecretId={secretId}");
                 _operationTrace.Step("VaultCredentialParsed", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Missing domain" });
+                Record(session, VaultReadOutcome.SecretNotReturned);
                 return null;
             }
 
             _extLog.Write(LogEventLevel.Information, "Delinea credentials retrieved", "Delinea", () => $"SecretId={secretId}; CredentialFields=Username,Password,Domain");
             _operationTrace.Step("VaultCredentialRetrieved", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["credentialFields"] = "Username,Password,Domain" });
-            Keep(secretId, username!, password!, domain);
+            Keep(session, secretId, username!, password!, domain);
+            Record(session, VaultReadOutcome.Worked);
             return (username!, password!, domain);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -371,33 +455,35 @@ public class DelineaService
         catch (JsonException)
         {
             // The parser's message can quote the response it could not read, so it is not logged.
-            Forget(secretId);
+            Forget(session, secretId);
             _logger.LogError("Secret {SecretId} could not be read: the vault's response was not the JSON expected", secretId);
             _extLog.Write(LogEventLevel.Error, "Delinea credential response not readable", "Delinea", () => $"SecretId={secretId}");
             _operationTrace.Step("VaultCredentialRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = "Response not readable" });
+            Record(session, VaultReadOutcome.SecretNotReturned);
             return null;
         }
         catch (Exception ex)
         {
-            Forget(secretId);
+            Forget(session, secretId);
             _logger.LogError(ex, "Error retrieving credentials from Delinea Secret Server for secret {SecretId}", secretId);
             _extLog.Write(LogEventLevel.Error, "Exception retrieving Delinea credentials", "Delinea", () => $"SecretId={secretId}; ErrorType={ex.GetType().Name}");
             _operationTrace.Step("VaultCredentialRetrieved", "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId }, exception: ex);
+            Record(session, FailureOf(ex));
             return null;
         }
     }
 
-    // kd-88. The credential kept for this Secret ID while its retrieval is inside the window (rev-a2: not slid on by this use);
-    // otherwise nothing, and what had lapsed is dropped. The reuse is traced and logged by Secret ID alone, as the token's is.
-    private (string username, string password, string domain)? Kept(int secretId)
+    // The credential kept for this Secret ID under this session while its retrieval is inside the window; otherwise
+    // nothing, and what had lapsed is dropped. The reuse is traced and logged by Secret ID alone, as the token's is.
+    private (string username, string password, string domain)? Kept(Session session, int secretId)
     {
-        if (!_kept.TryGetValue(secretId, out var entry))
+        if (!session.Kept.TryGetValue(secretId, out var entry))
             return null;
 
         var now = Clock.GetTimestamp();
         if (Clock.GetElapsedTime(entry.Retrieved, now) >= CredentialWindow)
         {
-            _kept.TryRemove(new KeyValuePair<int, KeptCredential>(secretId, entry));
+            session.Kept.TryRemove(new KeyValuePair<int, KeptCredential>(secretId, entry));
             return null;
         }
 
@@ -406,9 +492,8 @@ public class DelineaService
         return (entry.Credential.UserName, entry.Credential.GetNetworkCredential().Password, entry.Domain);
     }
 
-    // kd-88. Keeps what the store answered for the window - the password as a read-only SecureString - unless the window
-    // is zero.
-    private void Keep(int secretId, string username, string password, string domain)
+    // Keeps what the vault answered for the window - the password as a read-only SecureString - unless the window is zero.
+    private void Keep(Session session, int secretId, string username, string password, string domain)
     {
         if (CredentialWindow <= TimeSpan.Zero)
             return;
@@ -417,19 +502,20 @@ public class DelineaService
         foreach (var character in password)
             secure.AppendChar(character);
         secure.MakeReadOnly();
-        _kept[secretId] = new KeptCredential(new PSCredential(username, secure), domain, Clock.GetTimestamp());
+        session.Kept[secretId] = new KeptCredential(new PSCredential(username, secure), domain, Clock.GetTimestamp());
     }
 
-    // kd-88. A fetch that failed: nothing is kept for its Secret ID, so the next asks the store again.
-    private void Forget(int secretId) => _kept.TryRemove(secretId, out _);
+    // A fetch that failed: nothing is kept for its Secret ID, so the next asks the vault again.
+    private static void Forget(Session session, int secretId) => session.Kept.TryRemove(secretId, out _);
 
     /// <summary>
-    /// rev-a2. A caller's report that the directory rejected the credential kept for <paramref name="secretId"/> - the secret
-    /// rotated under the same ID inside the window: what was kept is dropped, so the caller's next fetch asks the store.
+    /// A caller's report that the directory rejected the credential kept for <paramref name="secretId"/> - the secret
+    /// rotated under the same ID inside the window: what the current session kept is dropped, so the caller's next fetch
+    /// asks the vault.
     /// </summary>
     internal void Invalidate(int secretId)
     {
-        if (_kept.TryRemove(secretId, out _))
+        if (Volatile.Read(ref _session) is { } session && session.Kept.TryRemove(secretId, out _))
         {
             _extLog.Write(LogEventLevel.Information, "Kept Delinea credential dropped: the directory rejected it", "Delinea", () => $"SecretId={secretId}");
             _operationTrace.Step("VaultCredentialInvalidated", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId });
@@ -462,7 +548,7 @@ public class DelineaService
     // answering with a page, a response with no token in it - fails here with its own plain message, so it is not
     // reported as a secret that could not be read. The parser's message can quote the response, so it is neither logged
     // nor kept as an inner exception.
-    private (string Token, int ExpiresIn) ReadTokenResponse(string content)
+    private (string Token, int ExpiresIn) ReadTokenResponse(Session session, string content)
     {
         try
         {
@@ -476,43 +562,41 @@ public class DelineaService
         {
         }
 
-        _logger.LogError("Delinea token response could not be read: it was not the JSON expected | CredentialTarget: {Target}", _credentialTarget);
-        _extLog.Write(LogEventLevel.Error, "Delinea token response not readable", "Delinea", () => $"Target={_credentialTarget}");
-        _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget, ["reason"] = "Token response not readable" });
-        throw new InvalidOperationException(TokenResponseNotReadable);
+        var target = session.Connection.CredentialTarget;
+        _logger.LogError("Delinea token response could not be read: it was not the JSON expected | CredentialTarget: {Target}", target);
+        _extLog.Write(LogEventLevel.Error, "Delinea token response not readable", "Delinea", () => $"Target={target}");
+        _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target, ["reason"] = "Token response not readable" });
+        throw new TokenNotIssuedException(TokenResponseNotReadable);
     }
 
-    private void InvalidateToken()
+    private static void InvalidateToken(Session session)
     {
-        _accessToken = null;
-        _tokenExpiry = DateTime.MinValue;
+        session.AccessToken = null;
+        session.TokenExpiry = DateTime.MinValue;
     }
 
-    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
+    private async Task<string> GetAccessTokenAsync(Session session, CancellationToken cancellationToken = default)
     {
-        await _tokenLock.WaitAsync(cancellationToken);
+        await session.TokenLock.WaitAsync(cancellationToken);
         try
         {
-            // flake-1, the third place this shape appears. SemaphoreSlim.WaitAsync does not
-            // guarantee cancellation wins when the slot frees at the same moment cancellation
-            // is requested, so a cancelled caller can arrive holding the lock, take the token
-            // the previous caller just cached and go on to issue its request. Checked inside
-            // the try so the lock is still released.
+            // SemaphoreSlim.WaitAsync does not guarantee cancellation wins when the slot frees at the same moment
+            // cancellation is requested, so a cancelled caller can arrive holding the lock, take the token the previous
+            // caller just cached and go on to issue its request. Checked inside the try so the lock is still released.
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (!string.IsNullOrEmpty(_accessToken) && DateTime.UtcNow < _tokenExpiry.AddMinutes(-5))
+            var target = session.Connection.CredentialTarget;
+            if (!string.IsNullOrEmpty(session.AccessToken) && DateTime.UtcNow < session.TokenExpiry.AddMinutes(-5))
             {
-                _extLog.Write(LogEventLevel.Debug, "Using cached Delinea access token", "Delinea", () => $"Target={_credentialTarget}; ExpiresUtc={_tokenExpiry:o}");
-                _operationTrace.Step("VaultTokenReused", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget });
-                return _accessToken;
+                _extLog.Write(LogEventLevel.Debug, "Using cached Delinea access token", "Delinea", () => $"Target={target}; ExpiresUtc={session.TokenExpiry:o}");
+                _operationTrace.Step("VaultTokenReused", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target });
+                return session.AccessToken;
             }
 
-            _extLog.Write(LogEventLevel.Debug, "Authenticating to Delinea Secret Server", "Delinea", () => $"Target={_credentialTarget}");
-            _operationTrace.Step("VaultTokenRequested", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget });
+            _extLog.Write(LogEventLevel.Debug, "Authenticating to Delinea Secret Server", "Delinea", () => $"Target={target}");
+            _operationTrace.Step("VaultTokenRequested", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target });
 
-            var authBody = TokenRequestBody();
-
-            var authResponse = await _httpClient.PostAsync(_tokenUrl, authBody, cancellationToken);
+            var authResponse = await _httpClient.PostAsync(session.Connection.TokenUrl, TokenRequestBody(session), cancellationToken);
 
             if (!authResponse.IsSuccessStatusCode)
             {
@@ -521,44 +605,43 @@ public class DelineaService
                 _logger.LogWarning("Delinea auth failed: {Status} | OAuthError: {OAuthError} - reloading credentials and retrying",
                     authResponse.StatusCode, oauthError);
 
-                LoadCredentials();
-                if (!string.IsNullOrEmpty(_apiUsername) && !string.IsNullOrEmpty(_apiKey))
+                LoadStoredLogin(session);
+                if (session.HasStoredLogin)
                 {
-                    var retryAuthBody = TokenRequestBody();
-                    var retryResponse = await _httpClient.PostAsync(_tokenUrl, retryAuthBody, cancellationToken);
+                    var retryResponse = await _httpClient.PostAsync(session.Connection.TokenUrl, TokenRequestBody(session), cancellationToken);
                     if (retryResponse.IsSuccessStatusCode)
                     {
                         var retryContent = await retryResponse.Content.ReadAsStringAsync(cancellationToken);
-                        var (retryToken, retryExpiresIn) = ReadTokenResponse(retryContent);
-                        _accessToken = retryToken;
-                        _tokenExpiry = DateTime.UtcNow.AddSeconds(retryExpiresIn);
+                        var (retryToken, retryExpiresIn) = ReadTokenResponse(session, retryContent);
+                        session.AccessToken = retryToken;
+                        session.TokenExpiry = DateTime.UtcNow.AddSeconds(retryExpiresIn);
                         _logger.LogInformation("Delinea authentication succeeded after credential reload");
-                        _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token (retry)", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget });
-                        return _accessToken;
+                        _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token (retry)", details: new Dictionary<string, object?> { ["credentialTarget"] = target });
+                        return retryToken;
                     }
                 }
 
                 _logger.LogError("Delinea auth failed after retry: {Status} | CredentialTarget: {Target} | OAuthError: {OAuthError}",
-                    authResponse.StatusCode, _credentialTarget, oauthError);
-                _extLog.Write(LogEventLevel.Error, "Delinea authentication failed", "Delinea", () => $"Target={_credentialTarget}; Status={authResponse.StatusCode}; OAuthError={oauthError}");
-                _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget, ["status"] = authResponse.StatusCode.ToString(), ["oauthError"] = oauthError });
-                throw new InvalidOperationException($"Failed to authenticate to Delinea Secret Server: {authResponse.StatusCode}");
+                    authResponse.StatusCode, target, oauthError);
+                _extLog.Write(LogEventLevel.Error, "Delinea authentication failed", "Delinea", () => $"Target={target}; Status={authResponse.StatusCode}; OAuthError={oauthError}");
+                _operationTrace.Step("VaultTokenRequested", "Failed", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target, ["status"] = authResponse.StatusCode.ToString(), ["oauthError"] = oauthError });
+                throw new TokenNotIssuedException($"Failed to authenticate to Delinea Secret Server: {authResponse.StatusCode}");
             }
 
             var tokenContent = await authResponse.Content.ReadAsStringAsync(cancellationToken);
-            var (token, expiresIn) = ReadTokenResponse(tokenContent);
+            var (token, expiresIn) = ReadTokenResponse(session, tokenContent);
 
-            _accessToken = token;
-            _tokenExpiry = DateTime.UtcNow.AddSeconds(expiresIn);
+            session.AccessToken = token;
+            session.TokenExpiry = DateTime.UtcNow.AddSeconds(expiresIn);
 
             _logger.LogInformation("Successfully authenticated to Delinea Secret Server");
-            _extLog.Write(LogEventLevel.Information, "Authenticated to Delinea Secret Server", "Delinea", () => $"Target={_credentialTarget}; ExpiresUtc={_tokenExpiry:o}");
-            _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = _credentialTarget, ["expiresUtc"] = _tokenExpiry.ToString("O") });
-            return _accessToken;
+            _extLog.Write(LogEventLevel.Information, "Authenticated to Delinea Secret Server", "Delinea", () => $"Target={target}; ExpiresUtc={session.TokenExpiry:o}");
+            _operationTrace.Step("VaultTokenAcquired", backend: "Delinea", command: "oauth2/token", details: new Dictionary<string, object?> { ["credentialTarget"] = target, ["expiresUtc"] = session.TokenExpiry.ToString("O") });
+            return token;
         }
         finally
         {
-            _tokenLock.Release();
+            session.TokenLock.Release();
         }
     }
 }

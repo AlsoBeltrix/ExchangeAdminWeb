@@ -212,7 +212,7 @@ public sealed class DelegationReportSubmittedMailboxTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extendedLog = new ExtendedLogService(_config, environment,
             TestConfigStore.CreateAppSettings(_temp.Path), Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(httpClientFactory, _config,
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(_config),
             Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
 
         return (pool, new DelegationReportService(pool, delinea, Substitute.For<ILogger<DelegationReportService>>(), _config,

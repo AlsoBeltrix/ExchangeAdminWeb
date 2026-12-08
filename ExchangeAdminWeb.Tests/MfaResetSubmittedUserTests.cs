@@ -52,7 +52,7 @@ public sealed class MfaResetSubmittedUserTests : IDisposable
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extendedLog = new ExtendedLogService(config, env, TestConfigStore.CreateAppSettings(_temp.Path),
             Substitute.For<ILogger<ExtendedLogService>>());
-        var delinea = new DelineaService(http, config, Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
+        var delinea = new DelineaService(http, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(), extendedLog, trace);
         _mfa = new MfaResetService(Substitute.For<ILogger<MfaResetService>>(), new GraphClientFactory(moduleConfig, delinea, http));
     }
 

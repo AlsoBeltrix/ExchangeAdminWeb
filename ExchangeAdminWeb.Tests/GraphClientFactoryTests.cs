@@ -200,7 +200,7 @@ internal sealed class GraphVaultHarness : IDisposable
 
         // With no bootstrap credential the Secret Server client returns nothing for every secret before it sends a
         // request, and every refusal here would pass for the wrong reason.
-        Delinea = new DelineaService(Http, Config, Substitute.For<ILogger<DelineaService>>(),
+        Delinea = new DelineaService(Http, TestVault.From(Config), Substitute.For<ILogger<DelineaService>>(),
             extendedLog, Trace, _ => ("api-user", "api-key"));
 
         Factory = new GraphClientFactory(ModuleConfig, Delinea, Http);
@@ -282,7 +282,7 @@ internal sealed class GraphVaultHarness : IDisposable
             if (path.EndsWith("/oauth2/token", StringComparison.Ordinal))
                 return Json("""{"access_token":"vault-token","expires_in":3600}""");
 
-            const string secrets = "/api/v1/secrets/";
+            const string secrets = "/api/v2/secrets/";
             var at = path.IndexOf(secrets, StringComparison.Ordinal);
             if (at >= 0)
             {

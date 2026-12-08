@@ -39,7 +39,7 @@ public sealed class DirectoryCredentialRejectionTests : IDisposable
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
         var extLog = new ExtendedLogService(configuration, env, TestConfigStore.CreateAppSettings(_temp.Path), NullLogger<ExtendedLogService>.Instance);
         var trace = new OperationTraceService(configuration, new JsonlLogService(configuration, NullLogger<JsonlLogService>.Instance));
-        var delinea = new DelineaService(httpClientFactory, configuration, NullLogger<DelineaService>.Instance, extLog, trace);
+        var delinea = new DelineaService(httpClientFactory, TestVault.From(configuration), NullLogger<DelineaService>.Instance, extLog, trace);
         var invalidated = new List<int>();
         var fetches = 0;
         var service = new ProtectedPrincipalService(

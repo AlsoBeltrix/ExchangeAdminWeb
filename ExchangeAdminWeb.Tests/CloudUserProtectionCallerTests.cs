@@ -58,7 +58,7 @@ public sealed class CloudUserProtectionCallerTests : IDisposable
         _moduleConfig = _h.ModuleConfig;
         _http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var extendedLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
-        _delinea = new DelineaService(_http, _h.Config, NullLogger<DelineaService>.Instance, extendedLog, _h.Trace);
+        _delinea = new DelineaService(_http, TestVault.From(_h.Config), NullLogger<DelineaService>.Instance, extendedLog, _h.Trace);
         _audit = _h.Audit;
     }
 

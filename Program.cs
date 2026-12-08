@@ -230,22 +230,8 @@ try
             client.Timeout = TimeSpan.FromMinutes(2);
         });
 
-    // The vault settings are read here, once, and this one object is what the vault client, the secret-ID resolver and
-    // the pages are all handed: they cannot disagree, and appsettings.json edited while the app runs changes none of
-    // them until it restarts. PlatformCutover: settings that name the Delinea Platform but cannot work stop start-up
-    // here, naming the setting, rather than failing the first request.
-    VaultSettings vaultSettings;
-    try
-    {
-        vaultSettings = VaultSettings.FromConfiguration(builder.Configuration);
-    }
-    catch (InvalidOperationException ex)
-    {
-        Log.Fatal(ex.Message);
-        throw;
-    }
-
-    builder.Services.AddSingleton(vaultSettings);
+    // The vault connection ships with the build in vault-connection.json and is read at the first secret read, never here.
+    builder.Services.AddSingleton<VaultConnectionSettings>();
     builder.Services.AddSingleton<ModuleConfigService>();
     builder.Services.AddSingleton<ModuleCredentialService>();
     builder.Services.AddSingleton<GraphClientFactory>();

@@ -75,7 +75,7 @@ internal sealed class SettingsPageHarness : IDisposable
         ModuleConfigStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         ModuleConfig = new ModuleConfigService(
             Catalog, Env, new ModuleConfigRepository(ModuleConfigStore), NullLogger<ModuleConfigService>.Instance,
-            VaultSettings.FromConfiguration(Config));
+            platformVault: platform);
         EnablementStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         Enablement = new ModuleEnablementService(
             Catalog, Env, ModuleConfig, new ModuleEnablementRepository(EnablementStore), Config,
@@ -96,7 +96,7 @@ internal sealed class SettingsPageHarness : IDisposable
             Config, Env, new AppSettingRepository(LogLevelStore), NullLogger<ExtendedLogService>.Instance);
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(new NoNetwork()));
-        Delinea = new DelineaService(http, Config, NullLogger<DelineaService>.Instance, ExtendedLog, Trace);
+        Delinea = new DelineaService(http, TestVault.From(Config), NullLogger<DelineaService>.Instance, ExtendedLog, Trace);
         ProtectedStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         AllowlistStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         ProtectedPrincipals = new ProtectedPrincipalService(

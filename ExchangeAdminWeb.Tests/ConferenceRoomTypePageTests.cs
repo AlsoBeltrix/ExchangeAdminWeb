@@ -496,7 +496,7 @@ public sealed class ConferenceRoomTypePageTests : IDisposable
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(_h.Dir);
         var extLog = new ExtendedLogService(_h.Config, env, TestConfigStore.CreateAppSettings(_h.Dir), NullLogger<ExtendedLogService>.Instance);
-        var delinea = new DelineaService(HttpClients(), _h.Config, NullLogger<DelineaService>.Instance, extLog, _h.Trace);
+        var delinea = new DelineaService(HttpClients(), TestVault.From(_h.Config), NullLogger<DelineaService>.Instance, extLog, _h.Trace);
         var binding = new RoomBinding(env, _h.Config, _h.ModuleConfig, TestConfigStore.CreateProtectedPrincipal(_h.Dir), delinea, synced);
 
         var page = new Page();

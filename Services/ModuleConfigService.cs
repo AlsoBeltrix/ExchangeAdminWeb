@@ -14,10 +14,15 @@ public class ModuleConfigService
     // PlatformCutover: whether this instance reads its secrets from the Delinea Platform, fixed for the instance's life.
     private readonly bool _platformVault;
 
-    public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger,
-        VaultSettings? vault = null) // PlatformCutover: the settings the instance started with, here only to choose the secret-ID key
+    public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger)
+        : this(catalog, env, repository, logger, platformVault: false)
     {
-        _platformVault = vault is { UsesPlatform: true };
+    }
+
+    internal ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger,
+        bool platformVault)
+    {
+        _platformVault = platformVault;
         _catalog = catalog;
         _logger = logger;
         _repository = repository;

@@ -46,7 +46,7 @@ public sealed class GraphPagingTruncationTests : IDisposable
             if (path.EndsWith("/oauth2/token", StringComparison.Ordinal))
                 return Json("""{"access_token":"delinea-token","expires_in":3600}""");
 
-            if (path.Contains("/api/v1/secrets/", StringComparison.Ordinal))
+            if (path.Contains("/api/v2/secrets/", StringComparison.Ordinal))
                 return Json("""
                     {"items":[
                       {"fieldName":"Tenant ID","itemValue":"tenant"},
@@ -112,7 +112,7 @@ public sealed class GraphPagingTruncationTests : IDisposable
             TestConfigStore.CreateAppSettings(_directory), Substitute.For<ILogger<ExtendedLogService>>());
         // The bootstrap credential seam: without it DelineaService has no API user and returns
         // null for every secret, which would make these tests pass for the wrong reason.
-        var delinea = new DelineaService(factory, config, Substitute.For<ILogger<DelineaService>>(),
+        var delinea = new DelineaService(factory, TestVault.From(config), Substitute.For<ILogger<DelineaService>>(),
             extendedLog, trace, _ => ("api-user", "api-key"));
 
         return new NamedLocationsService(
