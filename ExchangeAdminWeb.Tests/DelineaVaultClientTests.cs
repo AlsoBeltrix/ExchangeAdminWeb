@@ -532,6 +532,101 @@ public sealed class DelineaVaultClientTests : IDisposable
         Assert.Equal(new VaultLastRead(clock.GetUtcNow(), VaultReadOutcome.SecretNotReturned, "fixture-entry"), vault.LastRead());
     }
 
+    // ---- the vault status Admin Settings shows ------------------------------------------------------------
+
+    private (VaultConnectionSettings File, DelineaService Vault, Func<int> FileReads) StatusSources(
+        string? fileText, Func<string, (string?, string?)> storedLogin, ManualClock clock)
+    {
+        var path = Path.Combine(_temp.Path, VaultConnectionSettings.FileName);
+        if (fileText is not null)
+            File.WriteAllText(path, fileText);
+
+        var reads = 0;
+        var settings = new VaultConnectionSettings(() =>
+        {
+            reads++;
+            return path;
+        });
+        var (extendedLog, trace) = Logs(Settings());
+        var vault = new DelineaService(Http(), settings.Read, _logger, extendedLog, trace, storedLogin)
+        {
+            Clock = clock,
+            CredentialWindow = TimeSpan.Zero,
+        };
+        return (settings, vault, () => reads);
+    }
+
+    private static string ConnectionFile(string name) =>
+        System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            [VaultConnectionSettings.TokenUrlKey] = PlatformTokenUrl,
+            [VaultConnectionSettings.VaultUrlKey] = VaultUrl,
+            [VaultConnectionSettings.CredentialTargetKey] = name,
+        });
+
+    [Fact]
+    public async Task TheVaultStatus_ClaimsOnlyWhatAReadHasShown_AndDrawingItReadsNothing()
+    {
+        var clock = new ManualClock();
+        var stored = false;
+        var (file, vault, fileReads) = StatusSources(ConnectionFile("fixture-entry"),
+            _ => stored ? ("fixture-client", "fixture-key") : (null, null), clock);
+
+        // A good file in place, and no secret read yet: the status says the file has not been read, and drawing it
+        // reads no file.
+        Assert.Equal("Vault: vault-connection.json has not been read yet. It is read at the first secret read after the application starts.",
+            VaultStatus.Of(file, vault));
+        Assert.Equal(0, fileReads());
+
+        // The file read by itself is not a read that asked the vault.
+        file.Read();
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. No secret read has asked the vault yet.", VaultStatus.Of(file, vault));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
+            + "no stored login was found under that name for this instance's account.", VaultStatus.Of(file, vault));
+
+        stored = true;
+        _net.SecretBody = V2SlugAccount;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.NotNull(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read worked ({VaultStatus.Time(clock.GetUtcNow())}).",
+            VaultStatus.Of(file, vault));
+
+        _net.SecretStatus = _ => HttpStatusCode.NotFound;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Null(await vault.GetSecretFieldsAsync(32, TestContext.Current.CancellationToken));
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
+            + "the vault did not return the secret (the application log has the reason).", VaultStatus.Of(file, vault));
+
+        Assert.Equal(1, fileReads());
+    }
+
+    [Fact]
+    public async Task TheVaultStatus_AfterAReadWithTheFileMissing_GivesTheFilesSentence()
+    {
+        var (file, vault, _) = StatusSources(null, _ => ("fixture-client", "fixture-key"), new ManualClock());
+        Assert.Equal(VaultStatus.NotReadYet, VaultStatus.Of(file, vault));
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal("Vault: " + VaultConnectionSettings.FileMissing, VaultStatus.Of(file, vault));
+        Assert.Empty(_net.Requests);
+    }
+
+    [Fact]
+    public async Task TheVaultStatus_ALoginThePlatformRefused_SaysSo()
+    {
+        var clock = new ManualClock();
+        var (file, vault, _) = StatusSources(ConnectionFile("fixture-entry"), _ => ("fixture-client", "fixture-key"), clock);
+        _net.TokenStatus = _ => HttpStatusCode.BadRequest;
+
+        Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
+            + "the Platform did not accept the stored login, or its answer was not a token.", VaultStatus.Of(file, vault));
+    }
+
     // The vault status asks for the last read on every render: that answer comes from memory and never reads the
     // connection, the stored login or the vault.
     [Fact]

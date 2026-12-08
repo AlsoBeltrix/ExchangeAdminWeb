@@ -18,6 +18,8 @@
 @inject ADDirectorySearchService ADSearch
 @inject IActivityProgress Progress
 @inject DirectoryObjectVerifier Verifier
+@inject VaultConnectionSettings ConnectionFile
+@inject DelineaService Vault
 
 <PageTitle>Admin Settings</PageTitle>
 
@@ -45,6 +47,10 @@
         <span class="adm-ver"><ModuleVersion /></span>
         <span class="adm-sub">Per-module access and configuration live on each module's own page.</span>
     </div>
+
+    @* Read-only, above every pane: drawn from what the process already holds, so drawing it reads no file and no stored
+       login and asks the vault nothing. *@
+    <p class="adm-vault text-muted mb-2" title="@VaultStatus.Tip"><small>@VaultStatus.Of(ConnectionFile, Vault)</small></p>
 
     <div class="adm-tabs">
         <button class="@TabClass(SecModules)" @onclick="() => tab = SecModules">
