@@ -1284,7 +1284,25 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   he was told to edit dev's `appsettings.json` and recycle the pool (as README and check 13 say). IN FLIGHT:
   a plan for the deploy to apply the three vault lines itself (`docs/DeployAppliesVaultSettings-Plan.md`,
   branch `plan/deploy-vault-settings`, a Fable planner); its exec summary is put to him for a go; nothing is
-  built before it. Check 13 is void as written.
+  built before it. Check 13 is void as written. THE DRAFT IS WRITTEN (2026-12-08): `7da4fa4e` on
+  `plan/deploy-vault-settings` (worktree `plan-dvs`; a Fable planner, 467K tokens; nothing run). Three
+  slices: (1) dev - a new module `tools\VaultSettings.psm1` that computes, proves and writes the three keys,
+  wired into `deploy.ps1`'s upgrade path and the pipeline's `-Dev`; his command is `.\tools\deploy-
+  pipeline.ps1 -Dev [-PlanOnly] -DelineaPlatformTokenUrl <..> -DelineaUrl <..> -DelineaTargetName <..>`, going
+  back is the same with the old two values and `-RemoveDelineaPlatformTokenUrl`; (2) prod, by the promotion,
+  after dev is switched and checked; (3) the installer's warning reworded (the planner's addition, can be
+  dropped). The planner's estimate: about one working day for dev - the supervisor had told the owner "a
+  few hours" and must correct it. What the planner found against the brief: `deploy.ps1` has no rollback;
+  Invariant 3 is already not literally true (the promotion rewrites prod's settings file for its path base,
+  the cutover set `ConfigStore:Path` in both); the 5.1 hazard is reading a BOM-less file as ANSI; the
+  deploy confirms only that IIS reports the pool Started, not that the app loaded; the hand-edit
+  instruction is also in the deploy's and installer's warnings, `docs/DelineaPlatform-Plan.md` and the
+  app's start-up messages (`Services/VaultSettings.cs`, C#, not in this plan). The planner's first question
+  for the owner (is the Platform credential stored for the pool account, under what name) is ANSWERED BY
+  THE RECORD: section 2 check 12, `Delinea_Platform_Client`. Its second (a later plan so the deploy can
+  change the other settings lines too) is not put to him yet. IN FLIGHT: the plan's one blind review,
+  same-family (an Opus agent, the author Fable; prompt `codex\dvs-plan-review-prompt.txt`, report
+  `codex\dvs-plan-review-last.txt`). THE OWNER'S GO ON THE EXEC SUMMARY IS ASKED AND NOT GIVEN.
 - THE OWNER'S REMARK ON DEV (2026-12-08, at 2.37.94, Out of Office's Configuration tab, where he was entering
   the on-premises Exchange secret ID): "why are there two fields here? we're not maintaining two
   connections." He did not expect the second box, "... (Delinea Platform)", beside each secret ID. Told to

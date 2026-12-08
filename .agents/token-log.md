@@ -734,3 +734,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-07 the page-load check part two (082c9bae): the same Opus agent, 810K tokens over all rounds; the first start clean; acceptance (a) fails on dev's code with the Dispatcher exception, (b) passes 75 of 77 on the fix. Its whole-range same-family review in flight.
 - 2026-12-07 the page-load check's whole-range same-family review: one Fable agent 449K tokens, 1 HIGH 3 MEDIUM 8 LOW; repairs with the check's agent (881K tokens so far over all its rounds).
 - 2026-12-08 the dev fix merged (4bad1634) at 2.37.94: one fresh Opus agent for the temp-directory tripwire repair, 67K tokens; three supervisor gate runs one project at a time (plc-b red once for that tripwire, then green; master green). No new review (a repair).
+- 2026-12-08 the plan for the deploy to apply the vault settings (7da4fa4e, draft): one Fable planner, 467K tokens; its same-family review (Opus) in flight.
