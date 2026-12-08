@@ -85,6 +85,12 @@ public sealed class VaultConnectionSettings
     /// </summary>
     public VaultConnectionRead Read() => _read.Value;
 
+    /// <summary>
+    /// What <see cref="Read"/> answered, when a secret read has already made it; null when the file has not been read yet
+    /// in this process. This never reads the file.
+    /// </summary>
+    public VaultConnectionRead? Peek() => _read.IsValueCreated ? _read.Value : null;
+
     private static VaultConnectionRead ReadFile(Func<string> filePath)
     {
         string text;

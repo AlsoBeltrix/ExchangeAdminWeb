@@ -164,6 +164,38 @@ public sealed class VaultConnectionSettingsTests : IDisposable
         Assert.Equal(1, asked);
     }
 
+    // What the vault status is drawn from: it gives the outcome a secret read already made and never makes the read.
+    [Fact]
+    public void Peek_IsNotReadYet_UntilASecretReadReadsTheFile_AndNeverReadsItItself()
+    {
+        var asked = 0;
+        var settings = new VaultConnectionSettings(() =>
+        {
+            asked++;
+            return FilePath;
+        });
+        WriteFile(Json(Token, Vault, Name));
+
+        Assert.Null(settings.Peek());
+        Assert.Null(settings.Peek());
+        Assert.Equal(0, asked);
+
+        var read = settings.Read();
+        Assert.Same(read, settings.Peek());
+        Assert.Equal(1, asked);
+    }
+
+    [Fact]
+    public void Peek_AfterARefusedRead_GivesTheRefusal()
+    {
+        var settings = Settings();
+        Assert.Null(settings.Peek());
+
+        settings.Read();
+
+        Assert.Equal(VaultConnectionSettings.FileMissing, settings.Peek()?.Refusal);
+    }
+
     [Fact]
     public void ThePublicConstructor_ReadsNothing_AndAContentRootThatThrows_IsARefusal_NotAThrow()
     {

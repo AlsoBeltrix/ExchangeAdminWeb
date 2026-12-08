@@ -174,17 +174,10 @@ public class DelineaService
     }
 
     /// <summary>
-    /// The last secret read that asked the vault with the connection this build ships with; null when none has yet, or
-    /// when that connection cannot be used.
+    /// The last secret read that asked the vault; null when none has yet. It is taken from memory only: it never reads the
+    /// connection, the stored login or the vault.
     /// </summary>
-    public VaultLastRead? LastRead()
-    {
-        if (ReadConnection().Connection is not { } connection)
-            return null;
-
-        var session = Volatile.Read(ref _session);
-        return session is not null && session.Connection == connection ? session.LastRead : null;
-    }
+    public VaultLastRead? LastRead() => Volatile.Read(ref _session)?.LastRead;
 
     private void Record(Session session, VaultReadOutcome outcome) =>
         session.LastRead = new VaultLastRead(Clock.GetUtcNow(), outcome, session.Connection.CredentialTarget);

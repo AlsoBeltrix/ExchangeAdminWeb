@@ -532,6 +532,42 @@ public sealed class DelineaVaultClientTests : IDisposable
         Assert.Equal(new VaultLastRead(clock.GetUtcNow(), VaultReadOutcome.SecretNotReturned, "fixture-entry"), vault.LastRead());
     }
 
+    // The vault status asks for the last read on every render: that answer comes from memory and never reads the
+    // connection, the stored login or the vault.
+    [Fact]
+    public async Task TheLastRead_ReadsNeitherTheConnectionNorTheStoredLogin_AndSendsNothing()
+    {
+        var connectionReads = 0;
+        var loginReads = 0;
+        var connection = TestVault.Of(PlatformTokenUrl, VaultUrl, "fixture-entry");
+        var vault = Vault(Settings(),
+            () =>
+            {
+                connectionReads++;
+                return connection();
+            },
+            _ =>
+            {
+                loginReads++;
+                return ("fixture-client", "fixture-key");
+            });
+
+        Assert.Null(vault.LastRead());
+        Assert.Equal(0, connectionReads);
+        Assert.Equal(0, loginReads);
+        Assert.Empty(_net.Requests);
+
+        _net.SecretBody = V2SlugAccount;
+        Assert.NotNull(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        var (connectionsBefore, loginsBefore, sentBefore) = (connectionReads, loginReads, _net.Requests.Count);
+
+        Assert.Equal(VaultReadOutcome.Worked, vault.LastRead()?.Outcome);
+        Assert.Equal(VaultReadOutcome.Worked, vault.LastRead()?.Outcome);
+        Assert.Equal(connectionsBefore, connectionReads);
+        Assert.Equal(loginsBefore, loginReads);
+        Assert.Equal(sentBefore, _net.Requests.Count);
+    }
+
     [Fact]
     public async Task ALoginThePlatformRefuses_OrAnAnswerThatIsNotAToken_IsRecordedAsTheLogin()
     {
