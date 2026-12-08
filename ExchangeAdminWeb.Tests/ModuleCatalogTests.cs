@@ -18,6 +18,30 @@ public class ModuleCatalogTests
         Assert.Equal(31, _catalog.GetAll().Count); // 31 modules (30 operational + 1 config-only)
     }
 
+    // A field whose key ends in SecretId is a secret ID, and every one is re-keyed: a descriptor that declared another
+    // such name would be stored under one key and read under another, so it fails here instead.
+    [Fact]
+    public void EveryFieldWhoseKeyEndsInSecretId_IsOneTheCatalogReKeys()
+    {
+        var declared = (IEnumerable<AdminModuleDescriptor>)typeof(ModuleCatalog)
+            .GetMethod("RegisterAll", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        var seen = 0;
+
+        foreach (var field in declared.SelectMany(m => m.ConfigFields.Select(f => (Module: m.Id, Field: f))))
+        {
+            if (!field.Field.Key.EndsWith("SecretId", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            seen++;
+            Assert.True(ModuleCatalog.IsSecretIdField(field.Field),
+                $"{field.Module}.{field.Field.Key} ends in SecretId but is not a field the catalog stores under its Platform key");
+        }
+
+        Assert.All(_catalog.GetAll().SelectMany(m => m.ConfigFields).Where(f => f.Key.EndsWith("SecretId", StringComparison.OrdinalIgnoreCase)),
+            field => Assert.StartsWith("Platform", field.Key, StringComparison.Ordinal));
+        Assert.True(seen >= 20, $"only {seen} secret-ID fields were declared");
+    }
+
     [Fact]
     public void Catalog_HasRiskyUsersModule()
     {
