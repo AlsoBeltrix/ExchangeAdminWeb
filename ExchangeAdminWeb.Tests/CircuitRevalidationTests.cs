@@ -1932,6 +1932,502 @@ public class CircuitRevalidationTests
         Assert.Empty(h.AuditEvents());
     }
 
+    // ------------------------------------------------------------------ the context an activity arrived on
+
+    // The gate's handler, recording each activity it runs by its label and by where it ran.
+    private static Func<CircuitInboundActivityContext, Task> RecordingWhere(
+        CircuitRevocationGate gate, OneThreadContext renderer, System.Collections.Concurrent.ConcurrentQueue<string> ran) =>
+        gate.CreateInboundActivityHandler(_ =>
+        {
+            var where = renderer.HasAccess ? "on the context"
+                : SynchronizationContext.Current is null ? "on no context"
+                : "on another context";
+            ran.Enqueue($"{ActivityLabel.Value ?? "?"} {where}");
+            return Task.CompletedTask;
+        });
+
+    // Sends an activity from the context's own thread, as the framework sends the root-component add from the renderer's
+    // dispatcher. The task is the gate handler's.
+    private static async Task<Task> SendOn(OneThreadContext renderer, Func<CircuitInboundActivityContext, Task> handler, string label) =>
+        await renderer.Run(() => Send(handler, label)).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+    // Sends an activity from a pool thread with no synchronization context.
+    private static async Task<Task> SendOffContext(Func<CircuitInboundActivityContext, Task> handler, string label) =>
+        await Task.Factory.StartNew(
+            () =>
+            {
+                Assert.Null(SynchronizationContext.Current);
+                return Send(handler, label);
+            },
+            CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 1500 && !condition(); i++)
+            await Task.Delay(10, Ct);
+
+        Assert.True(condition(), "The condition did not come true within 15 seconds.");
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task TheFirstActivityOfATab_ArrivingOnTheRenderersContext_RunsOnThatContext_AfterACheckEndedOnAnotherThread()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid, DomainUsersSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        // Opened, and not fresh: the first activity is held on a check that confirms on the recorded answer, off the
+        // context's thread.
+        Assert.False(provider.IsFreshForActivity());
+        var first = await SendOn(renderer, RecordingWhere(gate, renderer, ran), "first");
+        await first.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first on the context"], ran.ToArray());
+        Assert.Equal(1, gate.ChecksStarted);
+        Assert.Empty(renderer.Faults);
+        Assert.False(h.Revocation.IsRevoked);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityHeldOnTheOpenCheck_ArrivingOnTheRenderersContext_RunsOnThatContext()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        using var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        var held = await SendOn(renderer, RecordingWhere(gate, renderer, ran), "held on the open check");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await gate.OnCircuitOpenedAsync(null!, Ct);
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["held on the open check on the context"], ran.ToArray());
+        Assert.Empty(renderer.Faults);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityThatArrivedOnNoContext_IsStillRun_OnTheOpenHoldAndOnTheTabsCheck()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        using var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+
+        var held = await SendOffContext(handler, "held on the open check");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await gate.OnCircuitOpenedAsync(null!, Ct);
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.False(provider.IsFreshForActivity());
+        await (await SendOffContext(handler, "checked")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["held on the open check on no context", "checked on no context"], ran.ToArray());
+        Assert.Equal(1, gate.ChecksStarted);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ABatchMixingActivitiesWithAndWithoutAContext_RunsInArrivalOrder_EvenWhileTheContextIsBusy()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+        await (await SendOffContext(handler, "first")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        h.Clock.Advance(h.Options.Interval);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var a = await SendOn(renderer, handler, "a");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        var b = await SendOffContext(handler, "b");
+        var c = await SendOn(renderer, handler, "c");
+        var d = await SendOffContext(handler, "d");
+
+        // The context is busy when the check confirms: what is behind its first activity waits until that has started there.
+        using var busy = renderer.Hold();
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Until(() => renderer.Queued > 0 || ran.Count > 1);
+        await Task.Delay(200, Ct);
+        Assert.Equal(["first on no context"], ran.ToArray());
+
+        busy.Set();
+        await Task.WhenAll(a, b, c, d).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(
+            ["first on no context", "a on the context", "b on no context", "c on the context", "d on no context"],
+            ran.ToArray());
+        Assert.Equal(2, gate.ChecksStarted);
+        Assert.Empty(renderer.Faults);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityRunOnTheContextItArrivedOn_SeesTheExecutionContextItArrivedIn()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        // The label is set only around the send; the context's thread holds none when the activity is started there.
+        var sent = await SendOn(renderer, RecordingWhere(gate, renderer, ran), "the arrival's own label");
+        await sent.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.Null(await renderer.Run(() => ActivityLabel.Value).WaitAsync(TimeSpan.FromSeconds(15), Ct));
+
+        Assert.Equal(["the arrival's own label on the context"], ran.ToArray());
+        Assert.Equal(1, gate.ChecksStarted);
+    }
+
+    // A tab whose answer has aged out, one activity held on its check that arrived on the context, the check confirming
+    // while the context is busy, and something done once the release is waiting there. Returns what ran.
+    private static async Task<System.Collections.Concurrent.ConcurrentQueue<string>> WhileAReleaseWaitsOnTheContextAsync(
+        Harness h, Action<MembershipRevalidatingAuthenticationStateProvider> meanwhile)
+    {
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+        await (await SendOffContext(handler, "first")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        h.Clock.Advance(h.Options.Interval);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var held = await SendOn(renderer, handler, "held");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        using var busy = renderer.Hold();
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Until(() => renderer.Queued > 0 || ran.Count > 1);
+        meanwhile(provider);
+        busy.Set();
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Empty(renderer.Faults);
+        return ran;
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task APrincipalHandedOverWhileAReleaseWaitsOnTheContext_IsNotRunOnTheOldConfirmation_ButDecidedAgain()
+    {
+        using var h = new Harness();
+
+        // The replacement holds a group the directory does not show it in.
+        var ran = await WhileAReleaseWaitsOnTheContextAsync(h, provider =>
+        {
+            h.DirectoryReturnsFor(OtherOperatorSid, enabled: true, DomainUsersSid);
+            SignIn(provider, OtherOperator(SectionGroupSid));
+        });
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        Assert.Equal(CircuitRevocationReason.MembershipChanged, h.Revocation.Reason);
+        var audit = Assert.Single(h.AuditEvents()).RootElement;
+        Assert.Equal(OtherOperatorName, audit.GetProperty("target").GetString());
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ATabClosedWhileAReleaseWaitsOnTheContext_RunsNothing()
+    {
+        using var h = new Harness();
+
+        var ran = await WhileAReleaseWaitsOnTheContextAsync(h, provider => ((IDisposable)provider).Dispose());
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.Empty(h.AuditEvents());
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData("throws on the context")]
+    [InlineData("cannot be posted")]
+    public async Task AReleaseThatFailsOnTheArrivalContext_DropsWhatWaited_LogsAnError_AndALaterActivityIsDecidedAfresh(
+        string how)
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+        await (await SendOffContext(handler, "first")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        h.Clock.Advance(h.Options.Interval);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var a = await SendOn(renderer, handler, "a");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        var b = await SendOn(renderer, handler, "b");
+        var c = await SendOffContext(handler, "c");
+
+        if (how == "throws on the context")
+            gate.Releasing = () => throw new InvalidOperationException("The release failed (stand-in).");
+        else
+            renderer.RefusesPosts = true;
+
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Task.WhenAll(a, b, c).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        gate.Releasing = null;
+        renderer.RefusesPosts = false;
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        var error = Assert.Single(h.GateLog.Entries, entry => entry.Level == LogLevel.Error);
+        Assert.StartsWith("Releasing an open tab's held activity failed", error.Message, StringComparison.Ordinal);
+        Assert.Empty(renderer.Faults);
+        Assert.False(h.Notice.IsRaised);
+        Assert.False(h.Revocation.IsRevoked);
+
+        // The decider has ended: what the tab sends next starts a check of its own, and runs on its confirmation.
+        h.Clock.Advance(h.Options.Interval);
+        var checks = gate.ChecksStarted;
+        await (await SendOn(renderer, handler, "later")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first on no context", "later on the context"], ran.ToArray());
+        Assert.Equal(checks + 1, gate.ChecksStarted);
+    }
+
+    // The framework's own dispatcher and its own access check: the root-component add arrives on the dispatcher, does not
+    // move itself onto it, and the renderer asserts access before it renders.
+
+    [Fact(Timeout = 20000)]
+    public async Task TheFirstActivityOfATab_ArrivingOnTheFrameworksDispatcher_PassesTheDispatchersAccessCheck()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid, DomainUsersSid);
+        var (gate, provider) = await OpenedTabAsync(h, Operator(SectionGroupSid, DomainUsersSid));
+        var dispatcher = Microsoft.AspNetCore.Components.Dispatcher.CreateDefault();
+        var ran = 0;
+        var handler = gate.CreateInboundActivityHandler(_ =>
+        {
+            dispatcher.AssertAccess();
+            Interlocked.Increment(ref ran);
+            return Task.CompletedTask;
+        });
+
+        // The check confirms on the recorded answer, off the dispatcher's thread.
+        Assert.False(provider.IsFreshForActivity());
+        await dispatcher.InvokeAsync(() => handler(null!)).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(1, ran);
+        Assert.Equal(1, gate.ChecksStarted);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task AnActivityHeldOnTheOpenCheck_ArrivingOnTheFrameworksDispatcher_PassesTheDispatchersAccessCheck()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        using var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
+        var dispatcher = Microsoft.AspNetCore.Components.Dispatcher.CreateDefault();
+        var ran = 0;
+        var handler = gate.CreateInboundActivityHandler(_ =>
+        {
+            dispatcher.AssertAccess();
+            Interlocked.Increment(ref ran);
+            return Task.CompletedTask;
+        });
+
+        var held = dispatcher.InvokeAsync(() => handler(null!));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await Task.Run(() => answer.SetResult(Membership(enabled: true, SectionGroupSid)), Ct);
+        await dispatcher.InvokeAsync(() => gate.OnCircuitOpenedAsync(null!, Ct)).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(1, ran);
+    }
+
+    [Fact(Timeout = 20000)]
+    public async Task ANewTab_OnTheFrameworksDispatcher_RunsItsRootComponentAddAndThenAClick_InOrder_WithNoFault()
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        using var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
+        var dispatcher = Microsoft.AspNetCore.Components.Dispatcher.CreateDefault();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        // As the framework opens a circuit: the handlers' open, on the dispatcher. The tab is then not fresh.
+        await dispatcher.InvokeAsync(() => gate.OnCircuitOpenedAsync(null!, Ct)).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        Assert.False(provider.IsFreshForActivity());
+
+        // The root-component add: sent from the dispatcher and awaited there, not moved onto it again.
+        var add = gate.CreateInboundActivityHandler(_ =>
+        {
+            dispatcher.AssertAccess();
+            ran.Enqueue("add");
+            return Task.CompletedTask;
+        });
+
+        // A click, as the hub sends one: from no context, moving itself onto the dispatcher.
+        var click = gate.CreateInboundActivityHandler(_ => dispatcher.InvokeAsync(() =>
+        {
+            dispatcher.AssertAccess();
+            ran.Enqueue("click");
+        }));
+
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var added = dispatcher.InvokeAsync(async () =>
+        {
+            var adding = add(null!);
+            arrived.SetResult();
+            await adding;
+        });
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        var clicked = await SendOffContext(click, "click");
+        await Task.WhenAll(added, clicked).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["add", "click"], ran.ToArray());
+        Assert.Equal(1, gate.ChecksStarted);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.False(h.Notice.IsRaised);
+        Assert.DoesNotContain(h.GateLog.Entries, entry => entry.Level >= LogLevel.Warning);
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData("refused")]
+    [InlineData("marked")]
+    [InlineData("ended")]
+    public async Task AnActivityThatArrivedOnAContext_IsNeverRun_WhenTheCheckRefuses_OrTheTabIsMarkedOrEndedBeforeItsTurnThere(
+        string what)
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        h.DirectoryReturns(enabled: true, SectionGroupSid);
+        var (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handler = RecordingWhere(gate, renderer, ran);
+        await (await SendOffContext(handler, "first")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        h.Clock.Advance(h.Options.Interval);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        var held = await SendOn(renderer, handler, "held");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        using var busy = renderer.Hold();
+        await MeanwhileAsync(h, renderer, answer, what, () => ran.Count > 1);
+        busy.Set();
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["first on no context"], ran.ToArray());
+        Assert.Empty(renderer.Faults);
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData("refused")]
+    [InlineData("marked")]
+    [InlineData("ended")]
+    public async Task AnActivityHeldOnTheOpenCheck_OnAContext_IsNeverRun_WhenTheCheckRefuses_OrTheTabIsMarkedOrEndedBeforeItsTurnThere(
+        string what)
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        var (asked, answer) = h.DirectoryAnswersLater();
+        using var provider = h.Provider(shareAnswers: true);
+        SignIn(provider, Operator(SectionGroupSid));
+        var gate = h.Gate(provider);
+        using var renderer = new OneThreadContext();
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        var held = await SendOn(renderer, RecordingWhere(gate, renderer, ran), "held on the open check");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        using var busy = renderer.Hold();
+        await MeanwhileAsync(h, renderer, answer, what, () => !ran.IsEmpty);
+        busy.Set();
+        await held.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Empty(ran);
+        Assert.Empty(renderer.Faults);
+    }
+
+    // With the context busy: the directory refuses; or it confirms and, once what may run is waiting for the context (or has
+    // already run elsewhere), the tab is marked or ended.
+    private static async Task MeanwhileAsync(
+        Harness h, OneThreadContext renderer, TaskCompletionSource<OperatorDirectoryMembership> answer, string what,
+        Func<bool> heldRan)
+    {
+        if (what == "refused")
+        {
+            answer.SetResult(Membership(enabled: true, DomainUsersSid));
+            return;
+        }
+
+        answer.SetResult(Membership(enabled: true, SectionGroupSid));
+        await Until(() => renderer.Queued > 0 || heldRan());
+        if (what == "marked")
+            Assert.True(h.Notice.TryRaise());
+        else
+            h.Revocation.TryRevoke(CircuitRevocationReason.AccountDisabled);
+    }
+
+    [Theory(Timeout = 20000)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task AnActivityThatFailsOnTheContextItArrivedOn_FaultsTheGatesTaskWithItsOwnException_AndNothingElse(
+        bool thrown, bool onTheOpenHold)
+    {
+        using var h = new Harness();
+        h.Grant("MailboxPermissions", SectionGroupSid);
+        using var renderer = new OneThreadContext();
+        var failure = new InvalidOperationException("The activity failed (stand-in).");
+        CircuitRevocationGate gate;
+        TaskCompletionSource<OperatorDirectoryMembership>? answer = null;
+        if (onTheOpenHold)
+        {
+            (_, answer) = h.DirectoryAnswersLater();
+            var provider = h.Provider(shareAnswers: true);
+            SignIn(provider, Operator(SectionGroupSid));
+            gate = h.Gate(provider);
+        }
+        else
+        {
+            h.DirectoryReturns(enabled: true, SectionGroupSid);
+            (gate, _) = await OpenedTabAsync(h, Operator(SectionGroupSid));
+        }
+
+        var failing = gate.CreateInboundActivityHandler(_ => thrown ? throw failure : Task.FromException(failure));
+        var held = await SendOn(renderer, failing, "failing");
+        if (answer is not null)
+        {
+            answer.SetResult(Membership(enabled: true, SectionGroupSid));
+            await gate.OnCircuitOpenedAsync(null!, Ct);
+        }
+
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => held.WaitAsync(TimeSpan.FromSeconds(15), Ct)));
+
+        // The tab goes on: what it sends next runs.
+        var ran = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await (await SendOn(renderer, RecordingWhere(gate, renderer, ran), "after")).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+
+        Assert.Equal(["after on the context"], ran.ToArray());
+        Assert.Empty(renderer.Faults);
+        Assert.False(h.Revocation.IsRevoked);
+        Assert.False(h.Notice.IsRaised);
+        Assert.DoesNotContain(h.GateLog.Entries, entry => entry.Level >= LogLevel.Warning);
+    }
+
     [Fact(Timeout = 20000)]
     public async Task OnAnEndedTab_EverythingIsDropped()
     {
@@ -3156,6 +3652,105 @@ public class CircuitRevalidationTests
         public override long GetTimestamp() => Interlocked.Read(ref _ticks);
 
         public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+    }
+
+    /// <summary>
+    /// The renderer's dispatcher as the gate sees it: one thread that runs what is posted to it, in turn, with itself as the
+    /// current synchronization context. Nothing may wait on it. What a posted callback throws is kept, not lost.
+    /// </summary>
+    private sealed class OneThreadContext : SynchronizationContext, IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
+        private readonly Thread _thread;
+
+        public OneThreadContext()
+        {
+            _thread = new Thread(() =>
+            {
+                SetSynchronizationContext(this);
+                foreach (var (callback, state) in _queue.GetConsumingEnumerable())
+                {
+                    try
+                    {
+                        callback(state);
+                    }
+                    catch (Exception ex)
+                    {
+                        Faults.Enqueue(ex);
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "One-thread context (stand-in)",
+            };
+            _thread.Start();
+        }
+
+        public System.Collections.Concurrent.ConcurrentQueue<Exception> Faults { get; } = new();
+
+        /// <summary>Callbacks posted and not yet taken by the thread.</summary>
+        public int Queued => _queue.Count;
+
+        /// <summary>True on the context's own thread with the context current: what the renderer's access check requires.</summary>
+        public bool HasAccess => Current == this && Environment.CurrentManagedThreadId == _thread.ManagedThreadId;
+
+        /// <summary>While set, a post is refused with a throw, as a context that has shut down would.</summary>
+        public volatile bool RefusesPosts;
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            if (RefusesPosts)
+                throw new InvalidOperationException("The context takes no more work (stand-in).");
+
+            try
+            {
+                _queue.Add((d, state));
+            }
+            catch (InvalidOperationException)
+            {
+                // Disposed: the test is over.
+            }
+        }
+
+        public override void Send(SendOrPostCallback d, object? state) =>
+            throw new NotSupportedException("Nothing may wait on this context.");
+
+        public override SynchronizationContext CreateCopy() => this;
+
+        /// <summary>Runs work on the context's thread and hands back what it returned.</summary>
+        public Task<T> Run<T>(Func<T> work)
+        {
+            var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(_ =>
+            {
+                try
+                {
+                    done.SetResult(work());
+                }
+                catch (Exception ex)
+                {
+                    done.SetException(ex);
+                }
+            }, null);
+            return done.Task;
+        }
+
+        /// <summary>Keeps the context's thread busy until the returned handle is set; returns once the thread is held.</summary>
+        public ManualResetEventSlim Hold()
+        {
+            var release = new ManualResetEventSlim();
+            using var taken = new ManualResetEventSlim();
+            Post(_ =>
+            {
+                taken.Set();
+                release.Wait(TimeSpan.FromSeconds(15));
+            }, null);
+            Assert.True(taken.Wait(TimeSpan.FromSeconds(15)), "The context's thread was not held.");
+            return release;
+        }
+
+        public void Dispose() => _queue.CompleteAdding();
     }
 
     /// <summary>How the stand-in browser answers a script call.</summary>
