@@ -373,10 +373,9 @@ a failed lookup with the reason.
   module's own on-premises Exchange credential ("On-Prem Exchange Delinea Secret ID", `DelineaSecretId`: an account that
   may read permissions on-premises), and - for binding the mailbox to its account - the two shared credentials on Admin
   Settings (Protected principals): the Graph Directory Read Credential (`ProtectedPrincipals` /
-  `GraphDirectoryReadSecretId`, which reads the on-premises SID from Microsoft Graph) and the Directory Read Credential
-  (`ProtectedPrincipals` / `DirectoryReadSecretId`, or `Security:ProtectedPrincipalDirectoryReadSecretId` when that is
-  unset, which finds the account holding it at a global catalog). On an
-  instance on the Delinea Platform each is read from its Platform counterpart (see Secret IDs). It never uses Mailbox
+  `PlatformGraphDirectoryReadSecretId`, which reads the on-premises SID from Microsoft Graph) and the Directory Read
+  Credential (`ProtectedPrincipals` / `PlatformDirectoryReadSecretId`, which finds the account holding it at a global
+  catalog). Each is a Delinea Platform secret ID with no fallback (see Delinea Platform). It never uses Mailbox
   Permissions' secret; to use the same account, give the same secret ID.
 - Section access key: `DelegationReport`
 
@@ -461,7 +460,7 @@ When a target mailbox is detected as on-premises:
   either side; there is no separate on-premises permission. The operator is prompted with a confirmation dialog, and
   the permission is asked again before the write (see "Retired keys" under Section access).
 - Every on-premises write - a mailbox right or a calendar permission, a grant or a removal - is made for the grantee's own on-premises account, found from the name typed, or refused (see "The grantee a permission write names" below); on a directory-synced mailbox Send As is written on each side where the grantee exists - on-premises, and in Exchange Online when Exchange Online holds the grantee (see "Send As on a synced mailbox" below).
-- Execution uses an on-prem PowerShell remoting session (`New-PSSession`) authenticated with credentials retrieved from Delinea Secret Server at runtime.
+- Execution uses an on-prem PowerShell remoting session (`New-PSSession`) authenticated with credentials retrieved from the Delinea Platform at runtime.
 - Concurrency is throttled to 2 simultaneous on-prem operations.
 - The on-premises Exchange endpoint runs one command per call (no-language mode), so each step is its own command. A
   Calendar Permissions change reads the mailbox's own calendar folder first (a localized name such as "Kalender" is
@@ -1046,7 +1045,7 @@ tactical account; resetting a Global Administrator is the module's normal operat
   `employeeIdFillSource`.
 - The Graph client built from the module's Delinea record is kept for five minutes from the read,
   so a preflight and its confirm - the account re-read, the employee-ID save and the password
-  write - make one Secret Server read and use one Graph token (sweep-d item 29). A rotated secret
+  write - make one Delinea read and use one Graph token. A rotated secret
   is picked up within five minutes.
 - **Requires:** its own Graph app registration with `User.Read.All`,
   `User-PasswordProfile.ReadWrite.All` and `RoleManagement.Read.Directory`, and its own Delinea
@@ -2486,7 +2485,7 @@ sign-in logs, and the answer says how far it can be trusted.
     permission write names"). With it
     configured, each check fetches it once (a bulk file once for the whole file)
   - **Needs the Graph Directory Read Credential** (Admin Settings, Protected principals, beside the Directory Read
-    Credential) for a synced mailbox - the Secret Server secret (Tenant ID, Application ID, Client Secret) of an app
+    Credential) for a synced mailbox - the Delinea secret (Tenant ID, Application ID, Client Secret) of an app
     registration holding the application permissions `User.Read.All` and `Group.Read.All` (the second is read only to
     bind a synced group named as a Send As grantee). The protection check reads the mailbox's
     on-premises SID (`onPremisesSecurityIdentifier`) from Microsoft Graph with it and checks the one Active Directory
@@ -2662,6 +2661,9 @@ preserves existing `appsettings.json` and `config/` fragments on update:
 .\tools\Install-ExchangeAdminWeb.ps1            # interactive fresh install or update
 .\tools\Install-ExchangeAdminWeb.ps1 -PlanOnly  # dry run, no changes
 ```
+
+Neither the installer nor `deploy.ps1` sets the vault connection: their `-Delinea*` parameters and the `Delinea` block
+they write are not read by this build. After an install, enter it on Admin Settings, Vault (see Delinea Platform).
 
 `-NarrowPublishAcl` (opt-in; validate on dev first) replaces the publish folder's ACL: inheritance
 removed, and exactly Administrators and SYSTEM Full control plus the app pool identity Read and
@@ -2896,7 +2898,7 @@ Set-WebConfigurationProperty -Filter '/system.webServer/security/authentication/
 - **Leaving a page while work runs:** the app asks first, and the prompt says what leaving does to each operation still running. Work that takes the cancel - today Recipient Lookup's lookup, a single Mailbox or Calendar Permissions change, an on-premises Mailbox or Calendar Permissions change, a Conference Rooms single-room setup, a Message Analysis search, delivery detail or detail download, and a Blocked Senders unblock - is cancelled on OK, and the prompt says what that does: work still waiting its turn is cancelled; a command already sent to Exchange or the directory finishes and is recorded, and anything already changed stays changed; a bulk job is not affected, because it never depended on the page. For any other work it says "Leaving will not stop the operation in progress: it carries on, any change it makes is recorded as usual, and a lookup's result is simply not shown."
 - **Audit + Operation Trace:** Append-only JSONL files rotated daily/weekly/monthly; every audit transaction includes a correlated `operationId` plus structured `operation.*` records for SIEM ingestion.
 - **Extended Logging:** Separate JSONL diagnostic log with runtime-configurable level (Admin Settings). Viewable from Event Log page.
-- **Credential Management:** Delinea Secret Server SDK auth via Windows PasswordVault. Per-module secrets isolated in Secret Server.
+- **Credential Management:** Delinea Platform login with a client ID and secret kept in Windows Credential Manager; the vault connection is set on Admin Settings, Vault. Per-module secrets isolated in Delinea.
 - **Thread Safety:** PermissionValidator uses immutable collections with atomic swap; SectionAccessService uses in-memory cache invalidated on save.
 
 ## Configuration Details
@@ -3483,65 +3485,59 @@ Trace fields are SIEM-friendly: `eventType`, `operationId`, `parentOperationId`,
 
 **Extended diagnostics:** Admin Settings can enable a separate UI-viewable diagnostic stream for troubleshooting Delinea/on-prem connectivity. It defaults to off, writes to `exchangeadmin_YYYYMMDD_extended.jsonl`, rotates at 10 MB by default, and keeps 5 files per day including the active file. Tune with `ExtendedLog:MaxFileMB` and `ExtendedLog:MaxFilesPerDay` if needed. The queue is bounded and drops oldest entries under sustained bursts, so this is best-effort diagnostics, not an audit trail. Every entry it drops is counted - one it could not write, or one the full queue discarded - and with **Show diagnostics** on, the Admin Event Log shows that count and names any trace or extended log file it could not read. At shutdown it waits for its queue in proportion to the queue's length - about 26 seconds for a full one, and never less than 5 - and counts as dropped whatever it still could not write. Keep Admin Event Log access tightly scoped.
 
-### Delinea Secret Server
+### Delinea Platform
 
-The app uses one shared Delinea API bootstrap credential, then each module retrieves its own privileged secret by module config. Do not put on-prem Exchange, AD, DHCP, or Graph application credentials in global appsettings.
+The app logs in to the Delinea Platform, and to nothing else, with one shared client login; each module then reads its own privileged secret by the secret ID set in its Module Config. Do not put on-prem Exchange, AD, DHCP, or Graph application credentials in global appsettings.
 
-```json
-"Delinea": {
-  "SecretServerUrl": "https://secretserver.yourcompany.com/secretserver",
-  "CredentialTarget": "Delinea_Client"
-}
-```
+**The vault connection** is three values entered on Admin Settings, **Vault** tab. Nothing in `appsettings.json` is read for it: this build ignores the file's `Delinea` block.
 
-| Key | Purpose |
-|-----|---------|
-| `SecretServerUrl` | Base URL of Delinea/Thycotic Secret Server |
-| `CredentialTarget` | Windows Credential Manager entry name storing Delinea API client credentials |
+| Field | What it is | A value must be |
+|-------|------------|-----------------|
+| Token address | The full https address the Platform issues a token at (client credentials, scope `xpmheadless`). | An absolute `https` address with no user name, password, query or fragment in it. |
+| Vault address | The https address secrets are read from (`<vault address>/api/v2/secrets/<id>`). | The same as the token address. |
+| Stored credential name | The Windows Credential Manager entry, in the app pool identity's account, that holds the Platform client ID (user name, sent exactly as stored) and client secret (password). | Not empty. |
 
-Modules that need privileged on-prem or AD access expose their own `DelineaSecretId` field on that module's config page. Those secrets must contain fields named `Username`, `Password`, and `Domain`. Graph-backed modules use their own Delinea secret containing `Tenant ID`, `Application ID`, and `Client Secret`.
+- Values are trimmed, and none has a default. Leaving a box empty and saving clears that value.
+- A saved value is used from the next secret read: there is no restart, and a change of any value drops the token and every credential kept from the old values. A change saved by another administrator takes effect the same way.
+- The save is refused, and writes nothing, when a value fails its rule (the field is named), when a value was changed by someone else after the page loaded it, or when the administrator's permission no longer holds at the moment of the write.
+- Anyone who can open Admin Settings can change the three values, and with them where the app sends its vault login. Every change is recorded in the audit log under section `VaultConnection`, with each value written (`TokenUrl=`, `VaultUrl=`, `CredentialTarget=`); a refused or failed save is recorded too.
+- A save that wrote at least one value mails the administrators (`Email:AdminNotificationEmail`), naming who changed which value from what to what. The save's status says "Vault connection saved. The administrators were mailed.", or that the mail could not be sent (the application log has the reason), or that no administrator address is configured so no mail was sent. A mail that fails never undoes the save. A save that writes nothing mails nothing.
 
-Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or another interactive Secret Server workflow. The web app cannot complete a checkout prompt during background API calls.
+**The stored credential.** On the server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name you type as Stored credential name. The app cannot create this entry; it only reads it, at the first secret read after the values are saved.
 
-#### Delinea Platform login (temporary, during the vault cutover)
+**The Vault tab's status line** is read when the page loads, when the tab is chosen and after a save. It reports what has happened, never that the connection works before a read has worked:
 
-An instance logs in through the Delinea Platform when its own `appsettings.json` carries `Delinea:PlatformTokenUrl`; without that line it uses the Secret Server login above, unchanged. The choice is made once at start-up and there is no fallback either way. Everything this section describes is marked `PlatformCutover` in the source and is removed once every instance has moved (`docs/DelineaPlatform-Plan.md`, slice 3).
+- a value missing, invalid or unreadable: the sentence that refuses every read (below);
+- "No secret has been read with these values yet. Open a module that uses a secret to test them.";
+- "The last secret read with these values worked (<time>).";
+- "The last secret read with these values failed (<time>): " and the reason - no stored login was found under the name typed for this instance's account; the Platform did not accept the stored login, or its answer was not a token; or the vault did not return the secret (the application log has the reason).
 
-```json
-"Delinea": {
-  "PlatformTokenUrl": "https://<platform host>/<token path>",
-  "SecretServerUrl": "https://<platform vault host>",
-  "CredentialTarget": "Delinea_Platform_Client"
-}
-```
+It reports the reads this instance has made with the values now stored; after the values change it says again that no secret has been read with them.
 
-| Key | On the Platform |
-|-----|-----------------|
-| `PlatformTokenUrl` | The full https address the token is asked for at (client credentials, scope `xpmheadless`). Must be absolute https, or the app refuses to start and names the setting. |
-| `SecretServerUrl` | The address secrets are read from (`/api/v2/secrets/<id>`). Required. |
-| `CredentialTarget` | The Windows Credential Manager entry holding the Platform client ID (user name, sent exactly as stored) and client secret (password). |
+**Until the three values are entered**, every secret read refuses and nothing falls back - not to `appsettings.json`, not to an old secret ID, not to a default credential name. The application log, the extended log, the operation trace and the Vault tab's status line carry a sentence that names the field, for example "Admin Settings, Vault: Token address is not set. No secret is read until it is."; an unreadable configuration database gives "The vault connection could not be read from the configuration database, so no secret is read. Check the database, then Admin Settings, Vault." A module's own page gives its usual refusal (for example, that Delinea returned no credential for it), and the application log has the reason. Admin Settings still opens and its Vault tab still saves: sign-in, the access check and the page need no secret. On that page only the Protected principals tab's Add and Verify, which read the directory with a secret, refuse.
 
-**Secret IDs.** The two vaults number secrets differently and the config database is shared between instances, so every secret-ID setting has a Platform counterpart, stored under the same key with `Platform` in front. An instance on the Platform reads only the counterpart; an instance on the old vault reads only the original. A missing counterpart means "not configured" for that module on that instance - the old ID is never sent to the new vault. On a Platform instance the "required fields" notice on Module Config looks at the counterpart, and a message that says which field to set names the counterpart.
+**One box per secret.** Each secret ID has one box on Module Config, under its own label ("On-Prem Exchange Delinea Secret ID", "Graph App Delinea Secret ID", ...), and holds the secret's Delinea Platform ID. A module whose box is empty is "not configured", and its message names the setting to fill (for example "Set DelineaSecretId in Module Config."). The two shared Directory Read boxes are on Admin Settings, Protected principals: the Directory Read Credential and the Graph Directory Read Credential. Until they hold IDs, every write that runs the protection check is refused. There is no fallback for either: `Security:ProtectedPrincipalDirectoryReadSecretId` in `appsettings.json` is not read.
 
-| Setting | Where it is edited | Platform counterpart |
-|---------|--------------------|----------------------|
-| `DelineaSecretId` (each module) | Module Config, the field marked "(Delinea Platform)" beside it | `PlatformDelineaSecretId` |
-| `GraphDelineaSecretId` (each module) | Module Config, the field marked "(Delinea Platform)" beside it | `PlatformGraphDelineaSecretId` |
-| Directory Read Credential (`ProtectedPrincipals` / `DirectoryReadSecretId`) | Admin Settings, Protected principals, opened on the Platform instance: the field there shows and saves the counterpart | `PlatformDirectoryReadSecretId` |
-| Graph Directory Read Credential (`ProtectedPrincipals` / `GraphDirectoryReadSecretId`) | The same | `PlatformGraphDirectoryReadSecretId` |
+The IDs are stored in the shared config database under keys with `Platform` in front, because an instance on an older build reads the plain keys from the same database:
 
-The appsettings fallback `Security:ProtectedPrincipalDirectoryReadSecretId` holds an old-vault ID and is ignored on the Platform. On the Platform a secret's field is found by its display name or, where the response carries none, by its slug compared ignoring case, spaces, hyphens and underscores (`tenant-id` is `Tenant ID`).
+| Box | Stored as (`module_config`) | Audit row's section on a save |
+|-----|-----------------------------|-------------------------------|
+| A module's on-premises secret (`DelineaSecretId`) | `<module>` / `PlatformDelineaSecretId` | `ModuleConfig:<module>`, with `PlatformDelineaSecretId=<id>` |
+| A module's Graph secret (`GraphDelineaSecretId`) | `<module>` / `PlatformGraphDelineaSecretId` | `ModuleConfig:<module>`, with `PlatformGraphDelineaSecretId=<id>` |
+| Directory Read Credential | `ProtectedPrincipals` / `PlatformDirectoryReadSecretId` | `ProtectedPrincipals:PlatformDirectoryReadSecretId` |
+| Graph Directory Read Credential | `ProtectedPrincipals` / `PlatformGraphDirectoryReadSecretId` | `ProtectedPrincipals:PlatformGraphDirectoryReadSecretId` |
 
-**To switch an instance:**
+A search of the audit log on the plain section names (`ProtectedPrincipals:DirectoryReadSecretId`, `ProtectedPrincipals:GraphDirectoryReadSecretId`) finds only the saves of an instance on an older build.
 
-1. On that server, as the app pool identity, store the Platform client ID and secret in Windows Credential Manager under the name you will give `CredentialTarget`.
-2. Enter each secret's new ID: the "(Delinea Platform)" fields on Module Config (from any instance), and - after step 3 - the two Directory Read Credential fields on the Platform instance's Admin Settings.
-3. Edit that instance's `appsettings.json`: add `PlatformTokenUrl`, change `SecretServerUrl` and `CredentialTarget`. Recycle its app pool.
-4. Run `tools\test-delinea.ps1 -ServerUrl <vault> -PlatformTokenUrl <token address> -SecretId <id>` and check it lists the field names you expect. It prints names and slugs only, never a value; `-PlanOnly` prints the two requests and sends nothing.
+**An instance on an older build** sharing the same config database is not affected: it keeps reading the vault settings in its own `appsettings.json` and its own plain keys, which this build never reads, writes, renames or deletes, and it never reads the `VaultConnection` values. An instance moved to this build reads the same three values and the same IDs from the shared database, so from then on both instances use one vault connection and one set of IDs, and the Platform login must be stored under the same name for that instance's account too.
 
-**To go back:** remove `PlatformTokenUrl`, restore the old `SecretServerUrl` and `CredentialTarget`, recycle the app pool. The old IDs and the old stored credential were never touched.
+**The secrets.** A secret for on-prem or AD access must contain fields named `Username`, `Password`, and `Domain`. A Graph secret must contain `Tenant ID`, `Application ID`, and `Client Secret`. A field is found by its display name or, where the response carries none, by its slug compared ignoring case, spaces, hyphens and underscores (`tenant-id` is `Tenant ID`). Module secrets must be directly readable by the Platform client login and must not require checkout, approval, or another interactive vault workflow: the web app cannot complete a checkout prompt during background API calls.
 
-`tools\Install-ExchangeAdminWeb.ps1` and `deploy.ps1` take `-DelineaPlatformTokenUrl` (with `-DelineaCredentialTarget` on the installer, `-DelineaTargetName` on `deploy.ps1`) when they generate a new `appsettings.json`; neither rewrites an existing one, so an instance already installed is switched by hand as above. The installer's `-RegenerateAppSettings` rebuilds the file from its parameters: pass `-DelineaPlatformTokenUrl` again or the instance returns to the Secret Server login.
+To check a login and one secret's field names from the server, run `tools\test-delinea.ps1 -ServerUrl <vault address> -PlatformTokenUrl <token address> -SecretId <id>`. It prints names and slugs only, never a value; `-PlanOnly` prints the two requests and sends nothing.
+
+**A fresh install.** Run the installer or `deploy.ps1` as for any install, then on Admin Settings, Vault, enter the three values, and enter each secret ID in its box on Module Config and the two Directory Read IDs on Protected principals. Neither script writes a vault value or a secret ID to the database.
+
+**The set-up scripts' Delinea settings are not read by this build.** `tools\Install-ExchangeAdminWeb.ps1` and `deploy.ps1` still take `-DelineaUrl`, `-DelineaPlatformTokenUrl` and a credential-name parameter (`-DelineaCredentialTarget` on the installer, `-DelineaTargetName` on `deploy.ps1`), and still write a `Delinea` block into a new `appsettings.json`; the app ignores all of them. `deploy.ps1` still refuses a fresh install without an https `-DelineaUrl`: any https address satisfies it. A script's warning that `PlatformTokenUrl` was not applied to an existing `appsettings.json` needs no action: the vault connection is set on Admin Settings, Vault.
 
 ### Application Settings
 
