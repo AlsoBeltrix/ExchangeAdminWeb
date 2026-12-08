@@ -1294,6 +1294,28 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE OWNER SAID YES TO RUNNING THE GATE AGAIN (2026-12-08, "yes.." to "may I run the gate again?", the test
+  projects one at a time); IT RAN TO THE END AND FOUND ONE REAL FAILURE.** His yes covers the gate only: the
+  PowerShell-on-load exception (A or B) is NOT answered. SUPERVISOR-RUN on `plc-b` `b2cb1a16` with the
+  scratchpad's `seq-gate.ps1` (each project its own `dotnet test` with CI's flags, memory read before each
+  step and watched during it, a step killed if memory stays under the stop line; log `gate-plcb-final.log`):
+  build 17 warnings, 0 errors; MAIN SUITE 14096 PASSED, 1 FAILED; the check's layers 123 of 123; THE LIVE RUN
+  81 OF 81 in 3 m 56 s; the coverage floor satisfied (90.9%); format, diff-check, ASCII clean; tree clean.
+  Memory never short: lowest 8.4 GB free during the main suite (start 10.0 GB). Nothing was left running
+  from the killed run. THE FAILURE: `SharedTempDatabaseTripwireTests.NoTestSource_UsesTheTempDirectoryItself_
+  OrPutsTheConfigDatabaseInIt` - "PageLoadCheck/RunFolders.cs:94 names the temp directory itself". Cause:
+  `d51e2216` (the review's LOW: judge where the run may be made BEFORE creating anything) reads the temp
+  folder's path in `RunFolders.ProveLocation()`, and the main suite's tripwire scans the check's sources
+  too. The read is legitimate and cannot honestly be respelled. SUPERVISOR'S DESIGN, with a fresh Opus agent
+  (the check's own agent carries too much context for a one-test repair): no exempt file - the tripwire
+  allows `PageLoadCheck/RunFolders.cs` exactly ONE such mention, inside `ProveLocation`, by the precedent
+  the same class has for `ClearAllPools` in `TestTempRun.Teardown`; bite proofs for a second mention, one in
+  another method, one in another file. `d51e2216` to the fix commit is RED FOR THE MAIN SUITE: add it to
+  the bisect-skip list. Then the supervisor's sequential gate once more on the new `plc-b` tip. AFTER A GREEN
+  GATE: `fix/gate-release-context` merges to master with the bump to 2.37.94 (it is what dev needs, and the
+  check has passed against that app code); `feat/page-load-check` is HELD OFF MASTER until the owner answers
+  A or B - merging it would adopt, in every later gate run on this server, a gap he has not accepted - and
+  until Pester has run on its final tip (by him or on his word).
 - **THE REVIEW'S REPAIRS ARE BUILT; THE COMBINED GATE DID NOT FINISH (2026-12-07): `feat/page-load-check` with the
   repairs merged into `plc-b`, tip `b2cb1a16`, tree clean (`5e6e67c9` each page's own body is interactive -
   statically over the compiled routes, `/access-denied` and `/Error` static on purpose, and per visit by the
