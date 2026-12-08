@@ -18,9 +18,17 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.93 since `bb3c30d4` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.94 since `e9f00534` (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: SUPERVISOR-RUN ON MASTER ITSELF at `bb3c30d4` (2026-12-04 14:45 to 15:06, the tip after the last
+- Last gates: SUPERVISOR-RUN ON MASTER ITSELF at `e9f00534` (2026-12-08 10:20 to 10:35; the dev fix merged as
+  `4bad1634`, then the version commit): xUnit 14097 passed, 0 failed; Release build 17 warnings, 0 errors;
+  the coverage floor satisfied (90.9%); format, diff-check and ASCII clean; the tree clean. Pester NOT run on
+  this tip (no PowerShell file changed since 752 passed). THE PAGE-LOAD CHECK IS NOT ON MASTER; it ran
+  against this app code (the same but for the version number) on `plc-acceptance-b` `67046853`,
+  SUPERVISOR-RUN 2026-12-08 09:58 to 10:19: main suite 14097 passed, 0 failed; the check's layers 123 of 123;
+  THE LIVE RUN 81 OF 81 in 3 m 59 s; coverage floor, format, diff-check, ASCII clean. Both with the test
+  projects one at a time and memory watched (scratchpad `seq-gate.ps1`; lowest 8.7 GB free). Before it:
+  SUPERVISOR-RUN ON MASTER ITSELF at `bb3c30d4` (2026-12-04 14:45 to 15:06, the tip after the last
   repair of the day): xUnit 14075 passed, 0 failed; Pester 752 passed, 0 failed (from a fresh shell); Release
   build 17 warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after. Before
   it: SUPERVISOR-RUN on `3ac850b3` (slice 3b's repairs with master merged in; merged as `32b9973e`, the
@@ -53,6 +61,7 @@ at the tip.
   warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after.
   Earlier: Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
+- NOT DEPLOYED: master 2.37.94 (`e9f00534`) holds the fix for dev's dead tabs; the deployment is the owner's.
 - Deployed: DEV RUNS 2.37.93, deployed by the owner on 2026-12-07 from master at `2507a053` (his words:
   "2.37.93 deployed"; his `-Dev -PlanOnly` run just before it printed 0 refusals, pasted into the session).
   Before that dev ran 2.36.1 (`337aaccd`, 2026-11-09). Prod was last recorded at `32d28f96` (2026-10-09); no
@@ -1294,6 +1303,27 @@ As of `e541181d` (2026-12-04).
   36 (the gate to session-check slice 4); checks 12 to 14 (the vault switch on dev). NOT TO START without his
   result or word: session-check slice 4 waits on check 36's result; Delinea slice 3 waits on the prod switch
   and his word (section 6). No agent is running. The bullet below is the state before the deployment.
+- **THE DEV FIX IS ON MASTER AT 2.37.94 AND GATED; THE PAGE-LOAD CHECK IS GREEN AGAINST IT AND HELD OFF MASTER
+  (2026-12-08).** The tripwire repair: `a9a0ceb2` on `feat/page-load-check` (a fresh Opus agent, 67K tokens;
+  UNREVIEWED - a repair, verified by its bite proofs: a second mention in `RunFolders.cs`, one in another
+  method, one in another file each fail and name the line), merged into `plc-b` as `67046853`; the
+  supervisor read the diff against the design. THE GATE ON `67046853`, SUPERVISOR-RUN one project at a time:
+  build 17 warnings, 0 errors; main suite 14097 of 14097; layers 123 of 123; the live run 81 of 81 in 3 m
+  59 s; coverage floor, format, diff-check, ASCII clean; tree clean (`gate-plcb-final2.log`). THEN
+  `fix/gate-release-context` MERGED TO MASTER as `4bad1634` (the merged tree equal to the branch tip but for
+  the plan document master already held; master's app code equal to the gated combination's - the
+  combination differs only by the check's own files, its one exclude line, the solution file, README, the
+  developer guide and the tripwire repair); the version commit `e9f00534` (2.37.94); THE GATE ON MASTER
+  ITSELF at `e9f00534`: 14097 of 14097, build, floor, format, diff-check, ASCII clean (`gate-master-
+  2.37.94.log`). The worktree `gate-ctx` and the branch `fix/gate-release-context` are removed (content
+  verified on master first). STILL KEPT: worktrees `plcb` (`feat/page-load-check` `a9a0ceb2`) and `plc-b`
+  (`plc-acceptance-b` `67046853`). WHAT IS LEFT, IN ORDER: (1) the owner's dev deployment of 2.37.94 and his
+  look at it; (2) his answer on the PowerShell-on-load exception, A or B - until then the check stays off
+  master, and so off CI; (3) Pester once on the check's final tip, by him or on his word; (4) then the
+  check's merge (the bisect-skip list gains `561b7de5` and `d51e2216` to `a9a0ceb2`'s parent - red for one
+  test alone; the plan's status and "as built" departures; the Verification line in `repo-guidance.md`).
+  UNTIL THE CHECK IS ON MASTER, a change to app code is gated by merging it into `plc-acceptance-b` and
+  running the check there - "ready for dev" is not said on tests and reading alone.
 - **THE OWNER SAID YES TO RUNNING THE GATE AGAIN (2026-12-08, "yes.." to "may I run the gate again?", the test
   projects one at a time); IT RAN TO THE END AND FOUND ONE REAL FAILURE.** His yes covers the gate only: the
   PowerShell-on-load exception (A or B) is NOT answered. SUPERVISOR-RUN on `plc-b` `b2cb1a16` with the
