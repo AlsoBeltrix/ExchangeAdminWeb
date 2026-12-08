@@ -1279,6 +1279,25 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   ok). `ConferenceRooms.OnPremDelineaSecretId` there is a dead row (no reader).
 - Left: checks 12 to 14 of section 2 on dev at the owner's dev deployment; then the prod switch; then slice 3 at
   once on the owner's word (`.agents/decisions.md` 2026-11-12). No entry after 2026-11-12 changed this.
+- **THE OWNER'S ORDER (2026-12-08, `.agents/decisions.md`): DEV ON THE PLATFORM ONLY, ONE BOX PER SECRET, PROD
+  AS IT IS, "FIXED BY EOD TOMORROW" (2026-12-09).** He was given the plan in five lines and told it had
+  started. IN FLIGHT: the plan `docs/PlatformOnlyVault-Plan.md`, `36a05455` on `feat/platform-only` (worktree
+  `plat`; a fresh Fable planner, 329K tokens; `Status: Draft`; brief `brief-plan-platonly.md`), and its one
+  blind review, same-family (an Opus agent; prompt `codex\plat-plan-review-prompt.txt`, report
+  `codex\plat-plan-review-last.txt`). THE DESIGN: one login, the Platform's; each secret ID read and saved
+  under its existing Platform key, shown once; the three connection values in `module_config` as
+  `VaultConnection` / `TokenUrl`, `VaultUrl`, `CredentialTarget`, saved on a new Vault tab of Admin Settings,
+  read at each secret read (no restart), nothing read from `Delinea:*` in `appsettings.json`; the vault
+  client's constructor reads nothing and cannot throw (today it throws without a vault address, which would
+  lock Admin Settings out); old keys never touched - which means REMOVING a start-up step that today renames
+  and deletes an old key at every start; base version to 2.37.95; no script and no Pester change; the
+  page-load check updated on a branch `plc-platform-only` cut from `plc-acceptance-b`. The planner's
+  estimate: a four-to-five-hour build (about 76 test files build the vault client from configuration).
+  WHAT THE OWNER MUST DO TOMORROW: deploy dev, enter the three values, save, fill the two Directory Read
+  boxes if empty (they could only be entered from a Platform instance, so they probably are), check a module.
+  `unverified`: what the shared database holds; the real Platform's answers through the app (never run on
+  dev). THEN: triage, the planner's repairs (no further pass), an Opus build, one blind review (Fable), the
+  gates with the page-load check, the merge, the bump.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your

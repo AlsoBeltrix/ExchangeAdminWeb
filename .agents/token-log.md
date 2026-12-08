@@ -737,3 +737,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-08 the plan for the deploy to apply the vault settings (7da4fa4e, draft): one Fable planner, 467K tokens; its same-family review (Opus) in flight.
 - 2026-12-08 the vault-settings plan's same-family review: one Opus agent, 202K tokens, 1 HIGH 3 MEDIUM 6 LOW; repairs with the planner.
 - 2026-12-08 the vault-settings plan's repairs (f2977f15): the same Fable planner, 641K tokens over both rounds. The build was not started (the launch was denied; it waits on the owner's go).
+- 2026-12-08 the Platform-only plan (36a05455, draft): one fresh Fable planner, 329K tokens; its same-family review (Opus) in flight.

@@ -5,6 +5,25 @@ conversation history and should name superseded guidance when relevant.
 
 ## Decisions
 
+### 2026-12-08 - Owner order: dev on the Delinea Platform only, one box per secret, prod left as it is, by the end of 2026-12-09
+
+Owner, after the two "(Delinea Platform)" boxes and the hand switch were explained to him: "we're not
+maintaining two connections." "I need the dev portal working with delinea platform. period." Of a deploy that
+would write the vault lines: "that doesn't get the dual fields out of the app." Then: "current prod stays as it
+is. dev gets the new platform secrets. clear separation. what's the fucking holdup? this is taking too long.
+... I need a plan, NOW. I need this fixed by EOD tomorrow." And on how he is written to: "keep your replies
+short. I do not have the bandwidth to read."
+
+So, as the supervisor put it to him in five lines and started (he was told "Started"; he did not object): the
+build logs in to the Delinea Platform only and the old login is removed; each secret has one box, which holds
+the Platform ID (the IDs he filled on 2026-11-12 carry over); the vault's addresses and the stored login's name
+are entered once on Admin Settings, so no file on the server is edited and nothing is recycled by hand; prod's
+older build keeps its own file and the old IDs, which the new build never reads or changes. Plan:
+`docs/PlatformOnlyVault-Plan.md`. This replaces, for the app, the side-by-side arrangement of the two
+2026-11-12 Delinea entries (the second box "until the cutover"); it does not promote or switch prod. The
+draft plan for a deploy that writes the vault lines (`plan/deploy-vault-settings`) is shelved, unmerged.
+STANDING, from the same day: replies to the owner are a few short lines; one line when he asks for one.
+
 ### 2026-12-08 - Owner ruling: the deployed copy is never edited by hand; a change goes code, deploy, check
 
 Owner, when told to switch dev to the Delinea Platform by editing dev's `appsettings.json` and recycling its
