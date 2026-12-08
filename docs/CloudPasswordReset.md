@@ -66,7 +66,7 @@ generates.** Hold it to as few people as possible. Every reveal is its own audit
 
 | Field | Required | Meaning |
 |---|---|---|
-| `GraphDelineaSecretId` | Yes | Secret Server record holding `Tenant ID`, `Application ID`, `Client Secret` for this module's own app registration. |
+| `GraphDelineaSecretId` | Yes | Delinea secret holding `Tenant ID`, `Application ID`, `Client Secret` for this module's own app registration. |
 | `ValidateTickets` | No (default off) | On: the ticket must validate through ServiceNow before a reset runs. Off: any non-blank ticket is accepted as audit metadata. |
 | `FillMissingEmployeeId` | No (default off) | On: an account with no employee ID gets one from the lookup above, then the reset proceeds. Off: an account with no employee ID is handled as before. A value other than `true` or `false` reads as off and logs at Error. |
 | `OwnerNameEndings` | No (no default) | Comma-separated endings your cloud admin account names add to their owner's logon name. Blank: the whole part before the `@` is the logon name. The module ships with none: the endings are a fact about one deployment, typed in by whoever switches the fill-in on. |
@@ -94,8 +94,8 @@ switches it on in both.
    Administrator. It is still far narrower than running the module on a Global Administrator
    credential - it resets credentials and MFA, and cannot create app registrations, change
    conditional access, alter directory policy or read mail.
-3. **A Delinea Secret Server record** with those three fields, directly readable by the Delinea
-   bootstrap credential with no checkout workflow. Its id goes in `GraphDelineaSecretId`.
+3. **A Delinea secret** with those three fields, directly readable by the Delinea Platform
+   client login with no checkout workflow. Its id goes in `GraphDelineaSecretId`.
 4. The module ships **disabled**. Enable it and grant its section access.
 5. **Only to fill in missing employee IDs:** the same registration must be allowed to write user
    details. **Assumed, not confirmed:** `User.ReadWrite.All` (application), the grant the

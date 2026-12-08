@@ -1,6 +1,6 @@
 # Admin Module Specification
 
-Version: 2.37.95 (the app version this was verified against)
+Version: 2.37.4 (the app version this was verified against)
 Last verified against code: commit 71f5ede5 (2026-11-13)
 
 ## Overview
@@ -31,7 +31,7 @@ new AdminModuleDescriptor
     ConfigFields =
     [
         new("DelineaSecretId", "Delinea Secret ID",
-            "Secret Server record ID module credentials")
+            "Delinea secret ID for the module's credentials")
     ]
 }
 ```
@@ -195,7 +195,7 @@ A new module uses the shared pieces; a copy is a defect. A behaviour several mod
 
 ## Credential Isolation
 
-**Each module that requires privileged credentials MUST have its own Delinea Secret Server secret.** Modules must never share credentials with other modules or with the application core.
+**Each module that requires privileged credentials MUST have its own Delinea secret.** Modules must never share credentials with other modules or with the application core.
 
 ### Rules
 
@@ -203,11 +203,11 @@ A new module uses the shared pieces; a copy is a defect. A behaviour several mod
 2. Retrieve credentials through `ModuleCredentialService.GetCredentialsAsync(moduleId, purpose)` or call `DelineaService.GetCredentialsBySecretIdAsync(secretId)` only after reading the secret ID from the same module's config with `ModuleConfigService.GetSecretId(moduleId, key)`, the one place a stored secret ID is read. Never use a global or another module's credential.
 3. If the secret ID is not configured or credentials are unavailable, **fail closed** — return an error, do not fall back to the app pool identity or another module's secret.
 4. The Delinea Platform client login (the Windows Credential Manager entry named by `CredentialTarget` in the `vault-connection.json` shipped with the application; there is no default name) is shared infrastructure. Individual module secrets retrieved through it are isolated.
-5. Module secrets must be directly readable by the Delinea API bootstrap credential and must not require checkout, approval, or other interactive workflows. Noninteractive module calls cannot complete a Secret Server checkout flow.
+5. Module secrets must be directly readable by the Delinea Platform client login and must not require checkout, approval, or other interactive workflows. Noninteractive module calls cannot complete a Delinea checkout flow.
 
 ### For Graph API modules
 
-1. Declare a module-specific `GraphDelineaSecretId` config field that points to a Secret Server record containing the Graph app fields. (On-prem AD/Exchange modules use `DelineaSecretId`; Graph app credentials use `GraphDelineaSecretId` — see `docs/ProjectConstitution.md` §Credential Isolation.)
+1. Declare a module-specific `GraphDelineaSecretId` config field that points to a Delinea secret containing the Graph app fields. (On-prem AD/Exchange modules use `DelineaSecretId`; Graph app credentials use `GraphDelineaSecretId` — see `docs/ProjectConstitution.md` §Credential Isolation.)
 2. The Graph app secret must contain `Tenant ID`, `Application ID`, and `Client Secret` fields.
 3. Each module uses its own Entra app registration with minimal permissions.
 4. Get the `GraphTokenClient` from the shared `GraphClientFactory.GetClientAsync(moduleId)` (`Services/GraphClientFactory.cs`), which reads the module's own secret and builds a client on each call. Do not read the secret or build the client in the module, and do not fall back to another module's config or credential. Four existing services build their own client, each for a difference of its own, and are not a pattern: Cloud Password Reset (keeps its client five minutes), the protected-principal Graph SID source (another setting; keeps its client), and the True Last Logon cloud half and Defender for Endpoint Devices (another client type).
@@ -217,7 +217,7 @@ A new module uses the shared pieces; a copy is a defect. A behaviour several mod
 
 ```csharp
 ConfigFields = [
-    new("DelineaSecretId", "Enterprise Admin Delinea Secret ID", "Secret Server ID for the Enterprise Admin credential used for DHCP operations")
+    new("DelineaSecretId", "Enterprise Admin Delinea Secret ID", "Delinea secret ID for the Enterprise Admin credential used for DHCP operations")
 ]
 ```
 

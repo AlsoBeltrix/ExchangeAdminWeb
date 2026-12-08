@@ -48,7 +48,7 @@ is denied.
 | Field | Required | Purpose |
 | --- | --- | --- |
 | `ArchiveDatabasePath` | Yes | Full path to the archive database. |
-| `DelineaSecretId` | No | Secret Server record for the AD account allowed to read `msFVE-RecoveryPassword`. Required only for live AD fallback. |
+| `DelineaSecretId` | No | Delinea secret for the AD account allowed to read `msFVE-RecoveryPassword`. Required only for live AD fallback. |
 | `ActiveDirectorySearchBase` | No | DN limiting live searches to one AD subtree. |
 | `ActiveDirectoryServer` | No | Domain controller used for live searches. |
 | `SearchResultLimit` | No | Rows per search. Defaults to 50, capped at 500. |
@@ -62,10 +62,10 @@ to local disk on the ExchangeAdminWeb server after each export run.
 
 ## Required credentials
 
-Archive-only search needs no Delinea Secret Server record, no Graph app
+Archive-only search needs no Delinea secret, no Graph app
 registration, and no Exchange connection.
 
-Live AD fallback needs a module-specific Delinea Secret Server record containing
+Live AD fallback needs a module-specific Delinea secret containing
 a username/password/domain credential for an account allowed to read
 `msFVE-RecoveryPassword`, a confidential AD attribute. The module passes that
 credential explicitly to AD cmdlets; it must not fall back to the app pool

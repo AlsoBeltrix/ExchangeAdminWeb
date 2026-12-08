@@ -29,7 +29,7 @@ An ExchangeAdminWeb module is a self-contained administration feature with:
 - A module descriptor in the catalog.
 - One main access policy and optional granular policies.
 - Optional module-specific configuration fields.
-- Optional module-specific privileged credentials from Delinea Secret Server.
+- Optional module-specific privileged credentials from Delinea.
 - A dedicated service class for business logic.
 - Business audit records for user-visible actions.
 - Operation trace records for multi-step backend diagnostics.
@@ -327,7 +327,7 @@ new()
         new(
             "GraphDelineaSecretId",
             "Graph App Delinea Secret ID",
-            "Secret Server secret containing Tenant ID, Application ID, and Client Secret fields")
+            "Delinea secret containing Tenant ID, Application ID, and Client Secret fields")
     ]
 }
 ```
@@ -627,7 +627,7 @@ Rules:
 ## Credential Isolation
 
 Every module that needs privileged credentials must use a module-specific
-Delinea Secret Server record.
+Delinea secret.
 
 Use `ModuleCredentialService` for username/password/domain credentials:
 
@@ -661,8 +661,8 @@ Credential rules:
 - Never store credentials in `appsettings.json`, module config, source, tests,
   logs, or deployment scripts.
 - Missing credentials must fail closed.
-- Secret Server records must be directly readable by the Delinea API bootstrap
-  credential. They must not require checkout, approval, or user interaction.
+- Delinea secrets must be directly readable by the Delinea Platform client
+  login. They must not require checkout, approval, or user interaction.
 
 ### Graph Credentials
 
