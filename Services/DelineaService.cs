@@ -172,10 +172,26 @@ public class DelineaService
             refusal = read.Refusal!;
         }
 
-        _logger.LogError("No secret was read for secret {SecretId}: {Refusal}", secretId, refusal);
-        _extLog.Write(LogEventLevel.Error, "Vault connection refused", "Delinea", () => $"SecretId={secretId}; Reason={refusal}");
-        _operationTrace.Step(traceStep, "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = refusal });
+        ReportSafely(() =>
+        {
+            _logger.LogError("No secret was read for secret {SecretId}: {Refusal}", secretId, refusal);
+            _extLog.Write(LogEventLevel.Error, "Vault connection refused", "Delinea", () => $"SecretId={secretId}; Reason={refusal}");
+            _operationTrace.Step(traceStep, "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["reason"] = refusal });
+        });
         return null;
+    }
+
+    // A refused read is null whatever its report does: a log provider that throws does not turn it into an exception.
+    private static void ReportSafely(Action report)
+    {
+        try
+        {
+            report();
+        }
+        catch (Exception)
+        {
+            // Nowhere left to say so.
+        }
     }
 
     /// <summary>What a read is refused with when the connection is not the one this process opened its session with.</summary>
@@ -190,7 +206,7 @@ public class DelineaService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "The vault connection could not be read");
+            ReportSafely(() => _logger.LogError(ex, "The vault connection could not be read"));
             return VaultConnectionRead.Refused(VaultConnectionSettings.FileUnreadable);
         }
     }
@@ -278,14 +294,17 @@ public class DelineaService
         LoadStoredLogin(session);
         if (!session.HasStoredLogin)
         {
-            _logger.LogWarning("Delinea credentials not found in Credential Manager (target: {Target})", target);
-            _extLog.Write(LogEventLevel.Error, "Delinea bootstrap credentials not found", "Delinea", () => $"Target={target}");
-            _operationTrace.Step(traceStep, "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["credentialTarget"] = target, ["reason"] = "Bootstrap credentials unavailable" });
+            ReportSafely(() =>
+            {
+                _logger.LogWarning("Delinea credentials not found in Credential Manager (target: {Target})", target);
+                _extLog.Write(LogEventLevel.Error, "Delinea bootstrap credentials not found", "Delinea", () => $"Target={target}");
+                _operationTrace.Step(traceStep, "Failed", backend: "Delinea", details: new Dictionary<string, object?> { ["secretId"] = secretId, ["credentialTarget"] = target, ["reason"] = "Bootstrap credentials unavailable" });
+            });
             Record(session, VaultReadOutcome.NoStoredLogin);
             return false;
         }
 
-        _extLog.Write(LogEventLevel.Information, "Delinea bootstrap credentials loaded", "Delinea", () => $"Target={target}; ClientCredentialLoaded=true");
+        ReportSafely(() => _extLog.Write(LogEventLevel.Information, "Delinea bootstrap credentials loaded", "Delinea", () => $"Target={target}; ClientCredentialLoaded=true"));
         return true;
     }
 

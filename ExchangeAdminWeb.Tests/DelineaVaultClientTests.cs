@@ -204,6 +204,30 @@ public sealed class DelineaVaultClientTests : IDisposable
         Assert.Null(vault.LastRead());
     }
 
+    // A refused read is null whatever its report does: a log provider that throws turns no refusal into an exception.
+    [Fact]
+    public async Task ARefusedRead_IsNull_EvenWhenTheLoggerThrows()
+    {
+        var (extendedLog, trace) = Logs(Settings());
+        var connection = TestVault.Of(PlatformTokenUrl, VaultUrl, "fixture-entry");
+
+        var refused = new DelineaService(Http(), () => VaultConnectionRead.Refused(VaultConnectionSettings.FileMissing),
+            new ThrowingLogger(), extendedLog, trace, _ => ("fixture-client", "fixture-key"));
+        Assert.Null(await refused.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Null(await refused.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+
+        var unreadable = new DelineaService(Http(), () => throw new InvalidOperationException("the fixture's connection reader fails"),
+            new ThrowingLogger(), extendedLog, trace, _ => ("fixture-client", "fixture-key"));
+        Assert.Null(await unreadable.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+
+        var noLogin = new DelineaService(Http(), connection, new ThrowingLogger(), extendedLog, trace, _ => (null, null));
+        Assert.Null(await noLogin.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
+        Assert.Null(await noLogin.GetSecretFieldsAsync(31, TestContext.Current.CancellationToken));
+        Assert.Equal(VaultReadOutcome.NoStoredLogin, noLogin.LastRead()!.Outcome);
+
+        Assert.Empty(_net.Requests);
+    }
+
     // The connection is asked for before the kept credential: a connection that can no longer be used refuses even an
     // answer kept a moment before.
     [Fact]
@@ -1135,6 +1159,16 @@ public sealed class DelineaVaultClientTests : IDisposable
         public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
 
         public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+    }
+
+    private sealed class ThrowingLogger : ILogger<DelineaService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            throw new InvalidOperationException("the fixture's log provider fails");
     }
 
     private sealed class CapturingLogger : ILogger<DelineaService>
