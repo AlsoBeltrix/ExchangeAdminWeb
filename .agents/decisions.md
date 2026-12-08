@@ -24,6 +24,18 @@ older build keeps its own file and the old IDs, which the new build never reads 
 draft plan for a deploy that writes the vault lines (`plan/deploy-vault-settings`) is shelved, unmerged.
 STANDING, from the same day: replies to the owner are a few short lines; one line when he asks for one.
 
+AMENDED THE SAME DAY. Asked whether it was acceptable that anyone with Admin Settings could then change the
+vault's address, he answered the entry itself: "I will not. that's already been done. you already tested the
+platform stuff. why are you burdening me with more bullshit I need to remember and enter somewhere". So nothing
+is entered anywhere: the three connection values SHIP WITH THE BUILD in one tracked data file
+(`vault-connection.json`: the token address, the vault address, the stored login's name - the values the vault
+team gave on 2026-11-12, already in `docs/history/state-archive.md`), read at the first secret read; no page
+can change them; changing one is a change to that file and a deploy. The supervisor's reading, told to him in
+one line and not answered: this is an exception, by his order, to his ruling of 2026-09-11 that no source file
+names an address of this environment - held to that ONE data file; no code, script or test may hold the
+values. Another installation supplies its own file. The trade-off first put to him (a page that could
+redirect the vault login) no longer exists.
+
 ### 2026-12-08 - Owner ruling: the deployed copy is never edited by hand; a change goes code, deploy, check
 
 Owner, when told to switch dev to the Delinea Platform by editing dev's `appsettings.json` and recycling its

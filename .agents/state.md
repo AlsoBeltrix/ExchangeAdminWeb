@@ -1317,7 +1317,17 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   (`brief-plat-b.md`). STILL TO BRIEF, after A hands back: step 4 (the Vault tab on Admin Settings), step 5
   (operator-visible wording), step 7 (2.37.95), B's branch merged in, step 9 (the page-load check's update
   on `plc-platform-only`, cut from `plc-acceptance-b`), then one blind review (a Fable agent) with the
-  narrow second pass the plan asks for, the gates, the merge.
+  narrow second pass the plan asks for, the gates, the merge. THE DESIGN CHANGED AT ABOUT 13:30 (owner:
+  "I will not ... enter somewhere"; `.agents/decisions.md`): THE THREE CONNECTION VALUES SHIP WITH THE BUILD in
+  one tracked file, `vault-connection.json`, read lazily at the first secret read; no database rows, no Vault
+  tab that saves, no audit or mail for it; Admin Settings shows a read-only vault status. The binding
+  amendment is the scratchpad's `amend-plat-1.md` (the values are from `docs/history/state-archive.md`,
+  2026-11-12); sent to agent A (mid-build) and to agent B, who had handed back step 6 on
+  `feat/platform-only-docs` (`1624644f`, `f2a7055e`, `4af3f7b0`, `adb9a42b`; 126K tokens) and is reworking
+  it. NO BROWSER IS CONNECTED to this session (checked), so the supervisor could not have entered the values
+  for him. STILL OWED: the planner writes the amendment into the plan document (on the docs branch, after B);
+  the amendment is UNREVIEWED as a plan - the code's blind review covers it. The neutrality exception is told
+  to the owner in one line, not answered.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
