@@ -1303,7 +1303,21 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   WITH THE PLANNER. ONE THING IS THE OWNER'S AND IS PUT TO HIM: the vault's addresses and the stored login's
   name become changeable by anyone with Admin Settings, where today that takes access to the server's files;
   built with every change audited and mailed to the administrators; the build goes on meanwhile, the merge
-  waits on his answer.
+  waits on his answer. THE PLAN'S REPAIRS ARE DONE: `ff5d661e` on `feat/platform-only` (the planner, 380K
+  tokens over both rounds; UNREVIEWED; `Status: Draft`). Its build estimate is now 9 to 11 hours of agent
+  work (76 test files build the vault client, 58 seed old key names). The supervisor's choices on what the
+  planner left open: the two Directory Read rows audit under the `Platform...` section names a Platform
+  instance already writes; the Vault save audits under the existing settings-change action with a new
+  section value (additive); none of the four optional cuts is taken yet; the Constitution's line "Secret
+  Server is the only backend implemented today" is NOT changed - DRIFT TO PUT TO THE OWNER. THE BUILD IS
+  RUNNING SINCE 13:03 (2026-12-08), two Opus agents: (A) steps 1 to 3 in `plat` - the connection-settings
+  type, the vault client that reads nothing at construction and reads the connection at each secret read,
+  one box per secret (`brief-plat-a.md`); (B) step 6 in the worktree `plat-docs`, branch
+  `feat/platform-only-docs` - README, two developer-doc paragraphs, the sample file's note, no code
+  (`brief-plat-b.md`). STILL TO BRIEF, after A hands back: step 4 (the Vault tab on Admin Settings), step 5
+  (operator-visible wording), step 7 (2.37.95), B's branch merged in, step 9 (the page-load check's update
+  on `plc-platform-only`, cut from `plc-acceptance-b`), then one blind review (a Fable agent) with the
+  narrow second pass the plan asks for, the gates, the merge.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
