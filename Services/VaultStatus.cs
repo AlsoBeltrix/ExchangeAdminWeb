@@ -10,7 +10,7 @@ public static class VaultStatus
     public const string NotReadYet =
         "Vault: vault-connection.json has not been read yet. It is read at the first secret read after the application starts.";
 
-    public const string NoReadYet = "No secret read has asked the vault yet.";
+    public const string NoReadYet = "No secret read has finished yet.";
 
     public const string NoStoredLogin = "no stored login could be read under that name for this instance's account.";
 

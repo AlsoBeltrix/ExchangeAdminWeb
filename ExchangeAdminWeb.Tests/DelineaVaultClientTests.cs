@@ -644,7 +644,7 @@ public sealed class DelineaVaultClientTests : IDisposable
 
         // The file read by itself is not a read that asked the vault.
         file.Read();
-        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. No secret read has asked the vault yet.", VaultStatus.Of(file, vault));
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. No secret read has finished yet.", VaultStatus.Of(file, vault));
 
         Assert.Null(await vault.GetCredentialsBySecretIdAsync(31, TestContext.Current.CancellationToken));
         Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. The last secret read failed ({VaultStatus.Time(clock.GetUtcNow())}): "
@@ -664,6 +664,27 @@ public sealed class DelineaVaultClientTests : IDisposable
             + "the vault did not return the secret (the application log has the reason).", VaultStatus.Of(file, vault));
 
         Assert.Equal(1, fileReads());
+    }
+
+    // A read its caller cancels after it asked the vault records nothing, so the status says no read has finished.
+    [Fact]
+    public async Task TheVaultStatus_AfterACancelledRead_SaysNoReadHasFinished()
+    {
+        var (file, vault, _) = StatusSources(ConnectionFile("fixture-entry"), _ => ("fixture-client", "fixture-key"), new ManualClock());
+        _net.SecretBody = V2SlugAccount;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _net.BeforeSecretAnswer = () =>
+        {
+            cancel.Cancel();
+            cancel.Token.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => vault.GetCredentialsBySecretIdAsync(31, cancel.Token));
+
+        Assert.Equal(1, _net.TokenRequests); // it logged in, and was cancelled as it asked for the secret
+        Assert.Null(vault.LastRead());
+        Assert.Equal($"Vault: {VaultUrl}, stored login 'fixture-entry'. No secret read has finished yet.", VaultStatus.Of(file, vault));
     }
 
     [Fact]
