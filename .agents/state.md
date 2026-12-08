@@ -1427,7 +1427,9 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   and `plat-docs` and the branches `feat/platform-only` and `feat/platform-only-docs` are removed (content
   verified on master). KEPT: `plc-platform-only` (worktree `plc-po`) - it is now the page-load check's newest
   combination, and the check's merge to master, when the owner answers its open question, starts from it, not
-  from `plc-acceptance-b`.
+  from `plc-acceptance-b`. CHECKED AFTER THE MERGE (18:27): a plain `dotnet publish` of the web project, as the
+  deploy runs it, into a scratch folder put `vault-connection.json` at the root of the output, once. THE OWNER
+  WAS TOLD: ready for his dev deploy; what to look at after it (section 1). Nothing is asked of him.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
