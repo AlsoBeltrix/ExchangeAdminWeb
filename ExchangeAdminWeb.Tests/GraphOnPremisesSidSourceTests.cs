@@ -43,7 +43,7 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
 
     private void SetGraphSecret(string value) =>
         _moduleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey] = value });
+            new Dictionary<string, string> { [StoredKey.GraphDirectoryRead] = value });
 
     private GraphOnPremisesSidSource Source(Dictionary<string, string>? fields = null) =>
         new(_moduleConfig, id =>
@@ -70,7 +70,7 @@ public sealed class GraphOnPremisesSidSourceTests : IDisposable
     {
         // Owner ruling 2026-11-03: the field is its own; nothing is read from any module's Graph setting.
         _moduleConfig.UpdateModuleValues("CloudPasswordReset",
-            new Dictionary<string, string> { ["GraphDelineaSecretId"] = SecretId.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            new Dictionary<string, string> { [StoredKey.GraphSecret] = SecretId.ToString(System.Globalization.CultureInfo.InvariantCulture) });
 
         var answer = await Source().ReadAsync(ObjectId);
 

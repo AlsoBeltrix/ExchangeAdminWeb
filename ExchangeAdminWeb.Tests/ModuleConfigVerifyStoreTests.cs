@@ -44,7 +44,7 @@ public sealed class ModuleConfigVerifyStoreTests : IDisposable
     private SqliteConfigStore Fresh() => TestConfigStore.Create(_h.Root);
 
     private void Seed(string module, string key, string value) =>
-        _h.ModuleConfig.SaveModuleConfig(module, new Dictionary<string, string> { [key] = value, ["DelineaSecretId"] = "42" });
+        _h.ModuleConfig.SaveModuleConfig(module, new Dictionary<string, string> { [key] = value, [StoredKey.Secret] = "42" });
 
     private string? Stored(string module, string key) => new ModuleConfigRepository(Fresh()).GetModule(module).GetValueOrDefault(key);
 
@@ -90,7 +90,7 @@ public sealed class ModuleConfigVerifyStoreTests : IDisposable
 
         Assert.True(result.Succeeded, result.Message);
         Assert.Equal(Valid, Stored("ADAttributeEditor", "DefaultSearchBase"));
-        Assert.Equal("42", Stored("ADAttributeEditor", "DelineaSecretId"));
+        Assert.Equal("42", Stored("ADAttributeEditor", StoredKey.Secret));
         var record = Assert.Single(VerifyRecords());
         Assert.Equal(("Success", "Remove", "Missing"), (Text(record, "result"), Text(record, "action"), Text(record, "finding")));
     }

@@ -209,7 +209,7 @@ public sealed class DelineaCredentialWindowTests : IDisposable
     {
         var moduleConfig = new ModuleConfigService(new ModuleCatalog(), _env, new ModuleConfigRepository(TestConfigStore.Create(_temp.Path)),
             NullLogger<ModuleConfigService>.Instance);
-        moduleConfig.SaveModuleConfig("GroupManagement", new Dictionary<string, string> { ["DelineaSecretId"] = "31" });
+        moduleConfig.SaveModuleConfig("GroupManagement", new Dictionary<string, string> { [StoredKey.Secret] = "31" });
         var credentials = new ModuleCredentialService(moduleConfig, Store(), NullLogger<ModuleCredentialService>.Instance);
 
         var first = await credentials.GetCredentialsAsync("GroupManagement", "the first change", TestContext.Current.CancellationToken);

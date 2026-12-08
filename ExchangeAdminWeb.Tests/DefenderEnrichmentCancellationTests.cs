@@ -226,7 +226,7 @@ public class DefenderEnrichmentCancellationTests
                 ["OperationTrace:Enabled"] = "false"
             }).Build();
             var repository = TestConfigStore.CreateModuleConfig(_temp.Path);
-            repository.SaveModule("DefenderEndpointDevices", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "1" });
+            repository.SaveModule("DefenderEndpointDevices", new Dictionary<string, string> { [StoredKey.GraphSecret] = "1" });
             Config = new ModuleConfigService(new ModuleCatalog(), environment, repository, NullLogger<ModuleConfigService>.Instance);
             HttpFactory.CreateClient(Arg.Any<string>()).Returns(http);
             _extended = new ExtendedLogService(config, environment, new AppSettingRepository(TestConfigStore.Create(_temp.Path)), NullLogger<ExtendedLogService>.Instance);

@@ -173,7 +173,7 @@ public sealed class TicketBoxBindsOnInputTests
         env.ContentRootPath.Returns(root);
         var moduleConfig = new ModuleConfigService(
             new ModuleCatalog(), env, TestConfigStore.CreateModuleConfig(root), NullLogger<ModuleConfigService>.Instance);
-        moduleConfig.SaveModuleConfig("NamedLocations", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "1" });
+        moduleConfig.SaveModuleConfig("NamedLocations", new Dictionary<string, string> { [StoredKey.GraphSecret] = "1" });
         var http = Substitute.For<IHttpClientFactory>();
         var log = new JsonlLogService(config, NullLogger<JsonlLogService>.Instance);
         var trace = new OperationTraceService(config, log);

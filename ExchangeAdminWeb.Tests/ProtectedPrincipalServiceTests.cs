@@ -737,30 +737,22 @@ public class ProtectedPrincipalServiceTests : IDisposable
         Assert.Null(CreateService().GetDirectoryReadSecretId());
     }
 
-    [Fact]
-    public void GetDirectoryReadSecretId_ReadsAppSettingsFallback()
+    // Nothing falls back: an ID in appsettings.json, with none stored or an unusable one stored, is no ID.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("oops")]
+    public void GetDirectoryReadSecretId_IgnoresAnIdInAppSettings(string? stored)
     {
         var service = CreateService(new Dictionary<string, string?>
         {
             ["Security:ProtectedPrincipalDirectoryReadSecretId"] = "77"
         });
+        if (stored is not null)
+            service.SaveDirectoryReadSecretId(stored);
 
-        Assert.Equal(77, service.GetDirectoryReadSecretId());
-    }
-
-    [Fact]
-    public void GetDirectoryReadSecretId_ModuleConfigWinsOverAppSettings()
-    {
-        // Precedence is the point: the admin UI writes module config, so a value set there must
-        // beat a stale appsettings entry. The reverse would make the UI look broken - an operator
-        // changes the secret, nothing happens, and nothing says why.
-        var service = CreateService(new Dictionary<string, string?>
-        {
-            ["Security:ProtectedPrincipalDirectoryReadSecretId"] = "77"
-        });
-        service.SaveDirectoryReadSecretId("42");
-
-        Assert.Equal(42, service.GetDirectoryReadSecretId());
+        Assert.Null(service.GetDirectoryReadSecretId());
+        Assert.True(service.TryGetDirectoryReadSecret(out var shown));
+        Assert.Equal(new DirectoryReadSecretSetting(stored ?? ""), shown);
     }
 
     [Fact]
@@ -787,20 +779,6 @@ public class ProtectedPrincipalServiceTests : IDisposable
         service.SaveDirectoryReadSecretId(stored);
 
         Assert.Null(service.GetDirectoryReadSecretId());
-    }
-
-    [Fact]
-    public void GetDirectoryReadSecretId_FallsBackWhenModuleValueIsUnusable()
-    {
-        // A junk module value must not mask a working appsettings one - otherwise a typo in the
-        // UI silently disables the credential the app was previously using.
-        var service = CreateService(new Dictionary<string, string?>
-        {
-            ["Security:ProtectedPrincipalDirectoryReadSecretId"] = "77"
-        });
-        service.SaveDirectoryReadSecretId("oops");
-
-        Assert.Equal(77, service.GetDirectoryReadSecretId());
     }
 
     private sealed class ThrowingConfigStore : ExchangeAdminWeb.Services.Storage.IConfigStore

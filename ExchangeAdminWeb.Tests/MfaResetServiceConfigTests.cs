@@ -17,22 +17,24 @@ namespace ExchangeAdminWeb.Tests;
 public class MfaResetServiceConfigTests
 {
     [Fact]
-    public void IsAvailable_True_WhenNewKeySet()
+    public void IsAvailable_True_WhenThePlatformKeyIsSet()
     {
         using var temp = new TempDir();
-        var moduleConfig = ConfigWith(temp.Path, new() { ["GraphDelineaSecretId"] = "123" });
+        var moduleConfig = ConfigWith(temp.Path, new() { [StoredKey.GraphSecret] = "123" });
         var service = CreateService(temp.Path, moduleConfig);
 
         Assert.True(service.IsAvailable);
     }
 
-    [Fact]
-    public void IsAvailable_False_WhenOnlyOldKeySet()
+    [Theory]
+    [InlineData("DelineaSecretId")]
+    [InlineData("GraphDelineaSecretId")]
+    [InlineData(StoredKey.Secret)]
+    public void IsAvailable_False_WhenOnlyAnotherKeyIsSet(string key)
     {
-        // A value left under the retired old key must NOT make the module appear configured;
-        // the fallback is gone. (The startup migration is what moves such a value to the new key.)
+        // A value under any key but the Platform Graph key does not make the module configured: nothing falls back.
         using var temp = new TempDir();
-        var moduleConfig = ConfigWith(temp.Path, new() { ["DelineaSecretId"] = "123" });
+        var moduleConfig = ConfigWith(temp.Path, new() { [key] = "123" });
         var service = CreateService(temp.Path, moduleConfig);
 
         Assert.False(service.IsAvailable);

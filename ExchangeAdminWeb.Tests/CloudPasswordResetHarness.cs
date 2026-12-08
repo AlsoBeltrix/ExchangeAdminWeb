@@ -43,7 +43,7 @@ internal sealed class CloudPasswordResetHarness : IDisposable
         {
             var withSecret = new Dictionary<string, string>(moduleConfig ?? new Dictionary<string, string>())
             {
-                ["GraphDelineaSecretId"] = "4242",
+                [StoredKey.GraphSecret] = "4242",
             };
             moduleConfig = withSecret;
         }

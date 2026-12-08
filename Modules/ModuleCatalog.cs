@@ -12,7 +12,7 @@ public sealed class ModuleCatalog
 
     public ModuleCatalog()
     {
-        var modules = RegisterAll().Select(WithPlatformSecretIds).ToList(); // PlatformCutover
+        var modules = RegisterAll().Select(WithPlatformSecretIdKeys).ToList();
         Validate(modules);
 
         _modules = modules;
@@ -29,39 +29,29 @@ public sealed class ModuleCatalog
     }
 
     /// <summary>
-    /// PlatformCutover: the key a secret-ID setting's Delinea Platform counterpart is stored under - the setting's own key
-    /// with "Platform" in front (DelineaSecretId -> PlatformDelineaSecretId). One rule for every secret-ID setting.
+    /// The key a secret-ID setting is stored under: the setting's declared key with "Platform" in front
+    /// (DelineaSecretId -> PlatformDelineaSecretId). One rule for every secret-ID setting. The declared key itself is
+    /// never read or written: an older build of the application, on the same database, reads it.
     /// </summary>
     public static string PlatformSecretIdKey(string key) => "Platform" + key;
 
-    /// <summary>PlatformCutover: what the label of a secret-ID field's Platform counterpart adds to the field's own label.</summary>
-    public const string PlatformLabelSuffix = " (Delinea Platform)";
-
-    // PlatformCutover: beside each module secret-ID field, its optional Delinea Platform counterpart. Added here, once,
-    // for every module, so that removing it after the cutover is removing this method and its one call.
-    private static AdminModuleDescriptor WithPlatformSecretIds(AdminModuleDescriptor module)
+    // Each module secret-ID field is stored under its Platform key: the field keeps its label, help and Required, and
+    // only its key changes. Descriptors go on declaring the plain key.
+    private static AdminModuleDescriptor WithPlatformSecretIdKeys(AdminModuleDescriptor module)
     {
         if (!module.ConfigFields.Any(IsSecretIdField))
             return module;
 
-        var fields = new List<ModuleConfigField>();
-        foreach (var field in module.ConfigFields)
+        return module with
         {
-            fields.Add(field);
-            if (IsSecretIdField(field))
-            {
-                fields.Add(new ModuleConfigField(
-                    PlatformSecretIdKey(field.Key),
-                    field.Label + PlatformLabelSuffix,
-                    "Used in place of the ID above only while this instance is on the Delinea Platform; this field will be removed after the cutover.",
-                    Required: false));
-            }
-        }
-
-        return module with { ConfigFields = fields };
+            ConfigFields = module.ConfigFields
+                .Select(field => IsSecretIdField(field) ? field with { Key = PlatformSecretIdKey(field.Key) } : field)
+                .ToList(),
+        };
     }
 
-    internal static bool IsSecretIdField(ModuleConfigField field) => // PlatformCutover
+    /// <summary>Whether a field, as a descriptor declares it, holds a secret ID.</summary>
+    internal static bool IsSecretIdField(ModuleConfigField field) =>
         field.Key is "DelineaSecretId" or "GraphDelineaSecretId";
 
     public IReadOnlyList<AdminModuleDescriptor> GetAll() => _modules;

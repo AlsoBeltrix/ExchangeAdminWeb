@@ -300,9 +300,9 @@ public sealed class OutOfOfficeOnPremTests : IDisposable
     [Fact]
     public async Task TheCredentialIsTheModulesOwn_ReadFromItsOwnSetting_AndUnsetUntilAnAdministratorSetsIt()
     {
-        var field = Assert.Single(new ModuleCatalog().GetById(OutOfOfficeService.ModuleId)!.ConfigFields, f => f.Key == "DelineaSecretId");
+        var field = Assert.Single(new ModuleCatalog().GetById(OutOfOfficeService.ModuleId)!.ConfigFields, f => f.Key == StoredKey.Secret);
         Assert.False(field.Required);
-        _h.ModuleConfig.SaveModuleConfig("CalendarPermissions", new Dictionary<string, string> { ["DelineaSecretId"] = "4711" });
+        _h.ModuleConfig.SaveModuleConfig("CalendarPermissions", new Dictionary<string, string> { [StoredKey.Secret] = "4711" });
         var service = new RealLookup(_h);
 
         var location = await service.ReadLocationAsync(Typed, Validated(OnPrem));

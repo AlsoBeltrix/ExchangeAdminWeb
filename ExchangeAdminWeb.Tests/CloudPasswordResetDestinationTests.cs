@@ -399,7 +399,7 @@ public class CloudPasswordResetCatalogTests
     {
         var module = _catalog.GetById("CloudPasswordReset")!;
 
-        Assert.Contains(module.ConfigFields, f => f.Key == "GraphDelineaSecretId");
+        Assert.Contains(module.ConfigFields, f => f.Key == StoredKey.GraphSecret);
 
         // A true/false setting rendered as free text can be mistyped, and a mistyped security
         // switch silently does the wrong thing (owner ruling 2026-09-01).

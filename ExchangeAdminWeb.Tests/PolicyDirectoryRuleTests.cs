@@ -558,7 +558,7 @@ public sealed class PolicyDirectoryRuleTests : IDisposable
     {
         using var h = DelegatedAdmin("MailboxPermissions", directory, out _);
         var page = h.OpenModuleConfig("MailboxPermissions");
-        SettingsPageHarness.Field<Dictionary<string, string>>(page, ModuleConfigPage, "currentConfigState")["DelineaSecretId"] = "4242";
+        SettingsPageHarness.Field<Dictionary<string, string>>(page, ModuleConfigPage, "currentConfigState")[StoredKey.Secret] = "4242";
         h.AdminAllowed = false;
 
         await h.RunAsync(page, "SaveConfigAsync");

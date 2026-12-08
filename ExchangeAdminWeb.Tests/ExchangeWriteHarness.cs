@@ -1118,7 +1118,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
             case "absent":
                 _directoryReadSecretIdWithheld = true;
                 ModuleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = "" });
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [StoredKey.DirectoryRead] = "" });
                 return PermissionValidator.DirectoryReadCredentialNotConfigured;
             case "errored":
                 _directoryReadSecretAnswer = () => Task.FromException<(string username, string password, string domain)?>(
@@ -1303,7 +1303,7 @@ internal sealed class ExchangeWriteHarness : IDisposable
         ModuleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = _directoryReadSecretIdWithheld
+                [StoredKey.DirectoryRead] = _directoryReadSecretIdWithheld
                     ? ""
                     : DirectoryReadSecretId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             });

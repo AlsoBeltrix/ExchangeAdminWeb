@@ -169,11 +169,8 @@ public sealed record ProtectedPrincipalSaveOutcome(
 /// </summary>
 public sealed record ProtectedPrincipalRulesForEditing(ProtectedPrincipalConfig Config, string Version);
 
-/// <summary>
-/// The directory-read secret as the admin page shows it (aud-a26n): the value stored in the database, empty when none
-/// is, and the appsettings fallback the lookups use while that value gives them no Secret ID (null otherwise).
-/// </summary>
-public sealed record DirectoryReadSecretSetting(string Stored, int? FallbackInEffect);
+/// <summary>The directory-read secret as the admin page shows it: the value stored in the database, empty when none is.</summary>
+public sealed record DirectoryReadSecretSetting(string Stored);
 
 /// <summary>
 /// One parsed Protected Targets entry. Stored as <c>objectGUID|DN</c>: the GUID is the immutable
@@ -397,18 +394,15 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     public const string GraphDirectoryReadSecretConfigKey = "GraphDirectoryReadSecretId";
 
     /// <summary>
-    /// PlatformCutover: the key this instance's Directory Read Credential ID is stored under -
-    /// <see cref="DirectoryReadSecretConfigKey"/>, or its Platform counterpart on an instance that is on the Delinea
-    /// Platform. The admin page shows and saves this one; the lookups read it through the resolver.
+    /// The key the Directory Read Credential ID is stored under: the Platform key of
+    /// <see cref="DirectoryReadSecretConfigKey"/>. The admin page shows and saves this one; the lookups read it through the
+    /// resolver.
     /// </summary>
     public string DirectoryReadSecretKey => _moduleConfig.SecretIdKey(DirectoryReadSecretConfigKey);
 
-    /// <summary>PlatformCutover: the same, for the Graph Directory Read Credential.</summary>
+    /// <summary>The same, for the Graph Directory Read Credential.</summary>
     public string GraphDirectoryReadSecretKey => _moduleConfig.SecretIdKey(GraphDirectoryReadSecretConfigKey);
 
-    // PlatformCutover: the appsettings fallback holds an old-vault ID, so an instance on the Platform does not use it.
-    private int? FallbackDirectoryReadSecretId() =>
-        _moduleConfig.UsesPlatformVault ? null : PositiveId(_config["Security:ProtectedPrincipalDirectoryReadSecretId"]);
     public const string ProtectedPrincipalsModuleKey = "ProtectedPrincipals";
 
     // True if a protected-principals config has been saved (presence marker). An unparseable
@@ -2199,38 +2193,28 @@ public class ProtectedPrincipalService : IVerifyDirectoryAccess
     }
 
     public int? GetDirectoryReadSecretId() =>
-        _moduleConfig.GetSecretId(ProtectedPrincipalsModuleKey, DirectoryReadSecretConfigKey)
-        ?? FallbackDirectoryReadSecretId();
+        _moduleConfig.GetSecretId(ProtectedPrincipalsModuleKey, DirectoryReadSecretConfigKey);
 
     /// <summary>
     /// The directory-read secret as the admin page shows it: false when the ProtectedPrincipals module config cannot
-    /// be read (aud-a26k), so the page can say so rather than show the id as unset; otherwise the value the database
-    /// holds and, while that value gives the lookups no Secret ID, the fallback they use instead (aud-a26n).
+    /// be read, so the page can say so rather than show the id as unset; otherwise the value the database holds.
     /// </summary>
     /// <remarks>
     /// The lookups keep <see cref="GetDirectoryReadSecretId"/>'s fail-open read, because an unreadable id there
-    /// means no credential and every lookup fails closed. On the admin page the same read made an unreadable
-    /// store look unset - blank, or the appsettings fallback - and a page that then saved a changed id wrote over
-    /// a value it had never shown.
+    /// means no credential and every lookup fails closed. On the admin page an unreadable store must not look unset,
+    /// or a page that then saved a changed id would write over a value it had never shown.
     /// </remarks>
     public bool TryGetDirectoryReadSecret(out DirectoryReadSecretSetting setting)
     {
         if (!_moduleConfig.TryGetModuleConfig(ProtectedPrincipalsModuleKey, out var values))
         {
-            setting = new DirectoryReadSecretSetting("", null);
+            setting = new DirectoryReadSecretSetting("");
             return false;
         }
 
-        setting = DescribeDirectoryReadSecret(values.GetValueOrDefault(DirectoryReadSecretKey));
+        setting = new DirectoryReadSecretSetting(values.GetValueOrDefault(DirectoryReadSecretKey) ?? "");
         return true;
     }
-
-    /// <summary>
-    /// The setting for a value stored in the database: the value, and the appsettings fallback while it gives the
-    /// lookups no Secret ID - the rule <see cref="GetDirectoryReadSecretId"/> applies.
-    /// </summary>
-    public DirectoryReadSecretSetting DescribeDirectoryReadSecret(string? stored) =>
-        new(stored ?? "", PositiveId(stored) is null ? FallbackDirectoryReadSecretId() : null);
 
     /// <summary>
     /// Whether a value is a Secret ID as the admin page takes one: digits only, the first not zero, a number above zero that

@@ -21,8 +21,8 @@ public sealed class SettingsWholeProtectedSaveTests : IDisposable
     private const string Cfo = "cfo@contoso.com";
     private const string Pattern = "svc-*";
     private const string Section = "ProtectedPrincipals";
-    private const string SecretSection = "ProtectedPrincipals:DirectoryReadSecretId";
-    private const string SecretKey = ProtectedPrincipalService.DirectoryReadSecretConfigKey;
+    private const string SecretSection = "ProtectedPrincipals:" + StoredKey.DirectoryRead;
+    private const string SecretKey = StoredKey.DirectoryRead;
 
     private readonly SettingsPageHarness _h = new();
 

@@ -66,7 +66,7 @@ public sealed class SelfServiceGroupMemberLoadTests : IDisposable
         var catalog = new ModuleCatalog();
         var moduleConfig = new ModuleConfigService(
             catalog, env, TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
-        moduleConfig.SaveModuleConfig("SelfServiceGroups", new Dictionary<string, string> { ["DelineaSecretId"] = "101" });
+        moduleConfig.SaveModuleConfig("SelfServiceGroups", new Dictionary<string, string> { [StoredKey.Secret] = "101" });
 
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(_vault, disposeHandler: false));

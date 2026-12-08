@@ -63,7 +63,7 @@ internal sealed class CancellableVaultCredentials : IDisposable
             NullLogger<ModuleConfigService>.Instance);
         ModuleConfig.SaveModuleConfig(moduleId, new Dictionary<string, string>
         {
-            ["DelineaSecretId"] = secretId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            [StoredKey.Secret] = secretId.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
         Service = new ModuleCredentialService(ModuleConfig, delinea, NullLogger<ModuleCredentialService>.Instance);
     }

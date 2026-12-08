@@ -226,12 +226,12 @@ internal sealed class GraphVaultHarness : IDisposable
 
     public GraphClientFactory Factory { get; }
 
-    /// <summary>Stores a module's GraphDelineaSecretId as given; null stores the module with no such setting.</summary>
+    /// <summary>Stores a module's Graph secret ID as given, under its Platform key; null stores the module with no such setting.</summary>
     public void SetGraphSecretId(string moduleId, string? stored)
     {
         var values = new Dictionary<string, string>();
         if (stored != null)
-            values["GraphDelineaSecretId"] = stored;
+            values[StoredKey.GraphSecret] = stored;
         ModuleConfig.SaveModuleConfig(moduleId, values);
     }
 

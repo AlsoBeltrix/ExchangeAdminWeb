@@ -14,7 +14,7 @@ namespace ExchangeAdminWeb.Tests;
 /// </summary>
 public sealed class AdminSettingsGraphSecretTests : IDisposable
 {
-    private const string GraphSection = "ProtectedPrincipals:GraphDirectoryReadSecretId";
+    private const string GraphSection = "ProtectedPrincipals:" + StoredKey.GraphDirectoryRead;
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
 
     private readonly SettingsPageHarness _h = new();
@@ -52,7 +52,7 @@ public sealed class AdminSettingsGraphSecretTests : IDisposable
     public async Task TheField_RoundTripsThroughTheStore_CountsAsOneChange_AndLeavesTheDirectoryReadCredentialAlone()
     {
         SeedRules();
-        Seed(new() { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = "777" });
+        Seed(new() { [StoredKey.DirectoryRead] = "777" });
         var page = _h.OpenAdminSettings();
         Assert.Equal("", SettingsPageHarness.Field<string>(page, typeof(AdminSettingsPage), "ppGraphReadSecretId"));
         Assert.Equal(0, ProtectedChanges(page));
@@ -70,8 +70,8 @@ public sealed class AdminSettingsGraphSecretTests : IDisposable
         Assert.False(SettingsPageHarness.Field<bool>(page, typeof(AdminSettingsPage), "statusIsError"),
             SettingsPageHarness.Field<string?>(page, typeof(AdminSettingsPage), "statusMessage"));
         var stored = Stored();
-        Assert.Equal("4242", stored[ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey]);
-        Assert.Equal("777", stored[ProtectedPrincipalService.DirectoryReadSecretConfigKey]);
+        Assert.Equal("4242", stored[StoredKey.GraphDirectoryRead]);
+        Assert.Equal("777", stored[StoredKey.DirectoryRead]);
         Assert.Equal(0, ProtectedChanges(page));
         var record = Assert.Single(_h.AuditEvents(), r => Text(r, "section") == GraphSection);
         Assert.Equal(["4242"], Names(record, "added"));
@@ -93,22 +93,22 @@ public sealed class AdminSettingsGraphSecretTests : IDisposable
 
         Assert.True(SettingsPageHarness.Field<bool>(page, typeof(AdminSettingsPage), "statusIsError"));
         Assert.DoesNotContain("S3cret", SettingsPageHarness.Field<string?>(page, typeof(AdminSettingsPage), "statusMessage"));
-        Assert.False(Stored().ContainsKey(ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey));
+        Assert.False(Stored().ContainsKey(StoredKey.GraphDirectoryRead));
     }
 
     [Fact]
     public async Task AValueChangedElsewhere_RefusesTheWholeSave()
     {
         SeedRules();
-        Seed(new() { [ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey] = "777" });
+        Seed(new() { [StoredKey.GraphDirectoryRead] = "777" });
         var page = _h.OpenAdminSettings();
         _h.CreateOtherModuleConfig().UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey] = "888" });
+            new Dictionary<string, string> { [StoredKey.GraphDirectoryRead] = "888" });
         await Type(page, "4242");
 
         await _h.RunAsync(page, "SaveProtectedPrincipals");
 
-        Assert.Equal("888", Stored()[ProtectedPrincipalService.GraphDirectoryReadSecretConfigKey]);
+        Assert.Equal("888", Stored()[StoredKey.GraphDirectoryRead]);
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("ConcurrentChange", Text(record, "refusedAt"));
     }

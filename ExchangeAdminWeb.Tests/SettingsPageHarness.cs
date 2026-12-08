@@ -51,8 +51,7 @@ internal sealed class SettingsPageHarness : IDisposable
     /// Run with the content root before any service is built - where a test puts a legacy config file
     /// the services' imports read as they are constructed (aud-a26h).
     /// </param>
-    /// <param name="platform">PlatformCutover: build the instance as one that is on the Delinea Platform.</param>
-    public SettingsPageHarness(Action<string>? beforeServices = null, bool platform = false)
+    public SettingsPageHarness(Action<string>? beforeServices = null)
     {
         Directory.CreateDirectory(_root);
         beforeServices?.Invoke(_root);
@@ -65,7 +64,6 @@ internal sealed class SettingsPageHarness : IDisposable
             ["Audit:LogRoot"] = _root,
             ["Audit:RotationPeriod"] = "daily",
             ["Delinea:SecretServerUrl"] = "https://credentials.invalid",
-            ["Delinea:PlatformTokenUrl"] = platform ? "https://platform.invalid/token" : null,
         }).Build();
 
         Env = Substitute.For<IWebHostEnvironment>();
@@ -74,8 +72,7 @@ internal sealed class SettingsPageHarness : IDisposable
         Catalog = new ModuleCatalog();
         ModuleConfigStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         ModuleConfig = new ModuleConfigService(
-            Catalog, Env, new ModuleConfigRepository(ModuleConfigStore), NullLogger<ModuleConfigService>.Instance,
-            platformVault: platform);
+            Catalog, Env, new ModuleConfigRepository(ModuleConfigStore), NullLogger<ModuleConfigService>.Instance);
         EnablementStore = new AttributeEditorHarness.SwitchableStore(TestConfigStore.Create(_root));
         Enablement = new ModuleEnablementService(
             Catalog, Env, ModuleConfig, new ModuleEnablementRepository(EnablementStore), Config,

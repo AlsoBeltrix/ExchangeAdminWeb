@@ -381,7 +381,7 @@ public sealed partial class Comms10kRefusalTests
             var env = Substitute.For<IWebHostEnvironment>();
             env.ContentRootPath.Returns(_root);
             var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, TestConfigStore.CreateModuleConfig(_root), NullLogger<ModuleConfigService>.Instance);
-            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { ["DelineaSecretId"] = "1" });
+            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { [StoredKey.Secret] = "1" });
             SectionRepository = new(TestConfigStore.Create(_root));
             SectionRepository.SaveAll(new Dictionary<string, string[]> { ["Comms10k"] = [C5GroupSid] });
             EnablementRepository = TestConfigStore.CreateModuleEnablement(_root);

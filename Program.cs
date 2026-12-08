@@ -470,13 +470,6 @@ try
         var revalidationLog = app.Services.GetRequiredService<ILogger<MembershipRevalidatingAuthenticationStateProvider>>();
         MembershipRevalidatingAuthenticationStateProvider.ReportIfDisabled(revalidationOptions, revalidationAudit, revalidationLog);
 
-        // One-time repair of the renamed Graph credential key (DelineaSecretId ->
-        // GraphDelineaSecretId): moves any value stranded under the old key for Graph modules so
-        // the config page (which binds only the new key) shows it. Idempotent, catalog-scoped to
-        // Graph modules, non-destructive. See docs/GraphSecretKeyMigration-Plan.md.
-        var moduleConfig = app.Services.GetRequiredService<ModuleConfigService>();
-        moduleConfig.MigrateGraphSecretKeys();
-
         // Bulk job runner startup (docs/BulkJobRunner-Plan.md). A DI singleton is not constructed
         // until first resolved, so this explicit call is required for orphan reconciliation to run:
         // it migrates the jobs DB, prunes old terminal jobs, and - the load-bearing rule - flips

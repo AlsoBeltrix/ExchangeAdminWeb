@@ -227,10 +227,10 @@ public sealed class GraphClientCallerRefusalTests : IDisposable
         // The module's AD secret is in order, so the disable reaches the Graph credential step - and, without a Graph
         // client, goes on to the directory, which this test closes off: nothing is ever sent to Graph.
         const int adSecret = 7;
-        var settings = new Dictionary<string, string> { ["DelineaSecretId"] = adSecret.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        var settings = new Dictionary<string, string> { [StoredKey.Secret] = adSecret.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         if (secretIncomplete)
         {
-            settings["GraphDelineaSecretId"] = "42";
+            settings[StoredKey.GraphSecret] = "42";
             _h.Network.Secrets[42] = GraphVaultHarness.GraphApp("tenant", "app");
             _h.Network.Secrets[42].Remove("Application ID");
         }

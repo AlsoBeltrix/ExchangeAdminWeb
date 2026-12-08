@@ -104,7 +104,7 @@ public sealed class GraphPagingTruncationTests : IDisposable
         var catalog = new ModuleCatalog();
         var moduleConfig = new ModuleConfigService(catalog, environment,
             TestConfigStore.CreateModuleConfig(_directory), Substitute.For<ILogger<ModuleConfigService>>());
-        moduleConfig.SaveModuleConfig("NamedLocations", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "42" });
+        moduleConfig.SaveModuleConfig("NamedLocations", new Dictionary<string, string> { [StoredKey.GraphSecret] = "42" });
 
         var jsonl = new JsonlLogService(config, Substitute.For<ILogger<JsonlLogService>>());
         var trace = new OperationTraceService(config, jsonl);

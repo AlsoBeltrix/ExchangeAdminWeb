@@ -14,11 +14,12 @@ public sealed class ModuleSecretIdResolverTests : IDisposable
 
     public void Dispose() => _h.Dispose();
 
+    // Stores the ID for the setting named <paramref name="key"/> where the resolver reads it: under its Platform key.
     private void Store(string moduleId, string key, string? stored)
     {
         var values = new Dictionary<string, string>();
         if (stored != null)
-            values[key] = stored;
+            values[ExchangeAdminWeb.Modules.ModuleCatalog.PlatformSecretIdKey(key)] = stored;
         _h.ModuleConfig.SaveModuleConfig(moduleId, values);
     }
 
@@ -53,7 +54,7 @@ public sealed class ModuleSecretIdResolverTests : IDisposable
     public void TheResolver_ReadsTheKeyItIsAsked_OfTheModuleItIsAsked()
     {
         _h.ModuleConfig.SaveModuleConfig("EmergencyDisable",
-            new Dictionary<string, string> { ["DelineaSecretId"] = "7", ["GraphDelineaSecretId"] = "9" });
+            new Dictionary<string, string> { [StoredKey.Secret] = "7", [StoredKey.GraphSecret] = "9" });
 
         Assert.Equal(7, _h.ModuleConfig.GetSecretId("EmergencyDisable", "DelineaSecretId"));
         Assert.Equal(9, _h.ModuleConfig.GetSecretId("EmergencyDisable", "GraphDelineaSecretId"));
@@ -148,7 +149,7 @@ public sealed class ModuleSecretIdResolverTests : IDisposable
     public void CloudPasswordReset_IsAvailableOnlyWithAUsableId(string? stored, bool usable)
     {
         using var harness = new CloudPasswordResetHarness(new StandInForest(),
-            stored is null ? null : new Dictionary<string, string> { ["GraphDelineaSecretId"] = stored });
+            stored is null ? null : new Dictionary<string, string> { [StoredKey.GraphSecret] = stored });
 
         Assert.Equal(usable, harness.Service.IsAvailable);
     }

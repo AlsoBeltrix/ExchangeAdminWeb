@@ -214,7 +214,7 @@ public sealed class Comms10kInterruptionTests
             var env = Substitute.For<IWebHostEnvironment>();
             env.ContentRootPath.Returns(_temp.Path);
             var moduleConfig = new ModuleConfigService(new ModuleCatalog(), env, TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
-            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { ["DelineaSecretId"] = "1" });
+            moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { [StoredKey.Secret] = "1" });
             var sectionsRepository = new SectionAccessRepository(TestConfigStore.Create(_temp.Path));
             sectionsRepository.SaveAll(new Dictionary<string, string[]> { ["Comms10k"] = ["S-1-5-21-100-200-300-4444"] });
             var enablementRepository = TestConfigStore.CreateModuleEnablement(_temp.Path);

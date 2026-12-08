@@ -40,7 +40,7 @@ public sealed class AccountLockoutRemediationServiceTests : IDisposable
     [InlineData("", 32)]     // unset/unparseable, module default 32
     public void GetDefaultThrottleLimit_ClampsToValidRange(string configured, int expected)
     {
-        var config = new Dictionary<string, string> { ["DelineaSecretId"] = "1" };
+        var config = new Dictionary<string, string> { [StoredKey.Secret] = "1" };
         if (configured.Length > 0)
             config["DefaultThrottleLimit"] = configured;
 

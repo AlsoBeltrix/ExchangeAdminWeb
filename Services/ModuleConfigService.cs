@@ -11,18 +11,8 @@ public class ModuleConfigService
     private readonly ILogger<ModuleConfigService> _logger;
     private readonly object _writeLock = new();
 
-    // PlatformCutover: whether this instance reads its secrets from the Delinea Platform, fixed for the instance's life.
-    private readonly bool _platformVault;
-
     public ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger)
-        : this(catalog, env, repository, logger, platformVault: false)
     {
-    }
-
-    internal ModuleConfigService(ModuleCatalog catalog, IWebHostEnvironment env, ModuleConfigRepository repository, ILogger<ModuleConfigService> logger,
-        bool platformVault)
-    {
-        _platformVault = platformVault;
         _catalog = catalog;
         _logger = logger;
         _repository = repository;
@@ -78,32 +68,19 @@ public class ModuleConfigService
     /// null when the setting is missing, blank, not a number, zero or negative. The one place a module secret ID is read.
     /// </summary>
     /// <remarks>
-    /// PlatformCutover: on an instance that is on the Delinea Platform the ID is read from the setting's Platform
-    /// counterpart (<see cref="SecretIdKey"/>) and from nowhere else - the two vaults number secrets differently, so a
-    /// missing Platform ID is no ID, never the old vault's.
+    /// The ID is read from the setting's Platform key (<see cref="SecretIdKey"/>) and from nowhere else: a value under the
+    /// declared key belongs to another vault, so a missing Platform ID is no ID.
     /// </remarks>
     public int? GetSecretId(string moduleId, string key) => GetSecretId(ReadModuleConfig(moduleId), key);
 
-    /// <summary>PlatformCutover: whether this instance reads its secrets from the Delinea Platform.</summary>
-    public bool UsesPlatformVault => _platformVault;
+    /// <summary>The key the secret ID for the setting <paramref name="key"/> is stored under: its Platform key.</summary>
+    public string SecretIdKey(string key) => ModuleCatalog.PlatformSecretIdKey(key);
 
     /// <summary>
-    /// PlatformCutover: the key this instance's secret ID is stored under for the setting <paramref name="key"/> - the
-    /// setting's own key, or its Platform counterpart on an instance that is on the Delinea Platform.
+    /// The name a message gives a secret-ID field: <paramref name="name"/> as given - the field's label on Module Config, or
+    /// the setting's declared name.
     /// </summary>
-    public string SecretIdKey(string key) => _platformVault ? ModuleCatalog.PlatformSecretIdKey(key) : key;
-
-    /// <summary>
-    /// PlatformCutover: the name a message gives a secret-ID field, as an administrator of this instance finds it. On the
-    /// old vault it is <paramref name="name"/> as given, so every message there is what it was. On the Delinea Platform a
-    /// key becomes its Platform counterpart ("DelineaSecretId" -> "PlatformDelineaSecretId") and a label takes the
-    /// counterpart's label ("Graph App Delinea Secret ID" -> "Graph App Delinea Secret ID (Delinea Platform)"), because
-    /// that is the field that is missing there.
-    /// </summary>
-    public string SecretIdFieldName(string name) =>
-        !_platformVault ? name
-        : name.Contains(' ') ? name + ModuleCatalog.PlatformLabelSuffix
-        : ModuleCatalog.PlatformSecretIdKey(name);
+    public string SecretIdFieldName(string name) => name;
 
     /// <summary>
     /// The same rule over values already read, for a caller that has first told an unreadable store from an unset
@@ -132,8 +109,7 @@ public class ModuleConfigService
         var config = GetModuleConfig(moduleId);
         return module.ConfigFields
             .Where(f => f.Required)
-            // PlatformCutover: a required secret ID is, on a Platform instance, its Platform counterpart - the one read there.
-            .All(f => config.TryGetValue(ModuleCatalog.IsSecretIdField(f) ? SecretIdKey(f.Key) : f.Key, out var val) && !string.IsNullOrWhiteSpace(val));
+            .All(f => config.TryGetValue(f.Key, out var val) && !string.IsNullOrWhiteSpace(val));
     }
 
     /// <summary>
@@ -327,56 +303,6 @@ public class ModuleConfigService
             map[key] = entry;
             return VerifyLastEntry.SerializeMap(map);
         });
-
-    /// <summary>
-    /// One-time remap of the renamed Graph credential key: for every catalog module that declares
-    /// a <c>GraphDelineaSecretId</c> ConfigField, move a value stranded under the old
-    /// <c>DelineaSecretId</c> key to the new key (and drop the stale row). Catalog-driven so it is
-    /// scoped to Graph modules only - on-prem modules that legitimately use <c>DelineaSecretId</c>
-    /// as their current key are never touched. Idempotent and non-destructive (never overwrites an
-    /// existing new-key value); a module with nothing to remap performs no write. Returns the IDs
-    /// actually changed. See docs/GraphSecretKeyMigration-Plan.md.
-    /// </summary>
-    public IReadOnlyList<string> MigrateGraphSecretKeys()
-    {
-        const string oldKey = "DelineaSecretId";
-        const string newKey = "GraphDelineaSecretId";
-
-        var changed = new List<string>();
-        foreach (var module in _catalog.GetAll())
-        {
-            if (!module.ConfigFields.Any(f => string.Equals(f.Key, newKey, StringComparison.OrdinalIgnoreCase)))
-                continue;
-
-            // A module that declares BOTH keys owns both: the old key is a LIVE field there,
-            // not pre-rename residue, and remapping it destroys a credential reference the
-            // module still reads. "Declares the new key" was treated as proof the old one was
-            // stale; it is not, because a module can be an on-prem module and a Graph module at
-            // once. The rule is written against the field list rather than a module name so a
-            // future dual-key module is covered without an edit here.
-            if (module.ConfigFields.Any(f => string.Equals(f.Key, oldKey, StringComparison.OrdinalIgnoreCase)))
-                continue;
-
-            try
-            {
-                if (_repository.RemapKey(module.Id, oldKey, newKey))
-                    changed.Add(module.Id);
-            }
-            catch (Exception ex)
-            {
-                // Best-effort repair; a write failure (locked store, etc.) must not abort startup.
-                // The service-side read still works on whichever key holds the value until then.
-                // aud-a64. Nor may its report: this runs once from Program.cs outside any try, so a provider that threw here
-                // stopped the app starting.
-                ReportSafely(logger => logger.LogError(ex, "Graph secret key remap failed for {Module}", module.Id));
-            }
-        }
-
-        if (changed.Count > 0)
-            ReportSafely(logger => logger.LogInformation("Migrated stranded Graph secret key for {Count} module(s): {Modules}", changed.Count, string.Join(", ", changed)));
-
-        return changed;
-    }
 
     private Dictionary<string, string> ReadModuleConfig(string moduleId)
     {

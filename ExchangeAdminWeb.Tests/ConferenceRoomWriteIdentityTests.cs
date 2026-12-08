@@ -2222,7 +2222,7 @@ public sealed class ConferenceRoomWriteIdentityTests : IDisposable
                 break;
             case "a secret ID Delinea returns no credential for":
                 var values = _h.ModuleConfig.GetModuleConfig("ConferenceRooms");
-                values["DelineaSecretId"] = "4242";
+                values[StoredKey.Secret] = "4242";
                 _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", values);
                 break;
             case "an unreadable module configuration":

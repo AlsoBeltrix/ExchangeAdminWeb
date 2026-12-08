@@ -1430,7 +1430,7 @@ public class IntuneDeviceServiceTests
         var store = TestConfigStore.Create(contentRoot);
         var values = new Dictionary<string, string>();
         if (secretId != null)
-            values["GraphDelineaSecretId"] = secretId;
+            values[StoredKey.GraphSecret] = secretId;
         new ModuleConfigRepository(store).SaveModule("IntuneDevices", values);
 
         var env = Substitute.For<IWebHostEnvironment>();

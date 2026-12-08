@@ -146,8 +146,8 @@ public class ModuleCatalogTests
     public void Catalog_ServiceHealth_DeclaresGraphSecretConfigField()
     {
         var module = _catalog.GetById("ServiceHealth")!;
-        var field = Assert.Single(module.ConfigFields, f => !f.Key.StartsWith("Platform", StringComparison.Ordinal)); // PlatformCutover: the filter goes after the cutover
-        Assert.Equal("GraphDelineaSecretId", field.Key);
+        var field = Assert.Single(module.ConfigFields);
+        Assert.Equal(StoredKey.GraphSecret, field.Key);
     }
 
     [Fact]
@@ -192,9 +192,9 @@ public class ModuleCatalogTests
         // time by DefenderEndpointDeviceService.ClampMaxDevices, so renaming it here silently
         // reverts every deployment to the built-in ceiling.
         var module = _catalog.GetById("DefenderEndpointDevices")!;
-        Assert.Equal(3, module.ConfigFields.Count(f => !f.Key.StartsWith("Platform", StringComparison.Ordinal))); // PlatformCutover: the filter goes after the cutover
+        Assert.Equal(3, module.ConfigFields.Count);
 
-        var secret = module.ConfigFields.Single(f => f.Key == "GraphDelineaSecretId");
+        var secret = module.ConfigFields.Single(f => f.Key == StoredKey.GraphSecret);
         Assert.True(secret.Required);
 
         var maxDevices = module.ConfigFields.Single(f => f.Key == DefenderEndpointDeviceService.MaxDevicesConfigKey);
@@ -251,9 +251,9 @@ public class ModuleCatalogTests
         // is pinned against the constant the service reads at run time, so renaming one and not
         // the other would leave the page permanently reporting the cloud half as not checked.
         var module = _catalog.GetById("TrueLastLogon")!;
-        var secret = Assert.Single(module.ConfigFields, f => !f.Key.StartsWith("Platform", StringComparison.Ordinal)); // PlatformCutover: the filter goes after the cutover
+        var secret = Assert.Single(module.ConfigFields);
 
-        Assert.Equal(CloudSignInService.SecretIdConfigKey, secret.Key);
+        Assert.Equal(ModuleCatalog.PlatformSecretIdKey(CloudSignInService.SecretIdConfigKey), secret.Key);
         Assert.True(secret.Required);
 
         // AuditLog.Read.All exists nowhere else in this app, so an existing registration is
@@ -391,7 +391,7 @@ public class ModuleCatalogTests
         }
 
         // The two that do belong there - the Graph credential and the search cap - are untouched.
-        Assert.Contains(module.ConfigFields, f => f.Key == "GraphDelineaSecretId");
+        Assert.Contains(module.ConfigFields, f => f.Key == StoredKey.GraphSecret);
         Assert.Contains(module.ConfigFields, f => f.Key == "SearchResultLimit");
     }
 

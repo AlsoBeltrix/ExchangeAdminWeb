@@ -72,7 +72,7 @@ public sealed class AdminSettingsSubmittedSaveTests : IDisposable
             .Save(new ProtectedPrincipalData(["cfo@contoso.com"], [], [], [], []));
         new ModuleConfigRepository(TestConfigStore.Create(_h.Root)).SaveModule(
             ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = "777" });
+            new Dictionary<string, string> { [StoredKey.DirectoryRead] = "777" });
         var page = _h.OpenAdminSettings();
         await _h.OnDispatcherAsync(() => Invoke(page, "SetPpDirectoryReadSecretId", "4242"));
 
@@ -82,7 +82,7 @@ public sealed class AdminSettingsSubmittedSaveTests : IDisposable
 
         Assert.True(new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
             .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var values));
-        Assert.Equal("4242", values.GetValueOrDefault(ProtectedPrincipalService.DirectoryReadSecretConfigKey));
+        Assert.Equal("4242", values.GetValueOrDefault(StoredKey.DirectoryRead));
         Assert.False(SettingsPageHarness.Field<bool>(page, typeof(AdminSettingsPage), "statusIsError"));
     }
 

@@ -31,8 +31,7 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
     private const string GroupD = "S-1-5-21-1000-2000-3000-4004";
     private const string Cfo = "cfo@contoso.com";
     private const string SecretField = "ApiToken";
-    private const string SecretSection = "ProtectedPrincipals:DirectoryReadSecretId";
-    private const string FallbackSetting = "Security:ProtectedPrincipalDirectoryReadSecretId";
+    private const string SecretSection = "ProtectedPrincipals:" + StoredKey.DirectoryRead;
 
     private readonly SettingsPageHarness _h = new();
 
@@ -212,19 +211,19 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
     private void SeedSecret(string value) =>
         new ModuleConfigRepository(TestConfigStore.Create(_h.Root)).SaveModule(
             ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = value });
+            new Dictionary<string, string> { [StoredKey.DirectoryRead] = value });
 
     private string? StoredSecret()
     {
         Assert.True(new ModuleConfigRepository(TestConfigStore.Create(_h.Root))
             .TryReadModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, out var values), "the secret is unreadable");
-        return values.GetValueOrDefault(ProtectedPrincipalService.DirectoryReadSecretConfigKey);
+        return values.GetValueOrDefault(StoredKey.DirectoryRead);
     }
 
     private void OtherInstanceSetsSecret(string value) =>
         _h.CreateOtherModuleConfig().UpdateModuleValues(
             ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string> { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = value });
+            new Dictionary<string, string> { [StoredKey.DirectoryRead] = value });
 
     // The field is bound to SetPpDirectoryReadSecretId; set directly, as a stale render or a second tab reaches it.
     private static void EnterSecret(AdminSettingsPage page, string value) =>
@@ -275,7 +274,7 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT updated_at FROM module_config WHERE module_id = $id AND config_key = $key;";
             command.Parameters.AddWithValue("$id", ProtectedPrincipalService.ProtectedPrincipalsModuleKey);
-            command.Parameters.AddWithValue("$key", ProtectedPrincipalService.DirectoryReadSecretConfigKey);
+            command.Parameters.AddWithValue("$key", StoredKey.DirectoryRead);
             return command.ExecuteScalar() as string ?? "";
         });
 
@@ -294,54 +293,52 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
         Assert.Equal(writtenAt, SecretWrittenAt());
         Assert.Equal("4242", StoredSecret());
         AssertANoOp(Assert.Single(_h.AuditEvents(), r => Text(r, "section") == SecretSection),
-            SecretSection, ProtectedPrincipalService.DirectoryReadSecretConfigKey);
+            SecretSection, StoredKey.DirectoryRead);
         Assert.False(IsError(page));
     }
 
-    // ---- Admin Settings: a cleared secret and the appsettings fallback -----------------------
+    // ---- Admin Settings: the old keys are left as they are ------------------------------------
 
+    /// <summary>When a row was last written, read outside every switch.</summary>
+    private string WrittenAt(string moduleId, string key) =>
+        TestConfigStore.Create(_h.Root).Read(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT config_value || '|' || updated_at FROM module_config WHERE module_id = $id AND config_key = $key;";
+            command.Parameters.AddWithValue("$id", moduleId);
+            command.Parameters.AddWithValue("$key", key);
+            return command.ExecuteScalar() as string ?? "";
+        });
+
+    // An older build on the same database reads the declared keys. Saving the two Directory Read IDs and a module's one
+    // secret box writes their Platform keys only: the declared keys' values and updated_at do not move.
     [Fact]
-    public void AdminSettings_AClearedSecretWithAFallbackConfigured_ShowsNotSetInTheDatabase()
-    {
-        SeedSecret("");
-        _h.Config[FallbackSetting] = "55";
-
-        var page = _h.OpenAdminSettings();
-
-        Assert.Equal("", SecretShown(page));
-        var text = SettingsPageHarness.RenderedText(page);
-        Assert.Contains("Not set in the database; the configured fallback applies", text, StringComparison.Ordinal);
-        Assert.Contains("Secret ID 55", text, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AdminSettings_AStoredSecretWithAFallbackConfigured_ShowsTheStoredId_AndNoFallback()
-    {
-        // The control for the case above.
-        SeedSecret("777");
-        _h.Config[FallbackSetting] = "55";
-
-        var page = _h.OpenAdminSettings();
-
-        Assert.Equal("777", SecretShown(page));
-        Assert.DoesNotContain("fallback applies", SettingsPageHarness.RenderedText(page), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task AdminSettings_ClearingTheSecretWithAFallbackConfigured_IsThenShownAsNotSetInTheDatabase()
+    public async Task SavingTheIdsOnBothPages_LeavesTheOldKeysRowsAsTheyWere()
     {
         SeedRules(Cfo);
-        SeedSecret("777");
-        _h.Config[FallbackSetting] = "55";
-        var page = _h.OpenAdminSettings();
-        EnterSecret(page, "");
+        new ModuleConfigRepository(TestConfigStore.Create(_h.Root)).SaveModule(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
+            new Dictionary<string, string> { ["DirectoryReadSecretId"] = "31", ["GraphDirectoryReadSecretId"] = "32" });
+        SeedConfig(new Dictionary<string, string> { ["DelineaSecretId"] = "33" });
+        var before = (
+            WrittenAt(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, "DirectoryReadSecretId"),
+            WrittenAt(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, "GraphDirectoryReadSecretId"),
+            WrittenAt(Module, "DelineaSecretId"));
+        Assert.DoesNotContain("", new[] { before.Item1, before.Item2, before.Item3 });
 
-        await _h.RunAsync(page, "SaveProtectedPrincipals");
+        var settings = _h.OpenAdminSettings();
+        EnterSecret(settings, "7001");
+        SettingsPageHarness.SetField(settings, typeof(AdminSettingsPage), "ppGraphReadSecretId", "7002");
+        await _h.RunAsync(settings, "SaveProtectedPrincipals");
+        var moduleConfig = _h.OpenModuleConfig(Module);
+        ConfigState(moduleConfig)[StoredKey.Secret] = "7003";
+        await _h.RunAsync(moduleConfig, "SaveConfigAsync");
 
-        Assert.Equal("", StoredSecret());
-        Assert.Equal("", SecretShown(page));
-        Assert.Contains("Not set in the database; the configured fallback applies",
-            SettingsPageHarness.RenderedText(page), StringComparison.Ordinal);
+        Assert.Equal("7001", StoredSecret());
+        Assert.Equal("7003", StoredConfig()[StoredKey.Secret]);
+        Assert.Equal(before, (
+            WrittenAt(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, "DirectoryReadSecretId"),
+            WrittenAt(ProtectedPrincipalService.ProtectedPrincipalsModuleKey, "GraphDirectoryReadSecretId"),
+            WrittenAt(Module, "DelineaSecretId")));
     }
 
     // ---- Module Configuration: a secret field in the record ----------------------------------
@@ -376,10 +373,10 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
     [Fact]
     public async Task ModuleConfig_ASecretFieldChangedValueToValue_IsNamedInChangedSecretKeys_AndNotAsAddedOrRemoved()
     {
-        SeedConfig(new Dictionary<string, string> { ["DelineaSecretId"] = "77", [SecretField] = "old-token-value" });
+        SeedConfig(new Dictionary<string, string> { [StoredKey.Secret] = "77", [SecretField] = "old-token-value" });
         var page = OpenWithASecretField();
         ConfigState(page)[SecretField] = "new-token-value";
-        ConfigState(page)["DelineaSecretId"] = "4242";
+        ConfigState(page)[StoredKey.Secret] = "4242";
 
         await _h.RunAsync(page, "SaveConfigAsync");
 
@@ -387,8 +384,8 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
         var record = Assert.Single(_h.AuditEvents());
         Assert.Equal("Success", Text(record, "result"));
         Assert.Equal(new[] { SecretField }, Names(record, "changedSecretKeys"));
-        Assert.Equal(new[] { "DelineaSecretId=77" }, Names(record, "removed"));
-        Assert.Equal(new[] { "DelineaSecretId=4242" }, Names(record, "added"));
+        Assert.Equal(new[] { StoredKey.Secret + "=77" }, Names(record, "removed"));
+        Assert.Equal(new[] { StoredKey.Secret + "=4242" }, Names(record, "added"));
         var raw = record.GetRawText();
         Assert.DoesNotContain("old-token-value", raw, StringComparison.Ordinal);
         Assert.DoesNotContain("new-token-value", raw, StringComparison.Ordinal);
@@ -397,7 +394,7 @@ public sealed class SettingsConnectionAndSecretSaveTests : IDisposable
     [Fact]
     public async Task ModuleConfig_ASecretFieldSetFromEmpty_IsMaskedOnlyWhereItHasAValue()
     {
-        SeedConfig(new Dictionary<string, string> { ["DelineaSecretId"] = "77" });
+        SeedConfig(new Dictionary<string, string> { [StoredKey.Secret] = "77" });
         var page = OpenWithASecretField();
         ConfigState(page)[SecretField] = "first-token-value";
 

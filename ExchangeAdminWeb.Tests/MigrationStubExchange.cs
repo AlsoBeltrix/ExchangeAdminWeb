@@ -434,7 +434,7 @@ internal sealed class MigrationStubExchange : IDisposable
     public ModuleCredentialService Credentials(string moduleId, DelineaService vault, int? secretId)
     {
         _moduleConfig.SaveModuleConfig(moduleId, secretId is { } id
-            ? new Dictionary<string, string> { ["DelineaSecretId"] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) }
+            ? new Dictionary<string, string> { [StoredKey.Secret] = id.ToString(System.Globalization.CultureInfo.InvariantCulture) }
             : []);
         return new ModuleCredentialService(_moduleConfig, vault, NullLogger<ModuleCredentialService>.Instance);
     }

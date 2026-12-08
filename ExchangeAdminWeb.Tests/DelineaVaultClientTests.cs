@@ -92,9 +92,8 @@ public sealed class DelineaVaultClientTests : IDisposable
         };
     }
 
-    private ModuleConfigService ModuleConfig(bool platform) =>
-        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance,
-            platformVault: platform);
+    private ModuleConfigService ModuleConfig() =>
+        new(new ModuleCatalog(), Environment(), TestConfigStore.CreateModuleConfig(_temp.Path), NullLogger<ModuleConfigService>.Instance);
 
     private static string V2SlugAccount => Items(("slug", "username", "svc-fixture"), ("slug", "password", SecretValue), ("slug", "domain", "CONTOSO"));
 
@@ -479,8 +478,8 @@ public sealed class DelineaVaultClientTests : IDisposable
     public async Task AGraphSecretShortOfAField_BuildsNoClient(string missing)
     {
         var settings = Settings();
-        var moduleConfig = ModuleConfig(platform: true);
-        moduleConfig.SaveModuleConfig("MfaReset", new Dictionary<string, string> { ["PlatformGraphDelineaSecretId"] = "31" });
+        var moduleConfig = ModuleConfig();
+        moduleConfig.SaveModuleConfig("MfaReset", new Dictionary<string, string> { [StoredKey.GraphSecret] = "31" });
         var all = new[] { ("slug", "tenant-id", "t"), ("slug", "application-id", "a"), ("slug", "client-secret", SecretValue) };
         var factory = new GraphClientFactory(moduleConfig, Vault(settings), Http());
 
@@ -626,40 +625,40 @@ public sealed class DelineaVaultClientTests : IDisposable
         Assert.All(_logger.Lines, line => Assert.DoesNotContain(BodyMarker, line, StringComparison.Ordinal));
     }
 
-    // ---- a secret ID comes from the setting's Platform counterpart only --------------------------------------
+    // ---- a secret ID comes from the setting's Platform key only -----------------------------------------------
 
     [Theory]
-    [InlineData("DelineaSecretId", "PlatformDelineaSecretId")]
-    [InlineData("GraphDelineaSecretId", "PlatformGraphDelineaSecretId")]
-    [InlineData("DirectoryReadSecretId", "PlatformDirectoryReadSecretId")]
-    [InlineData("GraphDirectoryReadSecretId", "PlatformGraphDirectoryReadSecretId")]
-    public void TheResolver_ReadsThePlatformCounterpartOnThePlatform_AndTheSettingItselfOtherwise(string key, string platformKey)
+    [InlineData("DelineaSecretId", StoredKey.Secret)]
+    [InlineData("GraphDelineaSecretId", StoredKey.GraphSecret)]
+    [InlineData("DirectoryReadSecretId", StoredKey.DirectoryRead)]
+    [InlineData("GraphDirectoryReadSecretId", StoredKey.GraphDirectoryRead)]
+    public void TheResolver_ReadsThePlatformKeyOnly_AndNeverFallsBackToTheDeclaredKey(string key, string platformKey)
     {
         Assert.Equal(platformKey, ModuleCatalog.PlatformSecretIdKey(key));
-        var onPlatform = ModuleConfig(platform: true);
-        var onOldVault = ModuleConfig(platform: false);
+        var resolver = ModuleConfig();
+        Assert.Equal(platformKey, resolver.SecretIdKey(key));
 
-        onOldVault.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31" });
-        Assert.Null(onPlatform.GetSecretId("AnyModule", key)); // never the old vault's ID
-        Assert.Equal(31, onOldVault.GetSecretId("AnyModule", key));
+        resolver.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31" });
+        Assert.Null(resolver.GetSecretId("AnyModule", key)); // the declared key set, the Platform key empty: no ID
 
-        onOldVault.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31", [platformKey] = "7001" });
-        Assert.Equal(7001, onPlatform.GetSecretId("AnyModule", key));
-        Assert.Equal(31, onOldVault.GetSecretId("AnyModule", key));
+        resolver.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31", [platformKey] = "" });
+        Assert.Null(resolver.GetSecretId("AnyModule", key));
 
-        onOldVault.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [platformKey] = "7001" });
-        Assert.Equal(7001, onPlatform.GetSecretId("AnyModule", key));
-        Assert.Null(onOldVault.GetSecretId("AnyModule", key)); // nor the Platform's on the old vault
+        resolver.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31", [platformKey] = "7001" });
+        Assert.Equal(7001, resolver.GetSecretId("AnyModule", key));
 
-        onOldVault.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31", [platformKey] = "not-a-number" });
-        Assert.Null(onPlatform.GetSecretId("AnyModule", key));
+        resolver.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [platformKey] = "7001" });
+        Assert.Equal(7001, resolver.GetSecretId("AnyModule", key));
+
+        resolver.SaveModuleConfig("AnyModule", new Dictionary<string, string> { [key] = "31", [platformKey] = "not-a-number" });
+        Assert.Null(resolver.GetSecretId("AnyModule", key));
     }
 
     [Fact]
     public async Task AModuleWithOnlyItsOldId_IsNotConfigured_AndTheVaultIsNotAsked()
     {
         var settings = Settings();
-        var moduleConfig = ModuleConfig(platform: true);
+        var moduleConfig = ModuleConfig();
         moduleConfig.SaveModuleConfig("GroupManagement", new Dictionary<string, string> { ["DelineaSecretId"] = "31" });
         moduleConfig.SaveModuleConfig("MfaReset", new Dictionary<string, string> { ["GraphDelineaSecretId"] = "31" });
         moduleConfig.SaveModuleConfig("Comms10k", new Dictionary<string, string> { ["DelineaSecretId"] = "31" });
@@ -679,9 +678,9 @@ public sealed class DelineaVaultClientTests : IDisposable
     public async Task AModuleWithItsPlatformId_ReadsThatSecret_NotTheOldOne()
     {
         var settings = Settings();
-        var moduleConfig = ModuleConfig(platform: true);
+        var moduleConfig = ModuleConfig();
         moduleConfig.SaveModuleConfig("GroupManagement",
-            new Dictionary<string, string> { ["DelineaSecretId"] = "31", ["PlatformDelineaSecretId"] = "7001" });
+            new Dictionary<string, string> { ["DelineaSecretId"] = "31", [StoredKey.Secret] = "7001" });
         _net.SecretBody = V2SlugAccount;
         var credentials = new ModuleCredentialService(moduleConfig, Vault(settings), NullLogger<ModuleCredentialService>.Instance);
 
@@ -697,7 +696,7 @@ public sealed class DelineaVaultClientTests : IDisposable
     public async Task TheDirectoryReadCredentials_ComeFromTheirPlatformCounterparts_AndTheFallbackIsNotUsed()
     {
         var settings = Settings(more: new() { ["Security:ProtectedPrincipalDirectoryReadSecretId"] = "77" });
-        var moduleConfig = ModuleConfig(platform: true);
+        var moduleConfig = ModuleConfig();
         var service = new ProtectedPrincipalService(Environment(), settings, moduleConfig, TestConfigStore.CreateProtectedPrincipal(_temp.Path),
             Vault(settings), NullLogger<ProtectedPrincipalService>.Instance);
         moduleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
@@ -711,8 +710,7 @@ public sealed class DelineaVaultClientTests : IDisposable
 
         Assert.Null(service.GetDirectoryReadSecretId());
         Assert.True(service.TryGetDirectoryReadSecret(out var shown));
-        Assert.Equal("", shown.Stored);
-        Assert.Null(shown.FallbackInEffect);
+        Assert.Equal(new DirectoryReadSecretSetting(""), shown);
         Assert.Equal(OnPremisesSidOutcome.NotAnswered, (await sidSource.ReadAsync(Guid.NewGuid().ToString())).Outcome);
         Assert.Empty(fetched);
 
@@ -735,60 +733,61 @@ public sealed class DelineaVaultClientTests : IDisposable
             moduleConfig.GetModuleConfig(ProtectedPrincipalService.ProtectedPrincipalsModuleKey).OrderBy(p => p.Key).ToDictionary());
     }
 
-    // ---- the second ID field, and the start-up key repair ------------------------------------------------
+    // ---- one box per secret, and no start-up key repair -------------------------------------------------
 
+    // Every module has one field per secret its descriptor declares, keyed with the Platform key and carrying the
+    // declared label, help and Required; no field is keyed with the declared key or labelled as a second box.
     [Fact]
-    public void EverySecretIdField_HasItsOptionalPlatformCounterpartRightAfterIt()
+    public void EverySecretIdField_IsOneBox_KeyedWithThePlatformKey_AndCarryingTheDeclaredLabel()
     {
-        var modules = new ModuleCatalog().GetAll();
+        var shipped = new ModuleCatalog().GetAll().ToDictionary(m => m.Id);
+        var declared = typeof(ModuleCatalog).GetMethod("RegisterAll", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
         var seen = 0;
 
-        foreach (var module in modules)
+        foreach (var module in (IEnumerable<ExchangeAdminWeb.Modules.AdminModuleDescriptor>)declared.Invoke(null, null)!)
         {
+            var fields = shipped[module.Id].ConfigFields;
+            Assert.Equal(module.ConfigFields.Count, fields.Count);
+            Assert.DoesNotContain(fields, f => f.Key is "DelineaSecretId" or "GraphDelineaSecretId");
+            Assert.DoesNotContain(fields, f => f.Label.Contains("(Delinea Platform)", StringComparison.Ordinal));
+
             for (var i = 0; i < module.ConfigFields.Count; i++)
             {
-                var field = module.ConfigFields[i];
-                if (field.Key is not ("DelineaSecretId" or "GraphDelineaSecretId"))
+                var own = module.ConfigFields[i];
+                if (own.Key is not ("DelineaSecretId" or "GraphDelineaSecretId"))
+                {
+                    Assert.Equal(own, fields[i]);
                     continue;
+                }
 
                 seen++;
-                var twin = module.ConfigFields[i + 1];
-                Assert.Equal("Platform" + field.Key, twin.Key);
-                Assert.Equal(field.Label + " (Delinea Platform)", twin.Label);
-                Assert.False(twin.Required);
-                Assert.False(twin.IsSecret);
-                Assert.Equal("Used in place of the ID above only while this instance is on the Delinea Platform; this field will be removed after the cutover.", twin.Description);
+                Assert.Equal(own with { Key = "Platform" + own.Key }, fields[i]);
+                Assert.Single(fields, f => f.Key == "Platform" + own.Key);
             }
-
-            Assert.Equal(
-                module.ConfigFields.Count(f => f.Key is "DelineaSecretId" or "GraphDelineaSecretId"),
-                module.ConfigFields.Count(f => f.Key.StartsWith("Platform", StringComparison.Ordinal)));
         }
 
         Assert.True(seen >= 20, $"only {seen} secret-ID fields were found in the catalog");
     }
 
+    // Nothing renames or deletes a key at start-up: the remap and its repository method are gone, and the repository's
+    // only DELETE is the whole-module test fixture.
     [Fact]
-    public void TheGraphKeyRepairAtStartUp_LeavesThePlatformIdsAlone()
+    public void NoSourceRemapsAKey_AndTheRepositoryHasOneDelete()
     {
-        var moduleConfig = ModuleConfig(platform: false);
-        moduleConfig.SaveModuleConfig("MfaReset", new Dictionary<string, string>
+        var root = Path.GetDirectoryName(AuditCategoryFilingTests.FindRepoFile("Program.cs"))!;
+        foreach (var file in Directory.GetFiles(root, "*.*", SearchOption.AllDirectories)
+                     .Where(f => (f.EndsWith(".cs", StringComparison.Ordinal) || f.EndsWith(".razor", StringComparison.Ordinal))
+                         && !f.Contains("ExchangeAdminWeb.Tests", StringComparison.Ordinal)
+                         && !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                         && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
         {
-            ["DelineaSecretId"] = "31",
-            ["PlatformDelineaSecretId"] = "9",
-            ["PlatformGraphDelineaSecretId"] = "7001",
-        });
+            var text = File.ReadAllText(file);
+            Assert.False(text.Contains("RemapKey(", StringComparison.Ordinal), $"{Path.GetFileName(file)} calls RemapKey");
+            Assert.False(text.Contains("MigrateGraphSecretKeys", StringComparison.Ordinal), $"{Path.GetFileName(file)} names MigrateGraphSecretKeys");
+        }
 
-        Assert.Equal(["MfaReset"], moduleConfig.MigrateGraphSecretKeys());
-
-        Assert.Equal(
-            new Dictionary<string, string>
-            {
-                ["GraphDelineaSecretId"] = "31",
-                ["PlatformDelineaSecretId"] = "9",
-                ["PlatformGraphDelineaSecretId"] = "7001",
-            },
-            moduleConfig.GetModuleConfig("MfaReset").OrderBy(p => p.Key).ToDictionary());
+        var repository = File.ReadAllText(AuditCategoryFilingTests.FindRepoFile("Services", "Storage", "ModuleConfigRepository.cs"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(repository, "DELETE FROM module_config"));
     }
 
     // ---- the stand-ins ------------------------------------------------------------------------------------

@@ -673,12 +673,13 @@ public sealed class ProtectedPrincipalNotConvertedTests : IDisposable
         {
             ["Delinea:SecretServerUrl"] = "https://fake.local",
             ["Audit:LogRoot"] = _tempDir,
-            ["Security:ProtectedPrincipalDirectoryReadSecretId"] = "4242",
         }).Build();
         var env = Substitute.For<IWebHostEnvironment>();
         env.ContentRootPath.Returns(_tempDir);
         var moduleConfig = new ModuleConfigService(
             new ModuleCatalog(), env, TestConfigStore.CreateModuleConfig(_tempDir), NullLogger<ModuleConfigService>.Instance);
+        moduleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
+            new Dictionary<string, string> { [StoredKey.DirectoryRead] = "4242" });
         var httpClientFactory = Substitute.For<IHttpClientFactory>();
         httpClientFactory.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
         var extLog = new ExtendedLogService(configuration, env, TestConfigStore.CreateAppSettings(_tempDir), NullLogger<ExtendedLogService>.Instance);

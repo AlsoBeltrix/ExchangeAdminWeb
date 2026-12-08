@@ -1868,7 +1868,7 @@ public sealed class ConferenceRoomTypeOnPremTests : IDisposable
         Assert.False(fields.Single(f => f.Key == key).Required);
 
         var settings = fields.Where(f => f.Key != "RestrictedMailTip" && f.Key != "ExecMailTip")
-            .ToDictionary(f => _h.ModuleConfig.SecretIdKey(f.Key), f => f.Key.Contains("SecretId") ? "31" : "set@contoso.test");
+            .ToDictionary(f => f.Key, f => f.Key.Contains("SecretId") ? "31" : "set@contoso.test");
         _h.ModuleConfig.SaveModuleConfig("ConferenceRooms", settings);
         Assert.Null(_h.ModuleConfig.GetValue("ConferenceRooms", key));
         Assert.True(_h.ModuleConfig.IsModuleConfigured("ConferenceRooms"));

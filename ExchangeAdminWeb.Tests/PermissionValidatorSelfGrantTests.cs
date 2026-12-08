@@ -1530,7 +1530,7 @@ public sealed class PermissionValidatorSelfGrantTests : IDisposable
     /// <summary>The directory-read Secret ID the harness stored, cleared: the credential is not configured.</summary>
     private void ClearTheDirectoryReadSecretId() =>
         _h.ModuleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [ProtectedPrincipalService.DirectoryReadSecretConfigKey] = "" });
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [StoredKey.DirectoryRead] = "" });
 
     /// <summary>Module config over the harness's database through a store whose every read fails.</summary>
     private ModuleConfigService UnreadableModuleConfig()

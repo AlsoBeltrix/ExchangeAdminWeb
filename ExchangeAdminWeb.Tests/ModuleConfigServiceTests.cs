@@ -191,43 +191,6 @@ public class ModuleConfigServiceTests
     }
 
     /// <summary>
-    /// aud-a64: the start-up repair of the renamed Graph secret key reported with no guard, and Program.cs runs it once,
-    /// outside any try, so a provider that threw stopped the app starting - from a failed remap's report, or from the
-    /// summary of one that worked.
-    /// </summary>
-    [Theory]
-    [InlineData("a remap that writes")]
-    [InlineData("a remap whose write fails")]
-    public void TheGraphSecretKeyRemap_WithALoggerThatThrows_Returns(string cause)
-    {
-        using var temp = new TempDir();
-        var env = Substitute.For<IWebHostEnvironment>();
-        env.ContentRootPath.Returns(temp.Path);
-        var store = TestConfigStore.Create(temp.Path);
-        new ModuleConfigRepository(store).SaveModule("MfaReset", new Dictionary<string, string> { ["DelineaSecretId"] = "123" });
-        var writesFail = cause == "a remap whose write fails";
-        var logger = new ThrowingLogger();
-        var service = new ModuleConfigService(new ModuleCatalog(), env,
-            new ModuleConfigRepository(writesFail ? new WritesFailStore(store) : store), logger);
-
-        IReadOnlyList<string>? migrated = null;
-        Assert.Null(Record.Exception(() => migrated = service.MigrateGraphSecretKeys()));
-
-        if (writesFail)
-        {
-            Assert.Empty(migrated!);
-            Assert.Equal("123", service.GetValue("MfaReset", "DelineaSecretId"));
-        }
-        else
-        {
-            Assert.Equal(["MfaReset"], migrated!);
-            Assert.Equal("123", service.GetValue("MfaReset", "GraphDelineaSecretId"));
-        }
-
-        Assert.Equal(1, logger.Attempts);
-    }
-
-    /// <summary>
     /// aud-a64: the constructor's one-time legacy import reported with no guard. A provider that threw at a skipped file's
     /// report reached the import's outer catch and threw again there, so the singleton could not be built; one that threw
     /// at a failed archive's report - the shared helper's, documented never to throw - ended the import before the next
@@ -363,15 +326,6 @@ public class ModuleConfigServiceTests
             Interlocked.Increment(ref _attempts);
             throw new InvalidOperationException("the logging provider failed");
         }
-    }
-
-    /// <summary>A real store whose writes fail; its reads and its change token pass.</summary>
-    private sealed class WritesFailStore(IConfigStore inner) : IConfigStore
-    {
-        public long GetChangeToken() => inner.GetChangeToken();
-        public T Read<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, T> read) => inner.Read(read);
-        public T Write<T>(Func<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction, T> write) => throw new InvalidOperationException("the store refused the write");
-        public void Write(Action<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction> write) => throw new InvalidOperationException("the store refused the write");
     }
 
     private sealed class ThrowingStore : IConfigStore
