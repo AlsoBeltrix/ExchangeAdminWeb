@@ -603,12 +603,11 @@ Rules:
 - A secret ID is read with `GetSecretId(moduleId, key)` and nowhere else: it answers the
   whole number above zero the setting holds, or null. A message that names the field
   takes the name from `SecretIdFieldName(name)`.
-- Temporary: beside each `DelineaSecretId` and `GraphDelineaSecretId` field the catalog
-  adds an optional Delinea Platform counterpart (`PlatformDelineaSecretId`,
-  `PlatformGraphDelineaSecretId`, label ending "(Delinea Platform)"). An instance that
-  is on the Delinea Platform reads its secret IDs from those fields only. A module does
-  not declare or read them itself; `GetSecretId` and `SecretIdFieldName` choose the
-  field. The Platform fields are removed after the cutover.
+- A module declares and asks for its secret IDs by their plain names (`DelineaSecretId`,
+  `GraphDelineaSecretId`). The catalog stores each under that name with `Platform` in
+  front, and `GetSecretId` reads that key; there is one field per secret and no other
+  key to fall back to. `SecretIdFieldName` returns the name it is given, so a message
+  names the plain field.
 - Required config missing means the operation must not proceed.
 - Writes name their keys. `UpdateModuleValues` upserts only the keys given;
   `SaveChangedValues` (the settings pages' saves: Module Configuration, the Exchange Online
