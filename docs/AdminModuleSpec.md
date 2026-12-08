@@ -1,6 +1,6 @@
 # Admin Module Specification
 
-Version: 2.37.4 (the app version this was verified against)
+Version: 2.37.95 (the app version this was verified against)
 Last verified against code: commit 71f5ede5 (2026-11-13)
 
 ## Overview
