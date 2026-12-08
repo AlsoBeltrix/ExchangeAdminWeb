@@ -1904,10 +1904,10 @@ public class DefenderEndpointDeviceServiceTests
     public async Task AHuntingClientFactoryThatThrows_LeavesTheCompletedListStandingAndSaysWhyInFixedWords()
     {
         // BuildClientAsync throws three ways - no Secret ID configured, the secret unreadable, the
-        // fields incomplete - and the Secret Server read it makes can fail on its own. Cheapest
+        // fields incomplete - and the Delinea read it makes can fail on its own. Cheapest
         // broken implementation that still passes: catching the exception and returning
         // DefenderDiscoveryEnrichment.Failed(ex.Message). Defeated three times over - by the
-        // exact-constant assertion, by the two DoesNotContain assertions that are the sanitization
+        // exact-constant assertion, by the DoesNotContain assertions that are the sanitization
         // half, and by the state assertion, because nothing was sent so this is NotAttempted and not
         // Failed. Removing the catch entirely fails at the await: the exception escapes
         // ListDevicesAsync and no assertion is reached.
@@ -1922,6 +1922,11 @@ public class DefenderEndpointDeviceServiceTests
 
         var result = await service.ListDevicesAsync();
 
+        // Nothing out of the exception reaches the operator: not the Secret ID, not the condition.
+        Assert.DoesNotContain("4242", result.DiscoveryEnrichmentReason);
+        Assert.DoesNotContain("Cannot retrieve", result.DiscoveryEnrichmentReason);
+        Assert.DoesNotContain("from Delinea", result.DiscoveryEnrichmentReason);
+
         // The half that already succeeded is untouched.
         Assert.Equal(DefenderDeviceListOutcome.Complete, result.Outcome);
         Assert.Equal("m1", Assert.Single(result.Devices).Id);
@@ -1929,10 +1934,6 @@ public class DefenderEndpointDeviceServiceTests
 
         Assert.Equal(DefenderDiscoveryEnrichmentState.NotAttempted, result.DiscoveryEnrichment);
         Assert.Equal(DefenderDiscoveryReasons.CredentialsUnavailable, result.DiscoveryEnrichmentReason);
-
-        // Nothing out of the exception reaches the operator: not the Secret ID, not the condition.
-        Assert.DoesNotContain("4242", result.DiscoveryEnrichmentReason);
-        Assert.DoesNotContain("Secret Server", result.DiscoveryEnrichmentReason);
 
         AssertEveryEnrichmentColumnReadsUnavailable(result);
     }
