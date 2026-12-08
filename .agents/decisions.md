@@ -36,6 +36,13 @@ names an address of this environment - held to that ONE data file; no code, scri
 values. Another installation supplies its own file. The trade-off first put to him (a page that could
 redirect the vault login) no longer exists.
 
+He then asked "exactly what are you adding to the code that's going to be on github?" and was told: the one
+file with the token address, the vault address and the stored login's name; no password, client ID or secret;
+that the GitHub repository is PUBLIC (checked with `gh`); that both addresses are already on it in the history
+notes; and that the file could instead be kept out of git, living only in the source folder on the server.
+Asked "In git, or kept out?" he answered "fine". The supervisor's reading, told to him in one line: IN GIT, as
+it was being built. If he meant the other, the file is removed from the index and ignored - a small change.
+
 ### 2026-12-08 - Owner ruling: the deployed copy is never edited by hand; a change goes code, deploy, check
 
 Owner, when told to switch dev to the Delinea Platform by editing dev's `appsettings.json` and recycling its
