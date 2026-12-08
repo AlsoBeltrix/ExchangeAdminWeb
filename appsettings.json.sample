@@ -73,7 +73,7 @@
     "Username": "api_user",
     "Password": ""
   },
-  "_DelineaPlatformNote": "This build does not read the Delinea block: the vault connection is entered on Admin Settings, Vault. The set-up scripts still write the block, with PlatformTokenUrl when asked, until they are updated.",
+  "_DelineaPlatformNote": "This build does not read the Delinea block: the vault connection is the vault-connection.json shipped with the application. The set-up scripts still write the block, with PlatformTokenUrl when asked, until they are updated.",
   "Delinea": {
     "SecretServerUrl": "https://secretserver.yourcompany.com/secretserver",
     "CredentialTarget": "Delinea_Client"
