@@ -18,9 +18,18 @@ at the tip.
 
 ### 1. Where master is
 
-- Base app version 2.37.94 since `e9f00534` (`ExchangeAdminWeb.csproj`). Module versions:
+- Base app version 2.37.95 since `28b734f2`, the merge of the Platform-only vault change (`ExchangeAdminWeb.csproj`). Module versions:
   `Modules/ModuleCatalog.cs`.
-- Last gates: SUPERVISOR-RUN ON MASTER ITSELF at `e9f00534` (2026-12-08 10:20 to 10:35; the dev fix merged as
+- Last gates: SUPERVISOR-RUN ON MASTER ITSELF at `28b734f2` (2026-12-08 18:08 to 18:23; the Platform-only vault
+  change merged): xUnit 14143 passed, 0 failed; Release build 17 warnings, 0 errors; the coverage floor satisfied
+  (90.8%); format, diff-check and ASCII clean; the tree clean (`gate-master-2.37.95.log`). Pester NOT run on this
+  tip: no PowerShell file changed; the one file a Pester test reads that did change, `appsettings.json.sample`'s
+  note, still holds both things that test asserts, by reading - CI runs Pester on the owner's push. THE
+  PAGE-LOAD CHECK IS NOT ON MASTER; it ran against this app code on `plc-platform-only` `c9e8e026` (the check's
+  branch with this change and the check's own update merged), SUPERVISOR-RUN 2026-12-08 17:47 to 18:08: main
+  suite 14143 passed, 0 failed; the check's layers 123 of 123; THE LIVE RUN 81 OF 81 in 3 m 58 s; coverage floor
+  (90.9%), format, diff-check, ASCII clean (`gate-plcpo-2.log`). Before it: SUPERVISOR-RUN ON MASTER ITSELF at
+  `e9f00534` (2026-12-08 10:20 to 10:35; the dev fix merged as
   `4bad1634`, then the version commit): xUnit 14097 passed, 0 failed; Release build 17 warnings, 0 errors;
   the coverage floor satisfied (90.9%); format, diff-check and ASCII clean; the tree clean. Pester NOT run on
   this tip (no PowerShell file changed since 752 passed). THE PAGE-LOAD CHECK IS NOT ON MASTER; it ran
@@ -61,16 +70,26 @@ at the tip.
   warnings, 0 errors; format, diff-check and ASCII clean; the tree clean before and after.
   Earlier: Pester 752 passed, 0 failed, SUPERVISOR-RUN from a
   fresh shell on `166b3730` (merged as `13452261`; no PowerShell file changed since).
-- NOT DEPLOYED: master 2.37.94 (`e9f00534`) holds the fix for dev's dead tabs; the deployment is the owner's.
-- Deployed: DEV RUNS 2.37.93, deployed by the owner on 2026-12-07 from master at `2507a053` (his words:
+- NOT DEPLOYED: master 2.37.95 (`28b734f2`) - the application on the Delinea Platform only, one box per secret,
+  the vault connection shipped in `vault-connection.json`. The deployment is the owner's (dev only; prod stays as
+  it is). AFTER IT, ON DEV, HIS CHECK: each secret has one box, showing the Platform ID stored on 2026-11-12 (28
+  rows; `docs/history/state-archive.md`); Out of Office's on-premises Exchange box showed empty on 2026-12-08 and
+  is to be filled; the two Directory Read boxes on Admin Settings are to be looked at - while either is empty the
+  writes that depend on it are refused; one module is to be tried; the vault status at the top of Admin Settings
+  then says whether the last secret read worked and, if not, why. The Platform login and a secret read were proven
+  from this server as the pool account on 2026-11-12 by script; THE APPLICATION'S OWN PLATFORM LOGIN HAS NEVER RUN
+  ON THE HOST - this deploy is its first run.
+- Deployed: DEV RUNS 2.37.94, deployed by the owner on 2026-12-08 (his words: "okay dev published"). Before it
+  2.37.93, deployed by the owner on 2026-12-07 from master at `2507a053` (his words:
   "2.37.93 deployed"; his `-Dev -PlanOnly` run just before it printed 0 refusals, pasted into the session).
   Before that dev ran 2.36.1 (`337aaccd`, 2026-11-09). Prod was last recorded at `32d28f96` (2026-10-09); no
   entry records a prod deployment since. Both `unverified` on the host (`.agents/machines.md` holds an older
   DLL receipt).
 - Pushed: the owner pushed master `26e831bf` (2.37.94, the dev fix) to both remotes on 2026-12-08
   (`2507a053..26e831bf`, his `pushall` output pasted into the session; CI on `26e831bf` PASSED on 2026-12-08, `build-test`
-  and `powershell` both success). His `-Dev -PlanOnly` run just before printed 0 refusals; the real dev deployment of 2.37.94
-  had NOT been reported when this was written. Before it: the owner pushed master `2507a053` to both remotes on 2026-12-07 (`b5b9932b..2507a053`, 907
+  and `powershell` both success). His `-Dev -PlanOnly` run just before printed 0 refusals; the dev deployment of 2.37.94
+  followed. NOT PUSHED: master from `26e831bf` to this tip (the records of 2026-12-08 and 2.37.95); pushing is
+  the owner's, and CI, with Pester, runs on it. Before it: the owner pushed master `2507a053` to both remotes on 2026-12-07 (`b5b9932b..2507a053`, 907
   commits). CI on that commit passed on 2026-12-07 (`build-test` and `powershell` both success).
 - On dev since 2026-12-07 and not on prod: everything on master after `337aaccd` - the shared-pieces phases 0 to 3 and rows
   5.1 to 5.6, all eight slices of `docs/HybridCompleteness-Plan.md` (Implemented), Delinea Platform slices 1
@@ -1391,6 +1410,24 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   satisfy); the Constitution's "Secret Server is the only backend" line (the owner's). AFTER THE REPAIRS: merge
   the tip into `plc-platform-only`, have the check's tables re-pointed if their quoted lines moved, the gate
   there with the check, then the merge to master, the bump's records and the short word to the owner.
+  BY 18:25 IT WAS DONE. The repairs: `1f0b9080` (R1 the token held and dropped only under its lock), `5e3c948b`
+  (R2 the last-read record names the true cause), `5a11e7fd` (R3 the file's read never throws; a missing or
+  unreadable file is looked for again), `3310c4d8` (R4 a refusal's report is guarded), `b0b40411` (R5 the values
+  test reads the tracked files), `edf77885` ("No secret read has finished yet."), `dd273678` (R6), `5aa43918`
+  (R7 Admin Settings says the Graph ID was saved), `5e908fda` (R8 the 27 glued help strings), `d5b19d44` (R9
+  the docs; the spec's header back to 2.37.4), `08a534f0` (R10 seven log lines), `658d5a12` (R11), `71dc01ad`
+  (R12), `ed6d07b6` (R13), `52d65fec` (a format fix) - one Opus agent, 284K tokens, its own run 14143 passed;
+  UNREVIEWED, the supervisor read R1 and R3 in the code. On the check's branch: the merges `627c5ecf` and
+  `134518aa`, and `c9e8e026` (the check's quoted lines re-pointed; agent D, 180K tokens in all). THE GATE ON
+  `plc-platform-only` `c9e8e026` WAS GREEN (17:47 to 18:08, with the check: 81 of 81). MERGED TO MASTER AS
+  `28b734f2` (`--no-ff`; the merged tree equal to the branch's tip outside `.agents`, and to
+  `git merge-tree`'s); THE GATE ON MASTER WAS GREEN (18:08 to 18:23; section 1). Records with it: the exception
+  beside Invariant 7 in `repo-guidance.md`; the plan's status and its "as built" entry;
+  `docs/DelineaPlatform-Plan.md` superseded in part; `0817d62a` on the bisect-skip list. The worktrees `plat`
+  and `plat-docs` and the branches `feat/platform-only` and `feat/platform-only-docs` are removed (content
+  verified on master). KEPT: `plc-platform-only` (worktree `plc-po`) - it is now the page-load check's newest
+  combination, and the check's merge to master, when the owner answers its open question, starts from it, not
+  from `plc-acceptance-b`.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
@@ -2530,7 +2567,7 @@ Last results, each with its commit, as the supervising session recorded them:
 - Pester: 752 passed, 0 failed, SUPERVISOR-RUN from a fresh shell on master at `bb3c30d4`.
   PSScriptAnalyzer counts on package CC's changed files equal their counts at its branch base (agent-run).
 - PSScriptAnalyzer: counts unchanged per file on the package T and U branches; their entries own the runs.
-- Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp));
+- Commits a bisect must skip (each fails to build or fails a test alone): `a36e31c6`, `b60b33ef` (entry (cp)); `0817d62a` (the Platform-only change's second commit: two deletions were staged a commit early);
   `169c4cb8`, `d75b3c43` (entry (cy)); `70b4e42f` (entry (cz)); `1a4df589` (package EE's repairs: committed with
   a guard-proof mutation left in `OutOfOfficeService`, removed by the next commit `c0d8801d`); `4be3f433` to
   `6c4e93ee` on the same branch (the shared-base log change is in, and five Migration create tests fail);

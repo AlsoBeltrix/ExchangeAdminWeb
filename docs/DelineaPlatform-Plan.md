@@ -1,6 +1,6 @@
 # Vault login through the Delinea Platform, selectable per instance
 
-Status: In progress - slices 1 and 2 merged 1969ade0 2026-11-12 (owner: "send an agent, fable 5.2, to build it"), not deployed; slice 3 waits for the owner to say the cutover is complete.
+Status: Superseded in part by `docs/PlatformOnlyVault-Plan.md` (merged `28b734f2` 2026-12-08, 2.37.95): the application is Platform-only and the per-instance choice of login is gone. Slices 1 and 2 merged 1969ade0 2026-11-12. What is left of slice 3 - the set-up scripts' vault parameters and the test tool's old login - is open.
 Owner: Michael
 Last verified against code: `b579b5a5` / 2026-11-12
 Evidence: the vault team's reply and quick guide (relayed by the owner 2026-11-12; summarised in `.agents/state.md`),

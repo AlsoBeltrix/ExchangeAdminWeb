@@ -156,7 +156,11 @@ only the new module's own version is set (Constitution "Deployment And Versionin
    defaulted or configured. And a safety argument may not rest on this environment's shape: if
    the answer to "why is this safe?" contains a fact about ADI's forest, host membership or
    naming, the fix is not done. Where an environment fact is unavoidable, verify it and fail
-   closed rather than assume it. Owner ruling 2026-09-11, `.agents/decisions.md`.
+   closed rather than assume it. Owner ruling 2026-09-11, `.agents/decisions.md`. ONE EXCEPTION, by the owner's
+   order of 2026-12-08 (`.agents/decisions.md`): `vault-connection.json` in the web project's root holds this
+   deployment's vault token address, vault address and stored-login name, shipped as data and read at the first
+   secret read. No code, script, test or other file may hold those values (a test enforces it), and another
+   installation supplies its own file.
 
 ## Known Failure Classes — check every diff against these
 

@@ -1,6 +1,6 @@
 # The app uses the Delinea Platform only; the vault connection ships with the build
 
-Status: Draft
+Status: In progress - built and merged `28b734f2` 2026-12-08 (2.37.95) on the owner's order of 2026-12-08 (`.agents/decisions.md`); not deployed; the owner's dev deploy and check (section 16) are its proof. As built it differs from this text in places - the last entry of section 17.
 Date: 2026-12-08. Branch `feat/platform-only` (cut from master `60950a6f`). One slice.
 Revised 2026-12-08 after the blind review of `36a05455` (section 17).
 Amendment 1, 2026-12-08 (owner): the vault connection is not entered anywhere; it ships with the build in one data
@@ -791,3 +791,20 @@ somewhere". The three values ship with the build in `vault-connection.json`. Wha
 - L2 is moot: nothing is swapped, because the connection cannot change while the application runs.
 - T3-T6, T14, T16-T18 and T22 are removed; T24-T27 are added; criteria 4-9 and 15-16 are rewritten and 17 is added.
 - Not reviewed: this amendment has had no blind review. The range that builds it is reviewed as section 12, step 8, says.
+
+As built, 2026-12-08 (merged `28b734f2`; the blind review and its triage are in `.agents/review/reviewer-comparison.md`).
+Where the code and this plan differ, the code is what README describes:
+
+- The file's read (3.3, T26): a connection, or a refusal about the file's content, is kept for the life of the
+  process; a file that is missing or could not be read is looked for again at the next secret read. Not "once per
+  process" for those two cases - a passing lock at the first read must not need a restart.
+- The refusal sentences (3.5) are the constants of `Services/VaultConnectionSettings.cs`, not this plan's wording.
+- The publish item is `CopyToPublishDirectory="Always"`, not `PreserveNewest`.
+- The client keeps one session object for the process (3.4 says none); a connection that differs from the one it was
+  opened with is refused, never switched to. It cannot differ in production.
+- The vault status is at the top of Admin Settings, above the panes, not on the Protected principals pane (6.2).
+  Its sentences changed after review: a failed login is "the login to the Platform did not succeed", a returned
+  secret short of a field has its own sentence, and "No secret read has finished yet." (`Services/VaultStatus.cs`).
+- The module spec's version header was not moved (6.5): the document was not re-verified.
+- Left open: the client follows redirects; the set-up scripts' vault parameters; the Constitution's "Secret Server
+  is the only backend implemented today".
