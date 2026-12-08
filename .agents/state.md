@@ -956,6 +956,14 @@ Deploy and promotion scripts:
   not a deletion; observed by the agent, not changed).
 
 Shared pieces and the audit trail:
+- THE OWNER'S REMARK ON DEV (2026-12-08, at 2.37.94; nothing changed): the "Graph Directory Read Credential
+  (Delinea Secret ID)" box is on Admin Settings' Protected Principals tab, beside "Directory Read Credential"
+  - his words: "why is it in protected principals? that doesn't make sense." It is there because the
+  protection check is what reads it; but an empty box refuses every write of five modules and every Send As
+  on a synced recipient, so an administrator looking for why writes are refused would not look there. Under
+  his rule of 2026-12-04 (reality matches what the user expects) it is a finding. The supervisor's proposal,
+  put to him and NOT approved: a tab of their own for the two credential boxes. A move is a page change:
+  it needs a plan and his go.
 - A queued job's `SubmittedIp` is still the page-load address (Message Trace, Migration's report export,
   Conference Rooms' queued job; (ff); kept so by the V2 review repairs, which read it from the address the
   page was opened from).
