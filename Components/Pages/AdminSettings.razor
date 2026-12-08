@@ -1983,6 +1983,8 @@
                 var (graphFailure, _) = await SaveGraphReadSecretAsync(loadedGraphSecretId, graphSecretId, ip, performedBy, authority, savedBefore);
                 if (graphFailure is not null)
                     secretFailure = secretFailure is null ? graphFailure : secretFailure + " " + graphFailure;
+                else if (secretFailure is not null)
+                    secretFailure += " The Graph Directory Read Credential (Delinea Secret ID) was saved.";
             }
             RecountProtected();
             if (secretFailure is null)

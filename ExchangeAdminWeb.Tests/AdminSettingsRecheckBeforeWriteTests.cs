@@ -243,6 +243,24 @@ public sealed class AdminSettingsRecheckBeforeWriteTests : IDisposable
         AssertRefusedAtTheRecheck(_h, records[2], GraphSecretSection, how, expected);
     }
 
+    // The directory-read credential's write refused and the Graph credential's saved: the message says both.
+    [Fact]
+    public async Task AProtectedSave_WhoseDirectorySecretFails_AndGraphSecretSaves_SaysTheGraphSecretWasSaved()
+    {
+        var page = await RulesAndBothSecretsChanged();
+        // Changed elsewhere after the page loaded it: the page's own write of it is refused as a concurrent change.
+        _h.ProtectedStore.AfterWrite = () => _h.ModuleConfig.UpdateModuleValues(ProtectedPrincipalService.ProtectedPrincipalsModuleKey,
+            new Dictionary<string, string> { [_h.ProtectedPrincipals.DirectoryReadSecretKey] = "999" });
+
+        await _h.RunAsync(page, "SaveProtectedPrincipals");
+
+        Assert.Equal(("999", GraphSecret), StoredSecrets());
+        var shown = SettingsPageHarness.RenderedText(page);
+        Assert.Contains("The protection rules were saved and are in effect, but the directory-read credential (Delinea Secret ID) was not saved: "
+            + "it was changed after this page loaded it - by another administrator, or on the other instance. Reload the page and re-apply your change."
+            + " The Graph Directory Read Credential (Delinea Secret ID) was saved.", shown);
+    }
+
     [Fact]
     public async Task AProtectedSave_WhosePermissionHolds_WritesTheRulesAndBothSecretIDsOnce()
     {
