@@ -1375,7 +1375,22 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   REVIEW IS RUNNING IN THREE FABLE AGENTS, `same-family`, read by git only: the core `ff5d661e..f91287a1` (the
   defect hunt and the narrow pass for misreported success and half-written state) and the later part
   `f91287a1..0da55398` (one pass). Prompts: the scratchpad's `codex\plat-core-prompt.txt`,
-  `plat-core-writes-prompt.txt`, `plat-tail-prompt.txt`.
+  `plat-core-writes-prompt.txt`, `plat-tail-prompt.txt`. THE GATE ON `plc-platform-only` `627c5ecf` WAS GREEN
+  (16:23; build 17 warnings 0 errors; main 14114; the check's layers 123; the live check 81 of 81 in 3 min 58 s;
+  the coverage floor; format; diff-check; ASCII; `gate-plcpo-1.log`). ALL THREE REVIEWS CAME BACK: no CRITICAL
+  and no HIGH; 3 MEDIUM (one by design - the audit section a Directory Read save carries; two real - glued words
+  in the secret-ID help under every box, and the module spec stamped as verified when it was not), LOWs. Reports
+  and triage: `.agents/review/platform-only-vault-{core,core-writes,tail}-samefamily-2026-12-08.md`,
+  `reviewer-comparison.md` (855K tokens for the three). THIRTEEN REPAIRS ARE WITH ONE OPUS AGENT in `plat`
+  (`brief-plat-e.md` and its addendum; R1 to R4 were committed by 17:40: `1f0b9080`, `5e3c948b`, `5a11e7fd`,
+  `3310c4d8`). THE AMENDMENT'S "read once per process" IS CHANGED BY THE SUPERVISOR for two cases: a missing or
+  unreadable file is looked for again at the next secret read (a connection, or a refusal about the file's
+  content, is still kept), because a passing lock at the first read must not need a recycle the owner rules out.
+  LEFT OPEN, each in `reviewer-comparison.md`: the vault client follows redirects (decide after dev is seen
+  working); the set-up scripts' vault parameters and their false warning; test strength (text pins a rename would
+  satisfy); the Constitution's "Secret Server is the only backend" line (the owner's). AFTER THE REPAIRS: merge
+  the tip into `plc-platform-only`, have the check's tables re-pointed if their quoted lines moved, the gate
+  there with the check, then the merge to master, the bump's records and the short word to the owner.
 - THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
   the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
   the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your

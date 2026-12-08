@@ -3458,3 +3458,39 @@ branch's tip):
   settings the application no longer reads): KNOWN, OPEN - the plan leaves the scripts for a later slice. The deploy
   the owner runs passes none of those parameters, so its false warning is not printed.
 Repairs by one Opus agent (`brief-plat-e.md`); no further pass (UNREVIEWED).
+
+## The Platform-only vault change, the later part f91287a1..0da55398 - same-family (one Fable agent; the author Opus), one pass, 2026-12-08
+
+Verbatim: `.agents/review/platform-only-vault-tail-samefamily-2026-12-08.md`. The Codex harness could not run. No
+CRITICAL, no HIGH; 2 MEDIUM, 7 LOW. Found sound: the status line reads no file and no stored login and sends
+nothing, holds no control, sits inside the page's authorisation, and says "worked" only from a recorded outcome; no
+secret, token or file content can reach it; the version is 2.37.95 in all three properties and no module version
+moved; README's new section checked claim by claim and true but for one cell; the range changes no secret-ID read
+or write, no audit name, no request and no protection check.
+
+Supervisor's triage (F1 and the spec's header read with git at `0da55398`):
+- F1 MEDIUM (the wording commit glued words in the secret-ID help strings - "Delinea secret IDfor the ...",
+  "Delinea secretcontaining ..." - shown under every secret-ID box on Module Config; the range's own test only
+  looked for "Secret Server"): CONFIRMED. REPAIR R8, with a test that fails on the glued forms.
+- F2 MEDIUM (the module spec's header was stamped 2.37.95 "verified against" while its next line says it was last
+  verified at a 2.37.4 commit; the spec, the developer guide and three module docs still say "Secret Server"; the
+  Constitution says Secret Server is the only backend implemented): CONFIRMED - the stamp was the plan's and the
+  supervisor's instruction, and it was wrong: nothing re-verified the document. REPAIR R9 - the header goes back
+  to 2.37.4, the false sentences in the spec, the guide and the three module docs are corrected (words only). THE
+  HEADER'S DRIFT (2.37.4 against 2.37.95) STAYS VISIBLE, as it was before this change. The Constitution is the
+  owner's: the drift stays recorded for him.
+- F3 LOW (eight log messages still say "Secret Server", in the log the status line sends the reader to): REPAIR
+  R10. The constant's name `SecretIdFieldLabelOnOldVault` is left.
+- F4 LOW (the set-up scripts' warning is false on this build and points at a README heading that is gone; a Pester
+  test passes on a keyword): KNOWN, OPEN with the scripts' later slice. The owner's deploy passes none of those
+  parameters.
+- F5 LOW (a test's "does not contain" became vacuous when the thrown text changed): REPAIR R11.
+- F6 LOW (the values test requires the login's name on exactly two fixture lines, so cleaning the fixture fails
+  it): REPAIR R12 - at most two, only there.
+- F7 LOW (a lone-surrogate escape in the file makes the read throw and the status say "not read yet"): the same
+  as the core's F3; REPAIR R3.
+- F8 LOW (the status is what was true when the page was drawn; "No secret read has asked the vault yet." is false
+  after a read that asked and was cancelled): the sentence becomes "No secret read has finished yet." (with R2);
+  that a page left open shows what was true when it was drawn is NOT REPAIRED - it is true of the whole page.
+- F9 LOW (README says VaultUrl must be "The same as TokenUrl"): REPAIR R13.
+Repairs by the same Opus agent, as an addendum to `brief-plat-e.md`; no further pass (UNREVIEWED).

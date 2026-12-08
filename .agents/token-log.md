@@ -742,3 +742,4 @@ Final ordered D2 gate: Release build 40 existing warnings / 0 errors; full solut
 - 2026-12-08 the Platform-only change: the plan's repairs and Amendment 1 (the same Fable planner, about 420K tokens over three rounds); the docs agent (Opus) 143K tokens over two rounds; the build agent A (Opus) running.
 - 2026-12-08 the Platform-only change, steps 1 to 3: build agent A (Opus) 607K tokens, 593 tool calls, 2 h 10 min; two further Opus agents (steps 4 to 7; the page-load check's step 9) running.
 - 2026-12-08 the Platform-only change, the remaining steps: agent C (Opus; the status, the wording, the docs check, 2.37.95) 231K tokens, 44 min; agent D (Opus; the page-load check's step 9) 159K tokens, 28 min; three Fable review agents running.
+- 2026-12-08 the Platform-only change, the blind review (same-family, three Fable agents): the core's hunt 345K, the core's narrow pass 254K, the later part 298K tokens; a repair agent (Opus) running.
