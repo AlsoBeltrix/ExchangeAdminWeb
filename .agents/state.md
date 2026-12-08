@@ -1279,6 +1279,19 @@ recorded UNREVIEWED, not clean (each entry says so). `qv2` (package V2) returned
   ok). `ConferenceRooms.OnPremDelineaSecretId` there is a dead row (no reader).
 - Left: checks 12 to 14 of section 2 on dev at the owner's dev deployment; then the prod switch; then slice 3 at
   once on the owner's word (`.agents/decisions.md` 2026-11-12). No entry after 2026-11-12 changed this.
+- THE OWNER'S WORDS LATER ON 2026-12-08, WHICH CHANGE WHAT IS WANTED (not yet a ruling on any design): "I need
+  the dev portal working with delinea platform. period."; of the deploy-applied settings: "that doesn't get
+  the dual fields out of the app"; "two days puts completion after my last day of the year"; "keep your
+  replies short. I do not have the bandwidth to read". THE SUPERVISOR'S READING: what he wants is the old
+  vault GONE from the app - one secret box per module, the Platform the only login - not the side-by-side
+  arrangement of 2026-11-12 carried until prod moves; and no file on the server edited by hand. The
+  deploy-applied-settings plan (`f2977f15`) does not give him that and is SHELVED unless he asks for it; its
+  worktrees `plan-dvs` and `dvs` are kept, nothing built. PUT TO HIM, NOT ANSWERED: one code change that
+  removes the old login and the second boxes and moves the three vault connection values to Admin Settings
+  (the shared config database), so nothing on the server is edited; about two days, so not proven before he
+  leaves; dev works on the old vault meanwhile. `unverified`: that Admin Settings can be opened with no
+  vault configured (the planner must show it). SUPERVISOR'S ERROR: three rounds of options and plans were
+  put to him before the goal was restated in his terms.
 - OWNER RULING 2026-12-08 (`.agents/decisions.md`): THE DEPLOYED COPY IS NEVER EDITED BY HAND - code, deploy,
   check. He wants dev on the Platform "immediately", and not by the hand edit of check 13. SUPERVISOR'S ERROR:
   he was told to edit dev's `appsettings.json` and recycle the pool (as README and check 13 say). IN FLIGHT:
